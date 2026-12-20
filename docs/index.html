@@ -5,20 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Notflix" />
+  <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
-  <title>Notflix</title>
+  <title>Pinceflix</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=1.4.2" />
+  <link rel="stylesheet" href="styles.css?v=1.5.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 
-  <!-- INTRO CINÉMATIQUE NOTFLIX -->
-  <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Notflix">
+  <!-- INTRO CINÉMATIQUE PINCEFLIX (RESSERREMENT + ZOOM SUR LE P) -->
+  <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
     <div class="intro-ribbons" aria-hidden="true">
       <span class="ribbon r1"></span>
       <span class="ribbon r2"></span>
@@ -27,7 +27,8 @@
       <span class="ribbon r5"></span>
     </div>
     <div class="intro-logo-wrap">
-      <div class="intro-wordmark">NOTFLIX</div>
+      <img class="intro-banner-img" src="pinceflix-logo.jpg" alt="Pinceflix" />
+      <div class="intro-center-p" aria-hidden="true">P</div>
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -35,7 +36,7 @@
   <!-- ÉCRAN DE SÉLECTION DE PROFIL ("Qui est-ce ?") -->
   <section id="profile-screen" class="profile-screen" aria-label="Choix du profil">
     <header class="profile-header">
-      <div class="brand-logo" aria-label="Notflix">NOTFLIX</div>
+      <div class="brand-logo" aria-label="Pinceflix">PINCEFLIX</div>
       <h1 id="profile-screen-title">Qui est-ce ?</h1>
       <button id="btn-toggle-manage" class="btn-ghost" type="button" aria-pressed="false">Modifier</button>
     </header>
@@ -73,7 +74,7 @@
   <!-- APPLICATION PRINCIPALE -->
   <div id="app-shell" class="app-shell hidden">
     <header class="top-bar">
-      <div class="brand-logo">NOTFLIX</div>
+      <div class="brand-logo">PINCEFLIX</div>
       <nav class="top-nav" aria-label="Navigation principale">
         <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
         <button class="nav-btn" data-tab="search" type="button">Rechercher</button>
@@ -112,12 +113,19 @@
         <h2 class="section-heading">Accessibilité & Sous-titres vocaux</h2>
         <div class="settings-card">
           <label class="toggle-row">
-            <span>Jouer l'intro NOTFLIX au démarrage</span>
+            <span>Jouer l'intro PINCEFLIX au démarrage</span>
             <input id="set-intro" type="checkbox" />
           </label>
 
+          <label class="field-label" for="set-intro-sound">Son de l'intro</label>
+          <select id="set-intro-sound" class="input">
+            <option value="tudum">Tu-dum Cinéma (recommandé)</option>
+            <option value="krabs">« J'aime l'argent ! » (humour Pinceflix)</option>
+            <option value="mute">Muet</option>
+          </select>
+
           <label class="toggle-row">
-            <span>Lancer automatiquement la 1re source (style Notflix)</span>
+            <span>Lancer automatiquement la 1re source</span>
             <input id="set-autoplay" type="checkbox" />
           </label>
 
@@ -163,7 +171,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v1.4.0</div>
+          <div id="update-status" class="status-text">Version installée : v1.5.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -221,6 +229,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.4.2"></script>
+  <script src="app.js?v=1.5.0"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 {
-  "version": "1.4.2",
-  "build": 7,
-  "notes": "Nouvelle intro zoom profond façon Netflix sur toutes les versions + lecteur MKV VLC/Outplayer/Infuse.",
+  "version": "1.5.0",
+  "build": 8,
+  "notes": "Rebranding PINCEFLIX avec votre logo, intro resserrement vers le centre + grand zoom sur le P, et choix du son d'intro (Tu-dum Cinéma ou « J'aime l'argent ! »).",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa",
   "webAppUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/"

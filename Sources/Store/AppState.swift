@@ -18,6 +18,7 @@ final class AppState: ObservableObject {
     @Published var errorMessage: String?
     @Published var favorites: [MetaPreview] = []
     @Published var playIntroOnLaunch: Bool = true
+    @Published var introSoundMode: IntroSoundMode = .tudum
     @Published var autoPlayFirstStream: Bool = true
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech
@@ -29,6 +30,7 @@ final class AppState: ObservableObject {
     private let activeKey = "notflix_apple_active_profile_v1"
     private let favsKey = "notflix_apple_favorites_v1"
     private let introKey = "notflix_apple_play_intro_v1"
+    private let introSoundKey = "notflix_apple_intro_sound_v1"
     private let autoPlayKey = "notflix_apple_auto_play_v1"
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
     private let readModeKey = "notflix_apple_read_mode_v1"
@@ -64,6 +66,10 @@ final class AppState: ObservableObject {
         if UserDefaults.standard.object(forKey: introKey) != nil {
             playIntroOnLaunch = UserDefaults.standard.bool(forKey: introKey)
         }
+        if let rawSound = UserDefaults.standard.string(forKey: introSoundKey),
+           let sm = IntroSoundMode(rawValue: rawSound) {
+            introSoundMode = sm
+        }
         showIntroNow = playIntroOnLaunch
         if UserDefaults.standard.object(forKey: autoPlayKey) != nil {
             autoPlayFirstStream = UserDefaults.standard.bool(forKey: autoPlayKey)
@@ -83,6 +89,7 @@ final class AppState: ObservableObject {
 
     func saveAccessibilitySettings() {
         UserDefaults.standard.set(playIntroOnLaunch, forKey: introKey)
+        UserDefaults.standard.set(introSoundMode.rawValue, forKey: introSoundKey)
         UserDefaults.standard.set(autoPlayFirstStream, forKey: autoPlayKey)
         UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)

@@ -79,7 +79,7 @@ struct HomeView: View {
 
                 if appState.activeProfile == nil {
                     VStack(spacing: 16) {
-                        Text("NOTFLIX")
+                        Text("PINCEFLIX")
                             .font(.largeTitle.bold())
                             .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
                         Text("Ajoutez votre lien manifest.json AIOStreams dans Paramètres pour commencer.")
@@ -109,7 +109,7 @@ struct HomeView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 26) {
                             HStack {
-                                Text("NOTFLIX")
+                                Text("PINCEFLIX")
                                     .font(.title.bold())
                                     .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
                                 Spacer()

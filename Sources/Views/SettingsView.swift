@@ -112,12 +112,21 @@ struct SettingsView: View {
                 }
 
                 Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
-                    Toggle("Jouer l'intro NOTFLIX au démarrage", isOn: $appState.playIntroOnLaunch)
+                    Toggle("Jouer l'intro PINCEFLIX au démarrage", isOn: $appState.playIntroOnLaunch)
                         .onChange(of: appState.playIntroOnLaunch) { _, _ in
                             appState.saveAccessibilitySettings()
                         }
 
-                    Toggle("Lancer automatiquement la 1re source (style Notflix)", isOn: $appState.autoPlayFirstStream)
+                    Picker("Son de l'intro", selection: $appState.introSoundMode) {
+                        ForEach(IntroSoundMode.allCases) { m in
+                            Text(m.label).tag(m)
+                        }
+                    }
+                    .onChange(of: appState.introSoundMode) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
+
+                    Toggle("Lancer automatiquement la 1re source", isOn: $appState.autoPlayFirstStream)
                         .onChange(of: appState.autoPlayFirstStream) { _, _ in
                             appState.saveAccessibilitySettings()
                         }
@@ -163,7 +172,7 @@ struct SettingsView: View {
                         }
                     }
 
-                    Button("Rejouer l'intro NOTFLIX") {
+                    Button("Rejouer l'intro PINCEFLIX") {
                         appState.showIntroNow = true
                     }
                 }

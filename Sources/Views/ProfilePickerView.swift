@@ -85,7 +85,7 @@ struct ProfilePickerView: View {
 
                 VStack(spacing: 28) {
                     HStack {
-                        Text("NOTFLIX")
+                        Text("PINCEFLIX")
                             .font(.title2.bold())
                             .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
                         Spacer()

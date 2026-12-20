@@ -1,7 +1,7 @@
 {
-  "name": "Notflix",
-  "short_name": "Notflix",
-  "description": "Client streaming AIOStreams accessible avec sous-titres vocaux VoiceOver",
+  "name": "Pinceflix",
+  "short_name": "Pinceflix",
+  "description": "Pinceflix — Client streaming AIOStreams accessible avec sous-titres vocaux VoiceOver",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0B0B0F",

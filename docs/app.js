@@ -48,14 +48,14 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.4.2";
+  const APP_VERSION = "1.5.0";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
     activeId: localStorage.getItem(STORAGE.activeId) || null,
     favs: loadJSON(STORAGE.favs, []),
     settings: Object.assign(
-      { playIntro: true, autoPlayFirst: true, defaultPlayer: "auto", autoRead: true, mode: "speech", rate: 1.0 },
+      { playIntro: true, introSound: "tudum", autoPlayFirst: true, defaultPlayer: "auto", autoRead: true, mode: "speech", rate: 1.0 },
       loadJSON(STORAGE.settings, {})
     ),
     manageMode: false,
@@ -813,21 +813,57 @@
   // ==================== INTRO CINÉMATIQUE & SON TUDUM ====================
   let introTimer = null;
 
-  function playTudumSound() {
+  function playIntroSound() {
+    const mode = state.settings.introSound || "tudum";
+    if (mode === "mute") return;
+
+    if (mode === "krabs") {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const now = ctx.currentTime;
+          // Petit "Ka-ching !" métallique de caisse enregistreuse
+          [1318, 1760, 2637].forEach((f, idx) => {
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = "sine";
+            o.frequency.setValueAtTime(f, now + 0.08 + idx * 0.05);
+            g.gain.setValueAtTime(0.001, now + 0.08 + idx * 0.05);
+            g.gain.exponentialRampToValueAtTime(0.22, now + 0.1 + idx * 0.05);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + 0.65 + idx * 0.05);
+            o.connect(g); g.connect(ctx.destination);
+            o.start(now + 0.08 + idx * 0.05);
+            o.stop(now + 0.7 + idx * 0.05);
+          });
+        }
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance("J'aime l'argent !");
+          u.lang = "fr-FR";
+          u.pitch = 0.72;
+          u.rate = 1.08;
+          window.speechSynthesis.speak(u);
+        }
+      } catch {}
+      return;
+    }
+
+    // Mode "Tu-dum Cinéma" (sub-basse profonde + double impact + accord cinéma)
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       const now = ctx.currentTime;
 
-      const hit = (start, freqStart, freqEnd, dur, gainPeak) => {
+      const hit = (start, freqStart, freqEnd, dur, gainPeak, type = "triangle") => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = "triangle";
+        osc.type = type;
         osc.frequency.setValueAtTime(freqStart, start);
         osc.frequency.exponentialRampToValueAtTime(freqEnd, start + dur);
         gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.025);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -835,9 +871,13 @@
         osc.stop(start + dur + 0.05);
       };
 
-      hit(now + 0.05, 115, 58, 0.28, 0.45);
-      hit(now + 0.34, 92, 46, 0.95, 0.6);
-      hit(now + 0.36, 184, 138, 1.25, 0.22);
+      // "Tu" percussif grave
+      hit(now + 0.06, 125, 55, 0.28, 0.55, "triangle");
+      hit(now + 0.06, 62, 42, 0.25, 0.45, "sine");
+      // "DUM" profond cinéma + nappe harmonique grave
+      hit(now + 0.36, 98, 44, 1.35, 0.75, "sine");
+      hit(now + 0.36, 146.8, 138.6, 1.45, 0.22, "triangle");
+      hit(now + 0.38, 220, 207.6, 1.5, 0.14, "sine");
     } catch {}
   }
 
@@ -848,7 +888,7 @@
     const clone = currentOverlay.cloneNode(true);
     currentOverlay.parentNode.replaceChild(clone, currentOverlay);
     clone.classList.remove("hidden");
-    playTudumSound();
+    playIntroSound();
 
     const finish = () => {
       clearTimeout(introTimer);
@@ -857,7 +897,7 @@
     };
     const skipBtn = clone.querySelector("#btn-skip-intro");
     if (skipBtn) skipBtn.addEventListener("click", finish);
-    introTimer = setTimeout(finish, 2450);
+    introTimer = setTimeout(finish, 2650);
   }
 
   // ==================== VÉRIFICATION & MISE À JOUR INTÉGRÉE ====================
@@ -885,6 +925,7 @@
 
   // ==================== RÉGLAGES ====================
   const setIntro = document.getElementById("set-intro");
+  const setIntroSound = document.getElementById("set-intro-sound");
   const setAutoPlay = document.getElementById("set-autoplay");
   const setPlayer = document.getElementById("set-player");
   const setAutoRead = document.getElementById("set-autoread");
@@ -892,6 +933,7 @@
   const setRate = document.getElementById("set-rate");
 
   setIntro.checked = state.settings.playIntro;
+  setIntroSound.value = state.settings.introSound || "tudum";
   setAutoPlay.checked = state.settings.autoPlayFirst;
   setPlayer.value = state.settings.defaultPlayer || "auto";
   setAutoRead.checked = state.settings.autoRead;
@@ -899,6 +941,7 @@
   setRate.value = String(state.settings.rate);
 
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
+  setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   setPlayer.addEventListener("change", () => { state.settings.defaultPlayer = setPlayer.value; saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
