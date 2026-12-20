@@ -1,27 +1,27 @@
 {
-  "name": "PINCEFLIX Official Source",
+  "name": "Pinceflix Official Source",
   "identifier": "com.yanis.pinceflix.source",
-  "subtitle": "PINCEFLIX pour iPhone & iPad (VLCKit MKV + VoiceOver)",
-  "description": "Source officielle AltStore / SideStore pour installer et mettre à jour PINCEFLIX sur iPhone et iPad.",
+  "subtitle": "Pinceflix pour iPhone, iPad & Mac (VLCKit MKV + VoiceOver)",
+  "description": "Source officielle AltStore / SideStore pour installer et mettre à jour Pinceflix sur iPhone, iPad et Mac.",
   "iconURL": "https://b8df8ty7fw-art.github.io/NotflixApple/icon-1024.png",
   "website": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "tintColor": "#E50914",
   "apps": [
     {
-      "name": "PINCEFLIX",
+      "name": "Pinceflix",
       "bundleIdentifier": "com.yanis.notflix.ios",
       "developerName": "Pinceflix",
-      "subtitle": "Streaming AIOStreams MKV natif (VLCKit) + sous-titres vocaux VoiceOver",
-      "localizedDescription": "Client AIOStreams / Stremio natif pour iPhone et iPad avec lecteur VLCKit (100 % MKV, HEVC, AC3, DTS), changement de piste audio (Français, Japonais, VO), sous-titres adaptés et lecture vocale VoiceOver.",
+      "subtitle": "Streaming AIOStreams MKV natif (VLCKit) + VF/VOSTFR VoiceOver",
+      "localizedDescription": "Client AIOStreams / Stremio natif Pinceflix pour iPhone, iPad et Mac avec lecteur VLCKit (100 % MKV, 4K HDR), mode 2 choix VF / VOSTFR universel et lecture vocale VoiceOver.",
       "iconURL": "https://b8df8ty7fw-art.github.io/NotflixApple/icon-1024.png",
       "tintColor": "#E50914",
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.7.3",
-          "date": "2026-12-21T00:22:00+01:00",
-          "localizedDescription": "v3.7.3 : Correction de la reprise d'épisodes et films depuis « Reprendre la lecture » (correspondance par saison/épisode + recherche multi-ID IMDb/TMDB pour toujours proposer le bouton Lecture/Reprendre).",
-          "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
+          "version": "3.8.0",
+          "date": "2026-12-21T00:45:00+01:00",
+          "localizedDescription": "v3.8.0 : Mode 2 choix VF / VOSTFR universel (coupure auto des ST en VF), Lecture/Pause instantané, focus direct sur Lecture/Reprendre et nom Pinceflix unifié sur tous les appareils Apple.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"
         }

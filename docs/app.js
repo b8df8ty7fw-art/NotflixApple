@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.7.3";
+  const APP_VERSION = "3.8.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -106,6 +106,7 @@
         playIntro: true,
         introSound: "custom",
         autoPlayFirst: true,
+        langMode: "vf",
         defaultPlayer: "auto",
         remuxUrl: "",
         autoRead: true,
@@ -1775,36 +1776,25 @@
     playStreamAtIndex(state.activeStreamIdx, { audioIdx: targetAudioIdx, startSec: pos, forceSingleAudio: true });
   }
 
-  function renderPlayerAvDrawer() {
-    subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
-    if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
-    updatePlayerStatusLine();
+  function isFrenchAudioLabel(label) {
+    const l = String(label || "").toLowerCase();
+    return /\b(fr|fre|fra|vf|vff|vfq|truefrench|french|français|francais)\b/.test(l) || l.includes("français") || l.includes("french");
+  }
+  function isCommentaryAudioLabel(label) {
+    const l = String(label || "").toLowerCase();
+    return l.includes("comment") || l.includes("director") || l.includes("réalisateur");
+  }
+  async function applyWebLanguageMode(mode) {
+    state.activeLangMode = mode;
+    const tracks = state.activeAudioTracks || [];
+    const frTrack = tracks.find(t => isFrenchAudioLabel(t.label) && !isCommentaryAudioLabel(t.label))
+      || tracks.find(t => isFrenchAudioLabel(t.label));
+    const voTrack = tracks.find(t => !isFrenchAudioLabel(t.label) && !isCommentaryAudioLabel(t.label))
+      || tracks.find(t => !isFrenchAudioLabel(t.label))
+      || tracks[0];
 
-    // Colonne Audio (Français / Japonais / Anglais...) — ne ferme pas le tiroir pour combiner Audio + ST facilement
-    audioListEl.innerHTML = "";
-    if (state.activeAudioTracks.length) {
-      state.activeAudioTracks.forEach(tr => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "stream-card";
-        const isSel = tr.index === state.selectedAudioIdx;
-        if (isSel) b.style.border = "2px solid #e50914";
-        b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(tr.label)}</strong>`;
-        b.addEventListener("click", () => switchAudioTrackLive(tr.index, tr.label));
-        audioListEl.appendChild(b);
-      });
-    } else {
-      audioListEl.innerHTML = '<div class="status-text" style="padding:4px 0">Piste audio unique sur cette source (essayez une source MULTI pour Japonais/VF).</div>';
-    }
-
-    // Colonne Sous-titres & VoiceOver (Sous-titres intégrés MKV + sous-titres externes AIOStreams)
-    subsDrawerList.innerHTML = "";
-    const offBtn = document.createElement("button");
-    offBtn.type = "button";
-    offBtn.className = "stream-card";
-    if (!state.selectedSubUrl) offBtn.style.border = "2px solid #e50914";
-    offBtn.innerHTML = `<strong>${!state.selectedSubUrl ? "✓ " : ""}Désactivés</strong>`;
-    offBtn.addEventListener("click", () => {
+    if (mode === "vf") {
+      // Couper automatiquement TOUS les sous-titres + VoiceOver en VF
       clearEmbeddedSubTimers();
       state.userSubPref = "off";
       state.selectedSubUrl = null;
@@ -1814,52 +1804,71 @@
       subBanner.classList.add("hidden");
       syncNativeVttTrack();
       stopSpeech();
+      if (frTrack && frTrack.index !== state.selectedAudioIdx) {
+        switchAudioTrackLive(frTrack.index, frTrack.label);
+      }
       renderPlayerAvDrawer();
-      showToast("Sous-titres désactivés");
-    });
-    subsDrawerList.appendChild(offBtn);
+      showToast("VF — Français (sous-titres coupés)");
+      return;
+    }
 
-    state.embeddedSubs.forEach(es => {
+    // VOSTFR : bascule sur la VO (japonais, coréen, anglais...) + active automatiquement les sous-titres FR
+    if (voTrack && voTrack.index !== state.selectedAudioIdx) {
+      switchAudioTrackLive(voTrack.index, voTrack.label);
+    }
+    const frEmb = (state.embeddedSubs || []).find(s => isFrenchLang(s.lang || s.label) && !/forc|sign|song|panneau/i.test(s.label || ""))
+      || (state.embeddedSubs || []).find(s => isFrenchLang(s.lang || s.label));
+    if (frEmb) {
+      state.userSubPref = { kind: "embedded", index: frEmb.index };
+      state.selectedSubUrl = frEmb.fullUrl;
+      state.selectedSubIsEmbedded = true;
+      state.selectedSubLabel = frEmb.label;
+      renderPlayerAvDrawer();
+      await loadSubtitleCues(frEmb.fullUrl, true);
+      renderPlayerAvDrawer();
+      showToast("VOSTFR — VO + sous-titres FR");
+      return;
+    }
+    const frExt = (state.currentSubtitles || []).find(s => isFrenchLang(s.lang)) || (state.currentSubtitles || [])[0];
+    if (frExt) {
+      clearEmbeddedSubTimers();
+      state.userSubPref = { kind: "external", url: frExt.url };
+      state.selectedSubUrl = frExt.url;
+      state.selectedSubIsEmbedded = false;
+      state.selectedSubLabel = "Français";
+      renderPlayerAvDrawer();
+      await loadSubtitleCues(frExt.url, false);
+      renderPlayerAvDrawer();
+      showToast("VOSTFR — VO + sous-titres FR");
+      return;
+    }
+    renderPlayerAvDrawer();
+    showToast("VOSTFR activé");
+  }
+
+  function renderPlayerAvDrawer() {
+    subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
+    if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
+    updatePlayerStatusLine();
+
+    const curMode = state.activeLangMode || state.settings.langMode || "vf";
+    // Uniquement 2 choix clairs : VF (sous-titres coupés) ou VOSTFR (toutes langues VO + ST FR)
+    audioListEl.innerHTML = "";
+    [
+      { id: "vf", title: "VF — Français", sub: "Audio français • Sous-titres coupés automatiquement" },
+      { id: "vostfr", title: "VOSTFR — VO + Sous-titres FR", sub: "Version Originale (japonais, coréen, anglais...) + ST FR" }
+    ].forEach(opt => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "stream-card";
-      const isSel = state.selectedSubUrl === es.fullUrl;
+      const isSel = curMode === opt.id;
       if (isSel) b.style.border = "2px solid #e50914";
-      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(es.label)}</strong>`;
-      b.addEventListener("click", async () => {
-        state.userSubPref = { kind: "embedded", index: es.index };
-        state.selectedSubUrl = es.fullUrl;
-        state.selectedSubIsEmbedded = true;
-        state.selectedSubLabel = es.label;
-        renderPlayerAvDrawer();
-        showToast(`Sous-titres : ${es.label.replace(/\s*\(MKV\)\s*$/i, "")}`);
-        await loadSubtitleCues(es.fullUrl, true);
-        renderPlayerAvDrawer();
-      });
-      subsDrawerList.appendChild(b);
+      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${opt.title}</strong><div style="font-size:12px;opacity:.72;margin-top:3px">${opt.sub}</div>`;
+      b.addEventListener("click", () => applyWebLanguageMode(opt.id));
+      audioListEl.appendChild(b);
     });
 
-    state.currentSubtitles.slice(0, 12).forEach((s, idx) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "stream-card";
-      const isSel = state.selectedSubUrl === s.url;
-      if (isSel) b.style.border = "2px solid #e50914";
-      const lbl = `${isFrenchLang(s.lang) ? "Français (Externe)" : (s.lang || "ST")} #${idx + 1}`;
-      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(lbl)}</strong>`;
-      b.addEventListener("click", async () => {
-        clearEmbeddedSubTimers();
-        state.userSubPref = { kind: "external", url: s.url };
-        state.selectedSubUrl = s.url;
-        state.selectedSubIsEmbedded = false;
-        state.selectedSubLabel = lbl;
-        renderPlayerAvDrawer();
-        showToast(`Sous-titres : ${lbl}`);
-        await loadSubtitleCues(s.url, false);
-        renderPlayerAvDrawer();
-      });
-      subsDrawerList.appendChild(b);
-    });
+    subsDrawerList.innerHTML = `<div class="status-text" style="padding:4px 0">${curMode === "vf" ? "Sous-titres automatiquement coupés en mode VF." : "Sous-titres FR automatiquement activés en mode VOSTFR."}</div>`;
   }
 
   async function fetchSubtitleWithMeta(url, isEmbedded) {
@@ -1930,7 +1939,8 @@
     state.embeddedSubs = [];
     state.selectedSubIsEmbedded = false;
     state.selectedSubLabel = "";
-    state.userSubPref = "auto";
+    state.activeLangMode = state.settings.langMode || "vf";
+    state.userSubPref = (state.activeLangMode === "vf") ? "off" : "auto";
     state.multiAudioMuxed = false;
     state.muxedAudioIndices = [];
     state.selectedAudioIdx = null;
@@ -2226,11 +2236,19 @@
     }, delay);
   });
 
-  // Contrôles centraux style Netflix (-10s/+10s uniquement si VoiceOver actif)
+  // Contrôles centraux style Netflix : mise à jour visuelle instantanée + arrêt vocal immédiat sur Pause
   btnPlayPause.addEventListener("click", () => {
     unlockSafariSpeech();
-    if (videoEl.paused) { videoEl.play().catch(() => {}); scheduleHudHide(); }
-    else { videoEl.pause(); showHud(false); }
+    if (videoEl.paused) {
+      btnPlayPause.innerHTML = ICON_PAUSE_SVG;
+      videoEl.play().catch(() => {});
+      scheduleHudHide();
+    } else {
+      btnPlayPause.innerHTML = ICON_PLAY_SVG;
+      stopSpeech();
+      videoEl.pause();
+      showHud(false);
+    }
   });
   btnSeekBack.addEventListener("click", () => {
     videoEl.currentTime = Math.max(0, (videoEl.currentTime || 0) - 10);
@@ -2404,7 +2422,8 @@
     state.currentSubtitles = subs;
     state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
     state.selectedSubLabel = "";
-    state.userSubPref = "auto";
+    state.activeLangMode = state.settings.langMode || "vf";
+    state.userSubPref = (state.activeLangMode === "vf") ? "off" : "auto";
     state.multiAudioMuxed = false;
     state.muxedAudioIndices = [];
     state.activeStreams = streams;
@@ -2682,6 +2701,7 @@
   const setIntro = document.getElementById("set-intro");
   const setIntroSound = document.getElementById("set-intro-sound");
   const setAutoPlay = document.getElementById("set-autoplay");
+  const setLangMode = document.getElementById("set-lang-mode");
   const setPlayer = document.getElementById("set-player");
   const setRemux = document.getElementById("set-remux");
   const setAutoRead = document.getElementById("set-autoread");
@@ -2693,6 +2713,7 @@
   setIntro.checked = state.settings.playIntro;
   setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
   setAutoPlay.checked = state.settings.autoPlayFirst;
+  if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
   setPlayer.value = state.settings.defaultPlayer || "auto";
   if (setRemux) setRemux.value = state.settings.remuxUrl || "";
   setAutoRead.checked = state.settings.autoRead;
@@ -2703,6 +2724,7 @@
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
+  if (setLangMode) setLangMode.addEventListener("change", () => { state.settings.langMode = setLangMode.value; saveState(); });
   setPlayer.addEventListener("change", () => { state.settings.defaultPlayer = setPlayer.value; saveState(); });
   if (setRemux) setRemux.addEventListener("change", () => { state.settings.remuxUrl = setRemux.value.trim(); saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });

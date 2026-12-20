@@ -13,8 +13,8 @@ settings:
     SWIFT_VERSION: "5.10"
     DEVELOPMENT_REGION: fr
     INFOPLIST_KEY_CFBundleDevelopmentRegion: fr
-    MARKETING_VERSION: "3.7.3"
-    CURRENT_PROJECT_VERSION: "39"
+    MARKETING_VERSION: "3.8.0"
+    CURRENT_PROJECT_VERSION: "40"
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
@@ -41,12 +41,13 @@ targets:
         product: VLCKit
     settings:
       base:
-        PRODUCT_NAME: NotflixApple
+        PRODUCT_NAME: Pinceflix
         PRODUCT_BUNDLE_IDENTIFIER: com.yanis.notflix.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleDisplayName: Pinceflix
+        INFOPLIST_KEY_CFBundleName: Pinceflix
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -87,6 +88,7 @@ targets:
       path: Sources/Info-tvOS.plist
       properties:
         CFBundleDisplayName: Pinceflix
+        CFBundleName: Pinceflix
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: fr
@@ -102,7 +104,7 @@ targets:
               - pinceflix
     settings:
       base:
-        PRODUCT_NAME: NotflixAppleTV
+        PRODUCT_NAME: Pinceflix
         PRODUCT_BUNDLE_IDENTIFIER: com.yanis.notflix.tvos
         TARGETED_DEVICE_FAMILY: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIconTV

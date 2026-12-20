@@ -1,11 +1,11 @@
 {
-  "version": "3.7.3",
-  "build": 39,
+  "version": "3.8.0",
+  "build": 40,
   "releaseDate": "2026-12-21",
-  "notes": "v3.7.3 : Correction complète de la reprise des films et séries depuis « Reprendre la lecture » (ex. DBZ S04E13) — correspondance automatique par saison/épisode + recherche multi-identifiants (IMDb principal, IMDb alternatif, TMDB) pour toujours afficher le bouton Reprendre avec le bon épisode et ses sources.",
+  "notes": "v3.8.0 : Mode 2 choix universels VF (sous-titres coupés auto) / VOSTFR (toute VO : japonais, coréen, anglais... + ST FR VoiceOver), bouton Lecture/Pause instantané sans double-déclenchement, focus immédiat sur Lecture/Reprendre (jamais sur Ma liste) et renommage complet Pinceflix sur iOS, iPadOS, macOS et tvOS.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
-  "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
-  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa"
+  "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-tvOS.ipa"
 }

@@ -24,20 +24,29 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var currentEmbeddedSubName: String = ""
 
     var onTimeUpdate: ((Double, Double, Bool) -> Void)?
+    /// Appelé dès que les pistes audio du fichier sont découvertes : indique le mode effectivement appliqué (`vf` si piste FR trouvée, sinon `vostfr`).
+    var onInitialLanguageApplied: ((PlaybackLanguageMode) -> Void)?
 
     private var pendingSeekSeconds: Double = 0
     private var hasAppliedInitialTrackPrefs = false
-    private var preferFrenchAudio = true
-    private var disableEmbeddedSubsByDefault = false
+    private var desiredLanguageMode: PlaybackLanguageMode = .vf
+    private var disableEmbeddedSubsByDefault = true
     private var isShutDown = false
     private var lastPublishedTime: Double = -10
+    private var lastUserToggleAt: Date = .distantPast
+    private var lastPlayPauseCallAt: Date = .distantPast
 
     override init() {
         super.init()
         mediaPlayer.delegate = self
     }
 
-    func play(url: URL, startAtSeconds: Double = 0, preferFrenchAudio: Bool = true, hasExternalSubtitles: Bool = false) {
+    func play(
+        url: URL,
+        startAtSeconds: Double = 0,
+        languageMode: PlaybackLanguageMode = .vf,
+        hasExternalSubtitles: Bool = true
+    ) {
         isShutDown = false
         mediaPlayer.delegate = self
         mediaPlayer.stop()
@@ -53,28 +62,40 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         currentEmbeddedSubName = ""
         pendingSeekSeconds = startAtSeconds
         hasAppliedInitialTrackPrefs = false
-        self.preferFrenchAudio = preferFrenchAudio
-        self.disableEmbeddedSubsByDefault = hasExternalSubtitles
+        self.desiredLanguageMode = languageMode
+        self.disableEmbeddedSubsByDefault = hasExternalSubtitles || (languageMode == .vf)
 
         let media = VLCMedia(url: url)
-        // Décodage matériel VideoToolbox 4K HDR complet + cache réseau fluide sans saccade
+        // Décodage matériel VideoToolbox 4K HDR + tampon réactif (900 ms) pour Lecture/Pause instantané
         media.addOptions([
-            "network-caching": 1500,
+            "network-caching": 900,
             "http-reconnect": true,
             "avcodec-hw": "any",
-            "videotoolbox": true
+            "videotoolbox": true,
+            "clock-jitter": 0
         ])
         mediaPlayer.media = media
         mediaPlayer.play()
     }
 
-    func togglePlayPause() {
-        if mediaPlayer.isPlaying {
-            mediaPlayer.pause()
+    /// Lecture / Pause instantané avec protection anti double-clic (télécommande Apple TV) et mise à jour UI optimiste.
+    @discardableResult
+    func togglePlayPause() -> Bool {
+        let now = Date()
+        guard now.timeIntervalSince(lastPlayPauseCallAt) > 0.22 else {
+            return isPlaying
+        }
+        lastPlayPauseCallAt = now
+        lastUserToggleAt = now
+
+        if isPlaying || mediaPlayer.isPlaying {
             isPlaying = false
+            mediaPlayer.pause()
+            return false
         } else {
-            mediaPlayer.play()
             isPlaying = true
+            mediaPlayer.play()
+            return true
         }
     }
 
@@ -98,6 +119,60 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         mediaPlayer.currentAudioTrackIndex = trackId
         currentAudioTrackId = trackId
         currentAudioTrackName = audioTracks.first(where: { $0.id == trackId })?.name ?? ""
+    }
+
+    /// Applique immédiatement le mode VF ou VOSTFR (toutes langues VO : japonais, coréen, anglais, espagnol...).
+    /// Retourne le mode effectivement appliqué (bascule en VOSTFR si aucune piste française n'existe dans le fichier).
+    @discardableResult
+    func applyLanguageMode(_ mode: PlaybackLanguageMode) -> PlaybackLanguageMode {
+        desiredLanguageMode = mode
+        switch mode {
+        case .vf:
+            disableEmbeddedSubtitles()
+            if let frTrack = findFrenchAudioTrack() {
+                selectAudioTrack(frTrack.id)
+                return .vf
+            }
+            // Aucune piste française dans ce fichier : on reste en VOSTFR pour ne pas laisser sans sous-titres
+            if let voTrack = findOriginalAudioTrack() {
+                selectAudioTrack(voTrack.id)
+            }
+            return .vostfr
+
+        case .vostfr:
+            if let voTrack = findOriginalAudioTrack() {
+                selectAudioTrack(voTrack.id)
+            }
+            return .vostfr
+        }
+    }
+
+    var hasFrenchAudioTrack: Bool {
+        findFrenchAudioTrack() != nil
+    }
+
+    private func findFrenchAudioTrack() -> MediaTrackOption? {
+        audioTracks.first(where: { isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) })
+            ?? audioTracks.first(where: { isFrenchTrackName($0.name) })
+    }
+
+    /// Trouve la piste Version Originale (VO) quelle que soit la langue (japonais, coréen, anglais, espagnol, etc.).
+    private func findOriginalAudioTrack() -> MediaTrackOption? {
+        // 1) Toute piste non française qui n'est ni commentaire ni audiodescription
+        if let cleanVO = audioTracks.first(where: { !isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) }) {
+            return cleanVO
+        }
+        // 2) Toute piste non française
+        if let anyVO = audioTracks.first(where: { !isFrenchTrackName($0.name) }) {
+            return anyVO
+        }
+        // 3) Repli piste unique
+        return audioTracks.first
+    }
+
+    private func isCommentaryTrack(_ name: String) -> Bool {
+        let l = name.lowercased()
+        return l.contains("comment") || l.contains("director") || l.contains("réalisateur")
     }
 
     func selectEmbeddedSubtitle(_ trackId: Int32) {
@@ -125,6 +200,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         guard !isShutDown else { return }
         isShutDown = true
         onTimeUpdate = nil
+        onInitialLanguageApplied = nil
         isPlaying = false
         let player = mediaPlayer
         player.delegate = nil
@@ -167,42 +243,31 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
 
         if !hasAppliedInitialTrackPrefs && (!audioTracks.isEmpty || !embeddedSubtitleTracks.isEmpty) {
             hasAppliedInitialTrackPrefs = true
-
-            if preferFrenchAudio {
-                if let frTrack = audioTracks.first(where: { isFrenchTrackName($0.name) && !$0.name.lowercased().contains("comment") }) {
-                    selectAudioTrack(frTrack.id)
-                }
-            }
-
-            if disableEmbeddedSubsByDefault {
+            let appliedMode = applyLanguageMode(desiredLanguageMode)
+            if appliedMode == .vf || disableEmbeddedSubsByDefault {
                 disableEmbeddedSubtitles()
-            } else if let frFull = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) && !isForcedTrackName($0.name) }) {
-                selectEmbeddedSubtitle(frFull.id)
-            } else if let frAny = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) }) {
-                selectEmbeddedSubtitle(frAny.id)
             }
+            onInitialLanguageApplied?(appliedMode)
         }
-    }
-
-    private func isForcedTrackName(_ name: String) -> Bool {
-        let l = name.lowercased()
-        let keys = ["forced", "forc", "signs", "songs", "panneau", "chanson", "texte", "ecrit", "écrit"]
-        return keys.contains { l.contains($0) }
     }
 
     private func isFrenchTrackName(_ name: String) -> Bool {
         let l = name.lowercased()
         return l.contains("french") || l.contains("français") || l.contains("francais")
             || l.contains("[fr]") || l.contains("(fr)") || l.contains("vff") || l.contains("truefrench")
-            || l == "fr" || l == "fre" || l == "fra" || l.hasPrefix("fr ") || l.hasPrefix("fre ")
+            || l.contains("vfq") || l.contains("vf ") || l.hasSuffix(" vf") || l == "vf"
+            || l == "fr" || l == "fre" || l == "fra" || l.hasPrefix("fr ") || l.hasPrefix("fre ") || l.hasPrefix("fra ")
     }
 
     nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
         Task { @MainActor [weak self] in
             guard let self, !self.isShutDown else { return }
             let st = self.mediaPlayer.state
-            let nowPlaying = self.mediaPlayer.isPlaying
-            if self.isPlaying != nowPlaying { self.isPlaying = nowPlaying }
+            let withinUserGrace = Date().timeIntervalSince(self.lastUserToggleAt) < 0.42
+            if !withinUserGrace {
+                let nowPlaying = self.mediaPlayer.isPlaying
+                if self.isPlaying != nowPlaying { self.isPlaying = nowPlaying }
+            }
             switch st {
             case .playing:
                 if self.isBuffering { self.isBuffering = false }
@@ -223,7 +288,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
                 self.didFail = true
             case .paused, .stopped, .ended:
                 self.isBuffering = false
-                self.isPlaying = false
+                if !withinUserGrace {
+                    self.isPlaying = false
+                }
             default:
                 break
             }
@@ -237,9 +304,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             let durMs = Double(self.mediaPlayer.media?.length.intValue ?? 0)
             let secs = max(0, ms / 1000.0)
             let dur = max(0, durMs / 1000.0)
-            let playing = self.mediaPlayer.isPlaying
+            let withinUserGrace = Date().timeIntervalSince(self.lastUserToggleAt) < 0.42
+            let playing = withinUserGrace ? self.isPlaying : self.mediaPlayer.isPlaying
 
-            // Limiter les re-rendus SwiftUI à 2x/sec (fluide 4K HDR) tout en gardant les sous-titres synchronisés à chaque tick !
             if abs(secs - self.lastPublishedTime) >= 0.5 || secs < 1.0 {
                 self.lastPublishedTime = secs
                 self.currentTimeSeconds = secs
@@ -249,7 +316,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             }
             if secs > 0.2 {
                 if self.isBuffering { self.isBuffering = false }
-                if self.isPlaying != playing { self.isPlaying = playing }
+                if !withinUserGrace && self.isPlaying != playing { self.isPlaying = playing }
                 if !self.hasAppliedInitialTrackPrefs {
                     self.refreshTracksAndApplyPrefs()
                 }
@@ -276,7 +343,6 @@ struct VLCVideoSurface: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
-        // Libère immédiatement la référence UIView/Metal quand le lecteur se ferme
         uiView.removeFromSuperview()
     }
 }

@@ -295,10 +295,14 @@ struct SettingsView: View {
                             appState.saveAccessibilitySettings()
                         }
 
-                    Toggle("Audio français (VF/VFF) prioritaire dans les MKV", isOn: $appState.preferFrenchAudio)
-                        .onChange(of: appState.preferFrenchAudio) { _, _ in
-                            appState.saveAccessibilitySettings()
+                    Picker("Mode langue par défaut", selection: $appState.playbackLanguageMode) {
+                        ForEach(PlaybackLanguageMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
                         }
+                    }
+                    .onChange(of: appState.playbackLanguageMode) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
                 }
 
                 Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {

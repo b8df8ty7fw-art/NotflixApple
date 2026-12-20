@@ -40,6 +40,8 @@ struct DetailView: View {
     @State private var selectedEpisodeId: String?
     @State private var activePlayback: PlaybackRequest?
     @State private var errorMessage: String?
+    @State private var pendingLaunchAfterLoad = false
+    @FocusState private var isPlayButtonFocused: Bool
 
     private var playableStreams: [StremioStream] {
         streams.filter { $0.playableURL != nil }
@@ -160,52 +162,42 @@ struct DetailView: View {
                                 }
 
                                 HStack(spacing: isTV ? 16 : 12) {
-                                    if !playableStreams.isEmpty {
-                                        Button {
+                                    // Bouton Lecture / Reprendre TOUJOURS affiché et focalisé en 1er dès l'ouverture (jamais sur Ma liste !)
+                                    Button {
+                                        if !playableStreams.isEmpty {
                                             launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
-                                        } label: {
-                                            Label(playButtonTitle, systemImage: "play.fill")
-                                                .font(isTV ? .headline.bold() : .subheadline.bold())
-                                                .padding(.horizontal, isTV ? 34 : 24)
-                                                .padding(.vertical, isTV ? 16 : 12)
-                                                .background(.white)
-                                                .foregroundStyle(.black)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        }
-                                        #if os(tvOS)
-                                        .buttonStyle(.card)
-                                        #else
-                                        .buttonStyle(.plain)
-                                        #endif
-                                    } else if isLoading {
-                                        HStack(spacing: 10) {
-                                            ProgressView().tint(.red)
-                                            Text("Recherche des sources...")
-                                                .font(isTV ? .callout.bold() : .caption.bold())
-                                                .foregroundStyle(.white.opacity(0.85))
-                                        }
-                                        .padding(.horizontal, 18)
-                                        .padding(.vertical, 12)
-                                        .background(Color.white.opacity(0.14))
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    } else {
-                                        Button {
+                                        } else if isLoading {
+                                            pendingLaunchAfterLoad = true
+                                        } else {
+                                            pendingLaunchAfterLoad = true
                                             Task { await retryCurrentStreams() }
-                                        } label: {
-                                            Label("Réessayer les sources", systemImage: "arrow.clockwise")
-                                                .font(isTV ? .headline.bold() : .subheadline.bold())
-                                                .padding(.horizontal, isTV ? 26 : 18)
-                                                .padding(.vertical, isTV ? 16 : 12)
-                                                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                                .foregroundStyle(.white)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
                                         }
-                                        #if os(tvOS)
-                                        .buttonStyle(.card)
-                                        #else
-                                        .buttonStyle(.plain)
-                                        #endif
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            if pendingLaunchAfterLoad && playableStreams.isEmpty {
+                                                ProgressView()
+                                                    .tint(.black)
+                                                Text("Lancement...")
+                                            } else if !playableStreams.isEmpty || isLoading {
+                                                Label(playButtonTitle, systemImage: "play.fill")
+                                            } else {
+                                                Label("Réessayer la lecture", systemImage: "arrow.clockwise")
+                                            }
+                                        }
+                                        .font(isTV ? .headline.bold() : .subheadline.bold())
+                                        .padding(.horizontal, isTV ? 34 : 24)
+                                        .padding(.vertical, isTV ? 16 : 12)
+                                        .background(.white)
+                                        .foregroundStyle(.black)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+                                    .focused($isPlayButtonFocused)
+                                    .accessibilityLabel(playButtonTitle)
 
                                     Button {
                                         appState.toggleFavorite(preview)
@@ -267,38 +259,35 @@ struct DetailView: View {
                     // Sur iPhone (Compact) : grand bouton blanc Lecture + barre 3 icônes + synopsis compact
                     if !isLargeScreen {
                         VStack(spacing: 10) {
-                            if !playableStreams.isEmpty {
-                                Button {
+                            Button {
+                                if !playableStreams.isEmpty {
                                     launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
-                                } label: {
-                                    Label(playButtonTitle, systemImage: "play.fill")
-                                        .font(.headline.bold())
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 13)
-                                        .background(.white)
-                                        .foregroundStyle(.black)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native et sous-titres vocaux.")
-                            } else if isLoading {
-                                ProgressView("Recherche des sources...")
-                                    .tint(.red)
-                                    .padding(.vertical, 10)
-                            } else {
-                                Button {
+                                } else if isLoading {
+                                    pendingLaunchAfterLoad = true
+                                } else {
+                                    pendingLaunchAfterLoad = true
                                     Task { await retryCurrentStreams() }
-                                } label: {
-                                    Label("Réessayer la recherche de sources", systemImage: "arrow.clockwise")
-                                        .font(.subheadline.bold())
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 12)
-                                        .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                        .foregroundStyle(.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
-                                .buttonStyle(.plain)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if pendingLaunchAfterLoad && playableStreams.isEmpty {
+                                        ProgressView().tint(.black)
+                                        Text("Lancement...")
+                                    } else if !playableStreams.isEmpty || isLoading {
+                                        Label(playButtonTitle, systemImage: "play.fill")
+                                    } else {
+                                        Label("Réessayer la lecture", systemImage: "arrow.clockwise")
+                                    }
+                                }
+                                .font(.headline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(.white)
+                                .foregroundStyle(.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native et sous-titres vocaux.")
 
                             HStack(spacing: 10) {
                                 Button {
@@ -669,6 +658,13 @@ struct DetailView: View {
                 .padding(.bottom, 40)
             }
         }
+        .onAppear {
+            #if os(tvOS)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                isPlayButtonFocused = true
+            }
+            #endif
+        }
         .task {
             await loadAll()
         }
@@ -943,8 +939,11 @@ struct DetailView: View {
         subtitles = subs
         selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
 
-        if autoPlay, !playableStreams.isEmpty {
+        if (autoPlay || pendingLaunchAfterLoad), !playableStreams.isEmpty {
+            pendingLaunchAfterLoad = false
             launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
+        } else {
+            pendingLaunchAfterLoad = false
         }
     }
 }
@@ -970,6 +969,7 @@ struct PlayerScreen: View {
     @State private var activeEpisodeId: String?
     @State private var activeEpisodeTitle: String?
     @State private var activeTitle: String = ""
+    @State private var activeLanguageMode: PlaybackLanguageMode = .vf
 
     @State private var currentIndex: Int = 0
     @State private var triedCount: Int = 0
@@ -985,6 +985,7 @@ struct PlayerScreen: View {
     @State private var seekFlashHideTask: Task<Void, Never>?
     #if os(tvOS)
     @FocusState private var hiddenRemoteFocus: Bool
+    @FocusState private var playButtonFocused: Bool
     #endif
 
     private var nextEpisode: VideoEpisode? {
@@ -1012,8 +1013,9 @@ struct PlayerScreen: View {
                                     scheduleAutoHideControls()
                                 },
                                 onPlayPause: {
-                                    vlc.togglePlayPause()
-                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                    let nowPlaying = vlc.togglePlayPause()
+                                    if !nowPlaying { subtitleController.stopSpeaking() }
+                                    withAnimation(.easeInOut(duration: 0.16)) {
                                         showControls = true
                                     }
                                     scheduleAutoHideControls()
@@ -1165,11 +1167,11 @@ struct PlayerScreen: View {
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
                                 let hudSub = [
-                                    vlc.currentAudioTrackName.isEmpty ? nil : vlc.currentAudioTrackName,
-                                    (activeSelectedSub != nil || subtitleController.selectedNativeMKVTrackNumber != nil)
-                                        ? "ST \(subtitleController.cuesCount > 0 ? "(\(subtitleController.cuesCount))" : "Chargement…")"
-                                        : (vlc.currentEmbeddedSubId >= 0 ? "ST MKV" : "ST Désactivés")
-                                ].compactMap { $0 }.joined(separator: " • ")
+                                    activeLanguageMode.shortLabel,
+                                    activeLanguageMode == .vf
+                                        ? "Français • ST coupés"
+                                        : (subtitleController.cuesCount > 0 ? "VO + ST FR (\(subtitleController.cuesCount))" : "VO + ST FR")
+                                ].joined(separator: " • ")
                                 if !hudSub.isEmpty {
                                     Text(hudSub)
                                         .font(.caption2)
@@ -1207,7 +1209,8 @@ struct PlayerScreen: View {
                             }
 
                             Button {
-                                vlc.togglePlayPause()
+                                let nowPlaying = vlc.togglePlayPause()
+                                if !nowPlaying { subtitleController.stopSpeaking() }
                                 scheduleAutoHideControls()
                             } label: {
                                 Image(systemName: vlc.isPlaying ? "pause.fill" : "play.fill")
@@ -1217,6 +1220,9 @@ struct PlayerScreen: View {
                                     .background(Color.white.opacity(0.95))
                                     .clipShape(Circle())
                             }
+                            #if os(tvOS)
+                            .focused($playButtonFocused)
+                            #endif
                             .accessibilityLabel(vlc.isPlaying ? "Mettre en pause" : "Lire")
 
                             if isVoiceOverEnabled {
@@ -1276,13 +1282,37 @@ struct PlayerScreen: View {
                             #endif
 
                             HStack(spacing: 28) {
+                                // Bascule directe 1 clic VF ↔ VOSTFR (coupe automatiquement les ST en VF, active VO + ST FR en VOSTFR)
+                                Button {
+                                    let nextMode: PlaybackLanguageMode = (activeLanguageMode == .vf) ? .vostfr : .vf
+                                    applyPlayerLanguageMode(nextMode)
+                                    scheduleAutoHideControls()
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: activeLanguageMode == .vf ? "speaker.wave.2.fill" : "captions.bubble.fill")
+                                            .font(.title3)
+                                        Text(activeLanguageMode.shortLabel)
+                                            .font(.caption2.weight(.bold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                }
+                                #if os(tvOS)
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                #else
+                                .buttonStyle(.plain)
+                                #endif
+                                .accessibilityLabel("Mode actuel \(activeLanguageMode.shortLabel). Appuyez pour passer en \(activeLanguageMode == .vf ? "VOSTFR" : "VF")")
+
                                 Button {
                                     showAvSheet = true
                                 } label: {
                                     VStack(spacing: 4) {
                                         Image(systemName: "captions.bubble")
                                             .font(.title3)
-                                        Text("Audio & ST")
+                                        Text("VF / VOSTFR")
                                             .font(.caption2.weight(.semibold))
                                     }
                                     .foregroundStyle(.white)
@@ -1294,7 +1324,7 @@ struct PlayerScreen: View {
                                 #else
                                 .buttonStyle(.plain)
                                 #endif
-                                .accessibilityLabel("Choisir la langue audio, les sous-titres et la lecture vocale")
+                                .accessibilityLabel("Choisir entre VF et VOSTFR et régler VoiceOver")
 
                                 if let nextEp = nextEpisode {
                                     Button {
@@ -1360,14 +1390,19 @@ struct PlayerScreen: View {
         #if os(tvOS)
         .onChange(of: showControls) { _, visible in
             if !visible {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                     hiddenRemoteFocus = true
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    playButtonFocused = true
                 }
             }
         }
         .onPlayPauseCommand {
-            vlc.togglePlayPause()
-            withAnimation { showControls = true }
+            let nowPlaying = vlc.togglePlayPause()
+            if !nowPlaying { subtitleController.stopSpeaking() }
+            withAnimation(.easeInOut(duration: 0.16)) { showControls = true }
             scheduleAutoHideControls()
         }
         .onMoveCommand { direction in
@@ -1450,38 +1485,56 @@ struct PlayerScreen: View {
         .sheet(isPresented: $showAvSheet) {
             NavigationStack {
                 Form {
-                    // Section 1 : Audio (Français, Japonais, Anglais...) — reste ouvert pour régler Audio + ST d'un coup
-                    Section("Audio (Langue)") {
-                        if vlc.audioTracks.isEmpty {
-                            Text("Piste audio unique")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(vlc.audioTracks) { track in
-                                Button {
-                                    vlc.selectAudioTrack(track.id)
-                                } label: {
-                                    HStack {
-                                        Text(track.name)
-                                            .foregroundStyle(track.id == vlc.currentAudioTrackId ? .red : .primary)
-                                        Spacer()
-                                        if track.id == vlc.currentAudioTrackId {
-                                            Image(systemName: "checkmark").foregroundStyle(.red)
-                                        }
-                                    }
+                    // Section 1 : Uniquement 2 choix clairs pour tous les contenus (VF vs VOSTFR universel)
+                    Section("Langue de lecture (VF ou VOSTFR)") {
+                        Button {
+                            applyPlayerLanguageMode(.vf)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("VF — Français")
+                                        .font(.headline)
+                                        .foregroundStyle(activeLanguageMode == .vf ? .red : .primary)
+                                    Text("Audio français • Sous-titres coupés automatiquement")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if activeLanguageMode == .vf {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
+                                }
+                            }
+                        }
+
+                        Button {
+                            applyPlayerLanguageMode(.vostfr)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("VOSTFR — Version Originale + Sous-titres FR")
+                                        .font(.headline)
+                                        .foregroundStyle(activeLanguageMode == .vostfr ? .red : .primary)
+                                    Text("VO (japonais, coréen, anglais...) + sous-titres FR lus par VoiceOver")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if activeLanguageMode == .vostfr {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
                                 }
                             }
                         }
                     }
 
                     // Section 2 : Lecture vocale VoiceOver + décalage + taille
-                    Section("Lecture vocale & affichage") {
+                    Section("VoiceOver & Sous-titres adaptés") {
                         if !subtitleController.statusMessage.isEmpty {
                             Text(subtitleController.statusMessage)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.green)
                         }
 
-                        Toggle("Lire les sous-titres à voix haute", isOn: $subtitleController.isReadingEnabled)
+                        Toggle("Lire les sous-titres FR à voix haute (en VOSTFR)", isOn: $subtitleController.isReadingEnabled)
                             .onChange(of: subtitleController.isReadingEnabled) { _, on in
                                 if !on { subtitleController.stopSpeaking() }
                             }
@@ -1523,82 +1576,8 @@ struct PlayerScreen: View {
                             appState.saveAccessibilitySettings()
                         }
                     }
-
-                    // Section 3 : Sous-titres MKV Natifs + AIOStreams (lus par VoiceOver)
-                    Section("Sous-titres (lus par VoiceOver)") {
-                        Button {
-                            activeSelectedSub = nil
-                            subtitleController.clearSubtitles()
-                        } label: {
-                            HStack {
-                                Text("Désactivés")
-                                Spacer()
-                                if activeSelectedSub == nil && subtitleController.selectedNativeMKVTrackNumber == nil {
-                                    Image(systemName: "checkmark").foregroundStyle(.red)
-                                }
-                            }
-                        }
-
-                        ForEach(subtitleController.nativeMKVTracks) { tr in
-                            Button {
-                                activeSelectedSub = nil
-                                vlc.disableEmbeddedSubtitles()
-                                subtitleController.selectNativeMKVTrack(tr.trackNumber)
-                            } label: {
-                                HStack {
-                                    Text(tr.displayLabel)
-                                        .foregroundStyle(subtitleController.selectedNativeMKVTrackNumber == tr.trackNumber ? .red : .primary)
-                                    Spacer()
-                                    if subtitleController.selectedNativeMKVTrackNumber == tr.trackNumber {
-                                        Image(systemName: "checkmark").foregroundStyle(.red)
-                                    }
-                                }
-                            }
-                        }
-
-                        ForEach(Array(activeSubtitles.prefix(14).enumerated()), id: \.element.id) { idx, sub in
-                            Button {
-                                activeSelectedSub = sub
-                                vlc.disableEmbeddedSubtitles()
-                                Task { await subtitleController.load(from: sub.url, isGrowingVTT: sub.id.hasPrefix("mkv_")) }
-                            } label: {
-                                HStack {
-                                    Text(sub.id.hasPrefix("mkv_") ? (sub.lang ?? "Français (MKV)") : "\(sub.displayLabel) #\(idx + 1)")
-                                        .foregroundStyle(activeSelectedSub?.id == sub.id ? .red : .primary)
-                                    Spacer()
-                                    if activeSelectedSub?.id == sub.id {
-                                        Image(systemName: "checkmark").foregroundStyle(.red)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if !vlc.embeddedSubtitleTracks.isEmpty {
-                        Section("Sous-titres intégrés au MKV (visuels)") {
-                            Button("Désactiver piste MKV") {
-                                vlc.disableEmbeddedSubtitles()
-                            }
-                            ForEach(vlc.embeddedSubtitleTracks) { track in
-                                Button {
-                                    activeSelectedSub = nil
-                                    subtitleController.clearSubtitles()
-                                    vlc.selectEmbeddedSubtitle(track.id)
-                                } label: {
-                                    HStack {
-                                        Text(track.name)
-                                            .foregroundStyle(vlc.currentEmbeddedSubId == track.id ? .red : .primary)
-                                        Spacer()
-                                        if vlc.currentEmbeddedSubId == track.id {
-                                            Image(systemName: "checkmark").foregroundStyle(.red)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
-                .navigationTitle("Audio & Sous-titres")
+                .navigationTitle("VF / VOSTFR")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Fermer") { showAvSheet = false }
@@ -1613,13 +1592,17 @@ struct PlayerScreen: View {
             activeEpisodeId = request.episodeId
             activeEpisodeTitle = request.episodeTitle
             activeTitle = request.title
+            activeLanguageMode = appState.playbackLanguageMode
 
             subtitleController.configure(
-                enabled: appState.autoReadSubtitles,
+                enabled: appState.autoReadSubtitles && (activeLanguageMode == .vostfr),
                 mode: appState.subtitleReadMode,
                 rate: appState.subtitleSpeechRate
             )
             subtitleController.prepareAudioSession()
+            vlc.onInitialLanguageApplied = { applied in
+                applySubtitleStateForMode(applied)
+            }
             vlc.onTimeUpdate = { [weak subtitleController] secs, dur, playing in
                 subtitleController?.updateExternalTime(seconds: secs, isPlaying: playing)
                 if playing && Date().timeIntervalSince(lastProgressSavedAt) >= 10 {
@@ -1637,13 +1620,22 @@ struct PlayerScreen: View {
             scheduleAutoHideControls()
         }
         .task {
-            if let sub = request.selectedSubtitle, sub.isFrench {
+            if activeLanguageMode == .vostfr, let sub = request.selectedSubtitle, sub.isFrench {
                 await subtitleController.load(from: sub.url)
-                if subtitleController.cuesCount == 0, let firstMkv = subtitleController.nativeMKVTracks.first {
+                if subtitleController.cuesCount == 0,
+                   let firstMkv = subtitleController.nativeMKVTracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
+                    ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
                     activeSelectedSub = nil
                     vlc.disableEmbeddedSubtitles()
                     subtitleController.selectNativeMKVTrack(firstMkv.trackNumber)
                 }
+            }
+        }
+        .onChange(of: subtitleController.nativeMKVTracks.count) { _, count in
+            if count > 0, activeLanguageMode == .vostfr,
+               subtitleController.selectedNativeMKVTrackNumber == nil,
+               subtitleController.cuesCount == 0 {
+                applySubtitleStateForMode(.vostfr)
             }
         }
         .onDisappear {
@@ -1791,6 +1783,39 @@ struct PlayerScreen: View {
         }
     }
 
+    /// Applique immédiatement le choix VF ou VOSTFR (toutes langues VO) :
+    /// - En VF : audio français + coupure automatique de TOUS les sous-titres (visuels + VoiceOver)
+    /// - En VOSTFR : audio VO (japonais, coréen, anglais...) + activation automatique des sous-titres FR VoiceOver
+    private func applyPlayerLanguageMode(_ mode: PlaybackLanguageMode) {
+        let applied = vlc.applyLanguageMode(mode)
+        applySubtitleStateForMode(applied)
+    }
+
+    private func applySubtitleStateForMode(_ mode: PlaybackLanguageMode) {
+        activeLanguageMode = mode
+        if mode == .vf {
+            activeSelectedSub = nil
+            vlc.disableEmbeddedSubtitles()
+            subtitleController.isReadingEnabled = false
+            subtitleController.clearSubtitles()
+        } else {
+            vlc.disableEmbeddedSubtitles()
+            subtitleController.isReadingEnabled = appState.autoReadSubtitles
+            // 1) Priorité aux sous-titres français complets extraits du MKV
+            if let frMkv = subtitleController.nativeMKVTracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
+                ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
+                activeSelectedSub = nil
+                subtitleController.selectNativeMKVTrack(frMkv.trackNumber)
+                return
+            }
+            // 2) Sinon sous-titre français externe AIOStreams / OpenSubtitles
+            if let frExt = activeSubtitles.first(where: \.isFrench) {
+                activeSelectedSub = frExt
+                Task { await subtitleController.load(from: frExt.url, isGrowingVTT: frExt.id.hasPrefix("mkv_")) }
+            }
+        }
+    }
+
     private func playSource(at idx: Int, resetAttempts: Bool, startAt: Double = 0) {
         failoverTask?.cancel()
         guard idx >= 0, idx < activeStreams.count, let url = activeStreams[idx].playableURL else {
@@ -1802,18 +1827,20 @@ struct PlayerScreen: View {
         let stream = activeStreams[idx]
         statusMessage = "Source \(idx + 1)/\(activeStreams.count) • \(stream.displayName)"
 
-        let hasExtFR = (activeSelectedSub?.isFrench == true)
+        let wantVOSTFR = (activeLanguageMode == .vostfr)
+        let hasExtFR = wantVOSTFR && (activeSelectedSub?.isFrench == true)
         vlc.play(
             url: url,
             startAtSeconds: startAt,
-            preferFrenchAudio: appState.preferFrenchAudio,
-            hasExternalSubtitles: hasExtFR || subtitleController.selectedNativeMKVTrackNumber != nil
+            languageMode: activeLanguageMode,
+            hasExternalSubtitles: true
         )
 
-        // Extracteur MKV natif en streaming directement depuis l'Apple TV / iPhone / iPad (IP résidentielle -> 0 blocage AllDebrid, PC éteint !)
+        // Toujours pré-indexer les pistes ST du MKV en arrière-plan (pour bascule VF -> VOSTFR instantanée !),
+        // mais n'activer la lecture des ST automatiquement QUE si on est en VOSTFR !
         subtitleController.startNativeMKVStream(
             url: url,
-            autoSelectIfNoExternalFR: !hasExtFR,
+            autoSelectIfNoExternalFR: wantVOSTFR && !hasExtFR,
             onAutoSelected: { [weak vlc] in
                 vlc?.disableEmbeddedSubtitles()
             }
@@ -1987,6 +2014,7 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
 
             let ppTap = UITapGestureRecognizer(target: self, action: #selector(handlePlayPause))
             ppTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.playPause.rawValue)]
+            ppTap.cancelsTouchesInView = true
 
             let leftTap = UITapGestureRecognizer(target: self, action: #selector(handleLeft))
             leftTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.leftArrow.rawValue)]
@@ -1996,7 +2024,7 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
 
             let recs: [UIGestureRecognizer] = [selectTap, ppTap, leftTap, rightTap]
             for r in recs {
-                r.cancelsTouchesInView = false
+                if r !== ppTap { r.cancelsTouchesInView = false }
                 targetView.addGestureRecognizer(r)
             }
             installedRecognizers = recs

@@ -4,6 +4,27 @@ import SwiftUI
 import TVServices
 #endif
 
+enum PlaybackLanguageMode: String, Codable, CaseIterable, Identifiable {
+    case vf = "vf"
+    case vostfr = "vostfr"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .vf: return "VF"
+        case .vostfr: return "VOSTFR"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .vf: return "VF (Français — sous-titres coupés)"
+        case .vostfr: return "VOSTFR (Version Originale + sous-titres FR)"
+        }
+    }
+}
+
 struct DeepLinkTarget: Identifiable {
     let id = UUID()
     let preview: MetaPreview
@@ -35,7 +56,7 @@ final class AppState: ObservableObject {
     @Published var playIntroOnLaunch: Bool = true
     @Published var introSoundMode: IntroSoundMode = .custom
     @Published var autoPlayFirstStream: Bool = true
-    @Published var preferFrenchAudio: Bool = true
+    @Published var playbackLanguageMode: PlaybackLanguageMode = .vf
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .voiceOver
     @Published var subtitleSpeechRate: Float = 0.54
@@ -63,6 +84,7 @@ final class AppState: ObservableObject {
     private let introKey = "notflix_apple_play_intro_v1"
     private let introSoundKey = "notflix_apple_intro_sound_v1"
     private let autoPlayKey = "notflix_apple_auto_play_v1"
+    private let langModeKey = "notflix_apple_lang_mode_v1"
     private let preferFrAudioKey = "notflix_apple_prefer_fr_audio_v1"
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
     private let readModeKey = "notflix_apple_read_mode_v1"
@@ -163,8 +185,11 @@ final class AppState: ObservableObject {
         if UserDefaults.standard.object(forKey: autoPlayKey) != nil {
             autoPlayFirstStream = UserDefaults.standard.bool(forKey: autoPlayKey)
         }
-        if UserDefaults.standard.object(forKey: preferFrAudioKey) != nil {
-            preferFrenchAudio = UserDefaults.standard.bool(forKey: preferFrAudioKey)
+        if let rawLang = UserDefaults.standard.string(forKey: langModeKey),
+           let mode = PlaybackLanguageMode(rawValue: rawLang) {
+            playbackLanguageMode = mode
+        } else if UserDefaults.standard.object(forKey: preferFrAudioKey) != nil {
+            playbackLanguageMode = UserDefaults.standard.bool(forKey: preferFrAudioKey) ? .vf : .vostfr
         }
         if UserDefaults.standard.object(forKey: autoReadKey) != nil {
             autoReadSubtitles = UserDefaults.standard.bool(forKey: autoReadKey)
@@ -192,7 +217,8 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(playIntroOnLaunch, forKey: introKey)
         UserDefaults.standard.set(introSoundMode.rawValue, forKey: introSoundKey)
         UserDefaults.standard.set(autoPlayFirstStream, forKey: autoPlayKey)
-        UserDefaults.standard.set(preferFrenchAudio, forKey: preferFrAudioKey)
+        UserDefaults.standard.set(playbackLanguageMode.rawValue, forKey: langModeKey)
+        UserDefaults.standard.set(playbackLanguageMode == .vf, forKey: preferFrAudioKey)
         UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
