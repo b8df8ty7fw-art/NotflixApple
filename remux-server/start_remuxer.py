@@ -1,12 +1,10 @@
 """
-Serveur Apple HLS PINCEFLIX v2.1 :
-- Convertit n'importe quel flux MKV / MP4 / Anime Hi10P / HEVC / AC3 / DTS / Opus
-  en flux Apple HLS natif (.m3u8 + segments .ts/.m4s) lisible instantanément dans Safari iPhone/iPad
-  avec sous-titres adaptés et VoiceOver !
-- Sélectionne automatiquement la piste audio française (VF/VFF) quand disponible.
-- Sert aussi directement la Web App PINCEFLIX (docs/) sur le même port (zéro blocage CORS/mixed-content).
-
-Usage : uv run --with av --with imageio-ffmpeg python start_remuxer.py
+Serveur Apple HLS PINCEFLIX v2.2 (Local PC + Cloud Gratuit Hugging Face / Render / Koyeb) :
+- Convertit tout flux MKV / MP4 / Anime Hi10P / HEVC / AC3 / DTS / Opus en Apple HLS (.m3u8).
+- Expose la liste complète des pistes audio (Français, Japonais, Anglais...) et permet de changer
+  de langue en direct à la seconde exacte (?audio=<idx>&t=<secondes>).
+- Compatible Cloud gratuit (écoute sur $PORT, défaut 8787 ; 7860 sur Hugging Face Spaces).
+- Sert aussi directement la Web App PINCEFLIX (docs/) sur la même origine.
 """
 import hashlib
 import json
@@ -23,9 +21,13 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import av
-import imageio_ffmpeg
 
-FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
+try:
+    import imageio_ffmpeg
+    FFMPEG_EXE = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
+except Exception:
+    FFMPEG_EXE = shutil.which("ffmpeg") or "ffmpeg"
+
 ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = ROOT_DIR / "docs"
 HLS_ROOT = pathlib.Path(tempfile.gettempdir()) / "pinceflix_hls_sessions"
@@ -33,6 +35,26 @@ HLS_ROOT.mkdir(parents=True, exist_ok=True)
 
 SESSIONS_LOCK = threading.Lock()
 SESSIONS: dict[str, dict] = {}
+PROBE_CACHE: dict[str, tuple[float, dict]] = {}
+
+LANG_LABELS = {
+    "fre": "Français",
+    "fra": "Français",
+    "fr": "Français",
+    "jpn": "Japonais (VO)",
+    "ja": "Japonais (VO)",
+    "eng": "Anglais",
+    "en": "Anglais",
+    "kor": "Coréen",
+    "ko": "Coréen",
+    "spa": "Espagnol",
+    "es": "Espagnol",
+    "ger": "Allemand",
+    "deu": "Allemand",
+    "ita": "Italien",
+    "por": "Portugais",
+    "und": "Piste originale",
+}
 
 
 def get_lan_ip() -> str:
@@ -46,15 +68,27 @@ def get_lan_ip() -> str:
         return "127.0.0.1"
 
 
+def format_audio_label(lang: str, title: str, idx: int) -> str:
+    l = (lang or "").strip().lower()
+    t = (title or "").strip()
+    base = LANG_LABELS.get(l, l.upper() if l else f"Audio #{idx + 1}")
+    if t and t.lower() not in (base.lower(), l):
+        return f"{base} — {t[:34]}"
+    return base
+
+
 def probe_media(url: str) -> dict:
-    """Analyse rapide du flux distant (codec vidéo, pix_fmt 8-bit vs 10-bit, piste audio FR)."""
+    """Analyse rapide du flux distant (codec vidéo, pix_fmt, toutes les pistes audio)."""
+    cached = PROBE_CACHE.get(url)
+    if cached and (time.time() - cached[0] < 600):
+        return cached[1]
+
     info = {
         "v_codec": "unknown",
         "pix_fmt": "unknown",
-        "v_idx": 0,
-        "a_rel_idx": 0,
-        "a_lang": "default",
         "has_audio": False,
+        "default_audio_idx": 0,
+        "audio_tracks": [],
         "duration": 0.0,
     }
     try:
@@ -79,24 +113,28 @@ def probe_media(url: str) -> dict:
             a_streams = [s for s in container.streams if s.type == "audio"]
             if a_streams:
                 info["has_audio"] = True
-                chosen_i = 0
-                chosen_lang = "default"
+                tracks = []
+                fr_idx = None
                 for i, s in enumerate(a_streams):
                     lang = (s.metadata.get("language") or "").lower()
-                    title = (s.metadata.get("title") or "").lower()
-                    if (
-                        any(k in lang for k in ("fre", "fra", "fr"))
-                        or any(k in title for k in ("french", "français", "francais", "vff", "truefrench", "vf"))
-                    ) and "comment" not in title:
-                        chosen_i = i
-                        chosen_lang = lang or "fr"
-                        break
-                info["a_rel_idx"] = chosen_i
-                info["a_lang"] = chosen_lang
+                    title = (s.metadata.get("title") or "").strip()
+                    label = format_audio_label(lang, title, i)
+                    tracks.append({"index": i, "lang": lang or "und", "title": title, "label": label})
+                    if fr_idx is None:
+                        tl = title.lower()
+                        if (
+                            any(k in lang for k in ("fre", "fra", "fr"))
+                            or any(k in tl for k in ("french", "français", "francais", "vff", "truefrench", "vf"))
+                        ) and "comment" not in tl:
+                            fr_idx = i
+                info["audio_tracks"] = tracks
+                info["default_audio_idx"] = fr_idx if fr_idx is not None else 0
         finally:
             container.close()
     except Exception as e:
         print(f"[Probe] Avertissement sur {url[:80]}... : {e}")
+
+    PROBE_CACHE[url] = (time.time(), info)
     return info
 
 
@@ -114,6 +152,12 @@ def stop_session(sid: str):
                 proc.kill()
             except Exception:
                 pass
+    lf = sess.get("log_file")
+    if lf:
+        try:
+            lf.close()
+        except Exception:
+            pass
     sdir = sess.get("dir")
     if sdir and pathlib.Path(sdir).exists():
         shutil.rmtree(sdir, ignore_errors=True)
@@ -125,15 +169,23 @@ def cleanup_old_sessions(keep_sid: str | None = None):
     for sid, s in list(SESSIONS.items()):
         if sid == keep_sid:
             continue
-        # Garde au plus 2 sessions récentes et nettoie les sessions > 15 min
-        if now - s.get("last_access", 0) > 900 or len(SESSIONS) > 2:
+        if now - s.get("last_access", 0) > 600 or len(SESSIONS) > 1:
             to_remove.append(sid)
     for sid in to_remove:
         stop_session(sid)
 
 
-def start_hls_session(url: str) -> dict:
-    sid = hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
+def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0) -> dict:
+    info = probe_media(url)
+    tracks = info["audio_tracks"]
+    chosen_audio = info["default_audio_idx"]
+    if audio_idx is not None and 0 <= audio_idx < max(len(tracks), 1):
+        chosen_audio = audio_idx
+    start_sec = max(0.0, float(start_sec or 0.0))
+
+    key_str = f"{url}|a={chosen_audio}|t={int(start_sec)}"
+    sid = hashlib.sha1(key_str.encode("utf-8")).hexdigest()[:12]
+
     with SESSIONS_LOCK:
         existing = SESSIONS.get(sid)
         if existing:
@@ -145,7 +197,6 @@ def start_hls_session(url: str) -> dict:
             stop_session(sid)
         cleanup_old_sessions(keep_sid=sid)
 
-    info = probe_media(url)
     sdir = HLS_ROOT / sid
     if sdir.exists():
         shutil.rmtree(sdir, ignore_errors=True)
@@ -163,19 +214,17 @@ def start_hls_session(url: str) -> dict:
         "-reconnect_streamed", "1",
         "-reconnect_delay_max", "5",
         "-user_agent", "Mozilla/5.0",
-        "-i", url,
-        "-map", "0:v:0",
     ]
+    if start_sec >= 2.0:
+        cmd += ["-ss", f"{start_sec:.2f}"]
+    cmd += ["-i", url, "-map", "0:v:0"]
 
     if info["has_audio"]:
-        cmd += ["-map", f"0:a:{info['a_rel_idx']}"]
+        cmd += ["-map", f"0:a:{chosen_audio}"]
     else:
         cmd += ["-map", "0:a:0?"]
+    cmd += ["-avoid_negative_ts", "make_zero"]
 
-    # Stratégie vidéo 100 % compatible Safari iOS :
-    # - H.264 8-bit => copy instantané (MPEG-TS)
-    # - HEVC => copy instantané avec tag hvc1 (fMP4, obligatoire sur Safari iOS)
-    # - H.264 10-bit (Hi10P anime !) ou VP9/AV1/MPEG4/inconnu => transcodage H.264 8-bit ultrafast
     if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
         mode = "copy-h264"
         cmd += [
@@ -186,7 +235,7 @@ def start_hls_session(url: str) -> dict:
             "-hls_time", "4",
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
-            "-hls_flags", "independent_segments",
+            "-hls_flags", "independent_segments+temp_file",
             "-hls_segment_filename", str(sdir / "seg_%05d.ts"),
             str(playlist_path),
         ]
@@ -202,7 +251,7 @@ def start_hls_session(url: str) -> dict:
             "-hls_playlist_type", "event",
             "-hls_segment_type", "fmp4",
             "-hls_fmp4_init_filename", "init.mp4",
-            "-hls_flags", "independent_segments",
+            "-hls_flags", "independent_segments+temp_file",
             "-hls_segment_filename", str(sdir / "seg_%05d.m4s"),
             str(playlist_path),
         ]
@@ -222,12 +271,12 @@ def start_hls_session(url: str) -> dict:
             "-hls_time", "4",
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
-            "-hls_flags", "independent_segments",
+            "-hls_flags", "independent_segments+temp_file",
             "-hls_segment_filename", str(sdir / "seg_%05d.ts"),
             str(playlist_path),
         ]
 
-    print(f"[HLS] Démarrage session {sid} | mode={mode} | audio={info['a_lang']}")
+    print(f"[HLS] Session {sid} | mode={mode} | audio=#{chosen_audio} | ss={start_sec:.1f}s")
     log_path = sdir / "ffmpeg.log"
     log_file = open(log_path, "wb")
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log_file)
@@ -239,13 +288,15 @@ def start_hls_session(url: str) -> dict:
         "proc": proc,
         "log_file": log_file,
         "mode": mode,
-        "audio_lang": info["a_lang"],
+        "selected_audio": chosen_audio,
+        "audio_tracks": tracks,
+        "start_sec": start_sec,
+        "duration": info["duration"],
         "last_access": time.time(),
     }
     with SESSIONS_LOCK:
         SESSIONS[sid] = sess
 
-    # Attend jusqu'à 18s que le premier segment HLS soit écrit et prêt pour Safari
     deadline = time.time() + 18.0
     ready = False
     while time.time() < deadline:
@@ -278,7 +329,6 @@ class HLSHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format, *args):
-        # Logs concis
         if "/seg_" not in (args[0] if args else ""):
             print(f"[HTTP] {self.address_string()} - {format % args}")
 
@@ -328,7 +378,7 @@ class HLSHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/health":
-            self.send_json({"ok": True, "service": "pinceflix-hls", "version": "2.1.0", "hls": True})
+            self.send_json({"ok": True, "service": "pinceflix-hls", "version": "2.2.0", "hls": True, "multiAudio": True})
             return
 
         if path == "/hls/start":
@@ -337,34 +387,27 @@ class HLSHandler(BaseHTTPRequestHandler):
             if not target_url.startswith(("http://", "https://")):
                 self.send_json({"ok": False, "error": "Paramètre url manquant"}, status=400)
                 return
+            audio_raw = (qs.get("audio") or [""])[0]
+            audio_idx = int(audio_raw) if audio_raw.isdigit() else None
+            t_raw = (qs.get("t") or ["0"])[0]
             try:
-                sess = start_hls_session(target_url)
+                start_sec = max(0.0, float(t_raw))
+            except Exception:
+                start_sec = 0.0
+            try:
+                sess = start_hls_session(target_url, audio_idx=audio_idx, start_sec=start_sec)
                 self.send_json({
                     "ok": True,
                     "sessionId": sess["id"],
                     "playlistUrl": f"/hls/{sess['id']}/index.m3u8",
                     "mode": sess["mode"],
-                    "audioLang": sess["audio_lang"],
+                    "selectedAudio": sess["selected_audio"],
+                    "audioTracks": sess["audio_tracks"],
+                    "startOffset": sess["start_sec"],
+                    "duration": sess["duration"],
                 })
             except Exception as e:
                 self.send_json({"ok": False, "error": str(e)}, status=502)
-            return
-
-        if path == "/hls/play.m3u8":
-            qs = urllib.parse.parse_qs(parsed.query)
-            target_url = (qs.get("url") or [""])[0]
-            if not target_url.startswith(("http://", "https://")):
-                self.send_error(400, "Missing url")
-                return
-            try:
-                sess = start_hls_session(target_url)
-                self.send_response(302)
-                self.send_cors_headers()
-                self.send_header("Location", f"/hls/{sess['id']}/index.m3u8")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-            except Exception as e:
-                self.send_error(502, str(e))
             return
 
         if path.startswith("/hls/"):
@@ -390,7 +433,6 @@ class HLSHandler(BaseHTTPRequestHandler):
                     self.serve_file(fpath)
                 return
 
-        # Sert directement la Web App PINCEFLIX (docs/) pour un usage local 0-config !
         rel = "index.html" if path in ("", "/") else path.lstrip("/")
         if ".." in rel:
             self.send_error(403)
@@ -405,10 +447,9 @@ class HLSHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     ip = get_lan_ip()
-    port = int(os.environ.get("PINCEFLIX_PORT", "8787"))
+    port = int(os.environ.get("PORT", os.environ.get("PINCEFLIX_PORT", "8787")))
     print("=" * 68)
-    print(f"Moteur Apple HLS PINCEFLIX v2.1 actif !")
-    print(f"  - Accès direct Wi-Fi iPhone/iPad : http://{ip}:{port}/")
-    print(f"  - API HLS                        : http://{ip}:{port}/hls/start?url=...")
+    print(f"Moteur Apple HLS Multi-Audio PINCEFLIX v2.2 actif sur le port {port} !")
+    print(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
     print("=" * 68)
     ThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()

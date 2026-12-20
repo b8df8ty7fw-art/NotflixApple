@@ -1,9 +1,10 @@
 {
-  "version": "2.1.0",
-  "build": 17,
+  "version": "2.2.0",
+  "build": 18,
   "releaseDate": "2026-12-20",
-  "notes": "v2.1.0 : Moteur Apple HLS (.m3u8) natif pour lire 100% des MKV & animes 10-bit directement dans Safari iPhone avec VoiceOver + audio FR auto.",
+  "notes": "v2.2.0 : Lecteur style Netflix épuré (auto-masqué, ↺10s/▶⏸/10s↻), menu unifié Audio (FR/Japonais) & Sous-titres + VoiceOver, vrai plein écran Apple (WebVTT + VoiceOver), source AltStore/SideStore et Dockerfile Cloud gratuit.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
+  "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
-  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa"
+  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art.github.io/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa"
 }

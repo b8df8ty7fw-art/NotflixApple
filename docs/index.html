@@ -11,12 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=2.1.0" />
+  <link rel="stylesheet" href="styles.css?v=2.2.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.1.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.2.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -28,8 +28,8 @@
       <span class="ribbon c13"></span><span class="ribbon c14"></span>
     </div>
     <div class="intro-logo-wrap">
-      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.1.0" alt="Pinceflix" />
-      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.1.0" alt="" aria-hidden="true" />
+      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.2.0" alt="Pinceflix" />
+      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.2.0" alt="" aria-hidden="true" />
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -188,7 +188,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v2.1.0</div>
+          <div id="update-status" class="status-text">Version installée : v2.2.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -214,72 +214,109 @@
     </div>
   </div>
 
-  <!-- LECTEUR VIDÉO PLEIN ÉCRAN + AUTO-FAILOVER + SOUS-TITRES VOCAUX -->
+  <!-- LECTEUR VIDÉO PLEIN ÉCRAN STYLE NETFLIX + PLEIN ÉCRAN NATIF APPLE + AUDIO/ST/VOICEOVER -->
   <div id="player-overlay" class="player-overlay hidden" role="dialog" aria-modal="true" aria-label="Lecteur vidéo">
-    <div class="player-top-bar">
-      <button id="btn-close-player" class="btn-secondary" type="button">✕ Quitter</button>
-      <div class="player-title-wrap">
-        <div id="player-title" class="player-title"></div>
-        <div id="player-source-status" class="player-source-status"></div>
-      </div>
-      <div class="player-controls-right">
-        <button id="btn-next-episode" class="btn-secondary hidden" type="button" title="Passer à l'épisode suivant">⏭ Ép.</button>
-        <button id="btn-next-source" class="btn-secondary" type="button" title="Passer au flux suivant">⏭ Flux</button>
-        <button id="btn-toggle-sources" class="btn-secondary" type="button">Sources</button>
-        <button id="btn-toggle-subs" class="btn-secondary" type="button">ST</button>
-        <button id="btn-toggle-voice-st" class="btn-primary" type="button">Voix : ON</button>
-      </div>
-    </div>
+    <div class="player-stage" id="player-stage">
+      <video id="video-el" playsinline webkit-playsinline></video>
 
-    <div class="player-stage">
-      <video id="video-el" controls playsinline webkit-playsinline></video>
-      <div id="player-sources-drawer" class="sources-drawer hidden" role="region" aria-label="Choisir une source">
-        <div class="sources-drawer-head">
-          <strong>Choisir une source manuellement</strong>
-          <button id="btn-close-drawer" class="btn-ghost" type="button">✕</button>
+      <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; en plein écran natif, la piste WebVTT native prend le relais) -->
+      <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
+
+      <!-- Indicateur de chargement discret -->
+      <div id="nf-spinner" class="nf-spinner hidden" aria-live="polite">
+        <div class="nf-ring"></div>
+        <span id="player-source-status" class="nf-status-text"></span>
+      </div>
+
+      <!-- HUD NETFLIX ÉPURÉ (s'efface automatiquement après 3,5 s pendant la lecture) -->
+      <div id="nf-hud" class="nf-hud">
+        <div class="nf-hud-top">
+          <button id="btn-close-player" class="nf-icon-btn" type="button" aria-label="Quitter le lecteur">←</button>
+          <div class="nf-title-block">
+            <div id="player-title" class="nf-title"></div>
+            <div id="nf-subtitle-line" class="nf-subline"></div>
+          </div>
+          <button id="btn-apple-fullscreen" class="nf-pill-btn" type="button" aria-label="Plein écran natif Apple">⛶ Plein écran</button>
+        </div>
+
+        <div class="nf-hud-center">
+          <button id="btn-seek-back" class="nf-center-btn" type="button" aria-label="Reculer de 10 secondes">↺ 10</button>
+          <button id="btn-play-pause" class="nf-play-btn" type="button" aria-label="Lecture ou pause">⏸</button>
+          <button id="btn-seek-fwd" class="nf-center-btn" type="button" aria-label="Avancer de 10 secondes">10 ↻</button>
+        </div>
+
+        <div class="nf-hud-bottom">
+          <div class="nf-timeline-row">
+            <span id="nf-time-cur" class="nf-time">0:00</span>
+            <input id="nf-seek" class="nf-seek" type="range" min="0" max="100" value="0" step="0.5" aria-label="Position dans la vidéo" />
+            <span id="nf-time-dur" class="nf-time">0:00</span>
+          </div>
+          <div class="nf-actions-row">
+            <button id="btn-open-av-menu" class="nf-action-btn" type="button">💬 Audio & Sous-titres</button>
+            <button id="btn-toggle-voice-st" class="nf-action-btn nf-action-voice" type="button">🔊 Voix : ON</button>
+            <button id="btn-next-episode" class="nf-action-btn hidden" type="button">⏭ Ép. suivant</button>
+            <button id="btn-toggle-sources" class="nf-action-btn" type="button">⚡ Sources</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODALE NETFLIX AUDIO (FR/JAPONAIS/EN) & SOUS-TITRES / VOICEOVER -->
+      <div id="player-av-drawer" class="nf-sheet hidden" role="dialog" aria-modal="true" aria-label="Audio et sous-titres">
+        <div class="nf-sheet-head">
+          <strong>Audio & Sous-titres</strong>
+          <button id="btn-close-av-drawer" class="nf-icon-btn" type="button" aria-label="Fermer">✕</button>
+        </div>
+        <div class="nf-av-grid">
+          <div class="nf-av-col">
+            <div class="nf-col-title">Audio (Langue)</div>
+            <div id="player-audio-list"></div>
+          </div>
+          <div class="nf-av-col">
+            <div class="nf-col-title">Sous-titres & VoiceOver</div>
+            <label class="toggle-row" style="margin-bottom:10px">
+              <span>Lire les sous-titres à voix haute</span>
+              <input id="av-voice-toggle" type="checkbox" checked />
+            </label>
+            <div class="field-label">Décalage : <span id="sub-offset-label">0.0s</span></div>
+            <div class="pill-row" style="margin-bottom:10px">
+              <button class="pill-btn sub-offset-btn" data-delta="-1" type="button">-1s</button>
+              <button class="pill-btn sub-offset-btn" data-delta="-0.5" type="button">-0.5s</button>
+              <button class="pill-btn sub-offset-btn" data-delta="0" type="button">0s</button>
+              <button class="pill-btn sub-offset-btn" data-delta="0.5" type="button">+0.5s</button>
+              <button class="pill-btn sub-offset-btn" data-delta="1" type="button">+1s</button>
+            </div>
+            <div id="player-subs-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODALE SOURCES -->
+      <div id="player-sources-drawer" class="nf-sheet hidden" role="dialog" aria-modal="true" aria-label="Choisir une source">
+        <div class="nf-sheet-head">
+          <strong>Sources disponibles</strong>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button id="btn-next-source" class="btn-secondary" type="button">⏭ Flux suivant</button>
+            <button id="btn-close-drawer" class="nf-icon-btn" type="button" aria-label="Fermer">✕</button>
+          </div>
         </div>
         <div id="player-sources-list"></div>
       </div>
-      <div id="player-subs-drawer" class="sources-drawer hidden" role="region" aria-label="Réglages sous-titres">
-        <div class="sources-drawer-head">
-          <strong>Sous-titres & synchronisation</strong>
-          <button id="btn-close-subs-drawer" class="btn-ghost" type="button">✕</button>
-        </div>
-        <div class="field-label">Décalage : <span id="sub-offset-label">0.0s</span></div>
-        <div class="pill-row">
-          <button class="pill-btn sub-offset-btn" data-delta="-1" type="button">-1s</button>
-          <button class="pill-btn sub-offset-btn" data-delta="-0.5" type="button">-0.5s</button>
-          <button class="pill-btn sub-offset-btn" data-delta="0" type="button">0s</button>
-          <button class="pill-btn sub-offset-btn" data-delta="0.5" type="button">+0.5s</button>
-          <button class="pill-btn sub-offset-btn" data-delta="1" type="button">+1s</button>
-        </div>
-        <div class="field-label">Pistes disponibles</div>
-        <div id="player-subs-list"></div>
-      </div>
+
+      <!-- SECOURS UNIQUEMENT SI TOUTES LES SOURCES ONT ÉCHOUÉ -->
       <div id="mkv-notice" class="mkv-notice hidden">
-        <p id="mkv-notice-text">Aucune source compatible Safari (.mp4/HLS) n'a démarré (les flux restants sont en .mkv).</p>
+        <p id="mkv-notice-text">Impossible de démarrer ce flux dans Safari. Vous pouvez essayer la source suivante ou ouvrir dans un lecteur externe :</p>
         <div class="external-buttons" style="justify-content:center">
-          <button id="center-retry-next" class="btn-primary" type="button">⏭ Essayer la source suivante</button>
+          <button id="center-retry-next" class="btn-primary" type="button">⏭ Source suivante</button>
           <a id="center-vlc" class="btn-secondary" href="#">VLC</a>
           <a id="center-outplayer" class="btn-secondary" href="#">Outplayer</a>
           <a id="center-infuse" class="btn-secondary" href="#">Infuse</a>
+          <button id="btn-copy-stream" class="btn-ghost" type="button">Copier le lien</button>
         </div>
-      </div>
-      <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
-    </div>
-
-    <div id="player-fallback-bar" class="player-fallback-bar">
-      <span id="player-hint" class="player-hint">Bascule auto activée : si un flux ne démarre pas, le lecteur teste automatiquement le suivant.</span>
-      <div class="external-buttons">
-        <a id="link-vlc" class="btn-secondary" href="#">VLC</a>
-        <a id="link-outplayer" class="btn-secondary" href="#">Outplayer</a>
-        <a id="link-infuse" class="btn-secondary" href="#">Infuse</a>
-        <button id="btn-copy-stream" class="btn-ghost" type="button">Copier le lien</button>
       </div>
     </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=2.1.0"></script>
+  <script src="app.js?v=2.2.0"></script>
 </body>
 </html>

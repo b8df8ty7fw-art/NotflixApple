@@ -73,10 +73,12 @@
   };
 
   const tmdbCache = new Map();
-  const APP_VERSION = "2.1.0";
+  const APP_VERSION = "2.2.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
+  let activeVttBlobUrl = null;
+  let inNativeAppleFullscreen = false;
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -116,6 +118,10 @@
     activeStreams: [],
     activeStreamIdx: 0,
     activeMediaTitle: "",
+    activeAudioTracks: [],
+    selectedAudioIdx: null,
+    hlsStartOffset: 0,
+    hlsTotalDuration: 0,
     pendingResumeSeconds: 0,
     lastProgressSaveTs: 0
   };
@@ -798,26 +804,78 @@
     return l === "fre" || l === "fra" || l === "fr" || l.startsWith("fr-") || l.includes("french") || l.includes("fran");
   }
 
-  // ==================== LECTEUR + AUTO-FAILOVER + SOUS-TITRES VOCAUX ====================
+  // ==================== LECTEUR STYLE NETFLIX + PLEIN ÉCRAN APPLE + AUDIO/ST/VOICEOVER ====================
   const playerOverlay = document.getElementById("player-overlay");
+  const playerStage = document.getElementById("player-stage");
   const videoEl = document.getElementById("video-el");
+  const nfHud = document.getElementById("nf-hud");
+  const nfSpinner = document.getElementById("nf-spinner");
+  const nfSubline = document.getElementById("nf-subtitle-line");
+  const btnPlayPause = document.getElementById("btn-play-pause");
+  const btnSeekBack = document.getElementById("btn-seek-back");
+  const btnSeekFwd = document.getElementById("btn-seek-fwd");
+  const btnAppleFs = document.getElementById("btn-apple-fullscreen");
+  const nfSeek = document.getElementById("nf-seek");
+  const nfTimeCur = document.getElementById("nf-time-cur");
+  const nfTimeDur = document.getElementById("nf-time-dur");
   const mkvNotice = document.getElementById("mkv-notice");
   const subBanner = document.getElementById("subtitle-banner");
   const voLive = document.getElementById("vo-live");
   const btnToggleVoiceSt = document.getElementById("btn-toggle-voice-st");
+  const avVoiceToggle = document.getElementById("av-voice-toggle");
   const btnNextEpisode = document.getElementById("btn-next-episode");
   const sourceStatusEl = document.getElementById("player-source-status");
   const sourcesDrawer = document.getElementById("player-sources-drawer");
   const sourcesDrawerList = document.getElementById("player-sources-list");
-  const subsDrawer = document.getElementById("player-subs-drawer");
+  const avDrawer = document.getElementById("player-av-drawer");
+  const audioListEl = document.getElementById("player-audio-list");
   const subsDrawerList = document.getElementById("player-subs-list");
   const subOffsetLabel = document.getElementById("sub-offset-label");
   let playbackCheckTimer = null;
+  let hudHideTimer = null;
   let triedCount = 0;
+  let isSeekingSlider = false;
 
   function applySubtitleBannerSize() {
     subBanner.classList.remove("size-normal", "size-large", "size-xlarge", "size-giant");
     subBanner.classList.add(`size-${state.settings.subSize || "large"}`);
+  }
+
+  function showHud(autoHide = true) {
+    clearTimeout(hudHideTimer);
+    nfHud.classList.remove("hud-hidden");
+    playerOverlay.classList.add("hud-visible");
+    if (autoHide) scheduleHudHide();
+  }
+
+  function hideHud() {
+    clearTimeout(hudHideTimer);
+    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden") || videoEl.paused) return;
+    nfHud.classList.add("hud-hidden");
+    playerOverlay.classList.remove("hud-visible");
+  }
+
+  function scheduleHudHide() {
+    clearTimeout(hudHideTimer);
+    hudHideTimer = setTimeout(() => {
+      if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
+        hideHud();
+      }
+    }, 3500);
+  }
+
+  function setSpinner(visible, msg = "") {
+    sourceStatusEl.textContent = msg;
+    nfSpinner.classList.toggle("hidden", !visible);
+  }
+
+  function realCurrentTime() {
+    return (state.hlsStartOffset || 0) + (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0);
+  }
+
+  function realDuration() {
+    if (state.hlsTotalDuration > 1) return state.hlsTotalDuration;
+    return Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
   }
 
   function externalUrls(streamUrl) {
@@ -830,7 +888,6 @@
   }
 
   function unlockSafariSpeech() {
-    // Indispensable sur iOS Safari : débloque speechSynthesis dans le geste utilisateur
     try {
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -848,6 +905,49 @@
     return (idx >= 0 && idx + 1 < state.currentEpisodes.length) ? state.currentEpisodes[idx + 1] : null;
   }
 
+  function formatVttTimestamp(sec) {
+    const s = Math.max(0, sec);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = (s % 60).toFixed(3).padStart(6, "0");
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${r}`;
+  }
+
+  function syncNativeVttTrack() {
+    // Attache une vraie piste WebVTT au <video> pour le plein écran natif Apple (webkitEnterFullscreen)
+    videoEl.querySelectorAll("track").forEach(tr => tr.remove());
+    if (activeVttBlobUrl) {
+      URL.revokeObjectURL(activeVttBlobUrl);
+      activeVttBlobUrl = null;
+    }
+    if (!state.cues.length) return;
+
+    const shift = (state.hlsStartOffset || 0) - (state.subOffset || 0);
+    const lines = ["WEBVTT", ""];
+    for (const c of state.cues) {
+      const st = c.start - shift;
+      const en = c.end - shift;
+      if (en <= 0) continue;
+      lines.push(`${formatVttTimestamp(Math.max(0, st))} --> ${formatVttTimestamp(en)}`);
+      lines.push(c.text);
+      lines.push("");
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/vtt" });
+    activeVttBlobUrl = URL.createObjectURL(blob);
+    const track = document.createElement("track");
+    track.kind = "subtitles";
+    track.label = "Français";
+    track.srclang = "fr";
+    track.src = activeVttBlobUrl;
+    track.default = true;
+    videoEl.appendChild(track);
+    setTimeout(() => {
+      if (videoEl.textTracks && videoEl.textTracks[0]) {
+        videoEl.textTracks[0].mode = inNativeAppleFullscreen ? "showing" : "hidden";
+      }
+    }, 60);
+  }
+
   function renderPlayerSourcesDrawer() {
     sourcesDrawerList.innerHTML = "";
     state.activeStreams.forEach((st, idx) => {
@@ -861,27 +961,56 @@
       b.addEventListener("click", () => {
         sourcesDrawer.classList.add("hidden");
         triedCount = 0;
-        state.pendingResumeSeconds = videoEl.currentTime || 0;
-        playStreamAtIndex(idx);
+        const pos = realCurrentTime();
+        state.pendingResumeSeconds = pos;
+        playStreamAtIndex(idx, { startSec: pos });
       });
       sourcesDrawerList.appendChild(b);
     });
   }
 
-  function renderPlayerSubsDrawer() {
+  function renderPlayerAvDrawer() {
     subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
+    if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
+
+    // Colonne Audio (Français / Japonais / Anglais...)
+    audioListEl.innerHTML = "";
+    if (state.activeAudioTracks.length) {
+      state.activeAudioTracks.forEach(tr => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "stream-card";
+        const isSel = tr.index === state.selectedAudioIdx;
+        if (isSel) b.style.border = "2px solid #e50914";
+        b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(tr.label)}</strong>`;
+        b.addEventListener("click", () => {
+          avDrawer.classList.add("hidden");
+          if (tr.index === state.selectedAudioIdx) return;
+          const pos = realCurrentTime();
+          state.selectedAudioIdx = tr.index;
+          triedCount = 0;
+          playStreamAtIndex(state.activeStreamIdx, { audioIdx: tr.index, startSec: pos });
+        });
+        audioListEl.appendChild(b);
+      });
+    } else {
+      audioListEl.innerHTML = '<div class="status-text" style="padding:4px 0">Piste audio unique ou flux direct Safari (changez de source pour une autre langue).</div>';
+    }
+
+    // Colonne Sous-titres & VoiceOver
     subsDrawerList.innerHTML = "";
     const offBtn = document.createElement("button");
     offBtn.type = "button";
     offBtn.className = "stream-card";
     if (!state.selectedSubUrl) offBtn.style.border = "2px solid #e50914";
-    offBtn.innerHTML = "<strong>Désactiver les sous-titres</strong>";
+    offBtn.innerHTML = `<strong>${!state.selectedSubUrl ? "✓ " : ""}Désactivés</strong>`;
     offBtn.addEventListener("click", () => {
       state.selectedSubUrl = null;
       state.cues = [];
       subBanner.classList.add("hidden");
+      syncNativeVttTrack();
       stopSpeech();
-      subsDrawer.classList.add("hidden");
+      avDrawer.classList.add("hidden");
     });
     subsDrawerList.appendChild(offBtn);
 
@@ -889,11 +1018,12 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "stream-card";
-      if (state.selectedSubUrl === s.url) b.style.border = "2px solid #e50914";
-      b.innerHTML = `<strong>${isFrenchLang(s.lang) ? "Français" : escapeHtml(s.lang || "ST")} #${idx + 1}</strong>`;
+      const isSel = state.selectedSubUrl === s.url;
+      if (isSel) b.style.border = "2px solid #e50914";
+      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${isFrenchLang(s.lang) ? "Français" : escapeHtml(s.lang || "ST")} #${idx + 1}</strong>`;
       b.addEventListener("click", async () => {
         state.selectedSubUrl = s.url;
-        subsDrawer.classList.add("hidden");
+        avDrawer.classList.add("hidden");
         await loadSubtitleCues(s.url);
       });
       subsDrawerList.appendChild(b);
@@ -903,11 +1033,12 @@
   async function loadSubtitleCues(url) {
     state.cues = [];
     state.lastSpokenIdx = -1;
-    if (!url) return;
+    if (!url) { syncNativeVttTrack(); return; }
     try {
       const res = await fetch(url);
       if (res.ok) state.cues = parseSubtitles(await res.text());
     } catch {}
+    syncNativeVttTrack();
   }
 
   async function openPlayerWithList(streams, startIdx, title, resumeSeconds = 0) {
@@ -915,6 +1046,10 @@
     state.activeStreams = streams;
     state.activeStreamIdx = startIdx;
     state.activeMediaTitle = title;
+    state.activeAudioTracks = [];
+    state.selectedAudioIdx = null;
+    state.hlsStartOffset = 0;
+    state.hlsTotalDuration = 0;
     state.pendingResumeSeconds = resumeSeconds;
     state.subOffset = 0;
     triedCount = 0;
@@ -931,15 +1066,17 @@
 
     applySubtitleBannerSize();
     document.getElementById("player-title").textContent = title;
+    nfSubline.textContent = "";
     updateVoiceButton();
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
     sourcesDrawer.classList.add("hidden");
-    subsDrawer.classList.add("hidden");
+    avDrawer.classList.add("hidden");
     subBanner.classList.add("hidden");
     subBanner.textContent = "";
     playerOverlay.classList.remove("hidden");
+    showHud(true);
 
-    playStreamAtIndex(startIdx);
+    playStreamAtIndex(startIdx, { startSec: resumeSeconds > 15 ? resumeSeconds : 0 });
     if (state.selectedSubUrl) await loadSubtitleCues(state.selectedSubUrl);
   }
 
@@ -947,7 +1084,6 @@
     if (sameOriginGateway) return sameOriginGateway;
     const saved = (state.settings.remuxUrl || "").trim().replace(/\/+$/, "");
     if (!saved) return "";
-    // Safari bloque http:// depuis une page https://
     if (window.location.protocol === "https:" && saved.startsWith("http://")) return "";
     return saved;
   }
@@ -989,7 +1125,7 @@
     }
   }
 
-  async function playStreamAtIndex(idx) {
+  async function playStreamAtIndex(idx, opts = {}) {
     if (!state.activeStreams.length || playerOverlay.classList.contains("hidden")) return;
     destroyHls();
     clearTimeout(playbackCheckTimer);
@@ -1002,15 +1138,12 @@
     triedCount += 1;
 
     const links = externalUrls(streamUrl);
-    document.getElementById("link-vlc").href = links.vlc;
-    document.getElementById("link-outplayer").href = links.outplayer;
-    document.getElementById("link-infuse").href = links.infuse;
     document.getElementById("center-vlc").href = links.vlc;
     document.getElementById("center-outplayer").href = links.outplayer;
     document.getElementById("center-infuse").href = links.infuse;
 
     const label = (st.name || "Flux").replace(/\n/g, " ");
-    sourceStatusEl.textContent = `Source ${safeIdx + 1}/${state.activeStreams.length} • ${label}`;
+    nfSubline.textContent = `Source ${safeIdx + 1}/${state.activeStreams.length} • ${label}`;
     renderPlayerSourcesDrawer();
     mkvNotice.classList.add("hidden");
 
@@ -1018,31 +1151,46 @@
     const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl);
 
     if (remuxBase && !alreadySafari) {
-      sourceStatusEl.textContent = `Préparation Apple HLS • Source ${safeIdx + 1}/${state.activeStreams.length}...`;
+      setSpinner(true, `Chargement Apple HLS (${safeIdx + 1}/${state.activeStreams.length})...`);
       const ctrl = new AbortController();
       activeHlsAbort = ctrl;
       try {
-        const resp = await fetch(`${remuxBase}/hls/start?url=${encodeURIComponent(streamUrl)}`, { signal: ctrl.signal });
+        let qs = `url=${encodeURIComponent(streamUrl)}`;
+        if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
+        if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
+        const resp = await fetch(`${remuxBase}/hls/start?${qs}`, { signal: ctrl.signal });
         const data = await resp.json();
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
         if (!resp.ok || !data.ok || !data.playlistUrl) {
           throw new Error(data.error || `HTTP ${resp.status}`);
         }
+        state.activeAudioTracks = data.audioTracks || [];
+        state.selectedAudioIdx = data.selectedAudio ?? 0;
+        state.hlsStartOffset = Number(data.startOffset || 0);
+        state.hlsTotalDuration = Number(data.duration || 0);
+        const activeTrackObj = state.activeAudioTracks.find(t => t.index === state.selectedAudioIdx);
+        nfSubline.textContent = `${activeTrackObj ? activeTrackObj.label + " • " : ""}Source ${safeIdx + 1}/${state.activeStreams.length}`;
+        syncNativeVttTrack();
+
         const hlsUrl = `${remuxBase}${data.playlistUrl}`;
-        sourceStatusEl.textContent = `Apple HLS prêt (${data.mode || "HLS"}) • Source ${safeIdx + 1}/${state.activeStreams.length}`;
         attachHlsOrDirect(hlsUrl, true);
         playbackCheckTimer = setTimeout(() => {
           if (videoEl.readyState < 2 || videoEl.error) {
             tryNextSourceOrFallback("délai HLS dépassé");
           }
-        }, 8500);
-      } catch (err) {
+        }, 9000);
+      } catch {
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
         tryNextSourceOrFallback("passerelle HLS");
       }
       return;
     }
 
+    state.activeAudioTracks = [];
+    state.selectedAudioIdx = null;
+    state.hlsStartOffset = 0;
+    state.hlsTotalDuration = 0;
+    setSpinner(true, `Chargement source ${safeIdx + 1}/${state.activeStreams.length}...`);
     attachHlsOrDirect(streamUrl, /\.m3u8(\?|$)/i.test(streamUrl));
     playbackCheckTimer = setTimeout(() => {
       if (videoEl.readyState < 2 || videoEl.error) {
@@ -1057,16 +1205,83 @@
     const maxTries = Math.min(state.activeStreams.length, 10);
     if (triedCount < maxTries) {
       const nextIdx = (state.activeStreamIdx + 1) % state.activeStreams.length;
-      sourceStatusEl.textContent = `Source ${state.activeStreamIdx + 1} échouée (${reason}) → passage auto à ${nextIdx + 1}/${state.activeStreams.length}...`;
+      setSpinner(true, `Source ${state.activeStreamIdx + 1} indisponible (${reason}) → essai ${nextIdx + 1}/${state.activeStreams.length}...`);
       playStreamAtIndex(nextIdx);
     } else {
-      sourceStatusEl.textContent = `Sources testées (${triedCount}/${state.activeStreams.length}) — format MKV non lu nativement par Safari`;
+      setSpinner(false, "");
       mkvNotice.classList.remove("hidden");
+      showHud(false);
     }
   }
 
+  // Tap sur la zone vidéo -> affiche/masque le HUD Netflix proprement
+  playerStage.addEventListener("click", (e) => {
+    if (e.target.closest("button, input, a, .nf-sheet, .mkv-notice")) return;
+    if (nfHud.classList.contains("hud-hidden")) showHud(true);
+    else hideHud();
+  });
+
+  // Contrôles centraux style Netflix
+  btnPlayPause.addEventListener("click", () => {
+    unlockSafariSpeech();
+    if (videoEl.paused) { videoEl.play().catch(() => {}); scheduleHudHide(); }
+    else { videoEl.pause(); showHud(false); }
+  });
+  btnSeekBack.addEventListener("click", () => {
+    videoEl.currentTime = Math.max(0, (videoEl.currentTime || 0) - 10);
+    scheduleHudHide();
+  });
+  btnSeekFwd.addEventListener("click", () => {
+    videoEl.currentTime = (videoEl.currentTime || 0) + 10;
+    scheduleHudHide();
+  });
+
+  // Vrai plein écran natif Apple (comme YouTube sur Safari iPhone/iPad) + plein écran desktop
+  btnAppleFs.addEventListener("click", () => {
+    unlockSafariSpeech();
+    try {
+      if (typeof videoEl.webkitEnterFullscreen === "function") {
+        videoEl.webkitEnterFullscreen();
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if (playerOverlay.requestFullscreen) {
+        playerOverlay.requestFullscreen().catch(() => {});
+      }
+    } catch {}
+  });
+
+  videoEl.addEventListener("webkitbeginfullscreen", () => {
+    inNativeAppleFullscreen = true;
+    subBanner.classList.add("hidden");
+    if (videoEl.textTracks && videoEl.textTracks[0]) {
+      videoEl.textTracks[0].mode = "showing";
+    }
+  });
+  videoEl.addEventListener("webkitendfullscreen", () => {
+    inNativeAppleFullscreen = false;
+    if (videoEl.textTracks && videoEl.textTracks[0]) {
+      videoEl.textTracks[0].mode = "hidden";
+    }
+    showHud(true);
+  });
+
+  nfSeek.addEventListener("input", () => { isSeekingSlider = true; });
+  nfSeek.addEventListener("change", () => {
+    isSeekingSlider = false;
+    const targetReal = Number(nfSeek.value);
+    const localTarget = targetReal - (state.hlsStartOffset || 0);
+    if (localTarget >= 0 && Number.isFinite(videoEl.duration) && localTarget <= videoEl.duration) {
+      videoEl.currentTime = localTarget;
+    } else if (getActiveGateway() && state.activeStreams.length) {
+      // Seek précis via HLS si on saute en dehors du tampon courant
+      triedCount = 0;
+      playStreamAtIndex(state.activeStreamIdx, { audioIdx: state.selectedAudioIdx, startSec: targetReal });
+    }
+    scheduleHudHide();
+  });
+
   videoEl.addEventListener("loadedmetadata", () => {
-    if (state.pendingResumeSeconds > 15 && Number.isFinite(videoEl.duration) && state.pendingResumeSeconds < videoEl.duration - 10) {
+    if (state.hlsStartOffset === 0 && state.pendingResumeSeconds > 15 && Number.isFinite(videoEl.duration) && state.pendingResumeSeconds < videoEl.duration - 10) {
       try { videoEl.currentTime = state.pendingResumeSeconds; } catch {}
       state.pendingResumeSeconds = 0;
     }
@@ -1074,10 +1289,13 @@
 
   videoEl.addEventListener("playing", () => {
     clearTimeout(playbackCheckTimer);
+    setSpinner(false, "");
     mkvNotice.classList.add("hidden");
-    const st = state.activeStreams[state.activeStreamIdx];
-    const label = (st?.name || "Flux").replace(/\n/g, " ");
-    sourceStatusEl.textContent = `Lecture • Source ${state.activeStreamIdx + 1}/${state.activeStreams.length} (${label})`;
+    btnPlayPause.textContent = "⏸";
+    scheduleHudHide();
+  });
+  videoEl.addEventListener("waiting", () => {
+    if (!playerOverlay.classList.contains("hidden")) setSpinner(true, "Mise en mémoire tampon...");
   });
   videoEl.addEventListener("error", () => {
     tryNextSourceOrFallback("format non supporté");
@@ -1085,6 +1303,7 @@
 
   document.getElementById("btn-next-source").addEventListener("click", () => {
     if (!state.activeStreams.length) return;
+    sourcesDrawer.classList.add("hidden");
     triedCount = 0;
     playStreamAtIndex((state.activeStreamIdx + 1) % state.activeStreams.length);
   });
@@ -1094,24 +1313,40 @@
     playStreamAtIndex((state.activeStreamIdx + 1) % state.activeStreams.length);
   });
   document.getElementById("btn-toggle-sources").addEventListener("click", () => {
-    subsDrawer.classList.add("hidden");
+    avDrawer.classList.add("hidden");
     renderPlayerSourcesDrawer();
     sourcesDrawer.classList.toggle("hidden");
+    showHud(false);
   });
-  document.getElementById("btn-close-drawer").addEventListener("click", () => sourcesDrawer.classList.add("hidden"));
-
-  document.getElementById("btn-toggle-subs").addEventListener("click", () => {
+  document.getElementById("btn-close-drawer").addEventListener("click", () => {
     sourcesDrawer.classList.add("hidden");
-    renderPlayerSubsDrawer();
-    subsDrawer.classList.toggle("hidden");
+    scheduleHudHide();
   });
-  document.getElementById("btn-close-subs-drawer").addEventListener("click", () => subsDrawer.classList.add("hidden"));
+
+  document.getElementById("btn-open-av-menu").addEventListener("click", () => {
+    sourcesDrawer.classList.add("hidden");
+    renderPlayerAvDrawer();
+    avDrawer.classList.toggle("hidden");
+    showHud(false);
+  });
+  document.getElementById("btn-close-av-drawer").addEventListener("click", () => {
+    avDrawer.classList.add("hidden");
+    scheduleHudHide();
+  });
+
+  avVoiceToggle?.addEventListener("change", () => {
+    state.voiceStActive = avVoiceToggle.checked;
+    if (state.voiceStActive) unlockSafariSpeech();
+    else stopSpeech();
+    updateVoiceButton();
+  });
 
   document.querySelectorAll(".sub-offset-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       const d = Number(btn.dataset.delta);
       state.subOffset = d === 0 ? 0 : Number((state.subOffset + d).toFixed(1));
       subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
+      syncNativeVttTrack();
     });
   });
 
@@ -1119,9 +1354,9 @@
     const nextEp = getNextEpisodeObj();
     const prof = activeProfile();
     if (!nextEp || !prof || !state.currentDetail) return;
-    saveWatchProgress(videoEl.currentTime, videoEl.duration);
+    saveWatchProgress(realCurrentTime(), realDuration());
     const base = baseUrl(prof.manifestUrl);
-    sourceStatusEl.textContent = `Chargement de ${formatEpLabel(nextEp)}...`;
+    setSpinner(true, `Chargement de ${formatEpLabel(nextEp)}...`);
     videoEl.pause();
     stopSpeech();
 
@@ -1133,7 +1368,8 @@
     const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
     const streams = [...raw].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
     if (!streams.length) {
-      sourceStatusEl.textContent = `Aucun flux pour ${formatEpLabel(nextEp)}.`;
+      setSpinner(false, "");
+      nfSubline.textContent = `Aucun flux pour ${formatEpLabel(nextEp)}.`;
       return;
     }
     const subs = (subRes.status === "fulfilled" ? (subRes.value.subtitles || []) : [])
@@ -1145,6 +1381,9 @@
     state.activeStreams = streams;
     state.activeMediaTitle = `${state.currentDetail.name} — ${state.currentEpisodeTitle}`;
     state.pendingResumeSeconds = 0;
+    state.hlsStartOffset = 0;
+    state.hlsTotalDuration = 0;
+    state.selectedAudioIdx = null;
     triedCount = 0;
     document.getElementById("player-title").textContent = state.activeMediaTitle;
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
@@ -1153,19 +1392,21 @@
   });
 
   function closePlayer() {
-    saveWatchProgress(videoEl.currentTime, videoEl.duration);
+    saveWatchProgress(realCurrentTime(), realDuration());
     clearTimeout(playbackCheckTimer);
+    clearTimeout(hudHideTimer);
     destroyHls();
-    // Cache l'overlay et vide activeStreams AVANT videoEl.load() pour éviter un faux événement error
     playerOverlay.classList.add("hidden");
     state.activeStreams = [];
     videoEl.pause();
+    videoEl.querySelectorAll("track").forEach(tr => tr.remove());
     videoEl.removeAttribute("src");
     videoEl.load();
     stopSpeech();
+    setSpinner(false, "");
     mkvNotice.classList.add("hidden");
     sourcesDrawer.classList.add("hidden");
-    subsDrawer.classList.add("hidden");
+    avDrawer.classList.add("hidden");
   }
 
   document.getElementById("btn-close-player").addEventListener("click", closePlayer);
@@ -1176,32 +1417,49 @@
     if (state.voiceStActive) unlockSafariSpeech();
     else stopSpeech();
     updateVoiceButton();
+    scheduleHudHide();
   });
 
   function updateVoiceButton() {
-    btnToggleVoiceSt.textContent = state.voiceStActive ? "Voix : ON" : "Voix : OFF";
+    btnToggleVoiceSt.textContent = state.voiceStActive ? "🔊 Voix : ON" : "🔇 Voix : OFF";
+    btnToggleVoiceSt.classList.toggle("voice-on", state.voiceStActive);
     btnToggleVoiceSt.setAttribute("aria-pressed", String(state.voiceStActive));
+    if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
   }
 
   videoEl.addEventListener("pause", () => {
+    btnPlayPause.textContent = "▶";
     stopSpeech();
-    saveWatchProgress(videoEl.currentTime, videoEl.duration);
+    saveWatchProgress(realCurrentTime(), realDuration());
+    showHud(false);
   });
 
   videoEl.addEventListener("timeupdate", () => {
+    const cur = realCurrentTime();
+    const dur = realDuration();
+
+    if (!isSeekingSlider && dur > 1) {
+      nfSeek.max = String(dur);
+      nfSeek.value = String(Math.min(cur, dur));
+      nfTimeCur.textContent = formatShortTime(cur);
+      nfTimeDur.textContent = formatShortTime(dur);
+    }
+
     const now = Date.now();
     if (!videoEl.paused && now - state.lastProgressSaveTs > 10000) {
       state.lastProgressSaveTs = now;
-      saveWatchProgress(videoEl.currentTime, videoEl.duration);
+      saveWatchProgress(cur, dur);
     }
 
     if (!state.cues.length) return;
-    const t = videoEl.currentTime + state.subOffset;
+    const t = cur + state.subOffset;
     const idx = findCueIndex(t);
     if (idx === -1) { subBanner.classList.add("hidden"); return; }
     const cue = state.cues[idx];
-    subBanner.textContent = cue.text;
-    subBanner.classList.remove("hidden");
+    if (!inNativeAppleFullscreen) {
+      subBanner.textContent = cue.text;
+      subBanner.classList.remove("hidden");
+    }
 
     if (state.voiceStActive && !videoEl.paused && state.lastSpokenIdx !== idx) {
       state.lastSpokenIdx = idx;
