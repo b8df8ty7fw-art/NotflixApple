@@ -21,175 +21,142 @@ struct IntroView: View {
     @EnvironmentObject var appState: AppState
     let onFinish: () -> Void
 
-    @State private var bannerOpacity: Double = 0.0
-    @State private var bannerScaleX: CGFloat = 0.85
-    @State private var bannerScaleY: CGFloat = 0.85
-    @State private var pOpacity: Double = 0.0
-    @State private var pScale: CGFloat = 0.75
-    @State private var ribbonSpread: CGFloat = 0.25
+    @State private var stageOpacity: Double = 0.0
+    @State private var stageScale: CGFloat = 0.84
+    @State private var showLetters: Bool = true
+    @State private var lettersOpacity: Double = 1.0
+    @State private var ribbonSpread: CGFloat = 0.15
     @State private var ribbonOpacity: Double = 0.0
     @State private var audioPlayer: AVAudioPlayer?
-    @State private var speechSynthesizer = AVSpeechSynthesizer()
     @State private var finished = false
 
-    private var logoImage: UIImage? {
-        guard let url = Bundle.main.url(forResource: "pinceflix-logo", withExtension: "jpg"),
+    private let spectrumColors: [Color] = [
+        Color(red: 0.6, green: 0.1, blue: 0.1),
+        Color(red: 0.9, green: 0.04, blue: 0.08),
+        .orange, .yellow, .white, .cyan, .blue, .purple, .pink,
+        Color(red: 0.9, green: 0.04, blue: 0.08), .orange, .purple
+    ]
+
+    private var clawImage: UIImage? {
+        guard let url = Bundle.main.url(forResource: "pince-claw", withExtension: "png"),
               let data = try? Data(contentsOf: url) else { return nil }
         return UIImage(data: data)
-    }
-
-    private var clawCropImage: UIImage? {
-        guard let full = logoImage, let cg = full.cgImage else { return nil }
-        // Découpe la pince de crabe rouge à gauche du logo (x: 13%..29%, y: 24%..76%)
-        let w = CGFloat(cg.width)
-        let h = CGFloat(cg.height)
-        let rect = CGRect(x: w * 0.13, y: h * 0.24, width: w * 0.16, height: h * 0.52)
-        guard let cropped = cg.cropping(to: rect) else { return nil }
-        return UIImage(cgImage: cropped)
     }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Faisceaux lumineux cinématiques
-            HStack(spacing: 22) {
-                ribbon(color: Color(red: 0.90, green: 0.04, blue: 0.08))
-                ribbon(color: .orange)
-                ribbon(color: .white)
-                ribbon(color: .blue)
-                ribbon(color: Color(red: 0.90, green: 0.04, blue: 0.08))
-            }
-            .scaleEffect(x: ribbonSpread, y: 1.0)
-            .opacity(ribbonOpacity)
-            .blur(radius: 12)
-            .accessibilityHidden(true)
-
-            // Phase 1 -> 2 : Logo PINCEFLIX qui apparaît puis se resserre au centre
-            Group {
-                if let uiImg = logoImage {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: bannerWidth)
-                } else {
-                    Text("PINCEFLIX")
-                        .font(.system(size: logoSize, weight: .black))
-                        .tracking(8)
-                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+            // Spectre lumineux façon Netflix (12 faisceaux colorés)
+            HStack(spacing: 10) {
+                ForEach(Array(spectrumColors.enumerated()), id: \.offset) { _, color in
+                    LinearGradient(colors: [.clear, color, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(width: 12)
+                        .ignoresSafeArea()
                 }
             }
-            .scaleEffect(x: bannerScaleX, y: bannerScaleY)
-            .opacity(bannerOpacity)
-            .accessibilityLabel("Pinceflix")
+            .scaleEffect(x: ribbonSpread, y: 1.1)
+            .opacity(ribbonOpacity)
+            .blur(radius: 7)
+            .accessibilityHidden(true)
 
-            // Phase 2 -> 3 : La vraie pince de crabe rouge au centre qui fait le grand zoom Netflix
-            Group {
-                if let clawImg = clawCropImage {
-                    Image(uiImage: clawImg)
+            // Lockup [Pince]INCEFLIX : les lettres se rétractent dans la pince au centre, puis zoom x20 sur la pince
+            HStack(spacing: showLetters ? 6 : 0) {
+                if let img = clawImage {
+                    Image(uiImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(height: pFontSize * 1.15)
-                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 28)
+                        .frame(height: clawHeight)
+                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 24)
                 } else {
                     Text("P")
-                        .font(.system(size: pFontSize, weight: .black))
+                        .font(.system(size: lettersSize * 1.15, weight: .black))
                         .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 30)
+                }
+
+                if showLetters {
+                    Text("INCEFLIX")
+                        .font(.system(size: lettersSize, weight: .black))
+                        .tracking(4)
+                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.65), radius: 20)
+                        .opacity(lettersOpacity)
+                        .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
                 }
             }
-            .scaleEffect(pScale)
-            .opacity(pOpacity)
-            .accessibilityHidden(true)
+            .scaleEffect(stageScale)
+            .opacity(stageOpacity)
+            .accessibilityLabel("Pinceflix")
 
             VStack {
                 Spacer()
                 HStack {
                     Spacer()
-                    Button("Passer") {
-                        completeIntro()
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(24)
+                    Button("Passer") { completeIntro() }
+                        .foregroundStyle(.secondary)
+                        .padding(24)
                 }
             }
         }
         .onAppear {
             playIntroSound()
 
-            // Phase 1 : Apparition de PINCEFLIX
-            withAnimation(.easeOut(duration: 0.55)) {
-                bannerOpacity = 1.0
-                bannerScaleX = 1.0
-                bannerScaleY = 1.0
+            // Phase 1 : Apparition PINCEFLIX
+            withAnimation(.easeOut(duration: 0.5)) {
+                stageOpacity = 1.0
+                stageScale = 1.0
             }
 
-            // Phase 2 : Resserrement au milieu -> apparition du P central
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) {
-                withAnimation(.easeInOut(duration: 0.4)) {
-                    bannerScaleX = 0.08
-                    bannerOpacity = 0.0
-                    pOpacity = 1.0
-                    pScale = 1.05
-                    ribbonOpacity = 0.55
-                    ribbonSpread = 1.2
+            // Phase 2 : Rétraction de INCEFLIX dans la pince -> pince centrée
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.92) {
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    lettersOpacity = 0.0
+                    showLetters = false
+                    stageScale = 1.14
+                    ribbonOpacity = 0.75
+                    ribbonSpread = 1.3
                 }
             }
 
-            // Phase 3 : Grand zoom profond dans le P + faisceaux
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.48) {
-                withAnimation(.timingCurve(0.32, 0.0, 0.16, 1.0, duration: 1.05)) {
-                    pScale = 14.0
-                    pOpacity = 0.0
-                    ribbonSpread = 5.8
+            // Phase 3 : Grand zoom droit à travers la pince P + éclatement du spectre
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.42) {
+                withAnimation(.timingCurve(0.32, 0.0, 0.12, 1.0, duration: 1.15)) {
+                    stageScale = 20.0
+                    stageOpacity = 0.0
+                    ribbonSpread = 6.8
                     ribbonOpacity = 0.95
                 }
             }
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.15) {
-                withAnimation(.easeOut(duration: 0.4)) {
+                withAnimation(.easeOut(duration: 0.45)) {
                     ribbonOpacity = 0.0
                 }
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.65) {
                 completeIntro()
             }
         }
         .onDisappear {
             audioPlayer?.stop()
-            speechSynthesizer.stopSpeaking(at: .immediate)
         }
     }
 
-    private var bannerWidth: CGFloat {
+    private var clawHeight: CGFloat {
         #if os(tvOS)
-        return 760
+        return 190
         #else
-        return 340
+        return 96
         #endif
     }
 
-    private var logoSize: CGFloat {
+    private var lettersSize: CGFloat {
         #if os(tvOS)
-        return 110
+        return 112
         #else
-        return 54
+        return 46
         #endif
-    }
-
-    private var pFontSize: CGFloat {
-        #if os(tvOS)
-        return 220
-        #else
-        return 125
-        #endif
-    }
-
-    private func ribbon(color: Color) -> some View {
-        LinearGradient(colors: [.clear, color, .clear], startPoint: .top, endPoint: .bottom)
-            .frame(width: 18)
-            .ignoresSafeArea()
     }
 
     private func completeIntro() {
@@ -205,22 +172,22 @@ struct IntroView: View {
         case .custom:
             if let mp3Url = Bundle.main.url(forResource: "intro-audio", withExtension: "mp3"),
                let data = try? Data(contentsOf: mp3Url) {
-                playWav(data)
+                playAudioData(data)
             } else {
-                playWav(Self.makeTudumWavData())
+                playAudioData(Self.makeTudumWavData())
             }
         case .tudum:
-            playWav(Self.makeTudumWavData())
+            playAudioData(Self.makeTudumWavData())
         }
     }
 
-    private func playWav(_ wavData: Data) {
+    private func playAudioData(_ data: Data) {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try session.setActive(true)
-            let p = try AVAudioPlayer(data: wavData)
-            p.volume = 0.9
+            let p = try AVAudioPlayer(data: data)
+            p.volume = 0.95
             p.prepareToPlay()
             p.play()
             audioPlayer = p
@@ -252,31 +219,6 @@ struct IntroView: View {
             }
             pcm[i] = Int16(max(-1.0, min(1.0, sample)) * 32000.0)
         }
-        return encodeWav(pcm: pcm, sampleRate: sampleRate)
-    }
-
-    private static func makeCashRegisterWavData() -> Data {
-        let sampleRate = 44100
-        let totalSamples = Int(Double(sampleRate) * 0.8)
-        var pcm = [Int16](repeating: 0, count: totalSamples)
-        let freqs = [1318.5, 1760.0, 2637.0]
-        for i in 0..<totalSamples {
-            let t = Double(i) / Double(sampleRate)
-            var s = 0.0
-            for (idx, f) in freqs.enumerated() {
-                let start = 0.05 + Double(idx) * 0.05
-                if t >= start {
-                    let dt = t - start
-                    let env = min(dt / 0.01, 1.0) * exp(-dt * 6.5)
-                    s += sin(2.0 * .pi * f * dt) * env * 0.25
-                }
-            }
-            pcm[i] = Int16(max(-1.0, min(1.0, s)) * 32000.0)
-        }
-        return encodeWav(pcm: pcm, sampleRate: sampleRate)
-    }
-
-    private static func encodeWav(pcm: [Int16], sampleRate: Int) -> Data {
         var data = Data()
         let byteRate = UInt32(sampleRate * 2)
         let dataSize = UInt32(pcm.count * 2)

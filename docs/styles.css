@@ -331,73 +331,80 @@ button, a.btn-secondary {
 .player-hint { font-size: 0.85rem; color: var(--muted); }
 .external-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* ==================== INTRO CINÉMATIQUE PINCEFLIX (RESSERREMENT + ZOOM P) ==================== */
+/* ==================== INTRO CINÉMATIQUE PINCEFLIX (RÉTRACTION + ZOOM NETFLIX SUR LE P) ==================== */
 .intro-overlay {
   position: fixed; inset: 0; z-index: 200; background: #000;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
-  perspective: 900px;
+  perspective: 1000px;
 }
-.intro-logo-wrap {
-  position: relative; z-index: 2;
+.intro-stage {
+  position: relative; z-index: 3;
   display: flex; align-items: center; justify-content: center;
-  width: 100%; height: 100%;
+  animation: stageZoomThroughP 2.65s cubic-bezier(0.32, 0, 0.12, 1) forwards;
 }
-.intro-banner-img {
-  width: min(86vw, 560px); height: auto; object-fit: contain;
-  position: absolute;
-  animation: pinceflixCollapse 2.6s cubic-bezier(0.35, 0, 0.2, 1) forwards;
+.intro-lockup {
+  display: inline-flex; align-items: center; justify-content: center;
 }
-/* Découpe exacte de la pince de crabe rouge du logo pour le grand zoom */
-.intro-claw-zoom {
-  position: absolute;
-  width: 145px; height: 195px;
-  background-image: url("pinceflix-logo.jpg");
-  background-repeat: no-repeat;
-  background-size: 620px auto;
-  background-position: -86px -78px;
-  border-radius: 18px;
-  filter: drop-shadow(0 0 28px rgba(229, 9, 20, 0.85));
-  opacity: 0;
-  animation: pinceflixPZoom 2.6s cubic-bezier(0.32, 0, 0.16, 1) forwards;
+.intro-claw-img {
+  height: clamp(78px, 18vw, 138px); width: auto; flex: 0 0 auto;
+  filter: drop-shadow(0 0 24px rgba(229, 9, 20, 0.85));
 }
+.intro-letters {
+  display: inline-block; overflow: hidden; white-space: nowrap;
+  font-size: clamp(2.6rem, 10.5vw, 5.4rem); font-weight: 900;
+  color: #e50914; letter-spacing: 0.06em; margin-left: 4px;
+  text-shadow: 0 4px 24px rgba(229, 9, 20, 0.65);
+  max-width: 72vw;
+  animation: lettersCollapseToClaw 2.65s cubic-bezier(0.42, 0, 0.18, 1) forwards;
+}
+
 .intro-ribbons {
-  position: absolute; inset: 0; display: flex; justify-content: center; gap: 14px;
+  position: absolute; inset: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
   opacity: 0; will-change: transform, opacity;
-  animation: ribbonsNetflixZoom 2.6s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+  animation: ribbonsNetflixSpectrum 2.65s cubic-bezier(0.22, 0.1, 0.2, 1) forwards;
 }
-.ribbon {
-  width: 16px; height: 130vh; filter: blur(6px); transform: translateY(-15vh);
-}
-.r1 { background: linear-gradient(180deg, transparent, #e50914 45%, #ff2a2a 55%, transparent); }
-.r2 { background: linear-gradient(180deg, transparent, #ff6b2b 45%, #ffd166 55%, transparent); }
-.r3 { background: linear-gradient(180deg, transparent, #ffffff 45%, #e50914 55%, transparent); }
-.r4 { background: linear-gradient(180deg, transparent, #38bdf8 45%, #818cf8 55%, transparent); }
-.r5 { background: linear-gradient(180deg, transparent, #e50914 45%, #991b1b 55%, transparent); }
+.ribbon { width: 10px; height: 140vh; filter: blur(4px); }
+.c1  { background: linear-gradient(180deg, transparent, #991b1b 40%, #e50914 60%, transparent); }
+.c2  { background: linear-gradient(180deg, transparent, #e50914 40%, #ff3b30 60%, transparent); }
+.c3  { background: linear-gradient(180deg, transparent, #ff6b2b 40%, #fb923c 60%, transparent); }
+.c4  { background: linear-gradient(180deg, transparent, #facc15 40%, #fef08a 60%, transparent); }
+.c5  { background: linear-gradient(180deg, transparent, #ffffff 40%, #e50914 60%, transparent); }
+.c6  { background: linear-gradient(180deg, transparent, #38bdf8 40%, #0284c7 60%, transparent); }
+.c7  { background: linear-gradient(180deg, transparent, #6366f1 40%, #a855f7 60%, transparent); }
+.c8  { background: linear-gradient(180deg, transparent, #ec4899 40%, #e50914 60%, transparent); }
+.c9  { background: linear-gradient(180deg, transparent, #e50914 40%, #ff5e3a 60%, transparent); }
+.c10 { background: linear-gradient(180deg, transparent, #ffffff 40%, #38bdf8 60%, transparent); }
+.c11 { background: linear-gradient(180deg, transparent, #fb923c 40%, #e50914 60%, transparent); }
+.c12 { background: linear-gradient(180deg, transparent, #a855f7 40%, #6366f1 60%, transparent); }
+.c13 { background: linear-gradient(180deg, transparent, #e50914 40%, #991b1b 60%, transparent); }
+.c14 { background: linear-gradient(180deg, transparent, #ef4444 40%, #f97316 60%, transparent); }
 
 .intro-skip {
   position: absolute; right: 18px; bottom: calc(20px + var(--safe-bottom));
   z-index: 4; color: var(--muted);
 }
 
-/* Phase 1: Apparition PINCEFLIX -> Phase 2: Resserrement au centre */
-@keyframes pinceflixCollapse {
-  0%   { opacity: 0; transform: scale(0.82); }
-  22%  { opacity: 1; transform: scale(1.0); }
-  45%  { opacity: 1; transform: scale(1.02); }
-  62%  { opacity: 0; transform: scaleX(0.12) scaleY(1.05); }
-  100% { opacity: 0; transform: scaleX(0.05) scaleY(1.05); }
+/* Phase 1: Apparition -> Phase 2: Rétraction INCEFLIX dans la pince au centre */
+@keyframes lettersCollapseToClaw {
+  0%   { max-width: 72vw; opacity: 1; letter-spacing: 0.06em; margin-left: 4px; }
+  36%  { max-width: 72vw; opacity: 1; letter-spacing: 0.04em; margin-left: 4px; }
+  54%  { max-width: 0; opacity: 0; letter-spacing: -0.25em; margin-left: 0; }
+  100% { max-width: 0; opacity: 0; letter-spacing: -0.25em; margin-left: 0; }
 }
 
-/* Phase 2->3: Le P central apparaît au resserrement puis fait le grand zoom Netflix */
-@keyframes pinceflixPZoom {
-  0%, 48% { opacity: 0; transform: scale(0.75); }
-  58%     { opacity: 1; transform: scale(1.05); }
-  84%     { opacity: 0.92; transform: scale(6.8); }
-  100%    { opacity: 0; transform: scale(15); }
+/* Phase 1: Apparition -> Phase 3: Grand zoom droit à travers la pince P */
+@keyframes stageZoomThroughP {
+  0%   { opacity: 0; transform: scale(0.84); }
+  18%  { opacity: 1; transform: scale(1.0); }
+  54%  { opacity: 1; transform: scale(1.14); }
+  84%  { opacity: 0.9; transform: scale(8.5); }
+  100% { opacity: 0; transform: scale(22); }
 }
 
-@keyframes ribbonsNetflixZoom {
-  0%, 48% { opacity: 0; transform: scaleX(0.2) scaleY(0.9); }
-  64%     { opacity: 0.95; transform: scaleX(1.6) scaleY(1.1); }
-  100%    { opacity: 0; transform: scaleX(5.8) scaleY(1.3); }
+@keyframes ribbonsNetflixSpectrum {
+  0%, 48% { opacity: 0; transform: scaleX(0.15) scaleY(0.85); }
+  62%     { opacity: 0.95; transform: scaleX(1.3) scaleY(1.1); }
+  85%     { opacity: 0.8; transform: scaleX(4.2) scaleY(1.25); }
+  100%    { opacity: 0; transform: scaleX(7.5) scaleY(1.4); }
 }

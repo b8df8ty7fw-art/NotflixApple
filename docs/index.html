@@ -11,25 +11,27 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=1.5.2" />
+  <link rel="stylesheet" href="styles.css?v=1.5.3" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=1.5.3" preload="auto"></audio>
 
-  <!-- INTRO CINÉMATIQUE PINCEFLIX (RESSERREMENT + ZOOM SUR LE P) -->
+  <!-- INTRO CINÉMATIQUE PINCEFLIX (RÉTRACTION DANS LA PINCE P + ZOOM NETFLIX) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
     <div class="intro-ribbons" aria-hidden="true">
-      <span class="ribbon r1"></span>
-      <span class="ribbon r2"></span>
-      <span class="ribbon r3"></span>
-      <span class="ribbon r4"></span>
-      <span class="ribbon r5"></span>
+      <span class="ribbon c1"></span><span class="ribbon c2"></span><span class="ribbon c3"></span>
+      <span class="ribbon c4"></span><span class="ribbon c5"></span><span class="ribbon c6"></span>
+      <span class="ribbon c7"></span><span class="ribbon c8"></span><span class="ribbon c9"></span>
+      <span class="ribbon c10"></span><span class="ribbon c11"></span><span class="ribbon c12"></span>
+      <span class="ribbon c13"></span><span class="ribbon c14"></span>
     </div>
-    <div class="intro-logo-wrap">
-      <img class="intro-banner-img" src="pinceflix-logo.jpg" alt="Pinceflix" />
-      <div class="intro-claw-zoom" aria-hidden="true"></div>
+    <div class="intro-stage">
+      <div class="intro-lockup">
+        <img class="intro-claw-img" src="pince-claw.png" alt="Pinceflix" />
+        <span class="intro-letters" aria-hidden="true">INCEFLIX</span>
+      </div>
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -172,7 +174,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v1.5.2</div>
+          <div id="update-status" class="status-text">Version installée : v1.5.3</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -230,6 +232,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.5.2"></script>
+  <script src="app.js?v=1.5.3"></script>
 </body>
 </html>
