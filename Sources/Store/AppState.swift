@@ -46,6 +46,9 @@ final class AppState: ObservableObject {
     @Published var nuvioEmail: String? = nil
     @Published var isSyncingNuvio: Bool = false
     @Published var nuvioSyncStatus: String = ""
+    @Published var nuvioQRSession: NuvioQRLoginSession? = nil
+    @Published var nuvioQRStatus: String = ""
+    private var nuvioQRPollTask: Task<Void, Never>?
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
@@ -410,9 +413,69 @@ final class AppState: ObservableObject {
     }
 
     func signOutNuvio() {
+        cancelNuvioQRLogin()
         NuvioSyncService.shared.signOut()
         nuvioEmail = nil
         nuvioSyncStatus = "Déconnecté de Nuvio."
+    }
+
+    func cancelNuvioQRLogin() {
+        nuvioQRPollTask?.cancel()
+        nuvioQRPollTask = nil
+        nuvioQRSession = nil
+        nuvioQRStatus = ""
+    }
+
+    func startNuvioQRLogin() {
+        cancelNuvioQRLogin()
+        nuvioQRStatus = "Génération du QR code Nuvio..."
+        #if os(tvOS)
+        let devName = "Pinceflix Apple TV"
+        #else
+        let devName = "Pinceflix iOS/iPadOS"
+        #endif
+
+        nuvioQRPollTask = Task {
+            do {
+                let qr = try await NuvioSyncService.shared.startQRLogin(deviceName: devName)
+                guard !Task.isCancelled else { return }
+                nuvioQRSession = qr
+                nuvioQRStatus = "Scannez le QR code avec votre téléphone ou allez sur \(qr.verificationURI) et entrez le code \(qr.userCode)."
+
+                let intervalNs = UInt64(max(2, qr.pollIntervalSeconds)) * 1_000_000_000
+                for _ in 0..<120 {
+                    try? await Task.sleep(nanoseconds: intervalNs)
+                    guard !Task.isCancelled else { return }
+                    let st = (try? await NuvioSyncService.shared.pollQRLogin(qr: qr)) ?? "pending"
+                    if st == "approved" {
+                        nuvioQRStatus = "Autorisation reçue ! Connexion en cours..."
+                        let sess = try await NuvioSyncService.shared.exchangeQRLogin(qr: qr)
+                        guard !Task.isCancelled else { return }
+                        nuvioEmail = sess.email
+                        nuvioQRSession = nil
+                        nuvioQRStatus = ""
+                        nuvioSyncStatus = "Connecté par QR code (\(sess.email)) ! Import des profils..."
+                        await syncWithNuvio(pullProfiles: true)
+                        if activeProfile != nil {
+                            showProfilePicker = false
+                            await refreshHome()
+                        }
+                        return
+                    } else if st == "expired" || st == "denied" || st == "cancelled" {
+                        nuvioQRSession = nil
+                        nuvioQRStatus = "Code expiré ou refusé. Générez un nouveau QR code."
+                        return
+                    }
+                }
+                nuvioQRSession = nil
+                nuvioQRStatus = "Délai dépassé. Cliquez sur Générer un QR code pour réessayer."
+            } catch {
+                if !Task.isCancelled {
+                    nuvioQRSession = nil
+                    nuvioQRStatus = "Erreur QR code : \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     func syncWithNuvio(pullProfiles: Bool = false) async {

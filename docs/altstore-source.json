@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.5.0",
-          "date": "2026-12-20T21:55:00+01:00",
-          "localizedDescription": "v3.5.0 : Synchronisation Compte Nuvio multi-appareils + extracteur MKV natif VoiceOver sur Apple TV, iPhone, iPad et Mac Apple Silicon.",
+          "version": "3.6.0",
+          "date": "2026-12-20T23:02:00+01:00",
+          "localizedDescription": "v3.6.0 : Connexion rapide Nuvio par QR Code (nuvio.tv/link) + synchronisation profils, historique et Ma liste sur tous vos appareils.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

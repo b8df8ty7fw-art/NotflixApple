@@ -1,8 +1,8 @@
 {
-  "version": "3.5.0",
-  "build": 33,
+  "version": "3.6.0",
+  "build": 34,
   "releaseDate": "2026-12-20",
-  "notes": "v3.5.0 : Synchronisation complète via compte Nuvio (profils, addons AIOStreams, historique « Reprendre la lecture » et Ma liste entre Apple TV, iPhone, iPad, Mac et PC) + nouveau logo Mr. Krabs Apple TV + extracteur MKV natif VoiceOver sur tous les appareils Apple.",
+  "notes": "v3.6.0 : Connexion officielle Nuvio par QR Code et code court (https://nuvio.tv/link) sur Apple TV, iPhone, iPad, Mac et Web App — scannez avec votre téléphone pour autoriser l'appareil et synchroniser profils, addons AIOStreams, historique et Ma liste.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",

@@ -79,10 +79,60 @@ struct SettingsView: View {
                             appState.signOutNuvio()
                         }
                     } else {
-                        Text("Connectez votre compte Nuvio pour retrouver automatiquement tous vos profils, vos addons AIOStreams et reprendre vos épisodes entre Apple TV, iPhone, iPad, Mac et PC.")
+                        Text("Scannez le QR code avec votre téléphone (recommandé) ou connectez-vous par e-mail Nuvio pour retrouver automatiquement tous vos profils, addons AIOStreams et « Reprendre la lecture » sur tous vos appareils.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("E-mail du compte Nuvio", text: $nuvioEmailInput)
+
+                        if let qr = appState.nuvioQRSession {
+                            VStack(spacing: 12) {
+                                if let uiImg = NuvioQRCodeGenerator.image(for: qr.verificationURIComplete) {
+                                    Image(uiImage: uiImg)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 200, height: 200)
+                                        .padding(12)
+                                        .background(Color.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                                        .accessibilityLabel("QR code Nuvio. Ouvrez \(qr.verificationURI) avec le code \(qr.userCode)")
+                                }
+                                Text(qr.userCode)
+                                    .font(.system(size: 30, weight: .black, design: .monospaced))
+                                    .kerning(4)
+                                Text("Scannez avec votre téléphone ou ouvrez \(qr.verificationURI)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("En attente de validation sur Nuvio...")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+
+                            Button("Générer un nouveau QR Code") {
+                                appState.startNuvioQRLogin()
+                            }
+                            Button("Annuler le QR Code", role: .destructive) {
+                                appState.cancelNuvioQRLogin()
+                            }
+                        } else {
+                            if !appState.nuvioQRStatus.isEmpty {
+                                Text(appState.nuvioQRStatus)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            Button {
+                                appState.startNuvioQRLogin()
+                            } label: {
+                                Label("Se connecter par QR Code (téléphone)", systemImage: "qrcode")
+                            }
+                        }
+
+                        TextField("Ou e-mail du compte Nuvio", text: $nuvioEmailInput)
                             #if os(iOS)
                             .keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never)
@@ -94,7 +144,7 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         }
-                        Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter à Nuvio") {
+                        Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter par e-mail") {
                             let e = nuvioEmailInput
                             let p = nuvioPasswordInput
                             nuvioPasswordInput = ""

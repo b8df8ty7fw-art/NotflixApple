@@ -1,4 +1,30 @@
 import Foundation
+import CoreImage
+import UIKit
+
+struct NuvioQRLoginSession: Equatable {
+    let anonAccessToken: String
+    let deviceNonce: String
+    let deviceCode: String
+    let userCode: String
+    let verificationURI: String
+    let verificationURIComplete: String
+    let pollIntervalSeconds: Int
+}
+
+enum NuvioQRCodeGenerator {
+    static func image(for text: String) -> UIImage? {
+        guard let data = text.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        let ctx = CIContext()
+        guard let cg = ctx.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
 
 struct NuvioSession: Codable, Equatable {
     let email: String
@@ -197,6 +223,176 @@ final class NuvioSyncService {
 
     func signOut() {
         saveSession(nil)
+    }
+
+    // MARK: - Connexion par QR Code & Code court officiel Nuvio (https://nuvio.tv/link)
+    private struct DeviceLoginStartRow: Decodable {
+        let deviceCode: String
+        let userCode: String
+        let verificationURI: String
+        let verificationURIComplete: String
+        let pollIntervalSeconds: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case deviceCode = "device_code"
+            case userCode = "user_code"
+            case verificationURI = "verification_uri"
+            case verificationURIComplete = "verification_uri_complete"
+            case pollIntervalSeconds = "poll_interval_seconds"
+        }
+    }
+
+    private struct TvLoginPollRow: Decodable {
+        let status: String
+        let pollIntervalSeconds: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case status
+            case pollIntervalSeconds = "poll_interval_seconds"
+        }
+    }
+
+    private struct TvLoginExchangeResponse: Decodable {
+        let accessToken: String
+        let refreshToken: String
+        let expiresIn: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case accessToken = "access_token"
+            case refreshToken = "refresh_token"
+            case expiresIn = "expires_in"
+        }
+    }
+
+    private struct SupabaseUserResponse: Decodable {
+        let email: String?
+    }
+
+    func startQRLogin(deviceName: String) async throws -> NuvioQRLoginSession {
+        // 1) Session anonyme temporaire Supabase
+        guard let signUpURL = URL(string: "\(baseURL)/auth/v1/signup") else {
+            throw NuvioSyncError.networkFailed("URL invalide")
+        }
+        var sReq = URLRequest(url: signUpURL)
+        sReq.httpMethod = "POST"
+        sReq.setValue(apiKey, forHTTPHeaderField: "apikey")
+        sReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        sReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        sReq.httpBody = try JSONSerialization.data(withJSONObject: ["data": [String: String]()])
+
+        let (sData, sResp) = try await urlSession.data(for: sReq)
+        let sStatus = (sResp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(sStatus) else {
+            throw NuvioSyncError.authFailed("Impossible d'initialiser le QR code Nuvio (HTTP \(sStatus)).")
+        }
+        let anonAuth = try JSONDecoder().decode(SupabaseAuthResponse.self, from: sData)
+        let anonToken = anonAuth.accessToken
+        let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+
+        // 2) Démarrer la session device_login (code court + QR code https://nuvio.tv/link?code=...)
+        guard let rpcURL = URL(string: "\(baseURL)/rest/v1/rpc/start_device_login_session") else {
+            throw NuvioSyncError.networkFailed("URL RPC invalide")
+        }
+        var rReq = URLRequest(url: rpcURL)
+        rReq.httpMethod = "POST"
+        rReq.setValue(apiKey, forHTTPHeaderField: "apikey")
+        rReq.setValue("Bearer \(anonToken)", forHTTPHeaderField: "Authorization")
+        rReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        rReq.httpBody = try JSONSerialization.data(withJSONObject: [
+            "p_device_nonce": nonce,
+            "p_redirect_base_url": "https://nuvio.tv/link",
+            "p_device_type": "tv",
+            "p_device_name": deviceName
+        ])
+
+        let (rData, rResp) = try await urlSession.data(for: rReq)
+        let rStatus = (rResp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(rStatus),
+              let rows = try? JSONDecoder().decode([DeviceLoginStartRow].self, from: rData),
+              let first = rows.first else {
+            throw NuvioSyncError.networkFailed("Erreur génération QR code Nuvio (HTTP \(rStatus)).")
+        }
+
+        return NuvioQRLoginSession(
+            anonAccessToken: anonToken,
+            deviceNonce: nonce,
+            deviceCode: first.deviceCode,
+            userCode: first.userCode,
+            verificationURI: first.verificationURI,
+            verificationURIComplete: first.verificationURIComplete,
+            pollIntervalSeconds: max(2, first.pollIntervalSeconds ?? 3)
+        )
+    }
+
+    func pollQRLogin(qr: NuvioQRLoginSession) async throws -> String {
+        guard let url = URL(string: "\(baseURL)/rest/v1/rpc/poll_tv_login_session") else {
+            throw NuvioSyncError.networkFailed("URL poll invalide")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(qr.anonAccessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "p_code": qr.deviceCode,
+            "p_device_nonce": qr.deviceNonce
+        ])
+
+        let (data, resp) = try await urlSession.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status),
+              let rows = try? JSONDecoder().decode([TvLoginPollRow].self, from: data),
+              let first = rows.first else {
+            return "pending"
+        }
+        return first.status.lowercased()
+    }
+
+    func exchangeQRLogin(qr: NuvioQRLoginSession) async throws -> NuvioSession {
+        guard let url = URL(string: "\(baseURL)/functions/v1/tv-logins-exchange") else {
+            throw NuvioSyncError.networkFailed("URL exchange invalide")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(qr.anonAccessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "code": qr.deviceCode,
+            "device_nonce": qr.deviceNonce
+        ])
+
+        let (data, resp) = try await urlSession.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            throw NuvioSyncError.authFailed("Échec validation du QR code (HTTP \(status)).")
+        }
+        let ex = try JSONDecoder().decode(TvLoginExchangeResponse.self, from: data)
+
+        // Résoudre l'e-mail utilisateur avec le nouveau token
+        var email = "Compte Nuvio"
+        if let userURL = URL(string: "\(baseURL)/auth/v1/user") {
+            var uReq = URLRequest(url: userURL)
+            uReq.httpMethod = "GET"
+            uReq.setValue(apiKey, forHTTPHeaderField: "apikey")
+            uReq.setValue("Bearer \(ex.accessToken)", forHTTPHeaderField: "Authorization")
+            if let (uData, uResp) = try? await urlSession.data(for: uReq),
+               let uHttp = uResp as? HTTPURLResponse, (200...299).contains(uHttp.statusCode),
+               let uObj = try? JSONDecoder().decode(SupabaseUserResponse.self, from: uData),
+               let mail = uObj.email, !mail.isEmpty {
+                email = mail
+            }
+        }
+
+        let ttl = TimeInterval(max(60, Int((ex.expiresIn ?? 3600) - 60)))
+        let session = NuvioSession(
+            email: email,
+            accessToken: ex.accessToken,
+            refreshToken: ex.refreshToken,
+            expiresAt: Date().addingTimeInterval(ttl)
+        )
+        saveSession(session)
+        return session
     }
 
     private func validAccessToken() async throws -> String {

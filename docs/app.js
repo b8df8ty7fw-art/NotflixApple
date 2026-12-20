@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.5.0";
+  const APP_VERSION = "3.6.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -2699,12 +2699,16 @@
     const sess = loadNuvioSession();
     const stEl = document.getElementById("nuvio-sync-status");
     const fields = document.getElementById("nuvio-login-fields");
+    const qrBox = document.getElementById("nuvio-qr-box");
+    const btnQr = document.getElementById("btn-nuvio-qr");
     const btnIn = document.getElementById("btn-nuvio-login");
     const btnSync = document.getElementById("btn-nuvio-sync");
     const btnOut = document.getElementById("btn-nuvio-logout");
     const btnProf = document.getElementById("btn-profile-nuvio");
     if (sess && sess.email) {
       if (fields) fields.classList.add("hidden");
+      if (qrBox) qrBox.classList.add("hidden");
+      if (btnQr) btnQr.classList.add("hidden");
       if (btnIn) btnIn.classList.add("hidden");
       if (btnSync) btnSync.classList.remove("hidden");
       if (btnOut) btnOut.classList.remove("hidden");
@@ -2712,6 +2716,7 @@
       if (stEl) stEl.textContent = msg || `✅ Connecté à Nuvio (${sess.email}) — profils, historique et liste synchronisés.`;
     } else {
       if (fields) fields.classList.remove("hidden");
+      if (btnQr) btnQr.classList.remove("hidden");
       if (btnIn) btnIn.classList.remove("hidden");
       if (btnSync) btnSync.classList.add("hidden");
       if (btnOut) btnOut.classList.add("hidden");
@@ -2903,7 +2908,97 @@
     await nuvioSyncAll(true);
     loadHome();
   });
+  let nuvioQrPollTimer = null;
+  function stopNuvioQrPolling() {
+    if (nuvioQrPollTimer) { clearInterval(nuvioQrPollTimer); nuvioQrPollTimer = null; }
+  }
+  document.getElementById("btn-nuvio-qr")?.addEventListener("click", async () => {
+    stopNuvioQrPolling();
+    const qrBox = document.getElementById("nuvio-qr-box");
+    const qrImg = document.getElementById("nuvio-qr-img");
+    const qrCodeEl = document.getElementById("nuvio-qr-code");
+    const qrLinkEl = document.getElementById("nuvio-qr-link");
+    const qrHintEl = document.getElementById("nuvio-qr-hint");
+    updateNuvioUi("Génération du QR Code Nuvio...");
+    try {
+      const sRes = await fetch(`${NUVIO_URL}/auth/v1/signup`, {
+        method: "POST",
+        headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${NUVIO_APIKEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ data: {} })
+      });
+      const sData = await sRes.json();
+      if (!sRes.ok || !sData.access_token) throw new Error(`HTTP ${sRes.status}`);
+      const anonTok = sData.access_token;
+      const nonce = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Date.now()) + Math.random().toString(16).slice(2));
+
+      const dRes = await fetch(`${NUVIO_URL}/rest/v1/rpc/start_device_login_session`, {
+        method: "POST",
+        headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${anonTok}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_device_nonce: nonce, p_redirect_base_url: "https://nuvio.tv/link", p_device_type: "tv", p_device_name: "Pinceflix Web" })
+      });
+      const rows = await dRes.json();
+      const first = Array.isArray(rows) ? rows[0] : null;
+      if (!dRes.ok || !first) throw new Error("Impossible de démarrer la session QR Nuvio");
+
+      const completeUrl = first.verification_uri_complete || `https://nuvio.tv/link?code=${encodeURIComponent(first.user_code)}`;
+      if (qrImg) qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(completeUrl)}`;
+      if (qrCodeEl) qrCodeEl.textContent = first.user_code;
+      if (qrLinkEl) qrLinkEl.href = completeUrl;
+      if (qrHintEl) qrHintEl.textContent = `Scannez le QR code ou cliquez le lien (${first.verification_uri}) puis autorisez Pinceflix…`;
+      if (qrBox) qrBox.classList.remove("hidden");
+      updateNuvioUi(`QR Code prêt (${first.user_code}) — en attente d'autorisation sur Nuvio...`);
+
+      let ticks = 0;
+      const everyMs = Math.max(2500, (first.poll_interval_seconds || 3) * 1000);
+      nuvioQrPollTimer = setInterval(async () => {
+        ticks += 1;
+        if (ticks > 120) { stopNuvioQrPolling(); updateNuvioUi("QR Code expiré. Cliquez à nouveau pour en générer un neuf."); return; }
+        try {
+          const pRes = await fetch(`${NUVIO_URL}/rest/v1/rpc/poll_tv_login_session`, {
+            method: "POST",
+            headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${anonTok}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ p_code: first.device_code, p_device_nonce: nonce })
+          });
+          const pRows = await pRes.json();
+          const st = String(pRows?.[0]?.status || "pending").toLowerCase();
+          if (st === "approved") {
+            stopNuvioQrPolling();
+            updateNuvioUi("Autorisation reçue ! Connexion au compte Nuvio...");
+            const exRes = await fetch(`${NUVIO_URL}/functions/v1/tv-logins-exchange`, {
+              method: "POST",
+              headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${anonTok}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ code: first.device_code, device_nonce: nonce })
+            });
+            const ex = await exRes.json();
+            if (!exRes.ok || !ex.access_token) throw new Error("Échec de l'échange de session Nuvio");
+            let email = "Compte Nuvio";
+            try {
+              const uRes = await fetch(`${NUVIO_URL}/auth/v1/user`, {
+                headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${ex.access_token}` }
+              });
+              if (uRes.ok) { const u = await uRes.json(); if (u?.email) email = u.email; }
+            } catch {}
+            saveNuvioSession({
+              email,
+              accessToken: ex.access_token,
+              refreshToken: ex.refresh_token,
+              expiresAt: Date.now() + Math.max(60, (ex.expires_in || 3600) - 60) * 1000
+            });
+            if (qrBox) qrBox.classList.add("hidden");
+            await nuvioSyncAll(true);
+            if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) loadHome();
+          } else if (st === "expired" || st === "denied" || st === "cancelled") {
+            stopNuvioQrPolling();
+            updateNuvioUi("QR Code expiré ou refusé. Cliquez pour en générer un nouveau.");
+          }
+        } catch {}
+      }, everyMs);
+    } catch (e) {
+      updateNuvioUi(`❌ Erreur QR Code Nuvio : ${e.message || e}`);
+    }
+  });
   document.getElementById("btn-nuvio-logout")?.addEventListener("click", () => {
+    stopNuvioQrPolling();
     saveNuvioSession(null);
     updateNuvioUi("Déconnecté du compte Nuvio.");
   });
