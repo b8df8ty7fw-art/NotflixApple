@@ -95,6 +95,19 @@ final class StremioClient {
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw StremioClientError.badResponse(http.statusCode)
         }
+        // Si le serveur distant renvoie un fichier compressé gzip (0x1f 0x8b), passer par /proxy/sub
+        if data.count >= 2, data[data.startIndex] == 0x1F, data[data.index(after: data.startIndex)] == 0x8B,
+           let gw = await fetchGatewayURL(),
+           !urlString.hasPrefix(gw),
+           var comps = URLComponents(string: "\(gw)/proxy/sub") {
+            comps.queryItems = [URLQueryItem(name: "url", value: urlString)]
+            if let proxyURL = comps.url,
+               let (pData, pResp) = try? await session.data(from: proxyURL),
+               let pHttp = pResp as? HTTPURLResponse, (200...299).contains(pHttp.statusCode),
+               let pStr = String(data: pData, encoding: .utf8) {
+                return pStr
+            }
+        }
         if let utf8 = String(data: data, encoding: .utf8) {
             return utf8
         }
@@ -109,31 +122,52 @@ final class StremioClient {
 
     func fetchGatewayURL() async -> String? {
         if let cachedGatewayURL { return cachedGatewayURL }
+        let defaultCloud = "https://pinceflix-hls.onrender.com"
         guard let url = URL(string: "https://b8df8ty7fw-art.github.io/NotflixApple/gateway.json?ts=\(Int(Date().timeIntervalSince1970))") else {
-            return nil
+            cachedGatewayURL = defaultCloud
+            return defaultCloud
         }
-        guard let resp: GatewayConfig = try? await fetch(url.absoluteString) else { return nil }
-        let clean = (resp.remuxUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clean.hasPrefix("https://") else { return nil }
-        let trimmed = clean.hasSuffix("/") ? String(clean.dropLast()) : clean
-        cachedGatewayURL = trimmed
-        return trimmed
+        if let resp: GatewayConfig = try? await fetch(url.absoluteString) {
+            let clean = (resp.remuxUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.hasPrefix("https://") {
+                let trimmed = clean.hasSuffix("/") ? String(clean.dropLast()) : clean
+                cachedGatewayURL = trimmed
+                return trimmed
+            }
+        }
+        cachedGatewayURL = defaultCloud
+        return defaultCloud
     }
 
     func extractEmbeddedSubtitlesViaGateway(streamURL: String) async -> [StremioSubtitle] {
-        guard let gw = await fetchGatewayURL() else { return [] }
-        guard let encoded = streamURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let resp: SubExtractResponse = try? await fetch("\(gw)/sub/extract?url=\(encoded)"),
-              resp.ok == true else {
-            return []
+        guard let gw = await fetchGatewayURL(),
+              var comps = URLComponents(string: "\(gw)/sub/extract") else { return [] }
+        comps.queryItems = [URLQueryItem(name: "url", value: streamURL)]
+        guard let reqURL = comps.url else { return [] }
+
+        // Jusqu'à 2 essais avec timeout 35s pour absorber un réveil à froid du serveur Cloud gratuit
+        for attempt in 0..<2 {
+            var req = URLRequest(url: reqURL)
+            req.timeoutInterval = 35
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            if let (data, response) = try? await session.data(for: req),
+               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+               let resp = try? JSONDecoder().decode(SubExtractResponse.self, from: data),
+               resp.ok == true,
+               let tracks = resp.subtitleTracks, !tracks.isEmpty {
+                return tracks.map { tr in
+                    StremioSubtitle(
+                        id: "mkv_\(tr.index)",
+                        url: "\(gw)\(tr.url)",
+                        lang: tr.label
+                    )
+                }
+            }
+            if attempt == 0 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
         }
-        return (resp.subtitleTracks ?? []).map { tr in
-            StremioSubtitle(
-                id: "mkv_\(tr.index)",
-                url: "\(gw)\(tr.url)",
-                lang: tr.label
-            )
-        }
+        return []
     }
 
     // MARK: - Enrichissement TMDB en français (fr-FR)

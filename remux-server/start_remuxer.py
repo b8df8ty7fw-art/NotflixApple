@@ -640,6 +640,89 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     return sess
 
 
+def start_sub_extract_session(url: str) -> dict:
+    """Extraction ultra-rapide des sous-titres texte MKV UNIQUEMENT (-vn -an : 0 % CPU vidéo, prêt en ~2s)."""
+    direct_url = resolve_direct_url(url)
+    info = probe_media(direct_url)
+    sub_tracks = info["subtitle_tracks"]
+    if not sub_tracks:
+        return {"id": "", "subtitle_tracks": []}
+
+    sid = "sub_" + hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
+    with SESSIONS_LOCK:
+        existing = SESSIONS.get(sid)
+        if existing:
+            existing["last_access"] = time.time()
+            return existing
+
+    sdir = HLS_ROOT / sid
+    if sdir.exists():
+        shutil.rmtree(sdir, ignore_errors=True)
+    sdir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        FFMPEG_EXE,
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-probesize", "250000",
+        "-analyzeduration", "250000",
+        "-reconnect", "1",
+        "-reconnect_streamed", "1",
+        "-reconnect_delay_max", "5",
+        "-user_agent", "Mozilla/5.0",
+        "-i", direct_url,
+        "-vn", "-an",
+    ]
+    extracted_subs = []
+    for st in sub_tracks[:4]:
+        sub_fname = f"sub_{st['index']}.vtt"
+        cmd += ["-map", f"0:s:{st['index']}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", sub_fname]
+        extracted_subs.append({
+            "index": st["index"],
+            "lang": st["lang"],
+            "label": st["label"],
+            "isFrench": st["isFrench"],
+            "isForced": st["isForced"],
+            "url": f"/hls/{sid}/{sub_fname}",
+        })
+
+    log(f"[SubExtract] Session {sid} | {len(extracted_subs)} pistes texte (-vn -an)")
+    log_file = open(sdir / "ffmpeg.log", "wb")
+    proc = subprocess.Popen(cmd, cwd=str(sdir), stdout=subprocess.DEVNULL, stderr=log_file)
+
+    sess = {
+        "id": sid,
+        "url": url,
+        "dir": str(sdir),
+        "proc": proc,
+        "log_file": log_file,
+        "mode": "sub-only",
+        "playlist_name": "",
+        "selected_audio": 0,
+        "audio_tracks": [],
+        "mux_audio_tracks": [],
+        "subtitle_tracks": extracted_subs,
+        "start_sec": 0.0,
+        "duration": info["duration"],
+        "last_access": time.time(),
+    }
+
+    # Attend jusqu'à 8s que la 1re piste VTT contienne déjà des dialogues (ou que ffmpeg termine)
+    first_vtt = sdir / f"sub_{sub_tracks[0]['index']}.vtt"
+    deadline = time.time() + 8.0
+    while time.time() < deadline:
+        if first_vtt.is_file() and first_vtt.stat().st_size > 120:
+            break
+        if proc.poll() is not None:
+            break
+        time.sleep(0.15)
+
+    with SESSIONS_LOCK:
+        SESSIONS[sid] = sess
+        cleanup_old_sessions(keep_sid=sid)
+    return sess
+
+
 class HLSHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -720,12 +803,13 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.1.0",
+                "version": "3.2.0",
                 "hls": True,
                 "multiAudio": True,
                 "multiAudioMaster": True,
                 "embeddedSubs": True,
                 "subExtract": True,
+                "fastSubExtract": True,
                 "prewarm": True,
             })
             return
@@ -768,7 +852,7 @@ class HLSHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": False, "error": "Paramètre url manquant"}, status=400)
                 return
             try:
-                sess = start_hls_session(target_url, single_audio=True)
+                sess = start_sub_extract_session(target_url)
                 self.send_json({
                     "ok": True,
                     "sessionId": sess["id"],

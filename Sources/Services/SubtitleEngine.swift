@@ -127,7 +127,7 @@ final class SubtitleVoiceController: ObservableObject {
     @Published var isLoadingSubtitles: Bool = false
     @Published var statusMessage: String = ""
     @Published var isReadingEnabled: Bool = true
-    @Published var readMode: SubtitleReadMode = .frenchSpeech
+    @Published var readMode: SubtitleReadMode = .voiceOver
     @Published var speechRate: Float = 0.54
     @Published var timeOffset: Double = 0.0
 
@@ -172,10 +172,15 @@ final class SubtitleVoiceController: ObservableObject {
             self.lastSpokenCueId = nil
             self.statusMessage = parsed.isEmpty ? "Sous-titres en cours d'extraction..." : "\(parsed.count) lignes chargées"
 
-            if isGrowingVTT || urlString.contains("/hls/") && urlString.hasSuffix(".vtt") {
+            if isGrowingVTT || (urlString.contains("/hls/") && urlString.hasSuffix(".vtt")) {
                 growingRefreshTask = Task { [weak self] in
-                    for _ in 0..<18 {
-                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    let delays: [UInt64] = [
+                        1_500_000_000, 2_500_000_000, 3_500_000_000, 4_500_000_000,
+                        5_000_000_000, 5_000_000_000, 6_000_000_000, 6_000_000_000,
+                        8_000_000_000, 8_000_000_000, 10_000_000_000, 10_000_000_000
+                    ]
+                    for ns in delays {
+                        try? await Task.sleep(nanoseconds: ns)
                         guard !Task.isCancelled, let self else { return }
                         if let updatedRaw = try? await StremioClient.shared.downloadSubtitleText(from: urlString) {
                             let updated = SubtitleParser.parse(updatedRaw)
@@ -302,11 +307,14 @@ final class SubtitleVoiceController: ObservableObject {
     private func speak(_ text: String) {
         switch readMode {
         case .voiceOver:
-            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans couper l'audio
+            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans file bloquante ni coupure audio
             if UIAccessibility.isVoiceOverRunning {
                 let attributed = NSAttributedString(
                     string: text,
-                    attributes: [.accessibilitySpeechLanguage: "fr-FR"]
+                    attributes: [
+                        .accessibilitySpeechLanguage: "fr-FR",
+                        .accessibilitySpeechQueueAnnouncement: false
+                    ]
                 )
                 UIAccessibility.post(notification: .announcement, argument: attributed)
             }

@@ -1,8 +1,8 @@
 {
-  "version": "3.3.1",
-  "build": 30,
+  "version": "3.3.2",
+  "build": 31,
   "releaseDate": "2026-12-20",
-  "notes": "v3.3.1 : Passerelle Cloud permanente 24h/24 (https://pinceflix-hls.onrender.com, fonctionne PC éteint) + nom unifié Pinceflix + Top Shelf dynamique Apple TV + VoiceOver 100 % français.",
+  "notes": "v3.3.2 : Apple TV HUD réaffichable instantanément après Masquer (Clic central, Haut/Bas, Play/Pause ou Menu) + extraction sous-titres VOSTFR/MKV ultra-rapide (-vn -an) pour lecture vocale VoiceOver Apple 100 % français.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",

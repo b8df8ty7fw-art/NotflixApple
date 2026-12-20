@@ -807,9 +807,13 @@ struct PlayerScreen: View {
     @State private var showControls = true
     @State private var failoverTask: Task<Void, Never>?
     @State private var hideControlsTask: Task<Void, Never>?
+    @State private var subExtractTask: Task<Void, Never>?
     @State private var lastProgressSavedAt: Date = .distantPast
     @State private var seekFlashDelta: Int = 0
     @State private var seekFlashHideTask: Task<Void, Never>?
+    #if os(tvOS)
+    @FocusState private var hiddenRemoteFocus: Bool
+    #endif
 
     private var nextEpisode: VideoEpisode? {
         guard let epId = activeEpisodeId,
@@ -822,6 +826,31 @@ struct PlayerScreen: View {
         ZStack {
             VLCVideoSurface(controller: vlc)
                 .ignoresSafeArea()
+                #if os(tvOS)
+                .overlay {
+                    // Cible focusable permanente quand le HUD est masqué : permet à Clic, Haut/Bas, Gauche/Droite, Play/Pause et Menu de fonctionner !
+                    if !showControls {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showControls = true
+                            }
+                            scheduleAutoHideControls()
+                        } label: {
+                            Color.clear
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focused($hiddenRemoteFocus)
+                        .accessibilityLabel("Afficher les contrôles du lecteur")
+                        .onAppear {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                hiddenRemoteFocus = true
+                            }
+                        }
+                    }
+                }
+                #endif
                 #if os(iOS)
                 .overlay {
                     if !isVoiceOverEnabled {
@@ -1139,6 +1168,13 @@ struct PlayerScreen: View {
             }
         }
         #if os(tvOS)
+        .onChange(of: showControls) { _, visible in
+            if !visible {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    hiddenRemoteFocus = true
+                }
+            }
+        }
         .onPlayPauseCommand {
             vlc.togglePlayPause()
             withAnimation { showControls = true }
@@ -1380,16 +1416,26 @@ struct PlayerScreen: View {
             scheduleAutoHideControls()
         }
         .task {
-            if let subURL = request.selectedSubtitle?.url {
-                await subtitleController.load(from: subURL)
-            } else if let streamStr = request.streams[safe: request.startIndex]?.playableURL?.absoluteString {
-                await ensureMkvVoiceOverSubtitles(for: streamStr)
+            let streamStr = request.streams[safe: request.startIndex]?.playableURL?.absoluteString
+            if let sub = request.selectedSubtitle, sub.isFrench {
+                await subtitleController.load(from: sub.url)
+                if subtitleController.cuesCount == 0, let streamStr {
+                    await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+                }
+            } else if let streamStr {
+                await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+                if subtitleController.cuesCount == 0, let fallbackSub = request.selectedSubtitle {
+                    await subtitleController.load(from: fallbackSub.url)
+                }
+            } else if let sub = request.selectedSubtitle {
+                await subtitleController.load(from: sub.url)
             }
         }
         .onDisappear {
             persistProgressNow()
             failoverTask?.cancel()
             hideControlsTask?.cancel()
+            subExtractTask?.cancel()
             vlc.onTimeUpdate = nil
             vlc.stop()
             subtitleController.detach()
@@ -1470,19 +1516,31 @@ struct PlayerScreen: View {
         }
     }
 
-    private func ensureMkvVoiceOverSubtitles(for streamStr: String) async {
-        guard !activeSubtitles.contains(where: \.isFrench) else { return }
+    private func ensureMkvVoiceOverSubtitles(for streamStr: String, force: Bool = false) async {
+        if !force, activeSubtitles.contains(where: \.isFrench), subtitleController.cuesCount > 0 {
+            return
+        }
+        subtitleController.statusMessage = "Extraction sous-titres FR (MKV)..."
         let extracted = await StremioClient.shared.extractEmbeddedSubtitlesViaGateway(streamURL: streamStr)
-        guard !extracted.isEmpty else { return }
+        guard !extracted.isEmpty else {
+            if subtitleController.cuesCount == 0 {
+                subtitleController.statusMessage = "Aucun ST texte MKV trouvé"
+            }
+            return
+        }
         let existingIds = Set(activeSubtitles.map(\.id))
         let fresh = extracted.filter { !existingIds.contains($0.id) }
         if !fresh.isEmpty {
             activeSubtitles.insert(contentsOf: fresh, at: 0)
         }
-        if activeSelectedSub == nil, let first = fresh.first ?? extracted.first {
-            activeSelectedSub = first
+        let allMkv = extracted
+        let preferred = allMkv.first(where: { $0.isFrench && !$0.displayLabel.lowercased().contains("forc") })
+            ?? allMkv.first(where: \.isFrench)
+            ?? allMkv.first
+        if let chosen = preferred, (force || activeSelectedSub == nil || subtitleController.cuesCount == 0) {
+            activeSelectedSub = chosen
             vlc.disableEmbeddedSubtitles()
-            await subtitleController.load(from: first.url, isGrowingVTT: true)
+            await subtitleController.load(from: chosen.url, isGrowingVTT: true)
         }
     }
 
@@ -1490,6 +1548,7 @@ struct PlayerScreen: View {
         guard let base = appState.activeBaseURL else { return }
         persistProgressNow()
         statusMessage = "Chargement de \(ep.displayTitle)..."
+        subExtractTask?.cancel()
         vlc.stop()
         subtitleController.clearSubtitles()
 
@@ -1511,12 +1570,15 @@ struct PlayerScreen: View {
         activeSubtitles = newSubs
         activeSelectedSub = newSubs.first(where: \.isFrench) ?? newSubs.first
 
-        if let subURL = activeSelectedSub?.url {
-            await subtitleController.load(from: subURL)
-        } else if let streamStr = newStreams.first?.playableURL?.absoluteString {
-            Task { await ensureMkvVoiceOverSubtitles(for: streamStr) }
-        }
         playSource(at: 0, resetAttempts: true, startAt: 0)
+        if let sub = activeSelectedSub, sub.isFrench {
+            await subtitleController.load(from: sub.url)
+            if subtitleController.cuesCount == 0, let streamStr = newStreams.first?.playableURL?.absoluteString {
+                await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+            }
+        } else if let streamStr = newStreams.first?.playableURL?.absoluteString {
+            await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+        }
     }
 
     private func playSource(at idx: Int, resetAttempts: Bool, startAt: Double = 0) {
@@ -1536,6 +1598,15 @@ struct PlayerScreen: View {
             preferFrenchAudio: appState.preferFrenchAudio,
             hasExternalSubtitles: activeSelectedSub != nil
         )
+
+        // Si on bascule manuellement sur une autre source MKV sans ST FR déjà chargés, extraire ses ST MKV pour VoiceOver
+        if resetAttempts && (activeSelectedSub == nil || activeSelectedSub?.id.hasPrefix("mkv_") == true || subtitleController.cuesCount == 0) {
+            let streamStr = url.absoluteString
+            subExtractTask?.cancel()
+            subExtractTask = Task {
+                await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+            }
+        }
 
         failoverTask = Task {
             for _ in 0..<14 {

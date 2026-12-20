@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.3.1";
+  const APP_VERSION = "3.3.2";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
