@@ -156,6 +156,14 @@ final class SubtitleVoiceController: ObservableObject {
         stopSpeaking()
     }
 
+    func prepareAudioSession() {
+        configureAudioSession()
+    }
+
+    func updateExternalTime(seconds: Double, isPlaying: Bool) {
+        handleTimeUpdate(seconds: seconds, isPlaying: isPlaying)
+    }
+
     func stopSpeaking() {
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)

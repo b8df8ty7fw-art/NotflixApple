@@ -8,12 +8,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "1.6.1"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: "15"
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
-    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_IDENTITY: ""
+
+packages:
+  VLCKit:
+    url: https://github.com/rsalesas/VLCKit.git
+    from: 3.6.6
 
 targets:
   NotflixApple-iOS:
@@ -21,6 +26,9 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+    dependencies:
+      - package: VLCKit
+        product: VLCKit
     settings:
       base:
         PRODUCT_NAME: NotflixApple
@@ -37,6 +45,9 @@ targets:
     platform: tvOS
     sources:
       - path: Sources
+    dependencies:
+      - package: VLCKit
+        product: VLCKit
     settings:
       base:
         PRODUCT_NAME: NotflixAppleTV

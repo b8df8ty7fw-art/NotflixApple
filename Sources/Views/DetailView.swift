@@ -330,116 +330,208 @@ struct PlayerScreen: View {
     let request: PlaybackRequest
 
     @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
+    @StateObject private var vlc = VLCPlayerController()
+    @StateObject private var subtitleController = SubtitleVoiceController()
+
     @State private var currentIndex: Int = 0
     @State private var triedCount: Int = 0
     @State private var statusMessage: String = ""
     @State private var showSourcesSheet = false
+    @State private var showAudioSheet = false
+    @State private var showControls = true
     @State private var failoverTask: Task<Void, Never>?
-    @StateObject private var subtitleController = SubtitleVoiceController()
 
     var body: some View {
         ZStack {
-            if let player {
-                VideoPlayer(player: player)
-                    .ignoresSafeArea()
-            } else {
-                Color.black.ignoresSafeArea()
-            }
-
-            // Accessible subtitle overlay, auto-failover status & source controls
-            VStack {
-                HStack(spacing: 10) {
-                    #if os(iOS)
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.white.opacity(0.9))
-                    }
-                    .accessibilityLabel("Fermer le lecteur")
-                    #endif
-
-                    if !statusMessage.isEmpty {
-                        Text(statusMessage)
-                            .font(.caption.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.black.opacity(0.75))
-                            .clipShape(Capsule())
-                    }
-
-                    Spacer()
-
-                    if request.streams.count > 1 {
-                        Button {
-                            switchToNextSource(manual: true)
-                        } label: {
-                            Label("Suivante", systemImage: "forward.end.fill")
-                                .font(.caption.bold())
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color.black.opacity(0.75))
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
-                        .accessibilityLabel("Passer à la source suivante")
-
-                        Button {
-                            showSourcesSheet = true
-                        } label: {
-                            Label("Sources (\(currentIndex + 1)/\(request.streams.count))", systemImage: "list.bullet")
-                                .font(.caption.bold())
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color.black.opacity(0.75))
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
-                        .accessibilityLabel("Choisir une autre source")
-                    }
-
-                    if request.subtitleURL != nil {
-                        Button {
-                            subtitleController.isReadingEnabled.toggle()
-                            if !subtitleController.isReadingEnabled {
-                                subtitleController.stopSpeaking()
-                            }
-                        } label: {
-                            Label(
-                                subtitleController.isReadingEnabled ? "Voix ST : ON" : "Voix ST : OFF",
-                                systemImage: subtitleController.isReadingEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
-                            )
-                            .font(.caption.bold())
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color.black.opacity(0.75))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
-                        }
-                        .accessibilityLabel(subtitleController.isReadingEnabled ? "Lecture vocale des sous-titres activée" : "Lecture vocale des sous-titres désactivée")
+            VLCVideoSurface(controller: vlc)
+                .ignoresSafeArea()
+                #if os(iOS)
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showControls.toggle()
                     }
                 }
-                .padding()
+                #endif
+
+            if vlc.isBuffering {
+                ProgressView("Chargement du flux MKV/MP4...")
+                    .tint(.red)
+                    .foregroundStyle(.white)
+                    .padding(18)
+                    .background(Color.black.opacity(0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+
+            VStack {
+                if showControls {
+                    HStack(spacing: 10) {
+                        #if os(iOS)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.largeTitle)
+                                .foregroundStyle(.white.opacity(0.92))
+                        }
+                        .accessibilityLabel("Fermer le lecteur")
+                        #endif
+
+                        if !statusMessage.isEmpty {
+                            Text(statusMessage)
+                                .font(.caption.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.78))
+                                .clipShape(Capsule())
+                        }
+
+                        Spacer()
+
+                        if vlc.audioTracks.count > 1 {
+                            Button {
+                                showAudioSheet = true
+                            } label: {
+                                Label("Audio", systemImage: "waveform")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color.black.opacity(0.78))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Choisir la piste audio")
+                        }
+
+                        if request.streams.count > 1 {
+                            Button {
+                                switchToNextSource(manual: true)
+                            } label: {
+                                Label("Suivante", systemImage: "forward.end.fill")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color.black.opacity(0.78))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Passer à la source suivante")
+
+                            Button {
+                                showSourcesSheet = true
+                            } label: {
+                                Label("Sources (\(currentIndex + 1)/\(request.streams.count))", systemImage: "list.bullet")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Color.black.opacity(0.78))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Choisir une autre source")
+                        }
+
+                        if request.subtitleURL != nil {
+                            Button {
+                                subtitleController.isReadingEnabled.toggle()
+                                if !subtitleController.isReadingEnabled {
+                                    subtitleController.stopSpeaking()
+                                }
+                            } label: {
+                                Label(
+                                    subtitleController.isReadingEnabled ? "Voix ST : ON" : "Voix ST : OFF",
+                                    systemImage: subtitleController.isReadingEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+                                )
+                                .font(.caption.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(subtitleController.isReadingEnabled ? Color.red.opacity(0.9) : Color.black.opacity(0.78))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                            }
+                            .accessibilityLabel(subtitleController.isReadingEnabled ? "Lecture vocale des sous-titres activée" : "Lecture vocale des sous-titres désactivée")
+                        }
+                    }
+                    .padding()
+                }
 
                 Spacer()
 
+                // Sous-titres adaptés haute lisibilité (toujours visibles même quand les contrôles sont masqués)
                 if !subtitleController.currentText.isEmpty {
                     Text(subtitleController.currentText)
                         .font(subtitleFont)
-                        .fontWeight(.semibold)
+                        .fontWeight(.bold)
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, 20)
                         .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.78))
+                        .background(Color.black.opacity(0.84))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .padding(.horizontal, 24)
-                        .padding(.bottom, subtitleBottomPadding)
+                        .padding(.bottom, showControls ? 8 : subtitleBottomPadding)
                         .accessibilityHidden(true)
+                }
+
+                if showControls {
+                    VStack(spacing: 10) {
+                        #if os(iOS)
+                        if vlc.durationSeconds > 1 {
+                            HStack(spacing: 10) {
+                                Text(formatTime(vlc.currentTimeSeconds))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.white)
+                                Slider(
+                                    value: Binding(
+                                        get: { vlc.currentTimeSeconds },
+                                        set: { vlc.seek(toSeconds: $0) }
+                                    ),
+                                    in: 0...max(vlc.durationSeconds, 1)
+                                )
+                                .tint(.red)
+                                Text(formatTime(vlc.durationSeconds))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                        #endif
+
+                        HStack(spacing: 28) {
+                            Button {
+                                vlc.seek(by: -15)
+                            } label: {
+                                Image(systemName: "gobackward.15")
+                                    .font(.title2)
+                                    .foregroundStyle(.white)
+                            }
+                            .accessibilityLabel("Reculer de 15 secondes")
+
+                            Button {
+                                vlc.togglePlayPause()
+                            } label: {
+                                Image(systemName: vlc.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                    .font(.system(size: 44))
+                                    .foregroundStyle(.white)
+                            }
+                            .accessibilityLabel(vlc.isPlaying ? "Mettre en pause" : "Lire")
+
+                            Button {
+                                vlc.seek(by: 15)
+                            } label: {
+                                Image(systemName: "goforward.15")
+                                    .font(.title2)
+                                    .foregroundStyle(.white)
+                            }
+                            .accessibilityLabel("Avancer de 15 secondes")
+                        }
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 22)
+                        .background(Color.black.opacity(0.72))
+                        .clipShape(Capsule())
+                    }
+                    .padding(.bottom, 16)
                 }
             }
         }
@@ -480,12 +572,44 @@ struct PlayerScreen: View {
                 }
             }
         }
+        .sheet(isPresented: $showAudioSheet) {
+            NavigationStack {
+                List {
+                    ForEach(vlc.audioTracks) { track in
+                        Button {
+                            vlc.selectAudioTrack(track.id)
+                            showAudioSheet = false
+                        } label: {
+                            HStack {
+                                Text(track.name)
+                                    .foregroundStyle(track.id == vlc.currentAudioTrackId ? .red : .primary)
+                                Spacer()
+                                if track.id == vlc.currentAudioTrackId {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Piste audio")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Fermer") { showAudioSheet = false }
+                    }
+                }
+            }
+        }
         .onAppear {
             subtitleController.configure(
                 enabled: appState.autoReadSubtitles,
                 mode: appState.subtitleReadMode,
                 rate: appState.subtitleSpeechRate
             )
+            subtitleController.prepareAudioSession()
+            vlc.onTimeUpdate = { [weak subtitleController] secs, playing in
+                subtitleController?.updateExternalTime(seconds: secs, isPlaying: playing)
+            }
             playSource(at: request.startIndex, resetAttempts: true)
         }
         .task {
@@ -496,9 +620,9 @@ struct PlayerScreen: View {
         .onDisappear {
             failoverTask?.cancel()
             failoverTask = nil
+            vlc.onTimeUpdate = nil
+            vlc.stop()
             subtitleController.detach()
-            player?.pause()
-            player = nil
         }
     }
 
@@ -513,36 +637,23 @@ struct PlayerScreen: View {
         let stream = request.streams[idx]
         statusMessage = "Source \(idx + 1)/\(request.streams.count) • \(stream.displayName)"
 
-        let item = AVPlayerItem(url: url)
-        if let existing = player {
-            existing.replaceCurrentItem(with: item)
-            existing.play()
-        } else {
-            let p = AVPlayer(playerItem: item)
-            player = p
-            subtitleController.attach(to: p)
-            p.play()
-        }
+        vlc.play(url: url)
 
-        // Surveillance automatique : si le flux échoue ou ne démarre pas sous 5 s, bascule sur le suivant
+        // Bascule automatique : si VLC signale une erreur ou ne démarre pas sous 7 s, essai du flux suivant
         failoverTask = Task {
-            for _ in 0..<10 {
+            for _ in 0..<14 {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 if Task.isCancelled { return }
-                let state = await MainActor.run { () -> String in
-                    if item.status == .failed || item.error != nil {
-                        return "failed"
-                    }
-                    if player?.timeControlStatus == .playing && item.status == .readyToPlay {
-                        return "playing"
-                    }
+                let outcome = await MainActor.run { () -> String in
+                    if vlc.didFail { return "failed" }
+                    if vlc.isPlaying && vlc.currentTimeSeconds > 0.3 { return "playing" }
                     return "loading"
                 }
-                if state == "failed" {
+                if outcome == "failed" {
                     await MainActor.run { switchToNextSource(manual: false) }
                     return
                 }
-                if state == "playing" {
+                if outcome == "playing" {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     if !Task.isCancelled {
                         await MainActor.run { statusMessage = "" }
@@ -553,7 +664,7 @@ struct PlayerScreen: View {
 
             if !Task.isCancelled {
                 await MainActor.run {
-                    if player?.timeControlStatus != .playing && item.status != .readyToPlay {
+                    if !vlc.isPlaying && vlc.currentTimeSeconds < 0.3 {
                         switchToNextSource(manual: false)
                     } else {
                         statusMessage = ""
@@ -568,7 +679,7 @@ struct PlayerScreen: View {
             statusMessage = "Source indisponible."
             return
         }
-        let maxAttempts = min(request.streams.count, 8)
+        let maxAttempts = min(request.streams.count, 10)
         if !manual && triedCount >= maxAttempts {
             statusMessage = "Aucune source lisible (\(maxAttempts) testées). Ouvrez Sources."
             return
@@ -580,11 +691,20 @@ struct PlayerScreen: View {
         playSource(at: nextIdx, resetAttempts: manual)
     }
 
+    private func formatTime(_ secs: Double) -> String {
+        let total = max(0, Int(secs))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+
     private var subtitleFont: Font {
         #if os(tvOS)
         return .title2
         #else
-        return .body
+        return .title3
         #endif
     }
 
@@ -592,7 +712,7 @@ struct PlayerScreen: View {
         #if os(tvOS)
         return 70
         #else
-        return 50
+        return 36
         #endif
     }
 }

@@ -48,7 +48,7 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.6.1";
+  const APP_VERSION = "1.7.0";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -754,15 +754,21 @@
     mkvNotice.classList.add("hidden");
     clearTimeout(playbackCheckTimer);
 
-    videoEl.src = streamUrl;
+    const remuxBase = (state.settings.remuxUrl || "").trim().replace(/\/+$/, "");
+    const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl);
+    const playUrl = (remuxBase && !alreadySafari)
+      ? `${remuxBase}/remux.mp4?url=${encodeURIComponent(streamUrl)}`
+      : streamUrl;
+
+    videoEl.src = playUrl;
     videoEl.play().catch(() => {});
 
-    // Auto-failover : si ce flux ne démarre pas sous 4 s, passer automatiquement au suivant !
+    // Auto-failover : si ce flux ne démarre pas sous 4-8 s, passer automatiquement au suivant !
     playbackCheckTimer = setTimeout(() => {
       if (videoEl.readyState < 2 || videoEl.error) {
         tryNextSourceOrFallback("délai dépassé");
       }
-    }, 4200);
+    }, remuxBase ? 8500 : 4200);
   }
 
   function tryNextSourceOrFallback(reason) {
@@ -997,6 +1003,7 @@
   const setIntroSound = document.getElementById("set-intro-sound");
   const setAutoPlay = document.getElementById("set-autoplay");
   const setPlayer = document.getElementById("set-player");
+  const setRemux = document.getElementById("set-remux");
   const setAutoRead = document.getElementById("set-autoread");
   const setMode = document.getElementById("set-mode");
   const setRate = document.getElementById("set-rate");
@@ -1005,6 +1012,7 @@
   setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
   setAutoPlay.checked = state.settings.autoPlayFirst;
   setPlayer.value = state.settings.defaultPlayer || "auto";
+  if (setRemux) setRemux.value = state.settings.remuxUrl || "";
   setAutoRead.checked = state.settings.autoRead;
   setMode.value = state.settings.mode;
   setRate.value = String(state.settings.rate);
@@ -1013,6 +1021,7 @@
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   setPlayer.addEventListener("change", () => { state.settings.defaultPlayer = setPlayer.value; saveState(); });
+  if (setRemux) setRemux.addEventListener("change", () => { state.settings.remuxUrl = setRemux.value.trim(); saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });

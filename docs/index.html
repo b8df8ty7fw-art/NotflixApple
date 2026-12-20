@@ -11,12 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=1.6.1" />
+  <link rel="stylesheet" href="styles.css?v=1.7.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=1.6.1" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=1.7.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -28,8 +28,8 @@
       <span class="ribbon c13"></span><span class="ribbon c14"></span>
     </div>
     <div class="intro-logo-wrap">
-      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=1.6.1" alt="Pinceflix" />
-      <img class="intro-claw-zoom-img" src="pince-claw.png?v=1.6.1" alt="" aria-hidden="true" />
+      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=1.7.0" alt="Pinceflix" />
+      <img class="intro-claw-zoom-img" src="pince-claw.png?v=1.7.0" alt="" aria-hidden="true" />
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -139,6 +139,9 @@
             <option value="web">Toujours dans Safari (avec sous-titres vocaux)</option>
           </select>
 
+          <label class="field-label" for="set-remux">Passerelle MKV → Safari (optionnel, ex. http://IP_PC:8787)</label>
+          <input id="set-remux" class="input" type="url" placeholder="http://192.168.x.x:8787" />
+
           <label class="toggle-row">
             <span>Lire automatiquement les sous-titres FR à voix haute</span>
             <input id="set-autoread" type="checkbox" />
@@ -172,7 +175,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v1.6.0</div>
+          <div id="update-status" class="status-text">Version installée : v1.7.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -245,6 +248,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.6.1"></script>
+  <script src="app.js?v=1.7.0"></script>
 </body>
 </html>

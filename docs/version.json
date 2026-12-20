@@ -1,8 +1,8 @@
 {
-  "version": "1.6.1",
-  "build": 14,
+  "version": "1.7.0",
+  "build": 15,
   "releaseDate": "2026-12-20",
-  "notes": "Audio J'aime l'argent complet sans coupure + retour à l'animation d'intro fluide avec le vrai logo PINCEFLIX.",
+  "notes": "Moteur VLCKit natif (lecture 100% MKV + VoiceOver sous-titres sur iOS/iPadOS/Apple TV) + passerelle MKV->Safari optionnelle.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa"
