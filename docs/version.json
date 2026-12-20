@@ -1,8 +1,8 @@
 {
-  "version": "3.7.1",
-  "build": 37,
-  "releaseDate": "2026-12-20",
-  "notes": "v3.7.1 : Barre supérieure Apple TV unifiée avec l'icône de profil placée tout en haut à l'extrémité droite (sur la même ligne que Accueil • Recherche • Au hasard • Mon Pinceflix), et isolation stricte de « Reprendre la lecture » et « Ma liste » par profil Nuvio (aucun mélange entre profils).",
+  "version": "3.7.2",
+  "build": 38,
+  "releaseDate": "2026-12-21",
+  "notes": "v3.7.2 : Correction définitive du blocage focus sur « Modifier » dans le sélecteur de profils Apple TV (focusSection), interface « Au hasard » à positionnement 100 % fixe (zéro saut du bouton « Autre tirage »), et synopsis + titres + épisodes 100 % en français partout (y compris sans clé TMDB).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",

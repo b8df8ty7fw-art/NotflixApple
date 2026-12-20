@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.7.1";
+  const APP_VERSION = "3.7.2";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -231,52 +231,104 @@
     </svg>`;
   }
 
-  // ==================== ENRICHISSEMENT TMDB FR ====================
+  // ==================== ENRICHISSEMENT TMDB FR (AVEC OU SANS CLÉ TMDB) ====================
+  const PUBLIC_TMDB_FR_BASE = "https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D";
+
+  function mergeFrenchVideos(baseVideos, frVideos) {
+    if (!Array.isArray(baseVideos) || !baseVideos.length) return frVideos || baseVideos;
+    if (!Array.isArray(frVideos) || !frVideos.length) return baseVideos;
+    const map = new Map();
+    for (const v of frVideos) {
+      if (v.season != null && v.episode != null) map.set(`${v.season}:${v.episode}`, v);
+    }
+    return baseVideos.map(ep => {
+      const fr = (ep.season != null && ep.episode != null) ? map.get(`${ep.season}:${ep.episode}`) : null;
+      if (!fr) return ep;
+      const frTitle = fr.title || fr.name || "";
+      const frOverview = (fr.overview || "").trim();
+      return Object.assign({}, ep, {
+        title: frTitle || ep.title,
+        name: frTitle || ep.name,
+        overview: frOverview || ep.overview,
+        thumbnail: ep.thumbnail || fr.thumbnail
+      });
+    });
+  }
+
   async function enrichMetaFrench(meta) {
     const prof = activeProfile();
-    const key = (prof?.tmdbKey || "").trim();
+    const key = (prof?.tmdbKey || state.settings.globalTmdbKey || "").trim();
     if (!meta || !meta.id) return meta;
-    if (!key) return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
 
     const cacheKey = `${meta.type}:${meta.id}`;
     if (tmdbCache.has(cacheKey)) {
-      return Object.assign({}, meta, tmdbCache.get(cacheKey));
+      const cached = tmdbCache.get(cacheKey);
+      return Object.assign({}, meta, cached, {
+        videos: cached._frVideos ? mergeFrenchVideos(meta.videos, cached._frVideos) : meta.videos
+      });
     }
 
-    try {
-      let tmdbId = null;
-      let imdbId = meta.id.startsWith("tt") ? meta.id : (meta.imdb_id || null);
-      const isMovie = meta.type === "movie";
+    // 1) TMDB API directe fr-FR si une clé est présente
+    if (key) {
+      try {
+        let tmdbId = null;
+        const imdbId = meta.id.startsWith("tt") ? meta.id : (meta.imdb_id || null);
+        const isMovie = meta.type === "movie";
 
-      if (meta.id.startsWith("tmdb:")) {
-        tmdbId = meta.id.split(":")[1];
-      } else if (imdbId) {
-        const find = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
-        const hit = isMovie ? (find.movie_results || [])[0] : (find.tv_results || [])[0];
-        if (hit) tmdbId = hit.id;
-      }
+        if (meta.id.startsWith("tmdb:")) {
+          tmdbId = meta.id.split(":")[1];
+        } else if (imdbId) {
+          const find = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+          const hit = isMovie ? (find.movie_results || [])[0] : (find.tv_results || [])[0];
+          if (hit) tmdbId = hit.id;
+        }
 
-      if (!tmdbId) return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
-
-      const endpoint = isMovie ? "movie" : "tv";
-      const det = await fetchJson(`https://api.themoviedb.org/3/${endpoint}/${tmdbId}?api_key=${encodeURIComponent(key)}&language=fr-FR&append_to_response=external_ids`);
-      const resolvedImdb = imdbId || det.external_ids?.imdb_id || det.imdb_id || null;
-
-      const patch = {
-        tmdbId: tmdbId,
-        name: det.title || det.name || meta.name,
-        description: det.overview || meta.description,
-        genres: (det.genres || []).length ? det.genres.map(g => g.name) : translateGenres(meta.genres),
-        poster: det.poster_path ? `https://image.tmdb.org/t/p/w500${det.poster_path}` : meta.poster,
-        background: det.backdrop_path ? `https://image.tmdb.org/t/p/w1280${det.backdrop_path}` : meta.background,
-        releaseInfo: (det.release_date || det.first_air_date || "").slice(0, 4) || meta.releaseInfo,
-        streamLookupId: resolvedImdb || meta.id
-      };
-      tmdbCache.set(cacheKey, patch);
-      return Object.assign({}, meta, patch);
-    } catch {
-      return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
+        if (tmdbId) {
+          const endpoint = isMovie ? "movie" : "tv";
+          const det = await fetchJson(`https://api.themoviedb.org/3/${endpoint}/${tmdbId}?api_key=${encodeURIComponent(key)}&language=fr-FR&append_to_response=external_ids`);
+          const resolvedImdb = imdbId || det.external_ids?.imdb_id || det.imdb_id || null;
+          const patch = {
+            tmdbId: tmdbId,
+            name: det.title || det.name || meta.name,
+            description: det.overview || meta.description,
+            genres: (det.genres || []).length ? det.genres.map(g => g.name) : translateGenres(meta.genres),
+            poster: det.poster_path ? `https://image.tmdb.org/t/p/w500${det.poster_path}` : meta.poster,
+            background: det.backdrop_path ? `https://image.tmdb.org/t/p/w1280${det.backdrop_path}` : meta.background,
+            releaseInfo: (det.release_date || det.first_air_date || "").slice(0, 4) || meta.releaseInfo,
+            streamLookupId: resolvedImdb || meta.id
+          };
+          tmdbCache.set(cacheKey, patch);
+          return Object.assign({}, meta, patch);
+        }
+      } catch {}
     }
+
+    // 2) Repli / mode sans clé : TMDB Public FR (`tmdb.elfhosted.com` fr-FR) pour titres, synopsis ET épisodes FR !
+    const normType = meta.type === "movie" ? "movie" : "series";
+    if (meta.id.startsWith("tt") || meta.id.startsWith("tmdb:")) {
+      try {
+        const res = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/meta/${normType}/${encodeURIComponent(meta.id)}.json`);
+        const pub = res?.meta;
+        if (pub) {
+          const patch = {
+            name: (pub.name && !looksLikeRawId(pub.name, meta.id)) ? pub.name : meta.name,
+            description: (pub.description || "").trim() || meta.description,
+            genres: (pub.genres || []).length ? translateGenres(pub.genres) : translateGenres(meta.genres),
+            poster: pub.poster || meta.poster,
+            background: pub.background || meta.background,
+            releaseInfo: pub.releaseInfo || meta.releaseInfo,
+            streamLookupId: pub.imdb_id || meta.imdb_id || meta.id,
+            _frVideos: pub.videos || null
+          };
+          tmdbCache.set(cacheKey, patch);
+          return Object.assign({}, meta, patch, {
+            videos: mergeFrenchVideos(meta.videos, pub.videos)
+          });
+        }
+      } catch {}
+    }
+
+    return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
   }
 
   async function fetchTmdbSeasonFrench(tmdbId, seasonNum) {
@@ -611,6 +663,23 @@
       } catch {}
     }
 
+    // Mode sans clé TMDB : tendances publiques TMDB FR (`tmdb.elfhosted.com` fr-FR)
+    if (slides.length < 6) {
+      try {
+        const [pMov, pTv] = await Promise.allSettled([
+          fetchJson(`${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending.json`),
+          fetchJson(`${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending.json`)
+        ]);
+        const listM = pMov.status === "fulfilled" ? (pMov.value.metas || []).map(m => Object.assign({}, m, { heroBadge: "Tendance • Streaming & Ciné" })) : [];
+        const listT = pTv.status === "fulfilled" ? (pTv.value.metas || []).map(m => Object.assign({}, m, { heroBadge: "Série tendance • Streaming" })) : [];
+        for (let i = 0; i < 5; i++) {
+          if (listM[i]) addUnique(listM[i]);
+          if (listT[i]) addUnique(listT[i]);
+          if (slides.length >= 8) break;
+        }
+      } catch {}
+    }
+
     // Fallback sur les sorties les plus récentes des catalogues AIOStreams
     if (slides.length < 4 && Array.isArray(fallbackPool) && fallbackPool.length) {
       const sorted = [...fallbackPool].sort((a, b) => extractReleaseYear(b) - extractReleaseYear(a));
@@ -853,7 +922,14 @@
   async function rollRandom() {
     const stage = document.getElementById("random-stage");
     if (!stage) return;
-    stage.innerHTML = '<div class="status-text">Exploration d\'une découverte aléatoire...</div>';
+    // Conserver la carte en place (opacité réduite) pour éviter tout saut de position du bouton « Autre tirage »
+    const existingCard = stage.querySelector(".random-card");
+    if (existingCard) {
+      existingCard.style.opacity = "0.52";
+      existingCard.style.pointerEvents = "none";
+    } else {
+      stage.innerHTML = '<div class="status-text" style="min-height:360px;display:flex;align-items:center;justify-content:center">Exploration d\'une découverte en français...</div>';
+    }
 
     const filter = state.randomFilter || "all";
     const targetType = filter === "all" ? (Math.random() < 0.5 ? "movie" : "series") : filter;

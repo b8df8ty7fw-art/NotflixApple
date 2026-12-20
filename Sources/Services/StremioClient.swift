@@ -314,7 +314,37 @@ final class StremioClient {
         return []
     }
 
-    // MARK: - Enrichissement TMDB en français (fr-FR)
+    /// Enrichit n'importe quelle fiche aperçu (Au hasard, Carrousel Hero, etc.) avec son titre, synopsis et genres en français.
+    func enrichPreviewFrench(_ item: MetaPreview, apiKey: String?) async -> MetaPreview {
+        if let resolved = await resolveMetaPreview(base: nil, type: item.type, id: item.id, apiKey: apiKey) {
+            return MetaPreview(
+                id: item.id,
+                type: item.type,
+                name: MetaPreview.looksLikeRawID(resolved.name, id: item.id) ? item.name : resolved.name,
+                poster: resolved.poster ?? item.poster,
+                background: resolved.background ?? item.background,
+                description: (resolved.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? resolved.description
+                    : item.description,
+                releaseInfo: resolved.releaseInfo ?? item.releaseInfo,
+                imdbRating: item.imdbRating ?? resolved.imdbRating,
+                genres: (resolved.genres?.isEmpty == false ? Self.translateGenres(resolved.genres) : Self.translateGenres(item.genres))
+            )
+        }
+        return MetaPreview(
+            id: item.id,
+            type: item.type,
+            name: item.name,
+            poster: item.poster,
+            background: item.background,
+            description: item.description,
+            releaseInfo: item.releaseInfo,
+            imdbRating: item.imdbRating,
+            genres: Self.translateGenres(item.genres)
+        )
+    }
+
+    // MARK: - Enrichissement TMDB en français (fr-FR) — fonctionne avec OU sans clé TMDB !
     func enrichFrench(meta: MetaDetail, apiKey: String?) async -> (detail: MetaDetail, streamId: String, tmdbId: Int?) {
         let translatedGenres = Self.translateGenres(meta.genres)
         let baseDetail = MetaDetail(
@@ -328,73 +358,103 @@ final class StremioClient {
             imdbRating: meta.imdbRating,
             genres: translatedGenres,
             runtime: meta.runtime,
-            videos: meta.videos
+            videos: meta.videos,
+            imdb_id: meta.imdb_id
         )
 
-        guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
-            // Sans clé TMDB, si l'identifiant est `tmdb:...`, utiliser `imdb_id` ou tmdb.elfhosted.com pour résoudre l'ID IMDb + titre + affiche
-            if meta.id.hasPrefix("tmdb:") {
-                let fallbackImdb = meta.imdb_id
-                if let fallbackImdb, fallbackImdb.hasPrefix("tt"), !MetaPreview.looksLikeRawID(meta.name, id: meta.id), meta.poster != nil {
-                    return (baseDetail, fallbackImdb, Int(meta.id.dropFirst(5)))
+        // 1) Si une clé TMDB personnelle est configurée, tenter l'API TMDB directe en fr-FR
+        if let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
+            let isMovie = meta.type == "movie"
+            var tmdbId: Int?
+            let imdbId: String? = meta.id.hasPrefix("tt") ? meta.id : meta.imdb_id
+
+            do {
+                if meta.id.hasPrefix("tmdb:") {
+                    tmdbId = Int(meta.id.dropFirst(5))
+                } else if let imdb = imdbId {
+                    let findURL = "https://api.themoviedb.org/3/find/\(imdb)?api_key=\(rawKey)&external_source=imdb_id&language=fr-FR"
+                    let find: TMDBFindResponse = try await fetch(findURL)
+                    tmdbId = isMovie ? find.movie_results?.first?.id : find.tv_results?.first?.id
                 }
-                if let pub = await fetchPublicTMDBMeta(type: meta.type, id: meta.id) {
-                    let merged = MetaDetail(
+
+                if let resolvedTmdbId = tmdbId {
+                    let endpoint = isMovie ? "movie" : "tv"
+                    let detURL = "https://api.themoviedb.org/3/\(endpoint)/\(resolvedTmdbId)?api_key=\(rawKey)&language=fr-FR&append_to_response=external_ids"
+                    let det: TMDBDetailResponse = try await fetch(detURL)
+                    let resolvedImdb = imdbId ?? det.external_ids?.imdb_id ?? det.imdb_id
+
+                    let frDetail = MetaDetail(
                         id: meta.id,
                         type: meta.type,
-                        name: MetaPreview.looksLikeRawID(pub.name, id: meta.id) ? baseDetail.name : pub.name,
-                        poster: pub.poster ?? baseDetail.poster,
-                        background: pub.background ?? baseDetail.background,
-                        description: (pub.description?.isEmpty == false ? pub.description : nil) ?? baseDetail.description,
-                        releaseInfo: pub.releaseInfo ?? baseDetail.releaseInfo,
-                        imdbRating: pub.imdbRating ?? baseDetail.imdbRating,
-                        genres: Self.translateGenres(pub.genres) ?? translatedGenres,
-                        runtime: pub.runtime ?? baseDetail.runtime,
-                        videos: (baseDetail.videos?.isEmpty == false ? baseDetail.videos : pub.videos),
-                        imdb_id: pub.imdb_id ?? meta.imdb_id
+                        name: det.title ?? det.name ?? baseDetail.name,
+                        poster: det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? baseDetail.poster,
+                        background: det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" } ?? baseDetail.background,
+                        description: (det.overview?.isEmpty == false ? det.overview : nil) ?? baseDetail.description,
+                        releaseInfo: String((det.release_date ?? det.first_air_date ?? "").prefix(4)).nilIfEmpty ?? baseDetail.releaseInfo,
+                        imdbRating: baseDetail.imdbRating,
+                        genres: (det.genres?.isEmpty == false ? det.genres?.map(\.name) : nil) ?? translatedGenres,
+                        runtime: baseDetail.runtime,
+                        videos: baseDetail.videos,
+                        imdb_id: resolvedImdb
                     )
-                    let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
-                    return (merged, streamId, Int(meta.id.dropFirst(5)))
+                    return (frDetail, resolvedImdb ?? meta.id, resolvedTmdbId)
                 }
+            } catch {
+                // Repli automatique vers le résolveur public TMDB FR ci-dessous
             }
-            return (baseDetail, meta.imdb_id ?? meta.id, nil)
         }
 
-        let isMovie = meta.type == "movie"
-        var tmdbId: Int?
-        var imdbId: String? = meta.id.hasPrefix("tt") ? meta.id : nil
-
-        do {
-            if meta.id.hasPrefix("tmdb:") {
-                tmdbId = Int(meta.id.dropFirst(5))
-            } else if let imdb = imdbId {
-                let findURL = "https://api.themoviedb.org/3/find/\(imdb)?api_key=\(rawKey)&external_source=imdb_id&language=fr-FR"
-                let find: TMDBFindResponse = try await fetch(findURL)
-                tmdbId = isMovie ? find.movie_results?.first?.id : find.tv_results?.first?.id
+        // 2) Résolveur public TMDB FR (`tmdb.elfhosted.com` en fr-FR, zéro clé requise) :
+        // traduit titres, synopsis, genres ET titres/résumés des épisodes pour `tt...` ET `tmdb:...` !
+        if meta.id.hasPrefix("tt") || meta.id.hasPrefix("tmdb:") {
+            if let pub = await fetchPublicTMDBMeta(type: meta.type, id: meta.id) {
+                let mergedVideos = Self.mergeFrenchEpisodes(base: baseDetail.videos, french: pub.videos)
+                let merged = MetaDetail(
+                    id: meta.id,
+                    type: meta.type,
+                    name: MetaPreview.looksLikeRawID(pub.name, id: meta.id) ? baseDetail.name : pub.name,
+                    poster: pub.poster ?? baseDetail.poster,
+                    background: pub.background ?? baseDetail.background,
+                    description: (pub.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? pub.description : nil) ?? baseDetail.description,
+                    releaseInfo: pub.releaseInfo ?? baseDetail.releaseInfo,
+                    imdbRating: baseDetail.imdbRating ?? pub.imdbRating,
+                    genres: (pub.genres?.isEmpty == false ? Self.translateGenres(pub.genres) : nil) ?? translatedGenres,
+                    runtime: baseDetail.runtime ?? pub.runtime,
+                    videos: mergedVideos,
+                    imdb_id: pub.imdb_id ?? meta.imdb_id
+                )
+                let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
+                let tmdbNum = meta.id.hasPrefix("tmdb:") ? Int(meta.id.dropFirst(5)) : nil
+                return (merged, streamId, tmdbNum)
             }
+        }
 
-            guard let resolvedTmdbId = tmdbId else { return (baseDetail, meta.id, nil) }
-            let endpoint = isMovie ? "movie" : "tv"
-            let detURL = "https://api.themoviedb.org/3/\(endpoint)/\(resolvedTmdbId)?api_key=\(rawKey)&language=fr-FR&append_to_response=external_ids"
-            let det: TMDBDetailResponse = try await fetch(detURL)
-            let resolvedImdb = imdbId ?? det.external_ids?.imdb_id ?? det.imdb_id
+        return (baseDetail, meta.imdb_id ?? meta.id, nil)
+    }
 
-            let frDetail = MetaDetail(
-                id: meta.id,
-                type: meta.type,
-                name: det.title ?? det.name ?? baseDetail.name,
-                poster: det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? baseDetail.poster,
-                background: det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" } ?? baseDetail.background,
-                description: (det.overview?.isEmpty == false ? det.overview : nil) ?? baseDetail.description,
-                releaseInfo: String((det.release_date ?? det.first_air_date ?? "").prefix(4)).nilIfEmpty ?? baseDetail.releaseInfo,
-                imdbRating: baseDetail.imdbRating,
-                genres: (det.genres?.isEmpty == false ? det.genres?.map(\.name) : nil) ?? translatedGenres,
-                runtime: baseDetail.runtime,
-                videos: baseDetail.videos
+    private static func mergeFrenchEpisodes(base: [VideoEpisode]?, french: [VideoEpisode]?) -> [VideoEpisode]? {
+        guard let base, !base.isEmpty else { return french }
+        guard let french, !french.isEmpty else { return base }
+        var frMap: [String: VideoEpisode] = [:]
+        for ep in french {
+            if let s = ep.season, let e = ep.episode {
+                frMap["\(s):\(e)"] = ep
+            }
+        }
+        return base.map { ep in
+            guard let s = ep.season, let e = ep.episode, let fr = frMap["\(s):\(e)"] else { return ep }
+            let frTitle = (fr.title?.isEmpty == false ? fr.title : nil) ?? (fr.name?.isEmpty == false ? fr.name : nil)
+            let frOverview = (fr.overview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? fr.overview : nil
+            return VideoEpisode(
+                id: ep.id,
+                title: frTitle ?? ep.title,
+                name: frTitle ?? ep.name,
+                season: ep.season,
+                episode: ep.episode,
+                released: ep.released ?? fr.released,
+                overview: frOverview ?? ep.overview,
+                thumbnail: ep.thumbnail ?? fr.thumbnail
             )
-            return (frDetail, resolvedImdb ?? meta.id, resolvedTmdbId)
-        } catch {
-            return (baseDetail, meta.id, tmdbId)
         }
     }
 
@@ -413,21 +473,8 @@ final class StremioClient {
         return map
     }
 
-    // MARK: - Dernières sorties cinéma & plateformes streaming (Carrousel Hero)
+    // MARK: - Dernières sorties cinéma & plateformes streaming (Carrousel Hero 100 % FR avec ou sans clé TMDB)
     func fetchHeroReleases(apiKey: String?) async -> [HeroSlide] {
-        guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
-            return []
-        }
-        async let trMov: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/trending/movie/week?api_key=\(rawKey)&language=fr-FR")
-        async let nowMov: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/movie/now_playing?api_key=\(rawKey)&language=fr-FR&region=FR")
-        async let trTv: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/trending/tv/week?api_key=\(rawKey)&language=fr-FR")
-        async let airTv: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/tv/on_the_air?api_key=\(rawKey)&language=fr-FR")
-
-        let a = (await trMov?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "movie"), badge: "Tendance • Streaming & Ciné") }
-        let b = (await trTv?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "series"), badge: "Série tendance • Streaming") }
-        let c = (await nowMov?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "movie"), badge: "Sortie cinéma") }
-        let d = (await airTv?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "series"), badge: "Nouveauté • Plateformes") }
-
         var slides: [HeroSlide] = []
         var seen = Set<String>()
         func appendIfNew(_ s: HeroSlide) {
@@ -436,13 +483,40 @@ final class StremioClient {
             seen.insert(s.id)
             slides.append(s)
         }
-        for i in 0..<4 {
-            if i < a.count { appendIfNew(a[i]) }
-            if i < b.count { appendIfNew(b[i]) }
-            if i < c.count { appendIfNew(c[i]) }
-            if i < d.count { appendIfNew(d[i]) }
-            if slides.count >= 8 { break }
+
+        if let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
+            async let trMov: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/trending/movie/week?api_key=\(rawKey)&language=fr-FR")
+            async let nowMov: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/movie/now_playing?api_key=\(rawKey)&language=fr-FR&region=FR")
+            async let trTv: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/trending/tv/week?api_key=\(rawKey)&language=fr-FR")
+            async let airTv: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/tv/on_the_air?api_key=\(rawKey)&language=fr-FR")
+
+            let a = (await trMov?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "movie"), badge: "Tendance • Streaming & Ciné") }
+            let b = (await trTv?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "series"), badge: "Série tendance • Streaming") }
+            let c = (await nowMov?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "movie"), badge: "Sortie cinéma") }
+            let d = (await airTv?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "series"), badge: "Nouveauté • Plateformes") }
+
+            for i in 0..<4 {
+                if i < a.count { appendIfNew(a[i]) }
+                if i < b.count { appendIfNew(b[i]) }
+                if i < c.count { appendIfNew(c[i]) }
+                if i < d.count { appendIfNew(d[i]) }
+                if slides.count >= 8 { break }
+            }
         }
+
+        // Repli / mode sans clé TMDB : tendances TMDB FR publiques (`tmdb.elfhosted.com` fr-FR)
+        if slides.count < 6 {
+            async let pubMov: CatalogResponse? = try? fetch("\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.trending.json")
+            async let pubTv: CatalogResponse? = try? fetch("\(Self.publicTmdbAddonBase)/catalog/series/tmdb.trending.json")
+            let mList = (await pubMov?.metas ?? []).map { HeroSlide(item: $0, badge: "Tendance • Streaming & Ciné") }
+            let tList = (await pubTv?.metas ?? []).map { HeroSlide(item: $0, badge: "Série tendance • Streaming") }
+            for i in 0..<5 {
+                if i < mList.count { appendIfNew(mList[i]) }
+                if i < tList.count { appendIfNew(tList[i]) }
+                if slides.count >= 8 { break }
+            }
+        }
+
         return Array(slides.prefix(8))
     }
 

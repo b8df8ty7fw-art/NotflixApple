@@ -62,6 +62,9 @@ struct ProfilePickerView: View {
     @State private var showNuvioLogin = false
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
+    #if os(tvOS)
+    @FocusState private var focusedProfileId: UUID?
+    #endif
 
     private let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
 
@@ -90,10 +93,12 @@ struct ProfilePickerView: View {
                     HStack {
                         PinceflixBrandView(height: 26)
                         Spacer()
+                        #if os(iOS)
                         Button(isManaging ? "Terminé" : "Modifier") {
                             isManaging.toggle()
                         }
                         .foregroundStyle(.white)
+                        #endif
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, 16)
@@ -105,7 +110,7 @@ struct ProfilePickerView: View {
                         .foregroundStyle(.white)
 
                     if useHorizontalLayout {
-                        // iPad & Apple TV : rangée horizontale centrée
+                        // iPad & Apple TV : rangée horizontale centrée avec focusSection pour navigation 100 % fluide
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 32) {
                                 profileTiles
@@ -113,6 +118,9 @@ struct ProfilePickerView: View {
                             .padding(.horizontal, 40)
                             .padding(.vertical, 16)
                         }
+                        #if os(tvOS)
+                        .focusSection()
+                        #endif
                     } else {
                         // iPhone : grille 2 colonnes centrée
                         ScrollView {
@@ -123,12 +131,19 @@ struct ProfilePickerView: View {
                         }
                     }
 
-                    HStack(spacing: 16) {
+                    HStack(spacing: 20) {
                         Button(isManaging ? "Terminé" : "Gérer les profils") {
                             isManaging.toggle()
+                            #if os(tvOS)
+                            if let firstId = appState.profiles.first?.id {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                    focusedProfileId = firstId
+                                }
+                            }
+                            #endif
                         }
                         .buttonStyle(.bordered)
-                        .tint(.gray)
+                        .tint(isManaging ? .white : .gray)
 
                         Button {
                             showNuvioLogin = true
@@ -141,9 +156,21 @@ struct ProfilePickerView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(appState.nuvioEmail != nil ? .green : .red)
                     }
+                    #if os(tvOS)
+                    .focusSection()
+                    #endif
 
                     Spacer()
                 }
+                #if os(tvOS)
+                .onAppear {
+                    if focusedProfileId == nil, let firstId = appState.profiles.first?.id {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                            focusedProfileId = firstId
+                        }
+                    }
+                }
+                #endif
             }
             .sheet(isPresented: $showEditor) {
                 NavigationStack {
@@ -366,6 +393,7 @@ struct ProfilePickerView: View {
             }
             #if os(tvOS)
             .buttonStyle(.card)
+            .focused($focusedProfileId, equals: profile.id)
             #else
             .buttonStyle(.plain)
             #endif

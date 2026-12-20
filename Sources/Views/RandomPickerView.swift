@@ -17,6 +17,7 @@ struct RandomPickerView: View {
     @State private var pickedItem: MetaPreview?
     @State private var isRolling = false
     @State private var recentKeys: [String] = []
+    @State private var rollGeneration: Int = 0
 
     private var isTV: Bool {
         #if os(tvOS)
@@ -45,188 +46,398 @@ struct RandomPickerView: View {
         ZStack {
             Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
-            ScrollView {
-                VStack(spacing: isTV ? 28 : 18) {
-                    VStack(spacing: 6) {
-                            Text("Au hasard")
-                                .font(isTV ? .largeTitle.bold() : .title2.bold())
-                                .foregroundStyle(.white)
-                            Text("Découvrez un film ou une série hors de votre liste et de vos habitudes.")
-                                .font(isTV ? .headline : .subheadline)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .padding(.top, 8)
-
-                        // Filtres Tout / Films / Séries
-                        HStack(spacing: 10) {
-                            ForEach(RandomMediaFilter.allCases) { f in
-                                Button(f.rawValue) {
-                                    filter = f
-                                    Task { await rollRandom() }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(filter == f ? .white : Color.white.opacity(0.14))
-                                .foregroundStyle(filter == f ? .black : .white)
-                            }
-                        }
-
-                        if isRolling {
-                            ProgressView("Tirage aléatoire en cours...")
-                                .tint(.red)
-                                .foregroundStyle(.white)
-                                .padding(.vertical, 60)
-                        } else if let item = pickedItem {
-                            randomCard(item)
-                                .padding(.horizontal)
-                        } else {
-                            Text("Appuyez sur « Autre tirage » pour lancer une sélection aléatoire.")
-                                .foregroundStyle(.secondary)
-                                .padding(.vertical, 48)
-                        }
-
-                        Button {
-                            Task { await rollRandom() }
-                        } label: {
-                            Label("Autre tirage", systemImage: "shuffle")
-                                .font(isTV ? .headline.bold() : .subheadline.bold())
-                                .padding(.horizontal, isTV ? 36 : 28)
-                                .padding(.vertical, isTV ? 16 : 13)
-                                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
-                        #if os(tvOS)
-                        .buttonStyle(.card)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
-                        .padding(.bottom, 24)
+            #if os(tvOS)
+            // Mise en page Apple TV 4K 100 % fixe (sans scroll, zéro saut de position, focus toujours stable !)
+            VStack(spacing: 24) {
+                // Barre de contrôle fixe en haut : Titre + Filtres + Bouton « Autre tirage » toujours au même endroit
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Au hasard")
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                        Text("Découverte hors de votre liste et de vos habitudes.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
+
+                    Spacer()
+
+                    HStack(spacing: 12) {
+                        ForEach(RandomMediaFilter.allCases) { f in
+                            Button(f.rawValue) {
+                                filter = f
+                                Task { await rollRandom() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(filter == f ? .white : Color.white.opacity(0.14))
+                            .foregroundStyle(filter == f ? .black : .white)
+                        }
+                    }
+
+                    Button {
+                        Task { await rollRandom() }
+                    } label: {
+                        Label(isRolling ? "Tirage..." : "Autre tirage", systemImage: "shuffle")
+                            .font(.headline.bold())
+                            .padding(.horizontal, 28)
+                            .padding(.vertical, 14)
+                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.card)
+                    .disabled(isRolling)
+                }
+                .padding(.horizontal, 48)
+                .focusSection()
+
+                // Carte cinéma horizontale à hauteur STRICTEMENT FIXE (ne disparaît et ne bouge jamais pendant le tirage)
+                tvFixedCinemaCard
+                    .padding(.horizontal, 48)
+                    .focusSection()
+
+                Spacer(minLength: 10)
+            }
+            .padding(.top, 12)
+            #else
+            // Mise en page iPhone / iPad / Mac à hauteur de carte fixe (aucun décalage du bouton « Autre tirage »)
+            ScrollView {
+                VStack(spacing: 16) {
+                    VStack(spacing: 4) {
+                        Text("Au hasard")
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                        Text("Découvrez un film ou une série hors de votre liste.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 8)
+
+                    HStack(spacing: 10) {
+                        ForEach(RandomMediaFilter.allCases) { f in
+                            Button(f.rawValue) {
+                                filter = f
+                                Task { await rollRandom() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(filter == f ? .white : Color.white.opacity(0.14))
+                            .foregroundStyle(filter == f ? .black : .white)
+                        }
+                    }
+
+                    mobileFixedCard
+                        .padding(.horizontal)
+
+                    Button {
+                        Task { await rollRandom() }
+                    } label: {
+                        Label(isRolling ? "Tirage en cours..." : "Autre tirage", systemImage: "shuffle")
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 28)
+                            .padding(.vertical, 13)
+                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isRolling)
+                    .padding(.bottom, 24)
                 }
             }
-            .task {
-                if pickedItem == nil {
-                    await rollRandom()
-                }
+            #endif
+        }
+        .task {
+            if pickedItem == nil {
+                await rollRandom()
             }
+        }
     }
 
-    @ViewBuilder
-    private func randomCard(_ item: MetaPreview) -> some View {
-        let visualURL = item.background ?? item.poster ?? ""
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                CachedAsyncImage(urlString: visualURL) {
-                    Rectangle().fill(Color.white.opacity(0.08))
+    #if os(tvOS)
+    // MARK: - Carte Apple TV 4K horizontale à hauteur fixe (zéro saut)
+    private var tvFixedCinemaCard: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                // Visuel HD fixe à gauche
+                ZStack(alignment: .topLeading) {
+                    if let item = pickedItem {
+                        let visualURL = item.background ?? item.poster ?? ""
+                        CachedAsyncImage(urlString: visualURL) {
+                            Rectangle().fill(Color.white.opacity(0.08))
+                        }
+                        .frame(width: 720, height: 540)
+                        .clipped()
+                    } else {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.06))
+                            .frame(width: 720, height: 540)
+                    }
+
+                    LinearGradient(
+                        colors: [.clear, Color(red: 0.10, green: 0.10, blue: 0.13).opacity(0.95)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 720, height: 540)
+
+                    if let item = pickedItem {
+                        Text(item.type == "movie" ? "DÉCOUVERTE • FILM" : "DÉCOUVERTE • SÉRIE")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Color.black.opacity(0.78))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                            .padding(22)
+                    }
                 }
-                .frame(height: cardImageHeight)
-                .clipped()
-                .overlay(
+                .frame(width: 720, height: 540)
+
+                // Infos + synopsis FR + actions fixes à droite
+                VStack(alignment: .leading, spacing: 14) {
+                    if let item = pickedItem {
+                        Text(item.name)
+                            .font(.system(size: 40, weight: .black))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        HStack(spacing: 12) {
+                            if let year = item.releaseInfo, !year.isEmpty {
+                                Text(year)
+                            }
+                            if let rating = item.imdbRating, !rating.isEmpty {
+                                Text("★ \(rating)")
+                                    .foregroundStyle(.green)
+                            }
+                            if let genres = item.genres, !genres.isEmpty {
+                                Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
+                                    .lineLimit(1)
+                            }
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                        Text((item.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                             ? item.description!
+                             : "Aucun résumé disponible pour ce titre.")
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(6)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                        Spacer(minLength: 8)
+
+                        HStack(spacing: 16) {
+                            NavigationLink(destination: DetailView(preview: item)) {
+                                Label("Voir la fiche", systemImage: "play.fill")
+                                    .font(.headline.bold())
+                                    .padding(.horizontal, 28)
+                                    .padding(.vertical, 16)
+                                    .background(.white)
+                                    .foregroundStyle(.black)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.card)
+
+                            Button {
+                                appState.toggleFavorite(item)
+                            } label: {
+                                Label(
+                                    "Ma liste",
+                                    systemImage: appState.isFavorite(item) ? "checkmark" : "plus"
+                                )
+                                .font(.headline.bold())
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 16)
+                                .background(Color.white.opacity(0.16))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.card)
+                        }
+                    } else {
+                        Spacer()
+                        Text("Appuyez sur « Autre tirage » pour lancer une découverte.")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                }
+                .padding(36)
+                .frame(maxWidth: .infinity, maxHeight: 540, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 540, maxHeight: 540)
+            .background(Color(red: 0.10, green: 0.10, blue: 0.13))
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            )
+            .opacity(isRolling ? 0.55 : 1.0)
+            .animation(.easeInOut(duration: 0.18), value: isRolling)
+
+            if isRolling {
+                ProgressView("Recherche d'une découverte en français...")
+                    .tint(.red)
+                    .foregroundStyle(.white)
+                    .padding(24)
+                    .background(Color.black.opacity(0.82))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .frame(height: 540)
+    }
+    #else
+    // MARK: - Carte Mobile / iPad à hauteur fixe (zéro saut)
+    private var mobileFixedCard: some View {
+        let imgH = cardImageHeight
+        let totalH = imgH + 250
+        return ZStack {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .topLeading) {
+                    if let item = pickedItem {
+                        let visualURL = item.background ?? item.poster ?? ""
+                        CachedAsyncImage(urlString: visualURL) {
+                            Rectangle().fill(Color.white.opacity(0.08))
+                        }
+                        .frame(height: imgH)
+                        .clipped()
+                    } else {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.06))
+                            .frame(height: imgH)
+                    }
+
                     LinearGradient(
                         colors: [.clear, Color.black.opacity(0.35), Color(red: 0.10, green: 0.10, blue: 0.13)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                )
+                    .frame(height: imgH)
 
-                Text(item.type == "movie" ? "DÉCOUVERTE • FILM" : "DÉCOUVERTE • SÉRIE")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    if let item = pickedItem {
+                        Text(item.type == "movie" ? "DÉCOUVERTE • FILM" : "DÉCOUVERTE • SÉRIE")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.75))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                            .padding(14)
+                    }
+                }
+                .frame(height: imgH)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    if let item = pickedItem {
+                        Text(item.name)
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+
+                        HStack(spacing: 10) {
+                            if let year = item.releaseInfo, !year.isEmpty {
+                                Text(year)
+                            }
+                            if let rating = item.imdbRating, !rating.isEmpty {
+                                Text("★ \(rating)")
+                                    .foregroundStyle(.green)
+                            }
+                            if let genres = item.genres, !genres.isEmpty {
+                                Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
+                                    .lineLimit(1)
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                        Text((item.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                             ? item.description!
+                             : "Aucun résumé disponible.")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.86))
+                            .lineLimit(4)
+
+                        Spacer(minLength: 4)
+
+                        HStack(spacing: 12) {
+                            NavigationLink(destination: DetailView(preview: item)) {
+                                Label("Voir la fiche", systemImage: "play.fill")
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(.white)
+                                    .foregroundStyle(.black)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                appState.toggleFavorite(item)
+                            } label: {
+                                Label(
+                                    "Ma liste",
+                                    systemImage: appState.isFavorite(item) ? "checkmark" : "plus"
+                                )
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color.white.opacity(0.16))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        Spacer()
+                        Text("Chargement d'une découverte aléatoire...")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: 250, alignment: .topLeading)
+            }
+            .frame(maxWidth: 620, minHeight: totalH, maxHeight: totalH)
+            .background(Color(red: 0.10, green: 0.10, blue: 0.13))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+            )
+            .opacity(isRolling ? 0.55 : 1.0)
+            .animation(.easeInOut(duration: 0.18), value: isRolling)
+
+            if isRolling {
+                ProgressView()
+                    .tint(.red)
+                    .scaleEffect(1.25)
+                    .padding(18)
                     .background(Color.black.opacity(0.75))
-                    .foregroundStyle(.white)
-                    .clipShape(Capsule())
-                    .padding(14)
+                    .clipShape(Circle())
             }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(item.name)
-                    .font(isTV ? .title.bold() : .title3.bold())
-                    .foregroundStyle(.white)
-
-                HStack(spacing: 10) {
-                    if let year = item.releaseInfo, !year.isEmpty {
-                        Text(year)
-                    }
-                    if let rating = item.imdbRating, !rating.isEmpty {
-                        Text("★ \(rating)")
-                            .foregroundStyle(.green)
-                    }
-                    if let genres = item.genres, !genres.isEmpty {
-                        Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
-                    }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-                if let desc = item.description, !desc.isEmpty {
-                    Text(desc)
-                        .font(isTV ? .callout : .subheadline)
-                        .foregroundStyle(.white.opacity(0.86))
-                        .lineLimit(4)
-                }
-
-                HStack(spacing: 12) {
-                    NavigationLink(destination: DetailView(preview: item)) {
-                        Label("Voir la fiche", systemImage: "play.fill")
-                            .font(.subheadline.bold())
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(.white)
-                            .foregroundStyle(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    #if os(tvOS)
-                    .buttonStyle(.card)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
-
-                    Button {
-                        appState.toggleFavorite(item)
-                    } label: {
-                        Label(
-                            appState.isFavorite(item) ? "Ma liste" : "Ma liste",
-                            systemImage: appState.isFavorite(item) ? "checkmark" : "plus"
-                        )
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.16))
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    #if os(tvOS)
-                    .buttonStyle(.card)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
-                }
-                .padding(.top, 4)
-            }
-            .padding(18)
         }
-        .frame(maxWidth: isTV ? 840 : 620)
-        .background(Color(red: 0.10, green: 0.10, blue: 0.13))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-        )
+        .frame(height: totalH)
     }
+    #endif
 
     private var cardImageHeight: CGFloat {
         #if os(tvOS)
-        return 400
+        return 540
         #else
-        return hSizeClass == .regular ? 310 : 220
+        return hSizeClass == .regular ? 300 : 210
         #endif
     }
 
     private func rollRandom() async {
+        rollGeneration &+= 1
+        let gen = rollGeneration
         isRolling = true
-        defer { isRolling = false }
+        defer {
+            if gen == rollGeneration { isRolling = false }
+        }
 
         let targetType: String = {
             switch filter {
@@ -246,55 +457,35 @@ struct RandomPickerView: View {
             type: targetType,
             apiKey: appState.effectiveTmdbApiKey
         )
+        guard gen == rollGeneration else { return }
 
         var pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) && !homeKeys.contains($0.uniqueKey) }
         if pool.isEmpty {
             pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) }
         }
         if pool.isEmpty {
-            // Secours hors-ligne uniquement
             pool = appState.homeRows.flatMap(\.items).filter { item in
                 let isSeries = item.type == "series" || item.type == "anime"
                 if targetType == "movie" && isSeries { return false }
                 if targetType == "series" && !isSeries { return false }
-                return !hardExcluded.contains(item.uniqueKey)
+                return !recentKeys.contains(item.uniqueKey)
             }
         }
+        if pool.isEmpty {
+            recentKeys = []
+            pool = discovered.isEmpty ? appState.homeRows.flatMap(\.items) : discovered
+        }
 
-        guard let raw = pool.randomElement() else { return }
-
-        recentKeys.removeAll { $0 == raw.uniqueKey }
-        recentKeys.insert(raw.uniqueKey, at: 0)
-        if recentKeys.count > 35 { recentKeys = Array(recentKeys.prefix(35)) }
-
-        if let tmdbKey = appState.activeProfile?.tmdbApiKey, !tmdbKey.isEmpty {
-            let stub = MetaDetail(
-                id: raw.id,
-                type: raw.type,
-                name: raw.name,
-                poster: raw.poster,
-                background: raw.background,
-                description: raw.description,
-                releaseInfo: raw.releaseInfo,
-                imdbRating: raw.imdbRating,
-                genres: raw.genres,
-                runtime: nil,
-                videos: nil
+        if let rawChoice = pool.randomElement() {
+            // Enrichir systématiquement en français (titre + synopsis + genres FR) avant affichage !
+            let frenchChoice = await StremioClient.shared.enrichPreviewFrench(
+                rawChoice,
+                apiKey: appState.effectiveTmdbApiKey
             )
-            let enriched = await StremioClient.shared.enrichFrench(meta: stub, apiKey: tmdbKey)
-            pickedItem = MetaPreview(
-                id: raw.id,
-                type: raw.type,
-                name: enriched.detail.name,
-                poster: enriched.detail.poster,
-                background: enriched.detail.background,
-                description: enriched.detail.description,
-                releaseInfo: enriched.detail.releaseInfo,
-                imdbRating: enriched.detail.imdbRating,
-                genres: enriched.detail.genres
-            )
-        } else {
-            pickedItem = raw
+            guard gen == rollGeneration else { return }
+            pickedItem = frenchChoice
+            recentKeys.append(frenchChoice.uniqueKey)
+            if recentKeys.count > 40 { recentKeys.removeFirst(recentKeys.count - 40) }
         }
     }
 }
