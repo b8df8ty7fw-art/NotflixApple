@@ -135,6 +135,11 @@ final class MKVSubtitleStreamer: NSObject, URLSessionDataDelegate {
         }
     }
 
+    deinit {
+        dataTask?.cancel()
+        session?.invalidateAndCancel()
+    }
+
     // MARK: - URLSessionDataDelegate
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         parseQueue.async { [weak self] in

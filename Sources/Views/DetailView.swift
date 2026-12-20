@@ -86,13 +86,8 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: isLargeScreen ? 26 : 18) {
                     // Header / Backdrop : Cinéma Grand Écran (iPad/Apple TV) vs Mobile (iPhone)
                     ZStack(alignment: .bottomLeading) {
-                        AsyncImage(url: URL(string: detail?.background ?? preview.background ?? preview.poster ?? "")) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().aspectRatio(contentMode: .fill)
-                            default:
-                                Rectangle().fill(Color.white.opacity(0.08))
-                            }
+                        CachedAsyncImage(urlString: detail?.background ?? detail?.poster ?? preview.background ?? preview.poster) {
+                            Rectangle().fill(Color.white.opacity(0.08))
                         }
                         .frame(height: backdropHeight)
                         .clipped()
@@ -654,7 +649,7 @@ struct DetailView: View {
         frenchEpisodes = await StremioClient.shared.fetchSeasonFrench(
             tmdbId: tid,
             season: season,
-            apiKey: appState.activeProfile?.tmdbApiKey
+            apiKey: appState.effectiveTmdbApiKey
         )
     }
 
@@ -663,6 +658,21 @@ struct DetailView: View {
         let m = total / 60
         let s = total % 60
         return String(format: "%d:%02d", m, s)
+    }
+
+    private var enrichedPreview: MetaPreview {
+        guard let d = detail else { return preview }
+        return MetaPreview(
+            id: preview.id,
+            type: preview.type,
+            name: MetaPreview.looksLikeRawID(d.name, id: preview.id) ? preview.name : d.name,
+            poster: d.poster ?? preview.poster,
+            background: d.background ?? preview.background,
+            description: d.description ?? preview.description,
+            releaseInfo: d.releaseInfo ?? preview.releaseInfo,
+            imdbRating: d.imdbRating ?? preview.imdbRating,
+            genres: d.genres ?? preview.genres
+        )
     }
 
     private func launchPlayer(startIndex: Int, resume: Bool) {
@@ -676,7 +686,7 @@ struct DetailView: View {
             displayTitle = detail?.name ?? preview.name
         }
         activePlayback = PlaybackRequest(
-            preview: preview,
+            preview: enrichedPreview,
             streams: list,
             startIndex: safeIdx,
             subtitles: subtitles,
@@ -710,18 +720,19 @@ struct DetailView: View {
                 videos: nil
             )
 
-        var enriched = await StremioClient.shared.enrichFrench(meta: baseMeta, apiKey: appState.activeProfile?.tmdbApiKey)
+        var enriched = await StremioClient.shared.enrichFrench(meta: baseMeta, apiKey: appState.effectiveTmdbApiKey)
 
-        // Si fiche issue du carrousel TMDB / Au hasard sans épisodes AIOStreams, recharger via IMDb tt...
+        // Si fiche issue du carrousel TMDB / Nuvio `tmdb:...` sans épisodes AIOStreams, recharger via IMDb tt...
         if (enriched.detail.videos?.isEmpty ?? true),
            enriched.streamId != preview.id,
            let imdbMeta = try? await StremioClient.shared.fetchMeta(base: base, type: preview.type, id: enriched.streamId) {
-            enriched = await StremioClient.shared.enrichFrench(meta: imdbMeta, apiKey: appState.activeProfile?.tmdbApiKey)
+            enriched = await StremioClient.shared.enrichFrench(meta: imdbMeta, apiKey: appState.effectiveTmdbApiKey)
         }
 
         detail = enriched.detail
         resolvedTmdbId = enriched.tmdbId
         streamLookupId = enriched.streamId
+        appState.updateHistoryItemPreview(enrichedPreview)
 
         if let videos = enriched.detail.videos, !videos.isEmpty {
             let seasons = videos.compactMap(\.season)
@@ -1479,8 +1490,8 @@ struct PlayerScreen: View {
             failoverTask?.cancel()
             hideControlsTask?.cancel()
             subExtractTask?.cancel()
-            vlc.onTimeUpdate = nil
-            vlc.stop()
+            seekFlashHideTask?.cancel()
+            vlc.shutdown()
             subtitleController.detach()
         }
     }

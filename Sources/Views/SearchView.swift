@@ -21,6 +21,18 @@ struct SearchView: View {
                 Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
                 VStack(spacing: 14) {
+                    #if os(tvOS)
+                    HStack {
+                        Text("Rechercher")
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                        Spacer()
+                        TopBarProfileButton()
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    #endif
+
                     HStack(spacing: 10) {
                         TextField("Rechercher un film, une série ou un ID tt...", text: $query)
                             #if os(iOS)
@@ -102,6 +114,13 @@ struct SearchView: View {
                 }
             }
             .navigationTitle("Rechercher")
+            #if os(iOS)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    TopBarProfileButton(compact: true)
+                }
+            }
+            #endif
         }
     }
 

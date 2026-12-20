@@ -76,6 +76,28 @@ struct MetaPreview: Codable, Identifiable, Hashable {
     let genres: [String]?
 
     var uniqueKey: String { "\(type):\(id)" }
+
+    /// Détecte une fiche incomplète (titre brut type `tmdb:12345` / `tt12345` ou affiche absente)
+    var needsMetadataRepair: Bool {
+        let trimmedPoster = poster?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedPoster.isEmpty { return true }
+        return Self.looksLikeRawID(name, id: id)
+    }
+
+    static func looksLikeRawID(_ title: String, id: String? = nil) -> Bool {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        if let id, !id.isEmpty, t.caseInsensitiveCompare(id) == .orderedSame { return true }
+        let low = t.lowercased()
+        if low.hasPrefix("tmdb:") || low.hasPrefix("imdb:") || low.hasPrefix("kitsu:") || low.hasPrefix("mal:") || low.hasPrefix("trakt:") {
+            return true
+        }
+        if low.hasPrefix("tt"), low.count >= 6, low.dropFirst(2).allSatisfy(\.isNumber) {
+            return true
+        }
+        if t.allSatisfy(\.isNumber) { return true }
+        return false
+    }
 }
 
 struct MetaResponse: Codable {
@@ -94,6 +116,35 @@ struct MetaDetail: Codable, Identifiable {
     let genres: [String]?
     let runtime: String?
     let videos: [VideoEpisode]?
+    let imdb_id: String?
+
+    init(
+        id: String,
+        type: String,
+        name: String,
+        poster: String?,
+        background: String?,
+        description: String?,
+        releaseInfo: String?,
+        imdbRating: String?,
+        genres: [String]?,
+        runtime: String?,
+        videos: [VideoEpisode]?,
+        imdb_id: String? = nil
+    ) {
+        self.id = id
+        self.type = type
+        self.name = name
+        self.poster = poster
+        self.background = background
+        self.description = description
+        self.releaseInfo = releaseInfo
+        self.imdbRating = imdbRating
+        self.genres = genres
+        self.runtime = runtime
+        self.videos = videos
+        self.imdb_id = imdb_id
+    }
 }
 
 struct VideoEpisode: Codable, Identifiable, Hashable {

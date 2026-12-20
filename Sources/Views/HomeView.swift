@@ -12,19 +12,14 @@ struct PosterCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topLeading) {
-                AsyncImage(url: item.poster.flatMap(URL.init(string:))) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    default:
-                        Rectangle()
-                            .fill(Color.white.opacity(0.08))
-                            .overlay(
-                                Image(systemName: "film")
-                                    .font(.title2)
-                                    .foregroundStyle(.secondary)
-                            )
-                    }
+                CachedAsyncImage(urlString: item.poster) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.08))
+                        .overlay(
+                            Image(systemName: "film")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                        )
                 }
                 .frame(width: posterWidth, height: posterHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -114,61 +109,52 @@ struct HomeView: View {
             ZStack {
                 Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
-                if appState.activeProfile == nil {
-                    VStack(spacing: 16) {
-                        PinceflixBrandView(height: 36)
-                        Text("Ajoutez votre lien manifest.json AIOStreams dans Paramètres pour commencer.")
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
+                VStack(spacing: 0) {
+                    // Barre supérieure persistante : Logo PINCEFLIX à gauche + Icône du profil actif en haut à droite
+                    HStack {
+                        PinceflixBrandView(height: 28)
+                        Spacer()
+                        TopBarProfileButton()
                     }
-                } else if appState.isLoadingHome && appState.homeRows.isEmpty {
-                    ProgressView("Chargement des catalogues...")
-                        .tint(.red)
-                        .foregroundStyle(.white)
-                } else if let err = appState.errorMessage, appState.homeRows.isEmpty {
-                    VStack(spacing: 14) {
-                        Text("Erreur de chargement")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button("Réessayer") {
-                            Task { await appState.refreshHome() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                    }
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 26) {
-                            // En-tête PINCEFLIX + avatar rapide de changement de profil
-                            HStack {
-                                PinceflixBrandView(height: 28)
-                                Spacer()
-                                if let prof = appState.activeProfile {
-                                    Button {
-                                        appState.showProfilePicker = true
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            Text(prof.name)
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.secondary)
-                                            ProfileAvatarView(
-                                                colorHex: prof.colorHex ?? "#B91C1C",
-                                                size: avatarHeaderSize,
-                                                isEditing: false
-                                            )
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Profil actif : \(prof.name). Changer de profil")
-                                }
-                            }
-                            .padding(.horizontal)
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
 
-                            // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes streaming)
+                    if appState.activeProfile == nil {
+                        Spacer()
+                        VStack(spacing: 16) {
+                            Text("Ajoutez votre lien manifest.json AIOStreams ou connectez Nuvio pour commencer.")
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                        }
+                        Spacer()
+                    } else if appState.isLoadingHome && appState.homeRows.isEmpty {
+                        Spacer()
+                        ProgressView("Chargement des catalogues...")
+                            .tint(.red)
+                            .foregroundStyle(.white)
+                        Spacer()
+                    } else if let err = appState.errorMessage, appState.homeRows.isEmpty {
+                        Spacer()
+                        VStack(spacing: 14) {
+                            Text("Erreur de chargement")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Réessayer") {
+                                Task { await appState.refreshHome() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                        }
+                        Spacer()
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 26) {
+                                // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes streaming)
                             if !appState.heroSlides.isEmpty {
                                 heroCarouselSection()
                                     .padding(.horizontal)
@@ -240,7 +226,11 @@ struct HomeView: View {
                         await appState.refreshHome()
                     }
                     #endif
+                    }
                 }
+            }
+            .onChange(of: appState.activeProfileId) { _, _ in
+                heroIndex = 0
             }
             .task {
                 if appState.homeRows.isEmpty && appState.activeProfile != nil {
@@ -253,8 +243,10 @@ struct HomeView: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 6_500_000_000)
                     guard !Task.isCancelled, appState.heroSlides.count > 1 else { break }
-                    withAnimation(.easeInOut(duration: 0.55)) {
-                        heroIndex = (heroIndex + 1) % appState.heroSlides.count
+                    if !appState.showProfilePicker && !appState.showIntroNow {
+                        withAnimation(.easeInOut(duration: 0.55)) {
+                            heroIndex = (heroIndex + 1) % appState.heroSlides.count
+                        }
                     }
                 }
             }
@@ -277,13 +269,15 @@ struct HomeView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: heroHeight)
             #else
-            ZStack {
-                heroBanner(slides[safeIdx].item, badge: slides[safeIdx].badge)
-                    .id(slides[safeIdx].id)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
+            if slides.indices.contains(safeIdx) {
+                ZStack {
+                    heroBanner(slides[safeIdx].item, badge: slides[safeIdx].badge)
+                        .id(slides[safeIdx].id)
+                        .transition(.opacity)
+                }
+                .frame(height: heroHeight)
+                .clipped()
             }
-            .frame(height: heroHeight)
-            .clipped()
             #endif
 
             if slides.count > 1 {
@@ -346,13 +340,8 @@ struct HomeView: View {
         let heroImgURL = isCompactPhone ? (item.poster ?? item.background ?? "") : (item.background ?? item.poster ?? "")
 
         ZStack(alignment: isCompactPhone ? .bottom : .bottomLeading) {
-            AsyncImage(url: URL(string: heroImgURL)) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().aspectRatio(contentMode: .fill)
-                default:
-                    Rectangle().fill(Color.white.opacity(0.08))
-                }
+            CachedAsyncImage(urlString: heroImgURL) {
+                Rectangle().fill(Color.white.opacity(0.08))
             }
             .frame(height: heroHeight)
             .clipped()

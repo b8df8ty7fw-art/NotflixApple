@@ -1,8 +1,8 @@
 {
-  "version": "3.6.1",
-  "build": 35,
+  "version": "3.7.0",
+  "build": 36,
   "releaseDate": "2026-12-20",
-  "notes": "v3.6.1 : Correction de la synchronisation des profils Nuvio — votre profil principal (#1) est désormais toujours importé et placé en premier (sans être écrasé lorsqu'un autre profil partage la même source AIOStreams), avec tri automatique #1, #2, #3 sur Apple TV, iPhone, iPad, Mac et Web App.",
+  "notes": "v3.7.0 : Réparation automatique des affiches et titres dans « Reprendre la lecture » (résolution TMDB FR + Nuvio + Cinemeta, plus aucun `tmdb:...` ni cadre noir) + réglage clé TMDB globale, icône de profil rapide en haut à droite de tous les écrans, intro 60 ips fluide sans bascule HDMI/HDR parasite, cache d'affiches 4K et audit complet anti-lag/anti-crash (VLCKit 4K HDR).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",

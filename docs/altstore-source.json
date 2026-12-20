@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.6.1",
-          "date": "2026-12-20T23:25:00+01:00",
-          "localizedDescription": "v3.6.1 : Correction import de tous les profils Nuvio dans l'ordre exact (#1 principal en premier, #2, #3) sans écrasement si plusieurs profils partagent la même source AIOStreams.",
+          "version": "3.7.0",
+          "date": "2026-12-20T23:45:00+01:00",
+          "localizedDescription": "v3.7.0 : Affiches et titres FR corrigés dans « Reprendre la lecture » (fini les tmdb:... et cadres noirs), icône de profil en haut à droite, intro 60 ips, cache d'affiches 4K et stabilité 4K HDR renforcée.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

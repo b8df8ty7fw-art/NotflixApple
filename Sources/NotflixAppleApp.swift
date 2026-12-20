@@ -3,28 +3,48 @@ import SwiftUI
 @main
 struct NotflixAppleApp: App {
     @StateObject private var appState = AppState()
+    @State private var didRunInitialNuvioSync = false
+
+    init() {
+        // Cache HTTP généreux (100 Mo RAM / 300 Mo disque) pour un chargement instantané des affiches 4K
+        URLCache.shared = URLCache(
+            memoryCapacity: 100 * 1024 * 1024,
+            diskCapacity: 300 * 1024 * 1024
+        )
+    }
 
     var body: some Scene {
         WindowGroup {
             ZStack {
-                Group {
-                    if appState.showProfilePicker || appState.activeProfile == nil {
-                        ProfilePickerView()
-                    } else {
-                        TabView {
-                            HomeView()
-                                .tabItem { Label("Accueil", systemImage: "house.fill") }
+                Color(red: 0.04, green: 0.04, blue: 0.06).ignoresSafeArea()
 
-                            SearchView()
-                                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
+                // Garder la TabView montée en arrière-plan lors de l'ouverture de « Qui est-ce ? » :
+                // zéro destruction de hiérarchie, zéro écran noir / flash HDR au changement de profil !
+                if appState.activeProfile != nil {
+                    let pickerVisible = appState.showProfilePicker || appState.showIntroNow
+                    TabView {
+                        HomeView()
+                            .tabItem { Label("Accueil", systemImage: "house.fill") }
 
-                            RandomPickerView()
-                                .tabItem { Label("Au hasard", systemImage: "shuffle") }
+                        SearchView()
+                            .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
 
-                            SettingsView()
-                                .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
-                        }
+                        RandomPickerView()
+                            .tabItem { Label("Au hasard", systemImage: "shuffle") }
+
+                        SettingsView()
+                            .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
                     }
+                    .opacity(pickerVisible ? 0.0 : 1.0)
+                    .allowsHitTesting(!pickerVisible)
+                    .disabled(pickerVisible)
+                    .accessibilityHidden(pickerVisible)
+                }
+
+                if !appState.showIntroNow && (appState.showProfilePicker || appState.activeProfile == nil) {
+                    ProfilePickerView()
+                        .transition(.opacity)
+                        .zIndex(5)
                 }
 
                 if appState.showIntroNow {
@@ -37,13 +57,20 @@ struct NotflixAppleApp: App {
                     .zIndex(10)
                 }
             }
+            .animation(.easeInOut(duration: 0.2), value: appState.showProfilePicker)
             .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
             .preferredColorScheme(.dark)
             .environment(\.locale, Locale(identifier: "fr_FR"))
             .environmentObject(appState)
             .task {
-                if appState.nuvioEmail != nil {
-                    await appState.syncWithNuvio(pullProfiles: true)
+                // Attendre la fin de l'intro pour ne jamais provoquer de micro-saccade pendant l'animation
+                if !appState.showIntroNow {
+                    await runInitialSyncIfNeeded()
+                }
+            }
+            .onChange(of: appState.showIntroNow) { _, showingIntro in
+                if !showingIntro {
+                    Task { await runInitialSyncIfNeeded() }
                 }
             }
             .onOpenURL { url in
@@ -63,6 +90,17 @@ struct NotflixAppleApp: App {
                 .environment(\.locale, Locale(identifier: "fr_FR"))
                 .environmentObject(appState)
             }
+        }
+    }
+
+    @MainActor
+    private func runInitialSyncIfNeeded() async {
+        guard !didRunInitialNuvioSync else { return }
+        didRunInitialNuvioSync = true
+        if appState.nuvioEmail != nil {
+            await appState.syncWithNuvio(pullProfiles: true)
+        } else {
+            await appState.repairWatchHistoryMetadata(force: false)
         }
     }
 }

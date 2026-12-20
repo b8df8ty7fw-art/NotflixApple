@@ -29,6 +29,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     private var hasAppliedInitialTrackPrefs = false
     private var preferFrenchAudio = true
     private var disableEmbeddedSubsByDefault = false
+    private var isShutDown = false
+    private var lastPublishedTime: Double = -10
 
     override init() {
         super.init()
@@ -36,12 +38,15 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     }
 
     func play(url: URL, startAtSeconds: Double = 0, preferFrenchAudio: Bool = true, hasExternalSubtitles: Bool = false) {
+        isShutDown = false
+        mediaPlayer.delegate = self
         mediaPlayer.stop()
         didFail = false
         isBuffering = true
         isPlaying = false
         currentTimeSeconds = 0
         durationSeconds = 0
+        lastPublishedTime = -10
         audioTracks = []
         currentAudioTrackName = ""
         embeddedSubtitleTracks = []
@@ -52,9 +57,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         self.disableEmbeddedSubsByDefault = hasExternalSubtitles
 
         let media = VLCMedia(url: url)
+        // Décodage matériel VideoToolbox 4K HDR complet + cache réseau fluide sans saccade
         media.addOptions([
             "network-caching": 1500,
-            "http-reconnect": true
+            "http-reconnect": true,
+            "avcodec-hw": "any",
+            "videotoolbox": true
         ])
         mediaPlayer.media = media
         mediaPlayer.play()
@@ -83,6 +91,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         let clamped = max(0, min(target, durationSeconds))
         mediaPlayer.time = VLCTime(int: Int32(clamped * 1000))
         currentTimeSeconds = clamped
+        lastPublishedTime = clamped
     }
 
     func selectAudioTrack(_ trackId: Int32) {
@@ -110,7 +119,24 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         isPlaying = false
     }
 
+    /// Arrêt propre et non-bloquant à la fermeture du lecteur :
+    /// détache delegate + surface Metal HDR immédiatement pour éviter tout crash EXC_BAD_ACCESS ou écran noir HDR différé.
+    func shutdown() {
+        guard !isShutDown else { return }
+        isShutDown = true
+        onTimeUpdate = nil
+        isPlaying = false
+        let player = mediaPlayer
+        player.delegate = nil
+        player.drawable = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            player.stop()
+            player.media = nil
+        }
+    }
+
     private func refreshTracksAndApplyPrefs() {
+        guard !isShutDown else { return }
         if let names = mediaPlayer.audioTrackNames as? [String],
            let indexes = mediaPlayer.audioTrackIndexes as? [NSNumber] {
             var list: [MediaTrackOption] = []
@@ -120,7 +146,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
                 let label = i < names.count ? names[i] : "Piste \(idx)"
                 list.append(MediaTrackOption(id: idx, name: label))
             }
-            audioTracks = list
+            if audioTracks != list { audioTracks = list }
             currentAudioTrackId = mediaPlayer.currentAudioTrackIndex
             currentAudioTrackName = list.first(where: { $0.id == currentAudioTrackId })?.name ?? ""
         }
@@ -134,7 +160,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
                 let label = i < subNames.count ? subNames[i] : "Sous-titre \(idx)"
                 list.append(MediaTrackOption(id: idx, name: label))
             }
-            embeddedSubtitleTracks = list
+            if embeddedSubtitleTracks != list { embeddedSubtitleTracks = list }
             currentEmbeddedSubId = mediaPlayer.currentVideoSubTitleIndex
             currentEmbeddedSubName = list.first(where: { $0.id == currentEmbeddedSubId })?.name ?? ""
         }
@@ -142,14 +168,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         if !hasAppliedInitialTrackPrefs && (!audioTracks.isEmpty || !embeddedSubtitleTracks.isEmpty) {
             hasAppliedInitialTrackPrefs = true
 
-            // Préfère automatiquement la piste audio française (VF/VFF) si présente dans le MKV
             if preferFrenchAudio {
                 if let frTrack = audioTracks.first(where: { isFrenchTrackName($0.name) && !$0.name.lowercased().contains("comment") }) {
                     selectAudioTrack(frTrack.id)
                 }
             }
 
-            // Évite les doubles sous-titres quand nos sous-titres adaptés/VoiceOver externes sont actifs
             if disableEmbeddedSubsByDefault {
                 disableEmbeddedSubtitles()
             } else if let frFull = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) && !isForcedTrackName($0.name) }) {
@@ -174,30 +198,32 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     }
 
     nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
-        Task { @MainActor in
-            let st = mediaPlayer.state
-            isPlaying = mediaPlayer.isPlaying
+        Task { @MainActor [weak self] in
+            guard let self, !self.isShutDown else { return }
+            let st = self.mediaPlayer.state
+            let nowPlaying = self.mediaPlayer.isPlaying
+            if self.isPlaying != nowPlaying { self.isPlaying = nowPlaying }
             switch st {
             case .playing:
-                isBuffering = false
-                didFail = false
-                refreshTracksAndApplyPrefs()
-                if pendingSeekSeconds > 15 {
-                    let target = pendingSeekSeconds
-                    pendingSeekSeconds = 0
-                    mediaPlayer.time = VLCTime(int: Int32(target * 1000))
+                if self.isBuffering { self.isBuffering = false }
+                if self.didFail { self.didFail = false }
+                self.refreshTracksAndApplyPrefs()
+                if self.pendingSeekSeconds > 15 {
+                    let target = self.pendingSeekSeconds
+                    self.pendingSeekSeconds = 0
+                    self.mediaPlayer.time = VLCTime(int: Int32(target * 1000))
                 }
             case .buffering, .opening:
-                if currentTimeSeconds < 0.5 {
-                    isBuffering = true
+                if self.currentTimeSeconds < 0.5 && !self.isBuffering {
+                    self.isBuffering = true
                 }
             case .error:
-                isBuffering = false
-                isPlaying = false
-                didFail = true
+                self.isBuffering = false
+                self.isPlaying = false
+                self.didFail = true
             case .paused, .stopped, .ended:
-                isBuffering = false
-                isPlaying = false
+                self.isBuffering = false
+                self.isPlaying = false
             default:
                 break
             }
@@ -205,21 +231,30 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     }
 
     nonisolated func mediaPlayerTimeChanged(_ aNotification: Notification) {
-        Task { @MainActor in
-            let ms = Double(mediaPlayer.time.intValue)
-            let durMs = Double(mediaPlayer.media?.length.intValue ?? 0)
+        Task { @MainActor [weak self] in
+            guard let self, !self.isShutDown else { return }
+            let ms = Double(self.mediaPlayer.time.intValue)
+            let durMs = Double(self.mediaPlayer.media?.length.intValue ?? 0)
             let secs = max(0, ms / 1000.0)
             let dur = max(0, durMs / 1000.0)
-            currentTimeSeconds = secs
-            if dur > 0 { durationSeconds = dur }
+            let playing = self.mediaPlayer.isPlaying
+
+            // Limiter les re-rendus SwiftUI à 2x/sec (fluide 4K HDR) tout en gardant les sous-titres synchronisés à chaque tick !
+            if abs(secs - self.lastPublishedTime) >= 0.5 || secs < 1.0 {
+                self.lastPublishedTime = secs
+                self.currentTimeSeconds = secs
+            }
+            if dur > 0 && abs(dur - self.durationSeconds) >= 1.0 {
+                self.durationSeconds = dur
+            }
             if secs > 0.2 {
-                isBuffering = false
-                isPlaying = mediaPlayer.isPlaying
-                if !hasAppliedInitialTrackPrefs {
-                    refreshTracksAndApplyPrefs()
+                if self.isBuffering { self.isBuffering = false }
+                if self.isPlaying != playing { self.isPlaying = playing }
+                if !self.hasAppliedInitialTrackPrefs {
+                    self.refreshTracksAndApplyPrefs()
                 }
             }
-            onTimeUpdate?(secs, dur, mediaPlayer.isPlaying)
+            self.onTimeUpdate?(secs, dur, playing)
         }
     }
 }
@@ -238,5 +273,10 @@ struct VLCVideoSurface: UIViewRepresentable {
         if (controller.mediaPlayer.drawable as? UIView) !== uiView {
             controller.mediaPlayer.drawable = uiView
         }
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
+        // Libère immédiatement la référence UIView/Metal quand le lecteur se ferme
+        uiView.removeFromSuperview()
     }
 }

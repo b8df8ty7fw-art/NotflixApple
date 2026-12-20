@@ -17,189 +17,14 @@ enum IntroSoundMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct IntroView: View {
-    @EnvironmentObject var appState: AppState
-    let onFinish: () -> Void
+/// Pré-charge l'audio d'intro une seule fois en mémoire pour éviter tout gel au démarrage.
+private enum IntroAudioCache {
+    static let customMp3Data: Data? = {
+        guard let url = Bundle.main.url(forResource: "intro-audio", withExtension: "mp3") else { return nil }
+        return try? Data(contentsOf: url)
+    }()
 
-    @State private var bannerOpacity: Double = 0.0
-    @State private var bannerScaleX: CGFloat = 0.84
-    @State private var bannerScaleY: CGFloat = 0.84
-    @State private var clawOpacity: Double = 0.0
-    @State private var clawScale: CGFloat = 0.75
-    @State private var ribbonSpread: CGFloat = 0.15
-    @State private var ribbonOpacity: Double = 0.0
-    @State private var audioPlayer: AVAudioPlayer?
-    @State private var finished = false
-
-    private let spectrumColors: [Color] = [
-        Color(red: 0.6, green: 0.1, blue: 0.1),
-        Color(red: 0.9, green: 0.04, blue: 0.08),
-        .orange, .yellow, .white, .cyan, .blue, .purple, .pink,
-        Color(red: 0.9, green: 0.04, blue: 0.08), .orange, .purple
-    ]
-
-    private var logoImage: UIImage? {
-        guard let url = Bundle.main.url(forResource: "pinceflix-logo", withExtension: "jpg"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
-    }
-
-    private var clawImage: UIImage? {
-        guard let url = Bundle.main.url(forResource: "pince-claw", withExtension: "png"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            // Spectre lumineux façon Netflix (12 faisceaux colorés)
-            HStack(spacing: 10) {
-                ForEach(Array(spectrumColors.enumerated()), id: \.offset) { _, color in
-                    LinearGradient(colors: [.clear, color, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(width: 12)
-                        .ignoresSafeArea()
-                }
-            }
-            .scaleEffect(x: ribbonSpread, y: 1.1)
-            .opacity(ribbonOpacity)
-            .blur(radius: 7)
-            .accessibilityHidden(true)
-
-            // Phase 1 & 2 : Logo PINCEFLIX complet qui se resserre vers le centre
-            if let banner = logoImage {
-                Image(uiImage: banner)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: bannerMaxWidth)
-                    .scaleEffect(x: bannerScaleX, y: bannerScaleY)
-                    .opacity(bannerOpacity)
-                    .accessibilityLabel("Pinceflix")
-            }
-
-            // Phase 2 & 3 : Pince P transparente qui apparaît au centre puis zoome façon Netflix
-            if let img = clawImage {
-                Image(uiImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(height: clawHeight)
-                    .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.9), radius: 26)
-                    .scaleEffect(clawScale)
-                    .opacity(clawOpacity)
-                    .accessibilityHidden(true)
-            }
-
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    Button("Passer") { completeIntro() }
-                        .foregroundStyle(.secondary)
-                        .padding(24)
-                }
-            }
-        }
-        .onAppear {
-            playIntroSound()
-
-            // Phase 1 : Apparition fluide du vrai logo PINCEFLIX
-            withAnimation(.easeOut(duration: 0.55)) {
-                bannerOpacity = 1.0
-                bannerScaleX = 1.0
-                bannerScaleY = 1.0
-            }
-
-            // Phase 2 : Resserrement horizontal vers le centre + apparition de la pince P
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
-                withAnimation(.easeInOut(duration: 0.42)) {
-                    bannerScaleX = 0.12
-                    bannerScaleY = 1.04
-                    bannerOpacity = 0.0
-                    clawOpacity = 1.0
-                    clawScale = 1.08
-                    ribbonOpacity = 0.8
-                    ribbonSpread = 1.3
-                }
-            }
-
-            // Phase 3 : Grand zoom Netflix sur la pince P + spectre lumineux
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
-                withAnimation(.timingCurve(0.32, 0.0, 0.14, 1.0, duration: 1.05)) {
-                    clawScale = 18.0
-                    clawOpacity = 0.0
-                    ribbonSpread = 6.8
-                    ribbonOpacity = 0.95
-                }
-            }
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.15) {
-                withAnimation(.easeOut(duration: 0.45)) {
-                    ribbonOpacity = 0.0
-                }
-            }
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.62) {
-                completeIntro()
-            }
-        }
-        .onDisappear {
-            audioPlayer?.stop()
-        }
-    }
-
-    private var bannerMaxWidth: CGFloat {
-        #if os(tvOS)
-        return 920
-        #else
-        return 460
-        #endif
-    }
-
-    private var clawHeight: CGFloat {
-        #if os(tvOS)
-        return 220
-        #else
-        return 130
-        #endif
-    }
-
-    private func completeIntro() {
-        guard !finished else { return }
-        finished = true
-        onFinish()
-    }
-
-    private func playIntroSound() {
-        switch appState.introSoundMode {
-        case .mute:
-            return
-        case .custom:
-            if let mp3Url = Bundle.main.url(forResource: "intro-audio", withExtension: "mp3"),
-               let data = try? Data(contentsOf: mp3Url) {
-                playAudioData(data)
-            } else {
-                playAudioData(Self.makeTudumWavData())
-            }
-        case .tudum:
-            playAudioData(Self.makeTudumWavData())
-        }
-    }
-
-    private func playAudioData(_ data: Data) {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-            try session.setActive(true)
-            let p = try AVAudioPlayer(data: data)
-            p.volume = 0.95
-            p.prepareToPlay()
-            p.play()
-            audioPlayer = p
-        } catch {}
-    }
-
-    private static func makeTudumWavData() -> Data {
+    static let tudumWavData: Data = {
         let sampleRate = 44100
         let totalSamples = Int(Double(sampleRate) * 1.85)
         var pcm = [Int16](repeating: 0, count: totalSamples)
@@ -243,5 +68,184 @@ struct IntroView: View {
         data.append(withUnsafeBytes(of: dataSize.littleEndian) { Data($0) })
         pcm.withUnsafeBytes { data.append(contentsOf: $0) }
         return data
+    }()
+}
+
+struct IntroView: View {
+    @EnvironmentObject var appState: AppState
+    let onFinish: () -> Void
+
+    @State private var bannerOpacity: Double = 0.0
+    @State private var bannerScaleX: CGFloat = 0.86
+    @State private var bannerScaleY: CGFloat = 0.86
+    @State private var clawOpacity: Double = 0.0
+    @State private var clawScale: CGFloat = 0.78
+    @State private var ribbonSpread: CGFloat = 0.20
+    @State private var ribbonOpacity: Double = 0.0
+    @State private var audioPlayer: AVAudioPlayer?
+    @State private var finished = false
+
+    private let spectrumColors: [Color] = [
+        Color(red: 0.6, green: 0.1, blue: 0.1),
+        Color(red: 0.9, green: 0.04, blue: 0.08),
+        .orange, .yellow, .white, .cyan, .blue, .purple, .pink,
+        Color(red: 0.9, green: 0.04, blue: 0.08), .orange, .purple
+    ]
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.04, blue: 0.06).ignoresSafeArea()
+
+            // Spectre lumineux façon Netflix rendu sur un seul calque GPU Metal (60 ips fluide en 4K)
+            HStack(spacing: 10) {
+                ForEach(Array(spectrumColors.enumerated()), id: \.offset) { _, color in
+                    LinearGradient(colors: [.clear, color, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(width: 12)
+                        .ignoresSafeArea()
+                }
+            }
+            .drawingGroup()
+            .scaleEffect(x: ribbonSpread, y: 1.05)
+            .opacity(ribbonOpacity)
+            .accessibilityHidden(true)
+
+            // Phase 1 & 2 : Logo PINCEFLIX pré-décodé en cache (zéro lecture disque en animation)
+            if let banner = ImageAssetCache.bannerImage {
+                Image(uiImage: banner)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: bannerMaxWidth)
+                    .scaleEffect(x: bannerScaleX, y: bannerScaleY)
+                    .opacity(bannerOpacity)
+                    .accessibilityLabel("Pinceflix")
+            }
+
+            // Phase 2 & 3 : Pince P pré-décodée avec zoom fluide maîtrisé (pas d'explosion texture GPU 4K)
+            if let img = ImageAssetCache.clawImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: clawHeight)
+                    .scaleEffect(clawScale)
+                    .opacity(clawOpacity)
+                    .accessibilityHidden(true)
+            }
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    Button("Passer") { completeIntro() }
+                        .foregroundStyle(.secondary)
+                        .padding(24)
+                }
+            }
+        }
+        .task {
+            // Audio préparé hors thread UI avec catégorie .ambient (ne déclenche JAMAIS de bascule HDR/HDMI moviePlayback au lancement !)
+            startIntroSoundAsync(mode: appState.introSoundMode)
+
+            // Laisse 1 frame au rendu initial avant de démarrer l'animation 60 ips
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            guard !Task.isCancelled, !finished else { return }
+
+            // Phase 1 : Apparition fluide du vrai logo PINCEFLIX
+            withAnimation(.easeOut(duration: 0.50)) {
+                bannerOpacity = 1.0
+                bannerScaleX = 1.0
+                bannerScaleY = 1.0
+            }
+
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled, !finished else { return }
+
+            // Phase 2 : Resserrement horizontal vers le centre + apparition de la pince P
+            withAnimation(.easeInOut(duration: 0.40)) {
+                bannerScaleX = 0.14
+                bannerScaleY = 1.03
+                bannerOpacity = 0.0
+                clawOpacity = 1.0
+                clawScale = 1.08
+                ribbonOpacity = 0.78
+                ribbonSpread = 1.35
+            }
+
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard !Task.isCancelled, !finished else { return }
+
+            // Phase 3 : Grand zoom fluide sur la pince P + spectre lumineux
+            withAnimation(.timingCurve(0.32, 0.0, 0.14, 1.0, duration: 0.90)) {
+                clawScale = 6.5
+                clawOpacity = 0.0
+                ribbonSpread = 4.6
+                ribbonOpacity = 0.90
+            }
+
+            try? await Task.sleep(nanoseconds: 550_000_000)
+            guard !Task.isCancelled, !finished else { return }
+
+            withAnimation(.easeOut(duration: 0.38)) {
+                ribbonOpacity = 0.0
+            }
+
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, !finished else { return }
+            completeIntro()
+        }
+        .onDisappear {
+            audioPlayer?.stop()
+            audioPlayer = nil
+        }
+    }
+
+    private var bannerMaxWidth: CGFloat {
+        #if os(tvOS)
+        return 920
+        #else
+        return 460
+        #endif
+    }
+
+    private var clawHeight: CGFloat {
+        #if os(tvOS)
+        return 220
+        #else
+        return 130
+        #endif
+    }
+
+    private func completeIntro() {
+        guard !finished else { return }
+        finished = true
+        onFinish()
+    }
+
+    private func startIntroSoundAsync(mode: IntroSoundMode) {
+        guard mode != .mute else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data: Data
+            switch mode {
+            case .custom:
+                data = IntroAudioCache.customMp3Data ?? IntroAudioCache.tudumWavData
+            case .tudum:
+                data = IntroAudioCache.tudumWavData
+            case .mute:
+                return
+            }
+            do {
+                let session = AVAudioSession.sharedInstance()
+                // IMPORTANT tvOS 4K HDR : .ambient (jamais .moviePlayback dans l'intro) pour ne pas provoquer d'écran noir / bascule HDMI au lancement !
+                try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
+                let player = try AVAudioPlayer(data: data)
+                player.volume = 0.95
+                player.prepareToPlay()
+                DispatchQueue.main.async {
+                    guard !self.finished else { return }
+                    player.play()
+                    self.audioPlayer = player
+                }
+            } catch {}
+        }
     }
 }

@@ -33,6 +33,13 @@ struct RandomPickerView: View {
 
                 ScrollView {
                     VStack(spacing: isTV ? 28 : 18) {
+                        HStack {
+                            Spacer()
+                            TopBarProfileButton(compact: !isTV)
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 6)
+
                         VStack(spacing: 6) {
                             Text("Au hasard")
                                 .font(isTV ? .largeTitle.bold() : .title2.bold())
@@ -104,13 +111,8 @@ struct RandomPickerView: View {
         let visualURL = item.background ?? item.poster ?? ""
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                AsyncImage(url: URL(string: visualURL)) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    default:
-                        Rectangle().fill(Color.white.opacity(0.08))
-                    }
+                CachedAsyncImage(urlString: visualURL) {
+                    Rectangle().fill(Color.white.opacity(0.08))
                 }
                 .frame(height: cardImageHeight)
                 .clipped()
@@ -236,7 +238,7 @@ struct RandomPickerView: View {
 
         let discovered = await StremioClient.shared.fetchRandomDiscovery(
             type: targetType,
-            apiKey: appState.activeProfile?.tmdbApiKey
+            apiKey: appState.effectiveTmdbApiKey
         )
 
         var pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) && !homeKeys.contains($0.uniqueKey) }

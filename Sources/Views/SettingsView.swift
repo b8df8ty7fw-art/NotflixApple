@@ -51,10 +51,23 @@ struct SettingsView: View {
     @State private var newURL = ""
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
+    @State private var tmdbKeyInput = ""
 
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(spacing: 0) {
+                #if os(tvOS)
+                HStack {
+                    Text("Mon Pinceflix")
+                        .font(.title2.bold())
+                        .foregroundStyle(.white)
+                    Spacer()
+                    TopBarProfileButton()
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+                #endif
+                Form {
                 Section("Synchronisation Compte Nuvio (Apple TV / iPhone / iPad / Mac / Web)") {
                     if let email = appState.nuvioEmail {
                         HStack {
@@ -151,6 +164,36 @@ struct SettingsView: View {
                             Task { await appState.signInNuvio(email: e, password: p) }
                         }
                         .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+                    }
+                }
+
+                Section("Affiches & Métadonnées (Reprendre la lecture / TMDB)") {
+                    Text(appState.effectiveTmdbApiKey != nil
+                         ? "Clé TMDB active : titres, synopsis et affiches HD en français."
+                         : "Résolution automatique des affiches et titres active (TMDB Public + Cinemeta). Ajoutez une clé TMDB optionnelle pour 100 % des titres et résumés en français.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    TextField("Clé API TMDB (optionnelle, partagée pour tous les profils)", text: $tmdbKeyInput)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+
+                    Button("Enregistrer la clé TMDB et réparer l'historique") {
+                        appState.saveGlobalTmdbApiKey(tmdbKeyInput)
+                        Task { await appState.repairWatchHistoryMetadata(force: true) }
+                    }
+
+                    Button(appState.isRepairingMetadata ? "Actualisation des affiches en cours..." : "Actualiser les affiches et titres (Reprendre la lecture)") {
+                        Task { await appState.repairWatchHistoryMetadata(force: true) }
+                    }
+                    .disabled(appState.isRepairingMetadata)
+
+                    if !appState.metadataRepairStatus.isEmpty {
+                        Text(appState.metadataRepairStatus)
+                            .font(.caption)
+                            .foregroundStyle(.green)
                     }
                 }
 
@@ -321,7 +364,20 @@ struct SettingsView: View {
                     }
                 }
             }
+            }
             .navigationTitle("Mon Pinceflix")
+            #if os(iOS)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    TopBarProfileButton(compact: true)
+                }
+            }
+            #endif
+            .onAppear {
+                if tmdbKeyInput.isEmpty {
+                    tmdbKeyInput = appState.globalTmdbApiKey
+                }
+            }
             .task {
                 if updateService.statusText.isEmpty {
                     await updateService.check()

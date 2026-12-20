@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.6.1";
+  const APP_VERSION = "3.7.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -2785,6 +2785,115 @@
       }]
     });
   }
+  function looksLikeRawId(title, id) {
+    const t = String(title || "").trim();
+    if (!t) return true;
+    if (id && t.toLowerCase() === String(id).trim().toLowerCase()) return true;
+    const low = t.toLowerCase();
+    if (/^(tmdb:|imdb:|kitsu:|mal:|trakt:)/.test(low)) return true;
+    if (/^tt\d{5,}$/.test(low)) return true;
+    if (/^\d+$/.test(t)) return true;
+    return false;
+  }
+  function needsMetaRepair(item) {
+    if (!item) return true;
+    if (!String(item.poster || "").trim()) return true;
+    return looksLikeRawId(item.name, item.id);
+  }
+  async function resolveHistoryMeta(type, id, base) {
+    const normType = type === "movie" ? "movie" : "series";
+    const cleanId = String(id || "").trim();
+    if (!cleanId) return null;
+    const key = (activeProfile()?.tmdbKey || state.settings.globalTmdbKey || "").trim();
+
+    // 1) TMDB API directe FR si clé disponible
+    if (key) {
+      try {
+        let tid = null;
+        if (cleanId.startsWith("tmdb:")) tid = cleanId.slice(5);
+        else if (/^\d+$/.test(cleanId)) tid = cleanId;
+        else if (cleanId.startsWith("tt")) {
+          const f = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(cleanId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+          tid = (normType === "movie" ? f.movie_results?.[0]?.id : f.tv_results?.[0]?.id) || null;
+        }
+        if (tid) {
+          const ep = normType === "movie" ? "movie" : "tv";
+          const d = await fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}?api_key=${encodeURIComponent(key)}&language=fr-FR`);
+          const title = (d.title || d.name || "").trim();
+          const poster = d.poster_path ? `https://image.tmdb.org/t/p/w500${d.poster_path}` : (d.backdrop_path ? `https://image.tmdb.org/t/p/w1280${d.backdrop_path}` : "");
+          if (title && poster) {
+            return {
+              id: cleanId, type: normType, name: title, poster,
+              background: d.backdrop_path ? `https://image.tmdb.org/t/p/w1280${d.backdrop_path}` : "",
+              description: d.overview || "", releaseInfo: (d.release_date || d.first_air_date || "").slice(0, 4),
+              imdbRating: d.vote_average ? Number(d.vote_average).toFixed(1) : "",
+              genres: (d.genres || []).map(g => g.name)
+            };
+          }
+        }
+      } catch {}
+    }
+
+    // 2) AIOStreams actif
+    if (base) {
+      try {
+        const m = await fetchJson(`${base}/meta/${normType}/${encodeURIComponent(cleanId)}.json`);
+        if (m?.meta && !looksLikeRawId(m.meta.name, cleanId) && m.meta.poster) return { ...m.meta, id: cleanId, type: normType };
+      } catch {}
+    }
+
+    // 3) TMDB Public Addon FR (résout `tmdb:...` et `tt...` sans clé API)
+    const lookupId = (cleanId.startsWith("tmdb:") || cleanId.startsWith("tt")) ? cleanId : (/^\d+$/.test(cleanId) ? `tmdb:${cleanId}` : cleanId);
+    if (lookupId.startsWith("tmdb:") || lookupId.startsWith("tt")) {
+      try {
+        const m = await fetchJson(`https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D/meta/${normType}/${encodeURIComponent(lookupId)}.json`);
+        if (m?.meta && !looksLikeRawId(m.meta.name, cleanId) && (m.meta.poster || m.meta.background)) {
+          return { ...m.meta, id: cleanId, type: normType, poster: m.meta.poster || m.meta.background };
+        }
+      } catch {}
+    }
+
+    // 4) Cinemeta + Metahub pour `tt...`
+    if (cleanId.startsWith("tt")) {
+      try {
+        const m = await fetchJson(`https://v3-cinemeta.strem.io/meta/${normType}/${encodeURIComponent(cleanId)}.json`);
+        if (m?.meta && !looksLikeRawId(m.meta.name, cleanId)) {
+          return {
+            ...m.meta, id: cleanId, type: normType,
+            poster: m.meta.poster || `https://images.metahub.space/poster/medium/${cleanId}/img`,
+            background: m.meta.background || `https://images.metahub.space/background/medium/${cleanId}/img`
+          };
+        }
+      } catch {}
+    }
+    return null;
+  }
+  async function repairWebHistoryMetadata() {
+    const base = activeProfile() ? baseUrl(activeProfile().manifestUrl) : "";
+    const broken = state.history.filter(h => needsMetaRepair(h.item));
+    if (!broken.length) return;
+    await Promise.allSettled(broken.map(async h => {
+      const fixed = await resolveHistoryMeta(h.item.type, h.item.id, base);
+      if (fixed && !needsMetaRepair(fixed)) h.item = fixed;
+    }));
+    saveState();
+    const oldRow = document.getElementById("continue-watching-row");
+    const newRow = renderContinueWatchingRow();
+    if (oldRow && newRow) oldRow.replaceWith(newRow);
+  }
+  async function pullNuvioTmdbKey(profIdx) {
+    try {
+      const rows = (await nuvioRpc("sync_pull_provider_credentials", { p_profile_id: profIdx })) || [];
+      for (const r of rows) {
+        if (String(r?.provider || "").toLowerCase() === "tmdb") {
+          const c = typeof r.credential_json === "string" ? JSON.parse(r.credential_json) : (r.credential_json || {});
+          const k = String(c.api_key || c.apiKey || c.key || "").trim();
+          if (k) { state.settings.globalTmdbKey = k; saveState(); return k; }
+        }
+      }
+    } catch {}
+    return "";
+  }
   async function fetchNuvioAddonRows(query, tok) {
     try {
       const ar = await fetch(`${NUVIO_URL}/rest/v1/${query}`, {
@@ -2881,6 +2990,9 @@
         renderProfileScreen();
       }
       const profIdx = activeProfile()?.nuvioProfileIndex || 1;
+      if (!activeProfile()?.tmdbKey && !state.settings.globalTmdbKey) {
+        await pullNuvioTmdbKey(profIdx);
+      }
       const remoteLib = (await nuvioRpc("sync_pull_library", { p_profile_id: profIdx, p_limit: 200, p_offset: 0 })) || [];
       const favKeys = new Set(state.favs.map(f => `${f.type}:${f.id}`));
       for (const it of remoteLib) {
@@ -2899,30 +3011,34 @@
       const histMap = new Map(state.history.map(h => [h.key, h]));
       const poolMap = new Map([...state.allCatalogItems, ...state.favs].map(i => [`${i.type}:${i.id}`, i]));
       const base = activeProfile() ? baseUrl(activeProfile().manifestUrl) : "";
+      const toProcess = [];
       for (const rec of remoteProg) {
         const pos = (rec.position || 0) / 1000, dur = (rec.duration || 0) / 1000;
         if (pos < 10 || dur < 30 || (pos / dur) >= 0.94) continue;
         const key = `${rec.content_type}:${rec.content_id}`;
         const ts = rec.last_watched || Date.now();
         const prev = histMap.get(key);
-        if (prev && (prev.updatedAt || 0) >= ts) continue;
-        let item = prev?.item || poolMap.get(key);
-        if (!item && base) {
-          try {
-            const m = await fetchJson(`${base}/meta/${rec.content_type}/${encodeURIComponent(rec.content_id)}.json`);
-            if (m && m.meta) item = m.meta;
-          } catch {}
-        }
-        item = item || { id: rec.content_id, type: rec.content_type, name: rec.content_id };
+        if (prev && (prev.updatedAt || 0) >= ts && !needsMetaRepair(prev.item)) continue;
+        toProcess.push({ rec, pos, dur, key, ts, prev });
+      }
+      await Promise.allSettled(toProcess.map(async ({ rec, pos, dur, key, ts, prev }) => {
+        const candPrev = prev?.item && !needsMetaRepair(prev.item) ? prev.item : null;
+        const candPool = poolMap.get(key) && !needsMetaRepair(poolMap.get(key)) ? poolMap.get(key) : null;
+        let item = candPrev || candPool || await resolveHistoryMeta(rec.content_type, rec.content_id, base);
+        item = item || prev?.item || { id: rec.content_id, type: rec.content_type, name: rec.content_id };
         const epId = (rec.season != null && rec.episode != null)
           ? (String(rec.video_id || "").includes(":") ? rec.video_id : `${rec.content_id}:${rec.season}:${rec.episode}`)
           : (rec.content_type === "series" ? rec.video_id : null);
         const epTitle = (rec.season != null && rec.episode != null)
           ? `S${String(rec.season).padStart(2, "0")}E${String(rec.episode).padStart(2, "0")}` : null;
-        histMap.set(key, { key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: ts });
-      }
+        histMap.set(key, { key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: Math.max(ts, prev?.updatedAt || 0) });
+      }));
       state.history = Array.from(histMap.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 20);
+      await repairWebHistoryMetadata();
       saveState();
+      const oldCw = document.getElementById("continue-watching-row");
+      const newCw = renderContinueWatchingRow();
+      if (oldCw && newCw) oldCw.replaceWith(newCw);
       const nowTxt = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
       updateNuvioUi(`✅ Synchronisé avec Nuvio (${loadNuvioSession()?.email} • ${nowTxt})`);
     } catch (e) {

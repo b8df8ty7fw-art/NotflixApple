@@ -592,6 +592,45 @@ final class NuvioSyncService {
         return result
     }
 
+    /// Récupère la clé API TMDB enregistrée dans le compte Nuvio (si configurée) via `sync_pull_provider_credentials`.
+    func pullTMDBApiKey(profileIndex: Int) async -> String? {
+        guard let token = try? await validAccessToken(),
+              let url = URL(string: "\(baseURL)/rest/v1/rpc/sync_pull_provider_credentials") else {
+            return nil
+        }
+        let candidates = profileIndex == 1 ? [1] : [profileIndex, 1]
+        for pid in candidates {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue(apiKey, forHTTPHeaderField: "apikey")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_profile_id": pid])
+            guard let (data, resp) = try? await urlSession.data(for: req),
+                  let status = (resp as? HTTPURLResponse)?.statusCode,
+                  (200...299).contains(status),
+                  let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                continue
+            }
+            for row in rows {
+                let provider = (row["provider"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard provider == "tmdb" else { continue }
+                if let cred = row["credential_json"] as? [String: Any] {
+                    let key = (cred["api_key"] as? String ?? cred["apiKey"] as? String ?? cred["key"] as? String ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !key.isEmpty { return key }
+                } else if let rawStr = row["credential_json"] as? String,
+                          let strData = rawStr.data(using: .utf8),
+                          let cred = (try? JSONSerialization.jsonObject(with: strData)) as? [String: Any] {
+                    let key = (cred["api_key"] as? String ?? cred["apiKey"] as? String ?? cred["key"] as? String ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !key.isEmpty { return key }
+                }
+            }
+        }
+        return nil
+    }
+
     func pullWatchProgress(profileIndex: Int) async throws -> [NuvioWatchProgressRecord] {
         return try await callRPC("sync_pull_watch_progress", params: [
             "p_profile_id": profileIndex,

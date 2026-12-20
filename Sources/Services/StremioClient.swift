@@ -62,11 +62,144 @@ final class StremioClient {
         return resp.metas ?? []
     }
 
+    private static let publicTmdbAddonBase = "https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D"
+
     func fetchMeta(base: String, type: String, id: String) async throws -> MetaDetail? {
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let url = "\(base)/meta/\(type)/\(encodedId).json"
         let resp: MetaResponse = try await fetch(url)
         return resp.meta
+    }
+
+    /// Résolution fiable multi-sources (TMDB API FR -> AIOStreams -> TMDB Public FR -> Cinemeta)
+    /// pour ne jamais afficher un ID brut (`tmdb:12345`) ni un cadre noir dans « Reprendre la lecture ».
+    func resolveMetaPreview(base: String?, type: String, id: String, apiKey: String?) async -> MetaPreview? {
+        let normalizedType = (type == "movie") ? "movie" : "series"
+        let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty else { return nil }
+
+        // 1) TMDB API directe en français si une clé TMDB est configurée (profil ou globale ou synchronisée Nuvio)
+        if let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
+            if let fromTmdb = await fetchPreviewFromTMDBAPI(type: normalizedType, id: cleanId, apiKey: rawKey) {
+                return fromTmdb
+            }
+        }
+
+        // 2) Addon AIOStreams actif (/meta/{type}/{id}.json)
+        if let base, !base.isEmpty,
+           let meta = try? await fetchMeta(base: base, type: normalizedType, id: cleanId),
+           !MetaPreview.looksLikeRawID(meta.name, id: cleanId),
+           let poster = meta.poster, !poster.isEmpty {
+            return MetaPreview(
+                id: cleanId,
+                type: normalizedType,
+                name: meta.name,
+                poster: poster,
+                background: meta.background,
+                description: meta.description,
+                releaseInfo: meta.releaseInfo,
+                imdbRating: meta.imdbRating,
+                genres: Self.translateGenres(meta.genres)
+            )
+        }
+
+        // 3) Résolveur public TMDB-Addon FR (résout instantanément `tmdb:...` ET `tt...` sans clé API !)
+        let tmdbLookupId: String = {
+            if cleanId.hasPrefix("tmdb:") || cleanId.hasPrefix("tt") { return cleanId }
+            if cleanId.allSatisfy(\.isNumber) { return "tmdb:\(cleanId)" }
+            return cleanId
+        }()
+        if tmdbLookupId.hasPrefix("tmdb:") || tmdbLookupId.hasPrefix("tt") {
+            let encoded = tmdbLookupId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tmdbLookupId
+            let publicURL = "\(Self.publicTmdbAddonBase)/meta/\(normalizedType)/\(encoded).json"
+            if let resp: MetaResponse = try? await fetch(publicURL),
+               let meta = resp.meta,
+               !MetaPreview.looksLikeRawID(meta.name, id: cleanId) {
+                let poster = meta.poster ?? meta.background
+                if let poster, !poster.isEmpty {
+                    return MetaPreview(
+                        id: cleanId,
+                        type: normalizedType,
+                        name: meta.name,
+                        poster: poster,
+                        background: meta.background,
+                        description: meta.description,
+                        releaseInfo: meta.releaseInfo,
+                        imdbRating: meta.imdbRating,
+                        genres: Self.translateGenres(meta.genres)
+                    )
+                }
+            }
+        }
+
+        // 4) Repli Cinemeta + Metahub pour les identifiants IMDb `tt...`
+        if cleanId.hasPrefix("tt") {
+            let encoded = cleanId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cleanId
+            let cmURL = "https://v3-cinemeta.strem.io/meta/\(normalizedType)/\(encoded).json"
+            if let resp: MetaResponse = try? await fetch(cmURL),
+               let meta = resp.meta,
+               !MetaPreview.looksLikeRawID(meta.name, id: cleanId) {
+                let poster = (meta.poster?.isEmpty == false)
+                    ? meta.poster
+                    : "https://images.metahub.space/poster/medium/\(cleanId)/img"
+                return MetaPreview(
+                    id: cleanId,
+                    type: normalizedType,
+                    name: meta.name,
+                    poster: poster,
+                    background: meta.background ?? "https://images.metahub.space/background/medium/\(cleanId)/img",
+                    description: meta.description,
+                    releaseInfo: meta.releaseInfo,
+                    imdbRating: meta.imdbRating,
+                    genres: Self.translateGenres(meta.genres)
+                )
+            }
+        }
+
+        return nil
+    }
+
+    /// Résout également une fiche complète (y compris `imdb_id`) via `tmdb.elfhosted.com` pour les items `tmdb:...`
+    func fetchPublicTMDBMeta(type: String, id: String) async -> MetaDetail? {
+        let normalizedType = (type == "movie") ? "movie" : "series"
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let url = "\(Self.publicTmdbAddonBase)/meta/\(normalizedType)/\(encoded).json"
+        return (try? await fetch(url) as MetaResponse)?.meta
+    }
+
+    private func fetchPreviewFromTMDBAPI(type: String, id: String, apiKey: String) async -> MetaPreview? {
+        let isMovie = (type == "movie")
+        var tmdbNumericId: Int?
+        if id.hasPrefix("tmdb:") {
+            tmdbNumericId = Int(id.dropFirst(5))
+        } else if id.allSatisfy(\.isNumber) {
+            tmdbNumericId = Int(id)
+        } else if id.hasPrefix("tt") {
+            let findURL = "https://api.themoviedb.org/3/find/\(id)?api_key=\(apiKey)&external_source=imdb_id&language=fr-FR"
+            if let find: TMDBFindResponse = try? await fetch(findURL) {
+                tmdbNumericId = isMovie ? find.movie_results?.first?.id : find.tv_results?.first?.id
+            }
+        }
+        guard let tid = tmdbNumericId else { return nil }
+        let endpoint = isMovie ? "movie" : "tv"
+        let detURL = "https://api.themoviedb.org/3/\(endpoint)/\(tid)?api_key=\(apiKey)&language=fr-FR&append_to_response=external_ids"
+        guard let det: TMDBDetailResponse = try? await fetch(detURL) else { return nil }
+        let title = (det.title ?? det.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let poster = det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" }
+        let bg = det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" }
+        let year = String((det.release_date ?? det.first_air_date ?? "").prefix(4))
+        return MetaPreview(
+            id: id,
+            type: type,
+            name: title,
+            poster: poster ?? bg,
+            background: bg,
+            description: det.overview,
+            releaseInfo: year.isEmpty ? nil : year,
+            imdbRating: nil,
+            genres: det.genres?.map(\.name)
+        )
     }
 
     func fetchStreams(base: String, type: String, id: String) async throws -> [StremioStream] {
@@ -199,7 +332,32 @@ final class StremioClient {
         )
 
         guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
-            return (baseDetail, meta.id, nil)
+            // Sans clé TMDB, si l'identifiant est `tmdb:...`, utiliser `imdb_id` ou tmdb.elfhosted.com pour résoudre l'ID IMDb + titre + affiche
+            if meta.id.hasPrefix("tmdb:") {
+                let fallbackImdb = meta.imdb_id
+                if let fallbackImdb, fallbackImdb.hasPrefix("tt"), !MetaPreview.looksLikeRawID(meta.name, id: meta.id), meta.poster != nil {
+                    return (baseDetail, fallbackImdb, Int(meta.id.dropFirst(5)))
+                }
+                if let pub = await fetchPublicTMDBMeta(type: meta.type, id: meta.id) {
+                    let merged = MetaDetail(
+                        id: meta.id,
+                        type: meta.type,
+                        name: MetaPreview.looksLikeRawID(pub.name, id: meta.id) ? baseDetail.name : pub.name,
+                        poster: pub.poster ?? baseDetail.poster,
+                        background: pub.background ?? baseDetail.background,
+                        description: (pub.description?.isEmpty == false ? pub.description : nil) ?? baseDetail.description,
+                        releaseInfo: pub.releaseInfo ?? baseDetail.releaseInfo,
+                        imdbRating: pub.imdbRating ?? baseDetail.imdbRating,
+                        genres: Self.translateGenres(pub.genres) ?? translatedGenres,
+                        runtime: pub.runtime ?? baseDetail.runtime,
+                        videos: (baseDetail.videos?.isEmpty == false ? baseDetail.videos : pub.videos),
+                        imdb_id: pub.imdb_id ?? meta.imdb_id
+                    )
+                    let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
+                    return (merged, streamId, Int(meta.id.dropFirst(5)))
+                }
+            }
+            return (baseDetail, meta.imdb_id ?? meta.id, nil)
         }
 
         let isMovie = meta.type == "movie"

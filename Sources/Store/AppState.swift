@@ -48,12 +48,17 @@ final class AppState: ObservableObject {
     @Published var nuvioSyncStatus: String = ""
     @Published var nuvioQRSession: NuvioQRLoginSession? = nil
     @Published var nuvioQRStatus: String = ""
+    @Published var globalTmdbApiKey: String = ""
+    @Published var isRepairingMetadata: Bool = false
+    @Published var metadataRepairStatus: String = ""
     private var nuvioQRPollTask: Task<Void, Never>?
+    private var refreshHomeGeneration: Int = 0
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
     private let favsKey = "notflix_apple_favorites_v1"
     private let historyKey = "notflix_apple_history_v1"
+    private let globalTmdbKey = "notflix_apple_global_tmdb_v1"
     private let searchesKey = "notflix_apple_recent_searches_v1"
     private let introKey = "notflix_apple_play_intro_v1"
     private let introSoundKey = "notflix_apple_intro_sound_v1"
@@ -77,6 +82,51 @@ final class AppState: ObservableObject {
         activeProfile.map { StremioClient.shared.baseURL(from: $0.manifestURL) }
     }
 
+    /// Clé API TMDB effective : clé spécifique du profil si renseignée, sinon clé globale (ou synchronisée Nuvio).
+    var effectiveTmdbApiKey: String? {
+        if let pk = activeProfile?.tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !pk.isEmpty {
+            return pk
+        }
+        let gk = globalTmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return gk.isEmpty ? nil : gk
+    }
+
+    private func scopedHistoryKey(for profileId: UUID?) -> String {
+        guard let id = profileId else { return historyKey }
+        return "\(historyKey)_\(id.uuidString)"
+    }
+
+    private func scopedFavsKey(for profileId: UUID?) -> String {
+        guard let id = profileId else { return favsKey }
+        return "\(favsKey)_\(id.uuidString)"
+    }
+
+    private func loadProfileScopedData(for profileId: UUID?) {
+        let hKey = scopedHistoryKey(for: profileId)
+        if let data = UserDefaults.standard.data(forKey: hKey),
+           let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data) {
+            watchHistory = decoded
+        } else if let data = UserDefaults.standard.data(forKey: historyKey),
+                  let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data),
+                  profileId == profiles.first?.id {
+            watchHistory = decoded
+        } else {
+            watchHistory = []
+        }
+
+        let fKey = scopedFavsKey(for: profileId)
+        if let data = UserDefaults.standard.data(forKey: fKey),
+           let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
+            favorites = decoded
+        } else if let data = UserDefaults.standard.data(forKey: favsKey),
+                  let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data),
+                  profileId == profiles.first?.id {
+            favorites = decoded
+        } else {
+            favorites = []
+        }
+    }
+
     var continueWatchingItems: [WatchProgress] {
         watchHistory
             .filter { $0.positionSeconds >= 15 && $0.progressFraction < 0.94 }
@@ -94,14 +144,8 @@ final class AppState: ObservableObject {
         } else {
             activeProfileId = profiles.first?.id
         }
-        if let data = UserDefaults.standard.data(forKey: favsKey),
-           let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
-            favorites = decoded
-        }
-        if let data = UserDefaults.standard.data(forKey: historyKey),
-           let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data) {
-            watchHistory = decoded
-        }
+        globalTmdbApiKey = UserDefaults.standard.string(forKey: globalTmdbKey) ?? ""
+        loadProfileScopedData(for: activeProfileId)
         if let arr = UserDefaults.standard.stringArray(forKey: searchesKey) {
             recentSearches = arr
         }
@@ -152,6 +196,11 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
     }
 
+    func saveGlobalTmdbApiKey(_ key: String) {
+        globalTmdbApiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(globalTmdbApiKey, forKey: globalTmdbKey)
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(profiles) {
             UserDefaults.standard.set(data, forKey: profilesKey)
@@ -160,12 +209,110 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(id.uuidString, forKey: activeKey)
         }
         if let data = try? JSONEncoder().encode(favorites) {
-            UserDefaults.standard.set(data, forKey: favsKey)
+            UserDefaults.standard.set(data, forKey: scopedFavsKey(for: activeProfileId))
         }
         if let data = try? JSONEncoder().encode(watchHistory) {
-            UserDefaults.standard.set(data, forKey: historyKey)
+            UserDefaults.standard.set(data, forKey: scopedHistoryKey(for: activeProfileId))
         }
         UserDefaults.standard.set(recentSearches, forKey: searchesKey)
+    }
+
+    /// Met à jour instantanément une fiche de l'historique dès que DetailView a chargé son titre/affiche réels.
+    func updateHistoryItemPreview(_ enriched: MetaPreview) {
+        guard !enriched.needsMetadataRepair else { return }
+        var changed = false
+        for i in watchHistory.indices {
+            if watchHistory[i].item.uniqueKey == enriched.uniqueKey || watchHistory[i].item.id == enriched.id {
+                let old = watchHistory[i]
+                if old.item.needsMetadataRepair || old.item.poster == nil {
+                    watchHistory[i] = WatchProgress(
+                        item: enriched,
+                        episodeId: old.episodeId,
+                        episodeTitle: old.episodeTitle,
+                        positionSeconds: old.positionSeconds,
+                        durationSeconds: old.durationSeconds,
+                        updatedAt: old.updatedAt
+                    )
+                    changed = true
+                }
+            }
+        }
+        if changed {
+            persist()
+            syncTopShelfCache()
+        }
+    }
+
+    /// Répare en parallèle toutes les fiches « Reprendre la lecture » ou « Ma liste » qui affichent un ID brut (`tmdb:...`) ou un cadre noir.
+    func repairWatchHistoryMetadata(force: Bool = false) async {
+        let historyTargets = watchHistory.filter { force || $0.item.needsMetadataRepair }
+        let favTargets = favorites.filter { force || $0.needsMetadataRepair }
+        guard !historyTargets.isEmpty || !favTargets.isEmpty else {
+            if force { metadataRepairStatus = "Toutes les affiches et titres sont déjà complets." }
+            return
+        }
+
+        isRepairingMetadata = true
+        if force { metadataRepairStatus = "Actualisation des affiches et titres..." }
+        defer { isRepairingMetadata = false }
+
+        let base = activeBaseURL
+        let apiKey = effectiveTmdbApiKey
+
+        // Dédupliquer par clé unique (type:id)
+        var uniqueItems: [String: (type: String, id: String)] = [:]
+        for h in historyTargets { uniqueItems[h.item.uniqueKey] = (h.item.type, h.item.id) }
+        for f in favTargets { uniqueItems[f.uniqueKey] = (f.type, f.id) }
+
+        let resolvedMap: [String: MetaPreview] = await withTaskGroup(of: (String, MetaPreview?).self) { group in
+            for (k, info) in uniqueItems {
+                group.addTask {
+                    let meta = await StremioClient.shared.resolveMetaPreview(
+                        base: base,
+                        type: info.type,
+                        id: info.id,
+                        apiKey: apiKey
+                    )
+                    return (k, meta)
+                }
+            }
+            var out: [String: MetaPreview] = [:]
+            for await (k, meta) in group {
+                if let meta { out[k] = meta }
+            }
+            return out
+        }
+
+        var repairedCount = 0
+        for i in watchHistory.indices {
+            let old = watchHistory[i]
+            if let fixed = resolvedMap[old.item.uniqueKey], !fixed.needsMetadataRepair {
+                watchHistory[i] = WatchProgress(
+                    item: fixed,
+                    episodeId: old.episodeId,
+                    episodeTitle: old.episodeTitle,
+                    positionSeconds: old.positionSeconds,
+                    durationSeconds: old.durationSeconds,
+                    updatedAt: old.updatedAt
+                )
+                repairedCount += 1
+            }
+        }
+        for i in favorites.indices {
+            let old = favorites[i]
+            if let fixed = resolvedMap[old.uniqueKey], !fixed.needsMetadataRepair {
+                favorites[i] = fixed
+                repairedCount += 1
+            }
+        }
+
+        if repairedCount > 0 {
+            persist()
+            syncTopShelfCache()
+            metadataRepairStatus = "\(repairedCount) affiche(s) et titre(s) mis à jour."
+        } else if force {
+            metadataRepairStatus = "Vérification terminée."
+        }
     }
 
     func saveProgress(item: MetaPreview, episodeId: String?, episodeTitle: String?, position: Double, duration: Double) {
@@ -363,13 +510,17 @@ final class AppState: ObservableObject {
     }
 
     func selectProfile(_ profile: AddonProfile) async {
+        let switched = (activeProfileId != profile.id)
         activeProfileId = profile.id
         showProfilePicker = false
+        if switched {
+            loadProfileScopedData(for: profile.id)
+            homeRows = []
+            heroSlides = []
+            homeHero = nil
+        }
         persist()
         await refreshHome()
-        if nuvioEmail != nil {
-            await syncWithNuvio(pullProfiles: false)
-        }
     }
 
     func deleteProfile(_ profile: AddonProfile) {
@@ -544,6 +695,13 @@ final class AppState: ObservableObject {
 
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
 
+            // 0) Récupérer automatiquement la clé API TMDB depuis Nuvio si elle n'est pas encore renseignée localement
+            if effectiveTmdbApiKey == nil,
+               let remoteKey = await NuvioSyncService.shared.pullTMDBApiKey(profileIndex: profIdx),
+               !remoteKey.isEmpty {
+                saveGlobalTmdbApiKey(remoteKey)
+            }
+
             // 1) Synchronisation « Ma liste » (Library)
             if let remoteLib = try? await NuvioSyncService.shared.pullLibrary(profileIndex: profIdx), !remoteLib.isEmpty {
                 var byKey: [String: MetaPreview] = Dictionary(uniqueKeysWithValues: favorites.map { ($0.uniqueKey, $0) })
@@ -559,20 +717,40 @@ final class AppState: ObservableObject {
                         imdbRating: item.imdbRating.map { String(format: "%.1f", $0) },
                         genres: item.genres
                     )
-                    if byKey[preview.uniqueKey] == nil {
+                    if let existing = byKey[preview.uniqueKey] {
+                        if existing.needsMetadataRepair && !preview.needsMetadataRepair,
+                           let idx = favorites.firstIndex(where: { $0.uniqueKey == preview.uniqueKey }) {
+                            favorites[idx] = preview
+                            byKey[preview.uniqueKey] = preview
+                        }
+                    } else {
                         byKey[preview.uniqueKey] = preview
                         favorites.append(preview)
                     }
                 }
             }
 
-            // 2) Synchronisation « Reprendre la lecture » (WatchProgress)
+            // 2) Synchronisation « Reprendre la lecture » (WatchProgress) + résolution parallèle des affiches/titres
             if let remoteProgress = try? await NuvioSyncService.shared.pullWatchProgress(profileIndex: profIdx) {
                 let localMap = Dictionary(uniqueKeysWithValues: watchHistory.map { ($0.item.uniqueKey, $0) })
                 let catalogPool = homeRows.flatMap(\.items) + heroSlides.map(\.item) + favorites
                 let catalogByKey = Dictionary(catalogPool.map { ($0.uniqueKey, $0) }, uniquingKeysWith: { first, _ in first })
 
-                var merged: [String: WatchProgress] = localMap
+                // Identifier les entrées valides à fusionner et celles dont le titre/affiche doit être résolu
+                struct PendingRec {
+                    let rec: NuvioWatchProgressRecord
+                    let key: String
+                    let posSec: Double
+                    let durSec: Double
+                    let remoteDate: Date
+                    let epId: String?
+                    let epTitle: String?
+                    let knownGoodPreview: MetaPreview?
+                }
+
+                var pending: [PendingRec] = []
+                var toResolve: [String: (type: String, id: String)] = [:]
+
                 for rec in remoteProgress {
                     let posSec = Double(rec.position) / 1000.0
                     let durSec = Double(rec.duration) / 1000.0
@@ -582,7 +760,10 @@ final class AppState: ObservableObject {
 
                     let key = "\(rec.contentType):\(rec.contentId)"
                     let remoteDate = Date(timeIntervalSince1970: Double(rec.lastWatched) / 1000.0)
-                    if let existing = merged[key], existing.updatedAt >= remoteDate {
+                    let existing = localMap[key]
+
+                    // Ne jamais ignorer une entrée existante si son affiche ou son titre est cassé (`tmdb:...` / cadre noir)
+                    if let existing, existing.updatedAt >= remoteDate, !existing.item.needsMetadataRepair {
                         continue
                     }
 
@@ -601,45 +782,89 @@ final class AppState: ObservableObject {
                         epTitle = nil
                     }
 
-                    var preview = localMap[key]?.item ?? catalogByKey[key]
-                    if preview == nil, let base = activeBaseURL,
-                       let meta = try? await StremioClient.shared.fetchMeta(base: base, type: rec.contentType, id: rec.contentId) {
-                        preview = MetaPreview(
-                            id: meta.id,
-                            type: meta.type,
-                            name: meta.name,
-                            poster: meta.poster,
-                            background: meta.background,
-                            description: meta.description,
-                            releaseInfo: meta.releaseInfo,
-                            imdbRating: meta.imdbRating,
-                            genres: meta.genres
-                        )
-                    }
-                    let finalPreview = preview ?? MetaPreview(
-                        id: rec.contentId,
-                        type: rec.contentType,
-                        name: rec.contentId,
-                        poster: nil,
-                        background: nil,
-                        description: nil,
-                        releaseInfo: nil,
-                        imdbRating: nil,
-                        genres: nil
-                    )
+                    let localCandidate = existing?.item
+                    let catalogCandidate = catalogByKey[key]
+                    let goodPreview: MetaPreview? = {
+                        if let c = localCandidate, !c.needsMetadataRepair { return c }
+                        if let c = catalogCandidate, !c.needsMetadataRepair { return c }
+                        return nil
+                    }()
 
-                    merged[key] = WatchProgress(
+                    if goodPreview == nil {
+                        toResolve[key] = (rec.contentType, rec.contentId)
+                    }
+
+                    pending.append(PendingRec(
+                        rec: rec,
+                        key: key,
+                        posSec: posSec,
+                        durSec: durSec,
+                        remoteDate: remoteDate,
+                        epId: epId,
+                        epTitle: epTitle,
+                        knownGoodPreview: goodPreview
+                    ))
+                }
+
+                // Résolution parallèle ultra-rapide (TMDB FR -> AIOStreams -> tmdb.elfhosted.com -> Cinemeta)
+                let base = activeBaseURL
+                let apiKey = effectiveTmdbApiKey
+                let resolvedPreviews: [String: MetaPreview] = await withTaskGroup(of: (String, MetaPreview?).self) { group in
+                    for (k, info) in toResolve {
+                        group.addTask {
+                            let meta = await StremioClient.shared.resolveMetaPreview(
+                                base: base,
+                                type: info.type,
+                                id: info.id,
+                                apiKey: apiKey
+                            )
+                            return (k, meta)
+                        }
+                    }
+                    var map: [String: MetaPreview] = [:]
+                    for await (k, meta) in group {
+                        if let meta { map[k] = meta }
+                    }
+                    return map
+                }
+
+                var merged: [String: WatchProgress] = localMap
+                for item in pending {
+                    let finalPreview = item.knownGoodPreview
+                        ?? resolvedPreviews[item.key]
+                        ?? localMap[item.key]?.item
+                        ?? MetaPreview(
+                            id: item.rec.contentId,
+                            type: item.rec.contentType,
+                            name: item.rec.contentId,
+                            poster: nil,
+                            background: nil,
+                            description: nil,
+                            releaseInfo: nil,
+                            imdbRating: nil,
+                            genres: nil
+                        )
+
+                    let chosenDate = max(item.remoteDate, localMap[item.key]?.updatedAt ?? .distantPast)
+                    merged[item.key] = WatchProgress(
                         item: finalPreview,
-                        episodeId: epId,
-                        episodeTitle: epTitle,
-                        positionSeconds: posSec,
-                        durationSeconds: durSec,
-                        updatedAt: remoteDate
+                        episodeId: item.epId ?? localMap[item.key]?.episodeId,
+                        episodeTitle: item.epTitle ?? localMap[item.key]?.episodeTitle,
+                        positionSeconds: (localMap[item.key]?.updatedAt ?? .distantPast) > item.remoteDate
+                            ? (localMap[item.key]?.positionSeconds ?? item.posSec)
+                            : item.posSec,
+                        durationSeconds: (localMap[item.key]?.updatedAt ?? .distantPast) > item.remoteDate
+                            ? (localMap[item.key]?.durationSeconds ?? item.durSec)
+                            : item.durSec,
+                        updatedAt: chosenDate
                     )
                 }
 
                 watchHistory = Array(merged.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
             }
+
+            // Réparer automatiquement les éventuelles anciennes fiches locales encore en `tmdb:...` ou sans affiche
+            await repairWatchHistoryMetadata(force: false)
 
             persist()
             syncTopShelfCache()
@@ -662,12 +887,19 @@ final class AppState: ObservableObject {
             homeRows = []
             return
         }
+        refreshHomeGeneration &+= 1
+        let gen = refreshHomeGeneration
         isLoadingHome = true
         errorMessage = nil
-        defer { isLoadingHome = false }
+        defer {
+            if gen == refreshHomeGeneration {
+                isLoadingHome = false
+            }
+        }
 
         do {
             let loadedManifest = try await StremioClient.shared.fetchManifest(manifestURL: profile.manifestURL)
+            guard gen == refreshHomeGeneration else { return }
             self.manifest = loadedManifest
             let base = StremioClient.shared.baseURL(from: profile.manifestURL)
             let visibleCatalogs = Array((loadedManifest.catalogs ?? [])
@@ -694,11 +926,13 @@ final class AppState: ObservableObject {
                 return collected.sorted { $0.0 < $1.0 }
             }
 
+            guard gen == refreshHomeGeneration else { return }
             let rows = indexedRows.map(\.1)
             self.homeRows = rows
 
             // Carrousel Hero évolutif : dernières sorties cinéma & plateformes streaming (TMDB) + fallback catalogues récents
-            var slides = await StremioClient.shared.fetchHeroReleases(apiKey: profile.tmdbApiKey)
+            var slides = await StremioClient.shared.fetchHeroReleases(apiKey: effectiveTmdbApiKey)
+            guard gen == refreshHomeGeneration else { return }
             if slides.count < 4 {
                 var seen = Set(slides.map(\.id))
                 let allItems = rows.flatMap(\.items)
@@ -719,10 +953,14 @@ final class AppState: ObservableObject {
             self.homeHero = slides.first?.item ?? rows.first?.items.first
             syncTopShelfCache()
             if nuvioEmail != nil {
-                Task { await syncWithNuvio(pullProfiles: false) }
+                await syncWithNuvio(pullProfiles: false)
+            } else {
+                await repairWatchHistoryMetadata(force: false)
             }
         } catch {
-            self.errorMessage = error.localizedDescription
+            if gen == refreshHomeGeneration {
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 }
