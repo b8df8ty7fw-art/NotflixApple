@@ -37,7 +37,7 @@ struct RandomPickerView: View {
                             Text("Au hasard")
                                 .font(isTV ? .largeTitle.bold() : .title2.bold())
                                 .foregroundStyle(.white)
-                            Text("Un film ou une série tiré au sort rien que pour vous.")
+                            Text("Découvrez un film ou une série hors de votre liste et de vos habitudes.")
                                 .font(isTV ? .headline : .subheadline)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -122,7 +122,7 @@ struct RandomPickerView: View {
                     )
                 )
 
-                Text(item.type == "movie" ? "FILM" : "SÉRIE")
+                Text(item.type == "movie" ? "DÉCOUVERTE • FILM" : "DÉCOUVERTE • SÉRIE")
                     .font(.caption2.bold())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -220,38 +220,44 @@ struct RandomPickerView: View {
         isRolling = true
         defer { isRolling = false }
 
-        var candidates: [MetaPreview] = []
-        for row in appState.homeRows {
-            for item in row.items {
+        let targetType: String = {
+            switch filter {
+            case .all: return Bool.random() ? "movie" : "series"
+            case .movie: return "movie"
+            case .series: return "series"
+            }
+        }()
+
+        // Exclure Ma liste, l'historique, les derniers tirages ET les titres de l'accueil pour une vraie découverte !
+        var hardExcluded = Set(recentKeys)
+        for fav in appState.favorites { hardExcluded.insert(fav.uniqueKey) }
+        for hist in appState.watchHistory { hardExcluded.insert(hist.item.uniqueKey) }
+        let homeKeys = Set(appState.homeRows.flatMap(\.items).map(\.uniqueKey))
+
+        let discovered = await StremioClient.shared.fetchRandomDiscovery(
+            type: targetType,
+            apiKey: appState.activeProfile?.tmdbApiKey
+        )
+
+        var pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) && !homeKeys.contains($0.uniqueKey) }
+        if pool.isEmpty {
+            pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) }
+        }
+        if pool.isEmpty {
+            // Secours hors-ligne uniquement
+            pool = appState.homeRows.flatMap(\.items).filter { item in
                 let isSeries = item.type == "series" || item.type == "anime"
-                if filter == .movie && isSeries { continue }
-                if filter == .series && !isSeries { continue }
-                candidates.append(item)
+                if targetType == "movie" && isSeries { return false }
+                if targetType == "series" && !isSeries { return false }
+                return !hardExcluded.contains(item.uniqueKey)
             }
         }
 
-        if let tmdbKey = appState.activeProfile?.tmdbApiKey, !tmdbKey.isEmpty {
-            let types: [String] = {
-                switch filter {
-                case .all: return ["movie", "series"]
-                case .movie: return ["movie"]
-                case .series: return ["series"]
-                }
-            }()
-            for t in types {
-                let discovered = await StremioClient.shared.fetchRandomTMDB(type: t, apiKey: tmdbKey)
-                candidates.append(contentsOf: discovered)
-            }
-        }
-
-        guard !candidates.isEmpty else { return }
-        let fresh = candidates.filter { !recentKeys.contains($0.uniqueKey) }
-        let pool = fresh.isEmpty ? candidates : fresh
         guard let raw = pool.randomElement() else { return }
 
         recentKeys.removeAll { $0 == raw.uniqueKey }
         recentKeys.insert(raw.uniqueKey, at: 0)
-        if recentKeys.count > 20 { recentKeys = Array(recentKeys.prefix(20)) }
+        if recentKeys.count > 35 { recentKeys = Array(recentKeys.prefix(35)) }
 
         if let tmdbKey = appState.activeProfile?.tmdbApiKey, !tmdbKey.isEmpty {
             let stub = MetaDetail(

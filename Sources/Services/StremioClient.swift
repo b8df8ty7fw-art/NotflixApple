@@ -209,14 +209,51 @@ final class StremioClient {
         return Array(slides.prefix(8))
     }
 
-    // MARK: - Découverte aléatoire TMDB (« Au hasard »)
+    // MARK: - Découverte aléatoire mondiale hors bulle (« Au hasard » — Cinemeta + TMDB profond)
+    func fetchRandomDiscovery(type: String, apiKey: String?) async -> [MetaPreview] {
+        let genres = [
+            "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime",
+            "Documentary", "Drama", "Family", "Fantasy", "History", "Horror",
+            "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western"
+        ]
+        let chosenGenre = genres.randomElement() ?? "Drama"
+        let encodedGenre = chosenGenre.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? chosenGenre
+        let skipGenre = Int.random(in: 0...13) * 20
+        let skipRated = Int.random(in: 0...23) * 20
+
+        let genreURL = "https://v3-cinemeta.strem.io/catalog/\(type)/top/genre=\(encodedGenre)&skip=\(skipGenre).json"
+        let ratedURL = "https://v3-cinemeta.strem.io/catalog/\(type)/imdbRating/skip=\(skipRated).json"
+
+        async let genreResp: CatalogResponse? = try? fetch(genreURL)
+        async let ratedResp: CatalogResponse? = try? fetch(ratedURL)
+        async let tmdbResp: [MetaPreview] = fetchRandomTMDB(type: type, apiKey: apiKey)
+
+        var pool: [MetaPreview] = []
+        if let metas = await genreResp?.metas {
+            pool.append(contentsOf: metas.filter { $0.poster != nil || $0.background != nil })
+        }
+        if let metas = await ratedResp?.metas {
+            pool.append(contentsOf: metas.filter { $0.poster != nil || $0.background != nil })
+        }
+        pool.append(contentsOf: await tmdbResp)
+        return pool
+    }
+
     func fetchRandomTMDB(type: String, apiKey: String?) async -> [MetaPreview] {
         guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
             return []
         }
         let endpoint = type == "movie" ? "movie" : "tv"
-        let page = Int.random(in: 1...15)
-        let url = "https://api.themoviedb.org/3/discover/\(endpoint)?api_key=\(rawKey)&language=fr-FR&sort_by=popularity.desc&vote_count.gte=40&page=\(page)"
+        let genreIds = type == "movie"
+            ? [28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402, 9648, 10749, 878, 53, 10752, 37]
+            : [10759, 16, 35, 80, 99, 18, 10751, 9648, 10765, 10768, 37]
+        let gId = genreIds.randomElement() ?? 18
+        let sorts = ["vote_average.desc", "vote_count.desc", "popularity.desc"]
+        let sortBy = sorts.randomElement() ?? "vote_average.desc"
+        let page = Int.random(in: 1...45)
+        let minYear = Int.random(in: 1975...2020)
+        let dateParam = type == "movie" ? "primary_release_date.gte=\(minYear)-01-01" : "first_air_date.gte=\(minYear)-01-01"
+        let url = "https://api.themoviedb.org/3/discover/\(endpoint)?api_key=\(rawKey)&language=fr-FR&with_genres=\(gId)&sort_by=\(sortBy)&vote_count.gte=30&\(dateParam)&page=\(page)"
         guard let resp: TMDBListResponse = try? await fetch(url) else { return [] }
         return (resp.results ?? []).map { $0.toMetaPreview(type: type) }
     }

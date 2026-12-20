@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "2.6.0";
+  const APP_VERSION = "2.6.1";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -817,55 +817,105 @@
     found.forEach(item => grid.appendChild(createPosterCard(item)));
   });
 
-  // ==================== AU HASARD (TIRAGE ALÉATOIRE FILM / SÉRIE) ====================
+  // ==================== AU HASARD (VRAIE DÉCOUVERTE HORS BULLE : FILMS & SÉRIES DU MONDE ENTIER) ====================
+  const DISCOVERY_GENRES = [
+    "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime",
+    "Documentary", "Drama", "Family", "Fantasy", "History", "Horror",
+    "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western"
+  ];
+  const TMDB_MOVIE_GENRE_IDS = [28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402, 9648, 10749, 878, 53, 10752, 37];
+  const TMDB_TV_GENRE_IDS = [10759, 16, 35, 80, 99, 18, 10751, 9648, 10765, 10768, 37];
+
   async function rollRandom() {
     const stage = document.getElementById("random-stage");
     if (!stage) return;
-    stage.innerHTML = '<div class="status-text">Tirage aléatoire en cours...</div>';
+    stage.innerHTML = '<div class="status-text">Exploration d\'une découverte aléatoire...</div>';
 
     const filter = state.randomFilter || "all";
-    const candidates = [];
+    const targetType = filter === "all" ? (Math.random() < 0.5 ? "movie" : "series") : filter;
     const prof = activeProfile();
     const key = (prof?.tmdbKey || "").trim();
 
-    // 1. Catalogue complet AIOStreams filtré
-    for (const item of state.allCatalogItems) {
-      const isSeries = item.type === "series" || item.type === "anime";
-      if (filter === "movie" && isSeries) continue;
-      if (filter === "series" && !isSeries) continue;
-      candidates.push(item);
+    // Exclure Ma liste, l'historique, les derniers tirages ET les titres déjà affichés sur l'accueil pour garantir une vraie découverte !
+    const hardExcluded = new Set([
+      ...state.favs.map(f => `${f.type}:${f.id}`),
+      ...state.history.map(h => h.key),
+      ...state.recentRandomKeys
+    ]);
+    const homeKeys = new Set(state.allCatalogItems.map(i => `${i.type}:${i.id}`));
+
+    const randGenre = DISCOVERY_GENRES[Math.floor(Math.random() * DISCOVERY_GENRES.length)];
+    const skipGenre = Math.floor(Math.random() * 14) * 20; // 0..260
+    const skipRated = Math.floor(Math.random() * 24) * 20; // 0..460
+
+    const discoveryCalls = [
+      // 1. Découverte mondiale par genre aléatoire & profondeur (Cinemeta IMDb, sans clé, tous genres & époques)
+      fetchJson(`https://v3-cinemeta.strem.io/catalog/${targetType}/top/genre=${encodeURIComponent(randGenre)}&skip=${skipGenre}.json`)
+        .then(d => (d.metas || []).map(m => Object.assign({}, m, { type: targetType }))),
+      // 2. Découverte mondiale bien notée en profondeur (pépites & films/séries hors bulle)
+      fetchJson(`https://v3-cinemeta.strem.io/catalog/${targetType}/imdbRating/skip=${skipRated}.json`)
+        .then(d => (d.metas || []).map(m => Object.assign({}, m, { type: targetType })))
+    ];
+
+    // 3. Si clé TMDB active : découverte profonde multi-époques, multi-genres, pépites internationales
+    if (key) {
+      const ep = targetType === "movie" ? "movie" : "tv";
+      const genrePool = targetType === "movie" ? TMDB_MOVIE_GENRE_IDS : TMDB_TV_GENRE_IDS;
+      const gId = genrePool[Math.floor(Math.random() * genrePool.length)];
+      const sorts = ["vote_average.desc", "vote_count.desc", "popularity.desc"];
+      const sortBy = sorts[Math.floor(Math.random() * sorts.length)];
+      const page = 1 + Math.floor(Math.random() * 45);
+      const minYear = 1975 + Math.floor(Math.random() * 46); // 1975..2020
+      const dateParam = targetType === "movie"
+        ? `primary_release_date.gte=${minYear}-01-01`
+        : `first_air_date.gte=${minYear}-01-01`;
+      discoveryCalls.push(
+        fetchJson(`https://api.themoviedb.org/3/discover/${ep}?api_key=${encodeURIComponent(key)}&language=fr-FR&with_genres=${gId}&sort_by=${sortBy}&vote_count.gte=30&${dateParam}&page=${page}`)
+          .then(d => (d.results || []).map(r => tmdbResultToMeta(r, targetType, "")))
+      );
     }
 
-    // 2. Si clé TMDB active, ajouter une page aléatoire de Discover (films et/ou séries du monde entier)
-    if (key) {
-      const typesToFetch = filter === "all" ? ["movie", "series"] : [filter];
-      const tmdbCalls = typesToFetch.map(t => {
-        const ep = t === "movie" ? "movie" : "tv";
-        const page = 1 + Math.floor(Math.random() * 18);
-        return fetchJson(`https://api.themoviedb.org/3/discover/${ep}?api_key=${encodeURIComponent(key)}&language=fr-FR&sort_by=popularity.desc&vote_count.gte=40&page=${page}`)
-          .then(d => (d.results || []).map(r => tmdbResultToMeta(r, t, "")));
-      });
-      const res = await Promise.allSettled(tmdbCalls);
-      for (const r of res) {
-        if (r.status === "fulfilled") candidates.push(...r.value);
+    const candidates = [];
+    const res = await Promise.allSettled(discoveryCalls);
+    for (const r of res) {
+      if (r.status === "fulfilled" && Array.isArray(r.value)) {
+        for (const item of r.value) {
+          if (item && item.id && (item.poster || item.background)) candidates.push(item);
+        }
       }
     }
 
-    if (!candidates.length) {
-      stage.innerHTML = '<div class="status-text">Aucun titre disponible pour le moment. Chargez d\'abord l\'accueil.</div>';
+    // Priorité absolue : titres absents de Ma liste, de l'historique ET de l'écran d'accueil
+    let pool = candidates.filter(c => {
+      const k = `${c.type}:${c.id}`;
+      return !hardExcluded.has(k) && !homeKeys.has(k);
+    });
+    if (!pool.length) {
+      pool = candidates.filter(c => !hardExcluded.has(`${c.type}:${c.id}`));
+    }
+    if (!pool.length) {
+      // Secours hors-ligne uniquement
+      pool = state.allCatalogItems.filter(c => {
+        const isSeries = c.type === "series" || c.type === "anime";
+        if (targetType === "movie" && isSeries) return false;
+        if (targetType === "series" && !isSeries) return false;
+        return !hardExcluded.has(`${c.type}:${c.id}`);
+      });
+    }
+
+    if (!pool.length) {
+      stage.innerHTML = '<div class="status-text">Aucune découverte disponible pour le moment. Réessayez.</div>';
       return;
     }
 
-    const fresh = candidates.filter(c => !state.recentRandomKeys.includes(`${c.type}:${c.id}`));
-    const pool = fresh.length ? fresh : candidates;
     const rawPick = pool[Math.floor(Math.random() * pool.length)];
     const pickKey = `${rawPick.type}:${rawPick.id}`;
-    state.recentRandomKeys = [pickKey, ...state.recentRandomKeys.filter(k => k !== pickKey)].slice(0, 20);
+    state.recentRandomKeys = [pickKey, ...state.recentRandomKeys.filter(k => k !== pickKey)].slice(0, 35);
 
     const pick = await enrichMetaFrench(rawPick);
     const bg = pick.background || pick.poster || "";
     const genresFr = translateGenres(pick.genres).slice(0, 3);
-    const typeLabel = pick.type === "movie" ? "Film" : "Série";
+    const typeLabel = pick.type === "movie" ? "Découverte • Film" : "Découverte • Série";
     const metaParts = [pick.releaseInfo, pick.imdbRating ? `★ ${pick.imdbRating}` : "", ...genresFr].filter(Boolean);
 
     stage.innerHTML = `

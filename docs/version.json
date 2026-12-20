@@ -1,8 +1,8 @@
 {
-  "version": "2.6.0",
-  "build": 22,
+  "version": "2.6.1",
+  "build": 23,
   "releaseDate": "2026-12-20",
-  "notes": "v2.6.0 : Correction changement de langue audio (Japonais/Français) sur Safari iOS, carrousel Hero évolutif gauche-droite des dernières sorties cinéma & streaming, onglet Au hasard (film/série aléatoire), icônes SVG épurées, alignement parfait des affiches et ouverture de la fiche série avant choix d'épisode.",
+  "notes": "v2.6.1 : Section Au hasard repensée pour la vraie découverte hors bulle (films & séries du monde entier tous genres/époques via Cinemeta + TMDB profond, en excluant Ma liste, l'historique et l'accueil).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
