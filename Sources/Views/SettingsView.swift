@@ -53,6 +53,17 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Ma liste (\(appState.favorites.count))") {
+                    if appState.favorites.isEmpty {
+                        Text("Votre liste est vide.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        NavigationLink(destination: FavoritesView()) {
+                            Label("Voir mes \(appState.favorites.count) titres enregistrés", systemImage: "bookmark.fill")
+                        }
+                    }
+                }
+
                 Section("Ajouter un profil AIOStreams") {
                     TextField("Nom du profil (ex. Yanis, Alex & Justine...)", text: $newName)
                     TextField("URL manifest.json (https://.../manifest.json)", text: $newURL)
@@ -209,7 +220,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .navigationTitle("Paramètres")
+            .navigationTitle("Mon Pinceflix")
             .task {
                 if updateService.statusText.isEmpty {
                     await updateService.check()

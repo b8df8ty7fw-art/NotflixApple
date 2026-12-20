@@ -189,7 +189,7 @@ struct DetailView: View {
                                     Button {
                                         withAnimation { showSourcesSection.toggle() }
                                     } label: {
-                                        Label("Sources (\(playableStreams.count))", systemImage: "bolt.fill")
+                                        Label("Sources (\(playableStreams.count))", systemImage: "slider.horizontal.3")
                                             .font(isTV ? .headline.bold() : .subheadline.bold())
                                             .padding(.horizontal, isTV ? 22 : 16)
                                             .padding(.vertical, isTV ? 16 : 12)
@@ -274,7 +274,7 @@ struct DetailView: View {
                                     withAnimation { showSourcesSection.toggle() }
                                 } label: {
                                     VStack(spacing: 4) {
-                                        Image(systemName: "bolt.fill")
+                                        Image(systemName: "slider.horizontal.3")
                                             .font(.headline)
                                         Text("Sources (\(playableStreams.count))")
                                             .font(.caption2.bold())
@@ -709,7 +709,15 @@ struct DetailView: View {
                 videos: nil
             )
 
-        let enriched = await StremioClient.shared.enrichFrench(meta: baseMeta, apiKey: appState.activeProfile?.tmdbApiKey)
+        var enriched = await StremioClient.shared.enrichFrench(meta: baseMeta, apiKey: appState.activeProfile?.tmdbApiKey)
+
+        // Si fiche issue du carrousel TMDB / Au hasard sans épisodes AIOStreams, recharger via IMDb tt...
+        if (enriched.detail.videos?.isEmpty ?? true),
+           enriched.streamId != preview.id,
+           let imdbMeta = try? await StremioClient.shared.fetchMeta(base: base, type: preview.type, id: enriched.streamId) {
+            enriched = await StremioClient.shared.enrichFrench(meta: imdbMeta, apiKey: appState.activeProfile?.tmdbApiKey)
+        }
+
         detail = enriched.detail
         resolvedTmdbId = enriched.tmdbId
         streamLookupId = enriched.streamId
@@ -723,7 +731,8 @@ struct DetailView: View {
                 selectedSeason = match.season ?? preferredSeason
                 selectedEpisodeId = match.id
                 await loadFrenchSeason(selectedSeason)
-                await loadStreamsAndSubtitles(for: match.id, autoPlay: true)
+                // Ne jamais lancer automatiquement un épisode à l'ouverture de la fiche série
+                await loadStreamsAndSubtitles(for: match.id, autoPlay: false)
                 return
             }
 
@@ -740,7 +749,7 @@ struct DetailView: View {
                 return
             }
         }
-        await loadStreamsAndSubtitles(for: streamLookupId, autoPlay: autoResumeEpisodeId != nil)
+        await loadStreamsAndSubtitles(for: streamLookupId, autoPlay: false)
     }
 
     private func loadStreamsAndSubtitles(for targetId: String, autoPlay: Bool = false) async {
@@ -981,18 +990,21 @@ struct PlayerScreen: View {
                             }
                             #endif
 
-                            HStack(spacing: 16) {
+                            HStack(spacing: 24) {
                                 Button {
                                     showAvSheet = true
                                 } label: {
-                                    Label("Audio & Sous-titres", systemImage: "captions.bubble")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(Color.white.opacity(0.14))
-                                        .clipShape(Capsule())
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "captions.bubble")
+                                            .font(.title3)
+                                        Text("Audio & ST")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
                                 }
+                                .buttonStyle(.plain)
                                 .accessibilityLabel("Choisir la langue audio, les sous-titres et la lecture vocale")
 
                                 Button {
@@ -1002,44 +1014,50 @@ struct PlayerScreen: View {
                                     }
                                     scheduleAutoHideControls()
                                 } label: {
-                                    Label(
-                                        subtitleController.isReadingEnabled ? "Voix ON" : "Voix OFF",
-                                        systemImage: subtitleController.isReadingEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
-                                    )
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(subtitleController.isReadingEnabled ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.white.opacity(0.14))
-                                    .clipShape(Capsule())
+                                    VStack(spacing: 4) {
+                                        Image(systemName: subtitleController.isReadingEnabled ? "speaker.wave.2" : "speaker.slash")
+                                            .font(.title3)
+                                        Text(subtitleController.isReadingEnabled ? "Voix ON" : "Voix OFF")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(subtitleController.isReadingEnabled ? Color(red: 1.0, green: 0.42, blue: 0.42) : .white.opacity(0.88))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
                                 }
+                                .buttonStyle(.plain)
 
                                 if let nextEp = nextEpisode {
                                     Button {
                                         Task { await loadNextEpisode(nextEp) }
                                     } label: {
-                                        Label("Ép. suivant", systemImage: "forward.end.fill")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 8)
-                                            .background(Color.white.opacity(0.14))
-                                            .clipShape(Capsule())
+                                        VStack(spacing: 4) {
+                                            Image(systemName: "forward.end")
+                                                .font(.title3)
+                                            Text("Suivant")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
                                     }
+                                    .buttonStyle(.plain)
                                 }
 
                                 if activeStreams.count > 1 {
                                     Button {
                                         showSourcesSheet = true
                                     } label: {
-                                        Label("Sources", systemImage: "bolt.fill")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 8)
-                                            .background(Color.white.opacity(0.14))
-                                            .clipShape(Capsule())
+                                        VStack(spacing: 4) {
+                                            Image(systemName: "slider.horizontal.3")
+                                                .font(.title3)
+                                            Text("Sources")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
                                     }
+                                    .buttonStyle(.plain)
                                 }
 
                                 #if os(tvOS)

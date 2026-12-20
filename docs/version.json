@@ -1,8 +1,8 @@
 {
-  "version": "2.5.0",
-  "build": 21,
+  "version": "2.6.0",
+  "build": 22,
   "releaseDate": "2026-12-20",
-  "notes": "v2.5.0 : 3 interfaces Netflix dédiées — Mobile iPhone, Grand Écran iPad (billboard + grille épisodes 2 colonnes), et Netflix Salon Apple TV (billboard 540pt + carrousel horizontal d'épisodes 16:9 en français).",
+  "notes": "v2.6.0 : Correction changement de langue audio (Japonais/Français) sur Safari iOS, carrousel Hero évolutif gauche-droite des dernières sorties cinéma & streaming, onglet Au hasard (film/série aléatoire), icônes SVG épurées, alignement parfait des affiches et ouverture de la fiche série avant choix d'épisode.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",

@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.5.0",
-          "date": "2026-12-20T11:50:00+01:00",
-          "localizedDescription": "3 interfaces Netflix dédiées : Mobile iPhone, Grand Écran iPad (billboard + grille 2 colonnes) et Salon Apple TV.",
+          "version": "2.6.0",
+          "date": "2026-12-20T12:45:00+01:00",
+          "localizedDescription": "Carrousel Hero évolutif des dernières sorties cinéma & streaming, onglet Au hasard (film/série aléatoire), navigation épurée 4 onglets, alignement parfait des affiches, fiche série avant choix d'épisode.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

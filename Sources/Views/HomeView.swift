@@ -107,6 +107,7 @@ struct HomeView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var hSizeClass
     #endif
+    @State private var heroIndex: Int = 0
 
     var body: some View {
         NavigationStack {
@@ -167,9 +168,12 @@ struct HomeView: View {
                             }
                             .padding(.horizontal)
 
-                            // Bannière À la une (Hero)
-                            if let hero = appState.homeHero {
-                                heroBanner(hero)
+                            // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes streaming)
+                            if !appState.heroSlides.isEmpty {
+                                heroCarouselSection()
+                                    .padding(.horizontal)
+                            } else if let hero = appState.homeHero {
+                                heroBanner(hero, badge: nil)
                                     .padding(.horizontal)
                             }
 
@@ -182,7 +186,7 @@ struct HomeView: View {
                                         .padding(.horizontal)
 
                                     ScrollView(.horizontal, showsIndicators: false) {
-                                        LazyHStack(spacing: rowSpacing) {
+                                        LazyHStack(alignment: .top, spacing: rowSpacing) {
                                             ForEach(appState.continueWatchingItems) { entry in
                                                 NavigationLink(destination: DetailView(preview: entry.item, autoResumeEpisodeId: entry.episodeId)) {
                                                     PosterCardView(
@@ -212,7 +216,7 @@ struct HomeView: View {
                                         .padding(.horizontal)
 
                                     ScrollView(.horizontal, showsIndicators: false) {
-                                        LazyHStack(spacing: rowSpacing) {
+                                        LazyHStack(alignment: .top, spacing: rowSpacing) {
                                             ForEach(row.items, id: \.uniqueKey) { item in
                                                 NavigationLink(destination: DetailView(preview: item)) {
                                                     PosterCardView(item: item)
@@ -243,11 +247,88 @@ struct HomeView: View {
                     await appState.refreshHome()
                 }
             }
+            .task(id: appState.heroSlides.count) {
+                let count = appState.heroSlides.count
+                guard count > 1 else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 6_500_000_000)
+                    guard !Task.isCancelled, appState.heroSlides.count > 1 else { break }
+                    withAnimation(.easeInOut(duration: 0.55)) {
+                        heroIndex = (heroIndex + 1) % appState.heroSlides.count
+                    }
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private func heroBanner(_ item: MetaPreview) -> some View {
+    private func heroCarouselSection() -> some View {
+        let slides = appState.heroSlides
+        let safeIdx = slides.isEmpty ? 0 : (heroIndex % slides.count)
+
+        VStack(spacing: 10) {
+            #if os(iOS)
+            TabView(selection: $heroIndex) {
+                ForEach(Array(slides.enumerated()), id: \.element.id) { idx, slide in
+                    heroBanner(slide.item, badge: slide.badge)
+                        .tag(idx)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: heroHeight)
+            #else
+            ZStack {
+                heroBanner(slides[safeIdx].item, badge: slides[safeIdx].badge)
+                    .id(slides[safeIdx].id)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
+            }
+            .frame(height: heroHeight)
+            .clipped()
+            #endif
+
+            if slides.count > 1 {
+                HStack(spacing: 8) {
+                    #if os(tvOS)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.45)) {
+                            heroIndex = (safeIdx - 1 + slides.count) % slides.count
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.bordered)
+                    #endif
+
+                    ForEach(0..<slides.count, id: \.self) { idx in
+                        Capsule()
+                            .fill(idx == safeIdx ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.white.opacity(0.28))
+                            .frame(width: idx == safeIdx ? 22 : 7, height: 7)
+                            .animation(.easeInOut(duration: 0.25), value: safeIdx)
+                            #if os(iOS)
+                            .onTapGesture {
+                                withAnimation(.easeInOut(duration: 0.45)) { heroIndex = idx }
+                            }
+                            #endif
+                    }
+
+                    #if os(tvOS)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.45)) {
+                            heroIndex = (safeIdx + 1) % slides.count
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.bordered)
+                    #endif
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func heroBanner(_ item: MetaPreview, badge: String?) -> some View {
         let isCompactPhone: Bool = {
             #if os(tvOS)
             return false
@@ -294,6 +375,17 @@ struct HomeView: View {
             )
 
             VStack(alignment: isCompactPhone ? .center : .leading, spacing: isTV ? 14 : 10) {
+                if let badge, !badge.isEmpty {
+                    Text(badge.uppercased())
+                        .font(isTV ? .caption.bold() : .caption2.bold())
+                        .tracking(0.6)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.92))
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+
                 if !isCompactPhone {
                     HStack(spacing: 10) {
                         if let rating = item.imdbRating, !rating.isEmpty {
@@ -337,7 +429,7 @@ struct HomeView: View {
 
                 HStack(spacing: isTV ? 18 : 12) {
                     NavigationLink(destination: DetailView(preview: item)) {
-                        Label("Lecture", systemImage: "play.fill")
+                        Label(item.type == "movie" ? "Lecture" : "Épisodes", systemImage: "play.fill")
                             .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
                             .padding(.horizontal, isTV ? 34 : 22)

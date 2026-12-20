@@ -16,13 +16,13 @@ struct NotflixAppleApp: App {
                                 .tabItem { Label("Accueil", systemImage: "house.fill") }
 
                             SearchView()
-                                .tabItem { Label("Rechercher", systemImage: "magnifyingglass") }
+                                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
 
-                            FavoritesView()
-                                .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
+                            RandomPickerView()
+                                .tabItem { Label("Au hasard", systemImage: "shuffle") }
 
                             SettingsView()
-                                .tabItem { Label("Paramètres", systemImage: "gearshape.fill") }
+                                .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
                         }
                     }
                 }

@@ -176,6 +176,58 @@ final class StremioClient {
         return map
     }
 
+    // MARK: - Dernières sorties cinéma & plateformes streaming (Carrousel Hero)
+    func fetchHeroReleases(apiKey: String?) async -> [HeroSlide] {
+        guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
+            return []
+        }
+        async let trMov: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/trending/movie/week?api_key=\(rawKey)&language=fr-FR")
+        async let nowMov: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/movie/now_playing?api_key=\(rawKey)&language=fr-FR&region=FR")
+        async let trTv: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/trending/tv/week?api_key=\(rawKey)&language=fr-FR")
+        async let airTv: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/tv/on_the_air?api_key=\(rawKey)&language=fr-FR")
+
+        let a = (await trMov?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "movie"), badge: "Tendance • Streaming & Ciné") }
+        let b = (await trTv?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "series"), badge: "Série tendance • Streaming") }
+        let c = (await nowMov?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "movie"), badge: "Sortie cinéma") }
+        let d = (await airTv?.results ?? []).map { HeroSlide(item: $0.toMetaPreview(type: "series"), badge: "Nouveauté • Plateformes") }
+
+        var slides: [HeroSlide] = []
+        var seen = Set<String>()
+        func appendIfNew(_ s: HeroSlide) {
+            guard s.item.poster != nil || s.item.background != nil else { return }
+            guard !seen.contains(s.id) else { return }
+            seen.insert(s.id)
+            slides.append(s)
+        }
+        for i in 0..<4 {
+            if i < a.count { appendIfNew(a[i]) }
+            if i < b.count { appendIfNew(b[i]) }
+            if i < c.count { appendIfNew(c[i]) }
+            if i < d.count { appendIfNew(d[i]) }
+            if slides.count >= 8 { break }
+        }
+        return Array(slides.prefix(8))
+    }
+
+    // MARK: - Découverte aléatoire TMDB (« Au hasard »)
+    func fetchRandomTMDB(type: String, apiKey: String?) async -> [MetaPreview] {
+        guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
+            return []
+        }
+        let endpoint = type == "movie" ? "movie" : "tv"
+        let page = Int.random(in: 1...15)
+        let url = "https://api.themoviedb.org/3/discover/\(endpoint)?api_key=\(rawKey)&language=fr-FR&sort_by=popularity.desc&vote_count.gte=40&page=\(page)"
+        guard let resp: TMDBListResponse = try? await fetch(url) else { return [] }
+        return (resp.results ?? []).map { $0.toMetaPreview(type: type) }
+    }
+
+    static func releaseYear(from str: String?) -> Int {
+        guard let str else { return 0 }
+        let digits = str.prefix(4)
+        if digits.count == 4, let y = Int(digits) { return y }
+        return 0
+    }
+
     static func translateCatalogTitle(_ raw: String, type: String) -> String {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let exact: [String: String] = [
@@ -276,6 +328,44 @@ struct TMDBFrenchEpisode: Codable {
 
 private struct TMDBSeasonResponse: Codable {
     let episodes: [TMDBFrenchEpisode]?
+}
+
+struct HeroSlide: Identifiable, Hashable {
+    let item: MetaPreview
+    let badge: String
+    var id: String { item.uniqueKey }
+}
+
+private struct TMDBListResponse: Codable {
+    let results: [TMDBListItem]?
+}
+
+private struct TMDBListItem: Codable {
+    let id: Int
+    let title: String?
+    let name: String?
+    let overview: String?
+    let poster_path: String?
+    let backdrop_path: String?
+    let release_date: String?
+    let first_air_date: String?
+    let vote_average: Double?
+
+    func toMetaPreview(type: String) -> MetaPreview {
+        let year = String((release_date ?? first_air_date ?? "").prefix(4))
+        let rating = vote_average.map { String(format: "%.1f", $0) }
+        return MetaPreview(
+            id: "tmdb:\(id)",
+            type: type,
+            name: title ?? name ?? "Sans titre",
+            poster: poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" },
+            background: backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" },
+            description: overview,
+            releaseInfo: year.isEmpty ? nil : year,
+            imdbRating: rating,
+            genres: nil
+        )
+    }
 }
 
 private struct TMDBExternalIds: Codable {

@@ -14,6 +14,7 @@ final class AppState: ObservableObject {
     @Published var activeProfileId: UUID?
     @Published var manifest: StremioManifest?
     @Published var homeHero: MetaPreview?
+    @Published var heroSlides: [HeroSlide] = []
     @Published var homeRows: [HomeRow] = []
     @Published var isLoadingHome = false
     @Published var errorMessage: String?
@@ -287,39 +288,26 @@ final class AppState: ObservableObject {
             let rows = indexedRows.map(\.1)
             self.homeRows = rows
 
-            if let firstItem = rows.first?.items.first {
-                self.homeHero = firstItem
-                // Enrichissement français du Hero en arrière-plan
-                if let tmdbKey = profile.tmdbApiKey, !tmdbKey.isEmpty {
-                    let metaStub = MetaDetail(
-                        id: firstItem.id,
-                        type: firstItem.type,
-                        name: firstItem.name,
-                        poster: firstItem.poster,
-                        background: firstItem.background,
-                        description: firstItem.description,
-                        releaseInfo: firstItem.releaseInfo,
-                        imdbRating: firstItem.imdbRating,
-                        genres: firstItem.genres,
-                        runtime: nil,
-                        videos: nil
-                    )
-                    let enriched = await StremioClient.shared.enrichFrench(meta: metaStub, apiKey: tmdbKey)
-                    self.homeHero = MetaPreview(
-                        id: firstItem.id,
-                        type: firstItem.type,
-                        name: enriched.detail.name,
-                        poster: enriched.detail.poster,
-                        background: enriched.detail.background,
-                        description: enriched.detail.description,
-                        releaseInfo: enriched.detail.releaseInfo,
-                        imdbRating: enriched.detail.imdbRating,
-                        genres: enriched.detail.genres
-                    )
+            // Carrousel Hero évolutif : dernières sorties cinéma & plateformes streaming (TMDB) + fallback catalogues récents
+            var slides = await StremioClient.shared.fetchHeroReleases(apiKey: profile.tmdbApiKey)
+            if slides.count < 4 {
+                var seen = Set(slides.map(\.id))
+                let allItems = rows.flatMap(\.items)
+                    .sorted { StremioClient.releaseYear(from: $0.releaseInfo) > StremioClient.releaseYear(from: $1.releaseInfo) }
+                for item in allItems {
+                    if slides.count >= 8 { break }
+                    guard !seen.contains(item.uniqueKey) else { continue }
+                    seen.insert(item.uniqueKey)
+                    let yr = StremioClient.releaseYear(from: item.releaseInfo)
+                    let badge = item.type == "series"
+                        ? (yr >= 2025 ? "Série récente • Streaming" : "Série à la une")
+                        : (yr >= 2025 ? "Sortie récente" : "Film à la une")
+                    slides.append(HeroSlide(item: item, badge: badge))
                 }
-            } else {
-                self.homeHero = nil
             }
+
+            self.heroSlides = slides
+            self.homeHero = slides.first?.item ?? rows.first?.items.first
         } catch {
             self.errorMessage = error.localizedDescription
         }

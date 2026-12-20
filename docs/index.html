@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=2.5.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.5.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=2.5.0" />
-  <link rel="stylesheet" href="styles.css?v=2.5.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=2.6.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.6.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=2.6.0" />
+  <link rel="stylesheet" href="styles.css?v=2.6.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.5.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.6.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -28,8 +28,8 @@
       <span class="ribbon c13"></span><span class="ribbon c14"></span>
     </div>
     <div class="intro-logo-wrap">
-      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.5.0" alt="Pinceflix" />
-      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.5.0" alt="" aria-hidden="true" />
+      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.6.0" alt="Pinceflix" />
+      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.6.0" alt="" aria-hidden="true" />
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -78,9 +78,9 @@
       <div class="brand-logo" aria-label="Pinceflix"><img class="brand-claw" src="pince-claw.png" alt="" aria-hidden="true" /><span>INCEFLIX</span></div>
       <nav class="top-nav" aria-label="Navigation principale">
         <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
-        <button class="nav-btn" data-tab="search" type="button">Rechercher</button>
-        <button class="nav-btn" data-tab="mylist" type="button">Ma liste</button>
-        <button class="nav-btn" data-tab="settings" type="button">Réglages</button>
+        <button class="nav-btn" data-tab="search" type="button">Recherche</button>
+        <button class="nav-btn" data-tab="random" type="button">Au hasard</button>
+        <button class="nav-btn" data-tab="settings" type="button">Mon Pinceflix</button>
       </nav>
       <button id="btn-switch-profile" class="active-avatar-btn" type="button" aria-label="Changer de profil"></button>
     </header>
@@ -88,7 +88,18 @@
     <main id="main-content" class="main-content">
       <!-- ONGLET ACCUEIL -->
       <section id="tab-home" class="tab-panel">
-        <div id="home-hero" class="hero hidden"></div>
+        <div id="home-hero-carousel" class="hero-carousel hidden" aria-label="Dernières sorties à la une">
+          <div class="hero-viewport" id="hero-viewport">
+            <div class="hero-track" id="hero-track"></div>
+          </div>
+          <button id="hero-prev" class="hero-arrow hero-arrow-prev" type="button" aria-label="Sortie précédente">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button id="hero-next" class="hero-arrow hero-arrow-next" type="button" aria-label="Sortie suivante">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <div id="hero-dots" class="hero-dots" role="tablist" aria-label="Sélectionner une sortie"></div>
+        </div>
         <div id="home-rows" class="rows-container"></div>
       </section>
 
@@ -102,15 +113,36 @@
         <div id="search-results" class="poster-grid"></div>
       </section>
 
-      <!-- ONGLET MA LISTE -->
-      <section id="tab-mylist" class="tab-panel hidden">
-        <h2 class="section-heading">Ma liste</h2>
-        <div id="mylist-empty" class="status-text">Votre liste est vide.</div>
-        <div id="mylist-grid" class="poster-grid"></div>
+      <!-- ONGLET AU HASARD (TIRAGE ALÉATOIRE FILM / SÉRIE) -->
+      <section id="tab-random" class="tab-panel hidden">
+        <div class="random-header">
+          <div>
+            <h2 class="section-heading" style="margin:0">Au hasard</h2>
+            <p class="random-sub">Laissez Pinceflix choisir un film ou une série aléatoire pour vous.</p>
+          </div>
+          <div class="pill-row random-filters" role="group" aria-label="Filtrer le tirage">
+            <button class="pill-btn random-filter-btn active" data-filter="all" type="button">Tout</button>
+            <button class="pill-btn random-filter-btn" data-filter="movie" type="button">Films</button>
+            <button class="pill-btn random-filter-btn" data-filter="series" type="button">Séries</button>
+          </div>
+        </div>
+        <div id="random-stage" class="random-stage">
+          <div class="status-text">Appuyez sur « Autre tirage » pour lancer la sélection aléatoire.</div>
+        </div>
+        <div class="random-footer">
+          <button id="btn-roll-random" class="btn-primary random-roll-btn" type="button">
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span>Autre tirage</span>
+          </button>
+        </div>
       </section>
 
-      <!-- ONGLET RÉGLAGES ACCESSIBILITÉ & PROFIL -->
+      <!-- ONGLET MON PINCEFLIX (MA LISTE + RÉGLAGES) -->
       <section id="tab-settings" class="tab-panel hidden">
+        <h2 class="section-heading">Ma liste</h2>
+        <div id="mylist-empty" class="status-text">Votre liste est vide.</div>
+        <div id="mylist-grid" class="row-scroll mylist-row"></div>
+
         <h2 class="section-heading">Accessibilité & Sous-titres vocaux</h2>
         <div class="settings-card">
           <label class="toggle-row">
@@ -188,7 +220,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v2.5.0</div>
+          <div id="update-status" class="status-text">Version installée : v2.6.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -197,19 +229,33 @@
       </section>
     </main>
 
-    <!-- BARRE DE NAVIGATION BASSE STYLE NETFLIX (iPhone) -->
+    <!-- BARRE DE NAVIGATION BASSE ÉPURÉE STYLE NETFLIX (4 ONGLETS UTILES) -->
     <nav class="bottom-nav" aria-label="Navigation mobile">
-      <button class="nav-btn active" data-tab="home" type="button"><span class="nav-ico" aria-hidden="true">⌂</span><span>Accueil</span></button>
-      <button class="nav-btn" data-tab="search" type="button"><span class="nav-ico" aria-hidden="true">⌕</span><span>Recherche</span></button>
-      <button class="nav-btn" data-tab="mylist" type="button"><span class="nav-ico" aria-hidden="true">＋</span><span>Ma liste</span></button>
-      <button class="nav-btn" data-tab="settings" type="button"><span class="nav-ico" aria-hidden="true">⚙</span><span>Mon Pinceflix</span></button>
+      <button class="nav-btn active" data-tab="home" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
+        <span>Accueil</span>
+      </button>
+      <button class="nav-btn" data-tab="search" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>Recherche</span>
+      </button>
+      <button class="nav-btn" data-tab="random" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+        <span>Au hasard</span>
+      </button>
+      <button class="nav-btn" data-tab="settings" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.6 3.6-6 8-6s8 2.4 8 6"/></svg>
+        <span>Mon Pinceflix</span>
+      </button>
     </nav>
   </div>
 
   <!-- FICHE DÉTAIL FILM / SÉRIE STYLE NETFLIX -->
   <div id="detail-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Détails du contenu">
     <div class="detail-sheet">
-      <button id="btn-close-detail" class="btn-close-floating" type="button" aria-label="Fermer la fiche">✕</button>
+      <button id="btn-close-detail" class="btn-close-floating" type="button" aria-label="Fermer la fiche">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
       <div id="detail-content"></div>
     </div>
   </div>
@@ -228,21 +274,33 @@
         <span id="player-source-status" class="sr-only"></span>
       </div>
 
-      <!-- HUD NETFLIX ÉPURÉ (s'efface automatiquement après 3,5 s pendant la lecture) -->
+      <!-- HUD NETFLIX ÉPURÉ (icônes vectorielles minimalistes, s'efface automatiquement pendant la lecture) -->
       <div id="nf-hud" class="nf-hud">
         <div class="nf-hud-top">
-          <button id="btn-close-player" class="nf-icon-btn" type="button" aria-label="Quitter le lecteur">←</button>
+          <button id="btn-close-player" class="nf-icon-btn" type="button" aria-label="Quitter le lecteur">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+          </button>
           <div class="nf-title-block">
             <div id="player-title" class="nf-title"></div>
             <div id="nf-subtitle-line" class="nf-subline"></div>
           </div>
-          <button id="btn-apple-fullscreen" class="nf-pill-btn" type="button" aria-label="Plein écran natif Apple">⛶ Plein écran</button>
+          <button id="btn-apple-fullscreen" class="nf-icon-btn" type="button" aria-label="Plein écran natif Apple">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
         </div>
 
         <div class="nf-hud-center">
-          <button id="btn-seek-back" class="nf-center-btn" type="button" aria-label="Reculer de 10 secondes">↺ 10</button>
-          <button id="btn-play-pause" class="nf-play-btn" type="button" aria-label="Lecture ou pause">⏸</button>
-          <button id="btn-seek-fwd" class="nf-center-btn" type="button" aria-label="Avancer de 10 secondes">10 ↻</button>
+          <button id="btn-seek-back" class="nf-center-btn" type="button" aria-label="Reculer de 10 secondes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <span class="nf-center-num">10</span>
+          </button>
+          <button id="btn-play-pause" class="nf-play-btn" type="button" aria-label="Lecture ou pause">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+          <button id="btn-seek-fwd" class="nf-center-btn" type="button" aria-label="Avancer de 10 secondes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span class="nf-center-num">10</span>
+          </button>
         </div>
 
         <div class="nf-hud-bottom">
@@ -252,10 +310,22 @@
             <span id="nf-time-dur" class="nf-time">0:00</span>
           </div>
           <div class="nf-actions-row">
-            <button id="btn-open-av-menu" class="nf-action-btn" type="button">💬 Audio & Sous-titres</button>
-            <button id="btn-toggle-voice-st" class="nf-action-btn nf-action-voice" type="button">🔊 Voix : ON</button>
-            <button id="btn-next-episode" class="nf-action-btn hidden" type="button">⏭ Ép. suivant</button>
-            <button id="btn-toggle-sources" class="nf-action-btn" type="button">⚡ Sources</button>
+            <button id="btn-open-av-menu" class="nf-action-btn" type="button">
+              <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="12" x2="12" y2="12"/><line x1="6" y1="16" x2="18" y2="16"/><line x1="15" y1="12" x2="18" y2="12"/></svg>
+              <span>Audio &amp; ST</span>
+            </button>
+            <button id="btn-toggle-voice-st" class="nf-action-btn nf-action-voice" type="button">
+              <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              <span id="voice-btn-label">Voix</span>
+            </button>
+            <button id="btn-next-episode" class="nf-action-btn hidden" type="button">
+              <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+              <span>Suivant</span>
+            </button>
+            <button id="btn-toggle-sources" class="nf-action-btn" type="button">
+              <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg>
+              <span>Sources</span>
+            </button>
           </div>
         </div>
       </div>
@@ -263,8 +333,10 @@
       <!-- MODALE NETFLIX AUDIO (FR/JAPONAIS/EN) & SOUS-TITRES / VOICEOVER -->
       <div id="player-av-drawer" class="nf-sheet hidden" role="dialog" aria-modal="true" aria-label="Audio et sous-titres">
         <div class="nf-sheet-head">
-          <strong>Audio & Sous-titres</strong>
-          <button id="btn-close-av-drawer" class="nf-icon-btn" type="button" aria-label="Fermer">✕</button>
+          <strong>Audio &amp; Sous-titres</strong>
+          <button id="btn-close-av-drawer" class="nf-icon-btn" type="button" aria-label="Fermer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
         <div class="nf-av-grid">
           <div class="nf-av-col">
@@ -272,7 +344,7 @@
             <div id="player-audio-list"></div>
           </div>
           <div class="nf-av-col">
-            <div class="nf-col-title">Sous-titres & VoiceOver</div>
+            <div class="nf-col-title">Sous-titres &amp; VoiceOver</div>
             <label class="toggle-row" style="margin-bottom:10px">
               <span>Lire les sous-titres à voix haute</span>
               <input id="av-voice-toggle" type="checkbox" checked />
@@ -295,8 +367,10 @@
         <div class="nf-sheet-head">
           <strong>Sources disponibles</strong>
           <div style="display:flex;gap:8px;align-items:center">
-            <button id="btn-next-source" class="btn-secondary" type="button">⏭ Flux suivant</button>
-            <button id="btn-close-drawer" class="nf-icon-btn" type="button" aria-label="Fermer">✕</button>
+            <button id="btn-next-source" class="btn-secondary" type="button">Flux suivant</button>
+            <button id="btn-close-drawer" class="nf-icon-btn" type="button" aria-label="Fermer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
           </div>
         </div>
         <div id="player-sources-list"></div>
@@ -304,9 +378,9 @@
 
       <!-- SECOURS UNIQUEMENT SI TOUTES LES SOURCES ONT ÉCHOUÉ -->
       <div id="mkv-notice" class="mkv-notice hidden">
-        <p id="mkv-notice-text">Impossible de démarrer ce flux dans Safari. Vous pouvez essayer la source suivante ou ouvrir dans un lecteur externe :</p>
+        <p id="mkv-notice-text">Impossible de démarrer ce flux dans Safari. Essayez la source suivante ou un lecteur externe :</p>
         <div class="external-buttons" style="justify-content:center">
-          <button id="center-retry-next" class="btn-primary" type="button">⏭ Source suivante</button>
+          <button id="center-retry-next" class="btn-primary" type="button">Source suivante</button>
           <a id="center-vlc" class="btn-secondary" href="#">VLC</a>
           <a id="center-outplayer" class="btn-secondary" href="#">Outplayer</a>
           <a id="center-infuse" class="btn-secondary" href="#">Infuse</a>
@@ -317,6 +391,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=2.5.0"></script>
+  <script src="app.js?v=2.6.0"></script>
 </body>
 </html>
