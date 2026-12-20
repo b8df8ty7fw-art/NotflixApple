@@ -125,3 +125,24 @@ struct StremioStream: Codable, Identifiable {
         return parsed
     }
 }
+
+struct SubtitlesResponse: Codable {
+    let subtitles: [StremioSubtitle]?
+}
+
+struct StremioSubtitle: Codable, Identifiable, Hashable {
+    let id: String
+    let url: String
+    let lang: String?
+
+    var isFrench: Bool {
+        let l = (lang ?? "").lowercased()
+        return l == "fre" || l == "fra" || l == "fr" || l.hasPrefix("fr-") || l.contains("french") || l.contains("fran")
+    }
+
+    var displayLabel: String {
+        let l = (lang ?? "Inconnu").uppercased()
+        return isFrench ? "Français (\(l))" : l
+    }
+}
+

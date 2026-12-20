@@ -17,10 +17,16 @@ final class AppState: ObservableObject {
     @Published var isLoadingHome = false
     @Published var errorMessage: String?
     @Published var favorites: [MetaPreview] = []
+    @Published var autoReadSubtitles: Bool = true
+    @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech
+    @Published var subtitleSpeechRate: Float = 0.54
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
     private let favsKey = "notflix_apple_favorites_v1"
+    private let autoReadKey = "notflix_apple_auto_read_subs_v1"
+    private let readModeKey = "notflix_apple_read_mode_v1"
+    private let speechRateKey = "notflix_apple_speech_rate_v1"
 
     init() {
         loadSaved()
@@ -49,6 +55,23 @@ final class AppState: ObservableObject {
            let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
             favorites = decoded
         }
+        if UserDefaults.standard.object(forKey: autoReadKey) != nil {
+            autoReadSubtitles = UserDefaults.standard.bool(forKey: autoReadKey)
+        }
+        if let rawMode = UserDefaults.standard.string(forKey: readModeKey),
+           let mode = SubtitleReadMode(rawValue: rawMode) {
+            subtitleReadMode = mode
+        }
+        let savedRate = UserDefaults.standard.float(forKey: speechRateKey)
+        if savedRate > 0 {
+            subtitleSpeechRate = savedRate
+        }
+    }
+
+    func saveAccessibilitySettings() {
+        UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
+        UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
+        UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
     }
 
     private func persist() {

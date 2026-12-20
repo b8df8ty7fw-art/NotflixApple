@@ -105,6 +105,32 @@ struct SettingsView: View {
                         }
                     }
                 }
+
+                Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
+                    Toggle("Lire automatiquement les sous-titres FR à voix haute", isOn: $appState.autoReadSubtitles)
+                        .onChange(of: appState.autoReadSubtitles) { _, _ in
+                            appState.saveAccessibilitySettings()
+                        }
+
+                    Picker("Moteur de lecture vocale", selection: $appState.subtitleReadMode) {
+                        ForEach(SubtitleReadMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .onChange(of: appState.subtitleReadMode) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
+
+                    Picker("Vitesse de lecture vocale", selection: $appState.subtitleSpeechRate) {
+                        Text("Lente").tag(Float(0.46))
+                        Text("Normale").tag(Float(0.54))
+                        Text("Rapide").tag(Float(0.60))
+                        Text("Très rapide").tag(Float(0.66))
+                    }
+                    .onChange(of: appState.subtitleSpeechRate) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
+                }
             }
             .navigationTitle("Paramètres")
         }

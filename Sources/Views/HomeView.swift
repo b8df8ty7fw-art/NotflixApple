@@ -41,6 +41,15 @@ struct PosterCardView: View {
                 .lineLimit(1)
                 .frame(width: posterWidth, alignment: .leading)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityTitle)
+    }
+
+    private var accessibilityTitle: String {
+        var parts = [item.name]
+        if let year = item.releaseInfo, !year.isEmpty { parts.append(year) }
+        if let rating = item.imdbRating, !rating.isEmpty { parts.append("Note IMDb \(rating)") }
+        return parts.joined(separator: ", ")
     }
 
     private var posterWidth: CGFloat {

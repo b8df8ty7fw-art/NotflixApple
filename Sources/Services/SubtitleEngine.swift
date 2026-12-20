@@ -1,0 +1,228 @@
+import Foundation
+import AVFoundation
+import UIKit
+
+enum SubtitleReadMode: String, Codable, CaseIterable, Identifiable {
+    case voiceOver = "voiceover"
+    case frenchSpeech = "speech"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .voiceOver: return "VoiceOver (annonce directe)"
+        case .frenchSpeech: return "Voix française intégrée (recommandé)"
+        }
+    }
+}
+
+struct SubtitleCue: Identifiable, Equatable {
+    let id: Int
+    let startTime: Double
+    let endTime: Double
+    let text: String
+}
+
+enum SubtitleParser {
+    static func parse(_ raw: String) -> [SubtitleCue] {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+
+        let blocks = normalized.components(separatedBy: "\n\n")
+        var cues: [SubtitleCue] = []
+        var nextId = 0
+
+        for block in blocks {
+            let lines = block
+                .split(separator: "\n", omittingEmptySubsequences: true)
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard !lines.isEmpty else { continue }
+
+            guard let timeIdx = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let timeLine = lines[timeIdx]
+            let parts = timeLine.components(separatedBy: "-->")
+            guard parts.count >= 2,
+                  let start = parseTimestamp(parts[0]),
+                  let end = parseTimestamp(parts[1]) else { continue }
+
+            let textLines = lines.dropFirst(timeIdx + 1)
+            let cleaned = cleanText(textLines.joined(separator: " "))
+            guard !cleaned.isEmpty else { continue }
+
+            cues.append(SubtitleCue(id: nextId, startTime: start, endTime: end, text: cleaned))
+            nextId += 1
+        }
+        return cues.sorted { $0.startTime < $1.startTime }
+    }
+
+    private static func parseTimestamp(_ raw: String) -> Double? {
+        let token = raw.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+        let fixed = token.replacingOccurrences(of: ",", with: ".")
+        let comps = fixed.split(separator: ":")
+        if comps.count == 3,
+           let h = Double(comps[0]),
+           let m = Double(comps[1]),
+           let s = Double(comps[2]) {
+            return h * 3600 + m * 60 + s
+        } else if comps.count == 2,
+                  let m = Double(comps[0]),
+                  let s = Double(comps[1]) {
+            return m * 60 + s
+        }
+        return nil
+    }
+
+    private static func cleanText(_ text: String) -> String {
+        var s = text
+        // Strip HTML tags like <i>, <b>, <font ...>
+        s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        // Strip ASS/SSA tags like {\an8}
+        s = s.replacingOccurrences(of: "\\{\\\\[^}]+\\}", with: "", options: .regularExpression)
+        // Basic HTML entities
+        s = s.replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+        // Collapse extra spaces
+        s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+@MainActor
+final class SubtitleVoiceController: ObservableObject {
+    @Published var currentText: String = ""
+    @Published var cuesCount: Int = 0
+    @Published var isLoadingSubtitles: Bool = false
+    @Published var statusMessage: String = ""
+    @Published var isReadingEnabled: Bool = true
+    @Published var readMode: SubtitleReadMode = .frenchSpeech
+    @Published var speechRate: Float = 0.54
+
+    private var cues: [SubtitleCue] = []
+    private var lastSpokenCueId: Int?
+    private let synthesizer = AVSpeechSynthesizer()
+    private var timeObserver: Any?
+    private weak var observedPlayer: AVPlayer?
+
+    func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float) {
+        self.isReadingEnabled = enabled
+        self.readMode = mode
+        self.speechRate = rate
+    }
+
+    func load(from urlString: String) async {
+        isLoadingSubtitles = true
+        statusMessage = "Chargement des sous-titres..."
+        defer { isLoadingSubtitles = false }
+
+        do {
+            let raw = try await StremioClient.shared.downloadSubtitleText(from: urlString)
+            let parsed = SubtitleParser.parse(raw)
+            self.cues = parsed
+            self.cuesCount = parsed.count
+            self.lastSpokenCueId = nil
+            self.statusMessage = parsed.isEmpty ? "Sous-titres vides" : "\(parsed.count) lignes chargées"
+        } catch {
+            self.cues = []
+            self.cuesCount = 0
+            self.statusMessage = "Erreur sous-titres"
+        }
+    }
+
+    func attach(to player: AVPlayer) {
+        detach()
+        configureAudioSession()
+        observedPlayer = player
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            Task { @MainActor in
+                self?.handleTimeUpdate(seconds: time.seconds, isPlaying: player.rate > 0)
+            }
+        }
+    }
+
+    func detach() {
+        if let obs = timeObserver, let player = observedPlayer {
+            player.removeTimeObserver(obs)
+        }
+        timeObserver = nil
+        observedPlayer = nil
+        stopSpeaking()
+    }
+
+    func stopSpeaking() {
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+    }
+
+    private func configureAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers, .duckOthers])
+            try session.setActive(true)
+        } catch {
+            // Non-fatal on simulator/restricted sessions
+        }
+    }
+
+    private func handleTimeUpdate(seconds: Double, isPlaying: Bool) {
+        guard seconds.isFinite, !cues.isEmpty else { return }
+
+        if !isPlaying {
+            stopSpeaking()
+            return
+        }
+
+        if let cue = cues.first(where: { seconds >= $0.startTime && seconds <= $0.endTime }) {
+            if currentText != cue.text {
+                currentText = cue.text
+            }
+            if isReadingEnabled && lastSpokenCueId != cue.id {
+                lastSpokenCueId = cue.id
+                speak(cue.text)
+            }
+        } else {
+            if !currentText.isEmpty {
+                currentText = ""
+            }
+        }
+    }
+
+    private func speak(_ text: String) {
+        switch readMode {
+        case .voiceOver:
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: text)
+            } else {
+                speakWithSynthesizer(text)
+            }
+        case .frenchSpeech:
+            speakWithSynthesizer(text)
+        }
+    }
+
+    private func speakWithSynthesizer(_ text: String) {
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = bestFrenchVoice()
+        utterance.rate = min(max(speechRate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
+        utterance.volume = 1.0
+        synthesizer.speak(utterance)
+    }
+
+    private func bestFrenchVoice() -> AVSpeechSynthesisVoice? {
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix("fr") }
+        if let premium = voices.first(where: { $0.quality == .premium }) { return premium }
+        if let enhanced = voices.first(where: { $0.quality == .enhanced }) { return enhanced }
+        return AVSpeechSynthesisVoice(language: "fr-FR")
+    }
+}

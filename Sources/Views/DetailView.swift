@@ -1,16 +1,25 @@
 import SwiftUI
 import AVKit
 
+struct PlaybackRequest: Identifiable {
+    let id = UUID()
+    let streamURL: URL
+    let subtitleURL: String?
+    let title: String
+}
+
 struct DetailView: View {
     @EnvironmentObject var appState: AppState
     let preview: MetaPreview
 
     @State private var detail: MetaDetail?
     @State private var streams: [StremioStream] = []
+    @State private var subtitles: [StremioSubtitle] = []
+    @State private var selectedSubtitle: StremioSubtitle?
     @State private var isLoading = true
     @State private var selectedSeason: Int = 1
     @State private var selectedEpisodeId: String?
-    @State private var activeStreamURL: URL?
+    @State private var activePlayback: PlaybackRequest?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -66,12 +75,13 @@ struct DetailView: View {
                     HStack(spacing: 12) {
                         if let firstURL = streams.first?.playableURL {
                             Button {
-                                activeStreamURL = firstURL
+                                launchPlayer(url: firstURL)
                             } label: {
                                 Label("Lecture rapide", systemImage: "play.fill")
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.red)
+                            .accessibilityHint("Lance immédiatement la meilleure source avec lecture vocale des sous-titres si activée.")
                         }
 
                         Button {
@@ -89,6 +99,39 @@ struct DetailView: View {
                             .font(.body)
                             .foregroundStyle(.white.opacity(0.9))
                             .padding(.horizontal)
+                    }
+
+                    // Subtitles selector (for VoiceOver / Spoken French subtitles)
+                    if !subtitles.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Image(systemName: "captions.bubble.fill")
+                                    .foregroundStyle(.red)
+                                Text("Sous-titres vocaux (\(subtitles.filter(\.isFrench).count) FR disponibles)")
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    Button("Désactivés") {
+                                        selectedSubtitle = nil
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(selectedSubtitle == nil ? .red : .gray.opacity(0.3))
+
+                                    ForEach(Array(subtitles.prefix(8).enumerated()), id: \.element.id) { idx, sub in
+                                        Button("\(sub.displayLabel) #\(idx + 1)") {
+                                            selectedSubtitle = sub
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(selectedSubtitle?.id == sub.id ? .red : .gray.opacity(0.3))
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
                     }
 
                     // Series episodes selector
@@ -121,7 +164,7 @@ struct DetailView: View {
                             ForEach(seasonVideos) { ep in
                                 Button {
                                     selectedEpisodeId = ep.id
-                                    Task { await loadStreams(for: ep.id) }
+                                    Task { await loadStreamsAndSubtitles(for: ep.id) }
                                 } label: {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 4) {
@@ -175,7 +218,7 @@ struct DetailView: View {
                             ForEach(streams) { stream in
                                 if let url = stream.playableURL {
                                     Button {
-                                        activeStreamURL = url
+                                        launchPlayer(url: url)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(stream.displayName)
@@ -195,6 +238,7 @@ struct DetailView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .padding(.horizontal)
+                                    .accessibilityLabel("\(stream.displayName), \(stream.displayDetails)")
                                 }
                             }
                         }
@@ -206,8 +250,9 @@ struct DetailView: View {
         .task {
             await loadAll()
         }
-        .fullScreenCover(item: $activeStreamURL) { url in
-            PlayerScreen(url: url)
+        .fullScreenCover(item: $activePlayback) { req in
+            PlayerScreen(request: req)
+                .environmentObject(appState)
         }
     }
 
@@ -219,50 +264,63 @@ struct DetailView: View {
         #endif
     }
 
+    private func launchPlayer(url: URL) {
+        activePlayback = PlaybackRequest(
+            streamURL: url,
+            subtitleURL: selectedSubtitle?.url,
+            title: detail?.name ?? preview.name
+        )
+    }
+
     private func loadAll() async {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
-        do {
-            if let fetched = try? await StremioClient.shared.fetchMeta(base: base, type: preview.type, id: preview.id) {
-                detail = fetched
-                if let firstSeason = fetched.videos?.compactMap(\.season).min() {
-                    selectedSeason = firstSeason
-                }
-                if preview.type == "series", let firstEp = fetched.videos?.first {
-                    selectedEpisodeId = firstEp.id
-                    await loadStreams(for: firstEp.id)
-                    return
-                }
+        if let fetched = try? await StremioClient.shared.fetchMeta(base: base, type: preview.type, id: preview.id) {
+            detail = fetched
+            if let firstSeason = fetched.videos?.compactMap(\.season).min() {
+                selectedSeason = firstSeason
             }
-            await loadStreams(for: detail?.id ?? preview.id)
+            if preview.type == "series", let firstEp = fetched.videos?.first {
+                selectedEpisodeId = firstEp.id
+                await loadStreamsAndSubtitles(for: firstEp.id)
+                return
+            }
         }
+        await loadStreamsAndSubtitles(for: detail?.id ?? preview.id)
     }
 
-    private func loadStreams(for targetId: String) async {
+    private func loadStreamsAndSubtitles(for targetId: String) async {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+
+        async let fetchedStreams = StremioClient.shared.fetchStreams(base: base, type: preview.type, id: targetId)
+        async let fetchedSubs = try? StremioClient.shared.fetchSubtitles(base: base, type: preview.type, id: targetId)
+
         do {
-            streams = try await StremioClient.shared.fetchStreams(base: base, type: preview.type, id: targetId)
+            streams = try await fetchedStreams
         } catch {
             errorMessage = error.localizedDescription
         }
+
+        let subs = await fetchedSubs ?? []
+        subtitles = subs
+        selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
     }
 }
 
-extension URL: @retroactive Identifiable {
-    public var id: String { absoluteString }
-}
-
 struct PlayerScreen: View {
-    let url: URL
+    @EnvironmentObject var appState: AppState
+    let request: PlaybackRequest
+
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+    @StateObject private var subtitleController = SubtitleVoiceController()
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack {
             if let player {
                 VideoPlayer(player: player)
                     .ignoresSafeArea()
@@ -270,25 +328,99 @@ struct PlayerScreen: View {
                 Color.black.ignoresSafeArea()
             }
 
-            #if os(iOS)
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding()
+            // Accessible subtitle overlay & quick voice toggle
+            VStack {
+                HStack {
+                    #if os(iOS)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    .accessibilityLabel("Fermer le lecteur")
+                    #endif
+
+                    Spacer()
+
+                    if request.subtitleURL != nil {
+                        Button {
+                            subtitleController.isReadingEnabled.toggle()
+                            if !subtitleController.isReadingEnabled {
+                                subtitleController.stopSpeaking()
+                            }
+                        } label: {
+                            Label(
+                                subtitleController.isReadingEnabled ? "Voix ST : ON" : "Voix ST : OFF",
+                                systemImage: subtitleController.isReadingEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+                            )
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.black.opacity(0.75))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                        }
+                        .accessibilityLabel(subtitleController.isReadingEnabled ? "Lecture vocale des sous-titres activée" : "Lecture vocale des sous-titres désactivée")
+                    }
+                }
+                .padding()
+
+                Spacer()
+
+                if !subtitleController.currentText.isEmpty {
+                    Text(subtitleController.currentText)
+                        .font(subtitleFont)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color.black.opacity(0.78))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, subtitleBottomPadding)
+                        .accessibilityHidden(true)
+                }
             }
-            #endif
         }
         .onAppear {
-            let p = AVPlayer(url: url)
+            subtitleController.configure(
+                enabled: appState.autoReadSubtitles,
+                mode: appState.subtitleReadMode,
+                rate: appState.subtitleSpeechRate
+            )
+            let p = AVPlayer(url: request.streamURL)
             player = p
+            subtitleController.attach(to: p)
             p.play()
         }
+        .task {
+            if let subURL = request.subtitleURL {
+                await subtitleController.load(from: subURL)
+            }
+        }
         .onDisappear {
+            subtitleController.detach()
             player?.pause()
             player = nil
         }
+    }
+
+    private var subtitleFont: Font {
+        #if os(tvOS)
+        return .title2
+        #else
+        return .body
+        #endif
+    }
+
+    private var subtitleBottomPadding: CGFloat {
+        #if os(tvOS)
+        return 70
+        #else
+        return 50
+        #endif
     }
 }

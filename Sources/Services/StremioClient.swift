@@ -75,4 +75,30 @@ final class StremioClient {
         let resp: StreamsResponse = try await fetch(url)
         return (resp.streams ?? []).filter { $0.playableURL != nil }
     }
+
+    func fetchSubtitles(base: String, type: String, id: String) async throws -> [StremioSubtitle] {
+        let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let url = "\(base)/subtitles/\(type)/\(encodedId).json"
+        let resp: SubtitlesResponse = try await fetch(url)
+        let list = resp.subtitles ?? []
+        return list.sorted { lhs, rhs in
+            if lhs.isFrench != rhs.isFrench { return lhs.isFrench }
+            return lhs.id < rhs.id
+        }
+    }
+
+    func downloadSubtitleText(from urlString: String) async throws -> String {
+        guard let url = URL(string: urlString) else { throw StremioClientError.invalidURL }
+        let (data, response) = try await session.data(from: url)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw StremioClientError.badResponse(http.statusCode)
+        }
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return utf8
+        }
+        if let latin1 = String(data: data, encoding: .isoLatin1) {
+            return latin1
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
 }
