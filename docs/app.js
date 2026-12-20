@@ -48,7 +48,7 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.5.4";
+  const APP_VERSION = "1.6.0";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -68,7 +68,10 @@
     cues: [],
     lastSpokenIdx: -1,
     voiceStActive: true,
-    currentStreamUrl: ""
+    currentStreamUrl: "",
+    activeStreams: [],
+    activeStreamIdx: 0,
+    activeMediaTitle: ""
   };
 
   function loadJSON(key, fallback) {
@@ -605,8 +608,12 @@
         });
       }
 
-      const streams = (stRes.status === "fulfilled" ? (stRes.value.streams || []) : [])
+      const rawStreams = (stRes.status === "fulfilled" ? (stRes.value.streams || []) : [])
         .filter(s => s.url && /^https?:\/\//i.test(s.url));
+
+      // En mode Web Safari, on privilégie les formats directement lisibles (.mp4/.m4v/.m3u8) tout en gardant tous les autres flux pour le failover
+      const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
+      const streams = [...rawStreams].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
 
       listEl.innerHTML = "";
       if (!streams.length) {
@@ -617,21 +624,22 @@
 
       quickBtn.classList.remove("hidden");
       quickBtn.textContent = `▶ Lancer (${(streams[0].name || "1re source").replace(/\n/g, " ")})`;
-      quickBtn.onclick = () => openPlayer(streams[0].url, meta.name);
+      quickBtn.onclick = () => openPlayerWithList(streams, 0, meta.name);
 
-      streams.forEach(st => {
+      streams.forEach((st, idx) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "stream-card";
         const nm = (st.name || "Flux").replace(/\n/g, " ");
         const desc = (st.description || st.title || "").trim();
-        b.innerHTML = `<strong>${escapeHtml(nm)}</strong>${desc ? `<small>${escapeHtml(desc)}</small>` : ""}`;
-        b.addEventListener("click", () => openPlayer(st.url, meta.name));
+        const badge = isWebFriendly(st) ? " • Web OK" : "";
+        b.innerHTML = `<strong>${escapeHtml(nm)}${badge}</strong>${desc ? `<small>${escapeHtml(desc)}</small>` : ""}`;
+        b.addEventListener("click", () => openPlayerWithList(streams, idx, meta.name));
         listEl.appendChild(b);
       });
 
       if (shouldAutoPlay && streams[0]) {
-        openPlayer(streams[0].url, meta.name);
+        openPlayerWithList(streams, 0, meta.name);
       }
     }
 
@@ -655,7 +663,11 @@
   const subBanner = document.getElementById("subtitle-banner");
   const voLive = document.getElementById("vo-live");
   const btnToggleVoiceSt = document.getElementById("btn-toggle-voice-st");
+  const sourceStatusEl = document.getElementById("player-source-status");
+  const sourcesDrawer = document.getElementById("player-sources-drawer");
+  const sourcesDrawerList = document.getElementById("player-sources-list");
   let playbackCheckTimer = null;
+  let triedCount = 0;
 
   function externalUrls(streamUrl) {
     const enc = encodeURIComponent(streamUrl);
@@ -666,11 +678,33 @@
     };
   }
 
-  async function openPlayer(streamUrl, title) {
-    state.currentStreamUrl = streamUrl;
-    const links = externalUrls(streamUrl);
+  function renderPlayerSourcesDrawer() {
+    sourcesDrawerList.innerHTML = "";
+    state.activeStreams.forEach((st, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "stream-card";
+      if (idx === state.activeStreamIdx) b.style.border = "2px solid #e50914";
+      const nm = (st.name || `Source ${idx + 1}`).replace(/\n/g, " ");
+      const desc = (st.description || st.title || "").trim();
+      b.innerHTML = `<strong>${idx + 1}. ${escapeHtml(nm)}</strong>${desc ? `<small>${escapeHtml(desc.slice(0, 120))}</small>` : ""}`;
+      b.addEventListener("click", () => {
+        sourcesDrawer.classList.add("hidden");
+        triedCount = 0;
+        playStreamAtIndex(idx);
+      });
+      sourcesDrawerList.appendChild(b);
+    });
+  }
 
-    // Si l'utilisateur a choisi VLC / Outplayer / Infuse par défaut, ouvrir directement sans écran noir !
+  async function openPlayerWithList(streams, startIdx, title) {
+    state.activeStreams = streams;
+    state.activeStreamIdx = startIdx;
+    state.activeMediaTitle = title;
+    triedCount = 0;
+
+    const firstUrl = streams[startIdx]?.url || "";
+    const links = externalUrls(firstUrl);
     if (state.settings.defaultPlayer === "vlc") { window.location.href = links.vlc; return; }
     if (state.settings.defaultPlayer === "outplayer") { window.location.href = links.outplayer; return; }
     if (state.settings.defaultPlayer === "infuse") { window.location.href = links.infuse; return; }
@@ -681,30 +715,12 @@
 
     document.getElementById("player-title").textContent = title;
     updateVoiceButton();
-
-    document.getElementById("link-vlc").href = links.vlc;
-    document.getElementById("link-outplayer").href = links.outplayer;
-    document.getElementById("link-infuse").href = links.infuse;
-    document.getElementById("center-vlc").href = links.vlc;
-    document.getElementById("center-outplayer").href = links.outplayer;
-    document.getElementById("center-infuse").href = links.infuse;
-
-    mkvNotice.classList.add("hidden");
+    sourcesDrawer.classList.add("hidden");
     subBanner.classList.add("hidden");
     subBanner.textContent = "";
     playerOverlay.classList.remove("hidden");
 
-    clearTimeout(playbackCheckTimer);
-    videoEl.src = streamUrl;
-    videoEl.play().catch(() => {});
-
-    // Si MKV ou aucune image après 2,5 s sur Safari iOS, afficher le panneau d'ouverture directe VLC/Outplayer/Infuse
-    const looksUnsupported = /\.(mkv|avi)(\?|$)/i.test(streamUrl);
-    playbackCheckTimer = setTimeout(() => {
-      if (state.settings.defaultPlayer !== "web" && (looksUnsupported || videoEl.readyState < 2)) {
-        mkvNotice.classList.remove("hidden");
-      }
-    }, looksUnsupported ? 900 : 2800);
+    playStreamAtIndex(startIdx);
 
     if (state.selectedSubUrl) {
       try {
@@ -714,13 +730,81 @@
     }
   }
 
+  function playStreamAtIndex(idx) {
+    if (!state.activeStreams.length) return;
+    const safeIdx = idx % state.activeStreams.length;
+    state.activeStreamIdx = safeIdx;
+    const st = state.activeStreams[safeIdx];
+    const streamUrl = st.url;
+    state.currentStreamUrl = streamUrl;
+    triedCount += 1;
+
+    const links = externalUrls(streamUrl);
+    document.getElementById("link-vlc").href = links.vlc;
+    document.getElementById("link-outplayer").href = links.outplayer;
+    document.getElementById("link-infuse").href = links.infuse;
+    document.getElementById("center-vlc").href = links.vlc;
+    document.getElementById("center-outplayer").href = links.outplayer;
+    document.getElementById("center-infuse").href = links.infuse;
+
+    const label = (st.name || "Flux").replace(/\n/g, " ");
+    sourceStatusEl.textContent = `Source ${safeIdx + 1}/${state.activeStreams.length} • ${label}`;
+    renderPlayerSourcesDrawer();
+
+    mkvNotice.classList.add("hidden");
+    clearTimeout(playbackCheckTimer);
+
+    videoEl.src = streamUrl;
+    videoEl.play().catch(() => {});
+
+    // Auto-failover : si ce flux ne démarre pas sous 4 s, passer automatiquement au suivant !
+    playbackCheckTimer = setTimeout(() => {
+      if (videoEl.readyState < 2 || videoEl.error) {
+        tryNextSourceOrFallback("délai dépassé");
+      }
+    }, 4200);
+  }
+
+  function tryNextSourceOrFallback(reason) {
+    clearTimeout(playbackCheckTimer);
+    if (playerOverlay.classList.contains("hidden")) return;
+    if (triedCount < Math.min(state.activeStreams.length, 8)) {
+      const nextIdx = (state.activeStreamIdx + 1) % state.activeStreams.length;
+      sourceStatusEl.textContent = `Source ${state.activeStreamIdx + 1} échouée (${reason}) → passage auto à ${nextIdx + 1}/${state.activeStreams.length}...`;
+      playStreamAtIndex(nextIdx);
+    } else {
+      sourceStatusEl.textContent = `Sources testées (${triedCount}/${state.activeStreams.length}) — format MKV non lu par Safari`;
+      mkvNotice.classList.remove("hidden");
+    }
+  }
+
   videoEl.addEventListener("playing", () => {
     clearTimeout(playbackCheckTimer);
     mkvNotice.classList.add("hidden");
+    const st = state.activeStreams[state.activeStreamIdx];
+    const label = (st?.name || "Flux").replace(/\n/g, " ");
+    sourceStatusEl.textContent = `Lecture • Source ${state.activeStreamIdx + 1}/${state.activeStreams.length} (${label})`;
   });
   videoEl.addEventListener("error", () => {
-    clearTimeout(playbackCheckTimer);
-    mkvNotice.classList.remove("hidden");
+    tryNextSourceOrFallback("format non supporté");
+  });
+
+  document.getElementById("btn-next-source").addEventListener("click", () => {
+    if (!state.activeStreams.length) return;
+    triedCount = 0;
+    playStreamAtIndex((state.activeStreamIdx + 1) % state.activeStreams.length);
+  });
+  document.getElementById("center-retry-next").addEventListener("click", () => {
+    if (!state.activeStreams.length) return;
+    triedCount = 0;
+    playStreamAtIndex((state.activeStreamIdx + 1) % state.activeStreams.length);
+  });
+  document.getElementById("btn-toggle-sources").addEventListener("click", () => {
+    renderPlayerSourcesDrawer();
+    sourcesDrawer.classList.toggle("hidden");
+  });
+  document.getElementById("btn-close-drawer").addEventListener("click", () => {
+    sourcesDrawer.classList.add("hidden");
   });
 
   function closePlayer() {
@@ -730,6 +814,7 @@
     videoEl.load();
     stopSpeech();
     mkvNotice.classList.add("hidden");
+    sourcesDrawer.classList.add("hidden");
     playerOverlay.classList.add("hidden");
   }
 

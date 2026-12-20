@@ -11,12 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=1.5.3" />
+  <link rel="stylesheet" href="styles.css?v=1.6.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=1.5.4" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=1.6.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (RÉTRACTION DANS LA PINCE P + ZOOM NETFLIX) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -39,7 +39,7 @@
   <!-- ÉCRAN DE SÉLECTION DE PROFIL ("Qui est-ce ?") -->
   <section id="profile-screen" class="profile-screen" aria-label="Choix du profil">
     <header class="profile-header">
-      <div class="brand-logo" aria-label="Pinceflix">PINCEFLIX</div>
+      <div class="brand-logo" aria-label="Pinceflix"><img class="brand-claw" src="pince-claw.png" alt="" aria-hidden="true" /><span>INCEFLIX</span></div>
       <h1 id="profile-screen-title">Qui est-ce ?</h1>
       <button id="btn-toggle-manage" class="btn-ghost" type="button" aria-pressed="false">Modifier</button>
     </header>
@@ -77,7 +77,7 @@
   <!-- APPLICATION PRINCIPALE -->
   <div id="app-shell" class="app-shell hidden">
     <header class="top-bar">
-      <div class="brand-logo">PINCEFLIX</div>
+      <div class="brand-logo" aria-label="Pinceflix"><img class="brand-claw" src="pince-claw.png" alt="" aria-hidden="true" /><span>INCEFLIX</span></div>
       <nav class="top-nav" aria-label="Navigation principale">
         <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
         <button class="nav-btn" data-tab="search" type="button">Rechercher</button>
@@ -174,7 +174,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v1.5.4</div>
+          <div id="update-status" class="status-text">Version installée : v1.6.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -200,20 +200,35 @@
     </div>
   </div>
 
-  <!-- LECTEUR VIDÉO PLEIN ÉCRAN + SOUS-TITRES VOCAUX -->
+  <!-- LECTEUR VIDÉO PLEIN ÉCRAN + AUTO-FAILOVER + SOUS-TITRES VOCAUX -->
   <div id="player-overlay" class="player-overlay hidden" role="dialog" aria-modal="true" aria-label="Lecteur vidéo">
     <div class="player-top-bar">
       <button id="btn-close-player" class="btn-secondary" type="button">✕ Quitter</button>
-      <div id="player-title" class="player-title"></div>
-      <button id="btn-toggle-voice-st" class="btn-primary" type="button">Voix ST : ON</button>
+      <div class="player-title-wrap">
+        <div id="player-title" class="player-title"></div>
+        <div id="player-source-status" class="player-source-status"></div>
+      </div>
+      <div class="player-controls-right">
+        <button id="btn-next-source" class="btn-secondary" type="button" title="Passer au flux suivant">⏭ Suivante</button>
+        <button id="btn-toggle-sources" class="btn-secondary" type="button">Sources</button>
+        <button id="btn-toggle-voice-st" class="btn-primary" type="button">Voix ST : ON</button>
+      </div>
     </div>
 
     <div class="player-stage">
       <video id="video-el" controls playsinline webkit-playsinline></video>
+      <div id="player-sources-drawer" class="sources-drawer hidden" role="region" aria-label="Choisir une source">
+        <div class="sources-drawer-head">
+          <strong>Choisir une source manuellement</strong>
+          <button id="btn-close-drawer" class="btn-ghost" type="button">✕</button>
+        </div>
+        <div id="player-sources-list"></div>
+      </div>
       <div id="mkv-notice" class="mkv-notice hidden">
-        <p id="mkv-notice-text">Ce fichier vidéo (.mkv) n'est pas lisible directement dans Safari iOS.</p>
+        <p id="mkv-notice-text">Aucune source compatible Safari (.mp4/HLS) n'a démarré (les flux restants sont en .mkv).</p>
         <div class="external-buttons" style="justify-content:center">
-          <a id="center-vlc" class="btn-primary" href="#">▶ Ouvrir dans VLC</a>
+          <button id="center-retry-next" class="btn-primary" type="button">⏭ Essayer la source suivante</button>
+          <a id="center-vlc" class="btn-secondary" href="#">VLC</a>
           <a id="center-outplayer" class="btn-secondary" href="#">Outplayer</a>
           <a id="center-infuse" class="btn-secondary" href="#">Infuse</a>
         </div>
@@ -222,7 +237,7 @@
     </div>
 
     <div id="player-fallback-bar" class="player-fallback-bar">
-      <span id="player-hint" class="player-hint">Si l'image ou le son ne démarre pas (fichier MKV sur Safari iOS), ouvrez directement dans :</span>
+      <span id="player-hint" class="player-hint">Bascule auto activée : si un flux ne démarre pas, le lecteur teste automatiquement le suivant.</span>
       <div class="external-buttons">
         <a id="link-vlc" class="btn-secondary" href="#">VLC</a>
         <a id="link-outplayer" class="btn-secondary" href="#">Outplayer</a>
@@ -232,6 +247,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.5.4"></script>
+  <script src="app.js?v=1.6.0"></script>
 </body>
 </html>

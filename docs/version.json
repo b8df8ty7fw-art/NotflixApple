@@ -1,7 +1,7 @@
 {
-  "version": "1.5.4",
-  "build": 12,
-  "notes": "Correctif audio d'intro : « J'aime l'argent » complet (0.26s-1.52s) sur Web App, iOS, iPadOS et Apple TV.",
+  "version": "1.6.0",
+  "build": 13,
+  "notes": "Auto-failover automatique des sources dans le lecteur (passage au flux suivant sans quitter) + sélecteur manuel de sources intégré + logo pince PINCEFLIX partout.",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa",
   "webAppUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/"

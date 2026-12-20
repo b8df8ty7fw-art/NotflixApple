@@ -27,8 +27,13 @@ html, body {
 }
 
 .brand-logo {
-  color: var(--red); font-weight: 900; letter-spacing: 0.08em;
-  font-size: 1.35rem;
+  color: var(--red); font-weight: 900; letter-spacing: 0.06em;
+  font-size: 1.32rem;
+  display: inline-flex; align-items: center; gap: 2px;
+}
+.brand-claw {
+  height: 1.55em; width: auto; display: inline-block;
+  filter: drop-shadow(0 0 8px rgba(229, 9, 20, 0.55));
 }
 
 button, a.btn-secondary {
@@ -302,10 +307,19 @@ button, a.btn-secondary {
   padding-top: var(--safe-top); padding-bottom: var(--safe-bottom);
 }
 .player-top-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 10px 14px; background: rgba(15,15,20,0.92);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; background: rgba(15,15,20,0.94); flex-wrap: wrap;
 }
-.player-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: center; }
+.player-title-wrap { flex: 1; min-width: 120px; text-align: center; overflow: hidden; }
+.player-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-source-status { font-size: 0.78rem; color: #facc15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-controls-right { display: flex; gap: 6px; align-items: center; }
+.sources-drawer {
+  position: absolute; top: 8px; right: 8px; bottom: 8px; width: min(92vw, 380px); z-index: 12;
+  background: rgba(16,16,22,0.97); border: 1px solid #353545; border-radius: 14px;
+  padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+}
+.sources-drawer-head { display: flex; align-items: center; justify-content: space-between; }
 .player-stage {
   flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
   background: #000; overflow: hidden;

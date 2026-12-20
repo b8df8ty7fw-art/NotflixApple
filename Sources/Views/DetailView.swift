@@ -3,7 +3,8 @@ import AVKit
 
 struct PlaybackRequest: Identifiable {
     let id = UUID()
-    let streamURL: URL
+    let streams: [StremioStream]
+    let startIndex: Int
     let subtitleURL: String?
     let title: String
 }
@@ -73,15 +74,15 @@ struct DetailView: View {
 
                     // Actions
                     HStack(spacing: 12) {
-                        if let firstURL = streams.first?.playableURL {
+                        if !playableStreams.isEmpty {
                             Button {
-                                launchPlayer(url: firstURL)
+                                launchPlayer(startIndex: 0)
                             } label: {
                                 Label("Lecture rapide", systemImage: "play.fill")
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.red)
-                            .accessibilityHint("Lance immédiatement la meilleure source avec lecture vocale des sous-titres si activée.")
+                            .accessibilityHint("Lance immédiatement la meilleure source avec bascule automatique et lecture vocale des sous-titres si activée.")
                         }
 
                         Button {
@@ -215,31 +216,29 @@ struct DetailView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal)
                         } else {
-                            ForEach(streams) { stream in
-                                if let url = stream.playableURL {
-                                    Button {
-                                        launchPlayer(url: url)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(stream.displayName)
-                                                .font(.subheadline.bold())
-                                                .foregroundStyle(.white)
-                                            if !stream.displayDetails.isEmpty {
-                                                Text(stream.displayDetails)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(3)
-                                            }
+                            ForEach(Array(playableStreams.enumerated()), id: \.element.id) { idx, stream in
+                                Button {
+                                    launchPlayer(startIndex: idx)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(stream.displayName)
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(.white)
+                                        if !stream.displayDetails.isEmpty {
+                                            Text(stream.displayDetails)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(3)
                                         }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding()
-                                        .background(Color.white.opacity(0.08))
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
                                     }
-                                    .buttonStyle(.plain)
-                                    .padding(.horizontal)
-                                    .accessibilityLabel("\(stream.displayName), \(stream.displayDetails)")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding()
+                                    .background(Color.white.opacity(0.08))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal)
+                                .accessibilityLabel("\(stream.displayName), \(stream.displayDetails)")
                             }
                         }
                     }
@@ -264,9 +263,17 @@ struct DetailView: View {
         #endif
     }
 
-    private func launchPlayer(url: URL) {
+    private var playableStreams: [StremioStream] {
+        streams.filter { $0.playableURL != nil }
+    }
+
+    private func launchPlayer(startIndex: Int) {
+        let list = playableStreams
+        guard !list.isEmpty else { return }
+        let safeIdx = max(0, min(startIndex, list.count - 1))
         activePlayback = PlaybackRequest(
-            streamURL: url,
+            streams: list,
+            startIndex: safeIdx,
             subtitleURL: selectedSubtitle?.url,
             title: detail?.name ?? preview.name
         )
@@ -312,8 +319,8 @@ struct DetailView: View {
         subtitles = subs
         selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
 
-        if autoPlay, let firstURL = streams.first?.playableURL {
-            launchPlayer(url: firstURL)
+        if autoPlay, !playableStreams.isEmpty {
+            launchPlayer(startIndex: 0)
         }
     }
 }
@@ -324,6 +331,11 @@ struct PlayerScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+    @State private var currentIndex: Int = 0
+    @State private var triedCount: Int = 0
+    @State private var statusMessage: String = ""
+    @State private var showSourcesSheet = false
+    @State private var failoverTask: Task<Void, Never>?
     @StateObject private var subtitleController = SubtitleVoiceController()
 
     var body: some View {
@@ -335,9 +347,9 @@ struct PlayerScreen: View {
                 Color.black.ignoresSafeArea()
             }
 
-            // Accessible subtitle overlay & quick voice toggle
+            // Accessible subtitle overlay, auto-failover status & source controls
             VStack {
-                HStack {
+                HStack(spacing: 10) {
                     #if os(iOS)
                     Button {
                         dismiss()
@@ -349,7 +361,46 @@ struct PlayerScreen: View {
                     .accessibilityLabel("Fermer le lecteur")
                     #endif
 
+                    if !statusMessage.isEmpty {
+                        Text(statusMessage)
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.black.opacity(0.75))
+                            .clipShape(Capsule())
+                    }
+
                     Spacer()
+
+                    if request.streams.count > 1 {
+                        Button {
+                            switchToNextSource(manual: true)
+                        } label: {
+                            Label("Suivante", systemImage: "forward.end.fill")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.black.opacity(0.75))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                        }
+                        .accessibilityLabel("Passer à la source suivante")
+
+                        Button {
+                            showSourcesSheet = true
+                        } label: {
+                            Label("Sources (\(currentIndex + 1)/\(request.streams.count))", systemImage: "list.bullet")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.black.opacity(0.75))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                        }
+                        .accessibilityLabel("Choisir une autre source")
+                    }
 
                     if request.subtitleURL != nil {
                         Button {
@@ -392,16 +443,50 @@ struct PlayerScreen: View {
                 }
             }
         }
+        .sheet(isPresented: $showSourcesSheet) {
+            NavigationStack {
+                List {
+                    ForEach(Array(request.streams.enumerated()), id: \.element.id) { idx, stream in
+                        Button {
+                            showSourcesSheet = false
+                            playSource(at: idx, resetAttempts: true)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("#\(idx + 1) • \(stream.displayName)")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(idx == currentIndex ? .red : .primary)
+                                    if !stream.displayDetails.isEmpty {
+                                        Text(stream.displayDetails)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                if idx == currentIndex {
+                                    Image(systemName: "play.circle.fill")
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Choisir une source")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Fermer") { showSourcesSheet = false }
+                    }
+                }
+            }
+        }
         .onAppear {
             subtitleController.configure(
                 enabled: appState.autoReadSubtitles,
                 mode: appState.subtitleReadMode,
                 rate: appState.subtitleSpeechRate
             )
-            let p = AVPlayer(url: request.streamURL)
-            player = p
-            subtitleController.attach(to: p)
-            p.play()
+            playSource(at: request.startIndex, resetAttempts: true)
         }
         .task {
             if let subURL = request.subtitleURL {
@@ -409,10 +494,90 @@ struct PlayerScreen: View {
             }
         }
         .onDisappear {
+            failoverTask?.cancel()
+            failoverTask = nil
             subtitleController.detach()
             player?.pause()
             player = nil
         }
+    }
+
+    private func playSource(at idx: Int, resetAttempts: Bool) {
+        failoverTask?.cancel()
+        guard idx >= 0, idx < request.streams.count, let url = request.streams[idx].playableURL else {
+            return
+        }
+
+        currentIndex = idx
+        triedCount = resetAttempts ? 1 : (triedCount + 1)
+        let stream = request.streams[idx]
+        statusMessage = "Source \(idx + 1)/\(request.streams.count) • \(stream.displayName)"
+
+        let item = AVPlayerItem(url: url)
+        if let existing = player {
+            existing.replaceCurrentItem(with: item)
+            existing.play()
+        } else {
+            let p = AVPlayer(playerItem: item)
+            player = p
+            subtitleController.attach(to: p)
+            p.play()
+        }
+
+        // Surveillance automatique : si le flux échoue ou ne démarre pas sous 5 s, bascule sur le suivant
+        failoverTask = Task {
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if Task.isCancelled { return }
+                let state = await MainActor.run { () -> String in
+                    if item.status == .failed || item.error != nil {
+                        return "failed"
+                    }
+                    if player?.timeControlStatus == .playing && item.status == .readyToPlay {
+                        return "playing"
+                    }
+                    return "loading"
+                }
+                if state == "failed" {
+                    await MainActor.run { switchToNextSource(manual: false) }
+                    return
+                }
+                if state == "playing" {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if !Task.isCancelled {
+                        await MainActor.run { statusMessage = "" }
+                    }
+                    return
+                }
+            }
+
+            if !Task.isCancelled {
+                await MainActor.run {
+                    if player?.timeControlStatus != .playing && item.status != .readyToPlay {
+                        switchToNextSource(manual: false)
+                    } else {
+                        statusMessage = ""
+                    }
+                }
+            }
+        }
+    }
+
+    private func switchToNextSource(manual: Bool) {
+        guard request.streams.count > 1 else {
+            statusMessage = "Source indisponible."
+            return
+        }
+        let maxAttempts = min(request.streams.count, 8)
+        if !manual && triedCount >= maxAttempts {
+            statusMessage = "Aucune source lisible (\(maxAttempts) testées). Ouvrez Sources."
+            return
+        }
+        let nextIdx = (currentIndex + 1) % request.streams.count
+        if !manual {
+            statusMessage = "Flux #\(currentIndex + 1) en échec → essai #\(nextIdx + 1)..."
+        }
+        playSource(at: nextIdx, resetAttempts: manual)
     }
 
     private var subtitleFont: Font {
