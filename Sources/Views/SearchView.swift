@@ -16,24 +16,27 @@ struct SearchView: View {
     }
 
     var body: some View {
+        #if os(tvOS)
+        searchContent
+        #else
         NavigationStack {
-            ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
-
-                VStack(spacing: 14) {
-                    #if os(tvOS)
-                    HStack {
-                        Text("Rechercher")
-                            .font(.title2.bold())
-                            .foregroundStyle(.white)
-                        Spacer()
-                        TopBarProfileButton()
+            searchContent
+                .navigationTitle("Rechercher")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TopBarProfileButton(compact: true)
                     }
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-                    #endif
+                }
+        }
+        #endif
+    }
 
-                    HStack(spacing: 10) {
+    private var searchContent: some View {
+        ZStack {
+            Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                HStack(spacing: 10) {
                         TextField("Rechercher un film, une série ou un ID tt...", text: $query)
                             #if os(iOS)
                             .textFieldStyle(.roundedBorder)
@@ -113,15 +116,6 @@ struct SearchView: View {
                     }
                 }
             }
-            .navigationTitle("Rechercher")
-            #if os(iOS)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    TopBarProfileButton(compact: true)
-                }
-            }
-            #endif
-        }
     }
 
     private func runSearch() async {

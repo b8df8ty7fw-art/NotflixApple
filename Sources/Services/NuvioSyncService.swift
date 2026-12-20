@@ -633,8 +633,7 @@ final class NuvioSyncService {
 
     func pullWatchProgress(profileIndex: Int) async throws -> [NuvioWatchProgressRecord] {
         return try await callRPC("sync_pull_watch_progress", params: [
-            "p_profile_id": profileIndex,
-            "p_limit": 60
+            "p_profile_id": profileIndex
         ])
     }
 

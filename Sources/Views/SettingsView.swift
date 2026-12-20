@@ -54,20 +54,23 @@ struct SettingsView: View {
     @State private var tmdbKeyInput = ""
 
     var body: some View {
+        #if os(tvOS)
+        settingsForm
+        #else
         NavigationStack {
-            VStack(spacing: 0) {
-                #if os(tvOS)
-                HStack {
-                    Text("Mon Pinceflix")
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
-                    Spacer()
-                    TopBarProfileButton()
+            settingsForm
+                .navigationTitle("Mon Pinceflix")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TopBarProfileButton(compact: true)
+                    }
                 }
-                .padding(.horizontal)
-                .padding(.top, 8)
-                #endif
-                Form {
+        }
+        #endif
+    }
+
+    private var settingsForm: some View {
+        Form {
                 Section("Synchronisation Compte Nuvio (Apple TV / iPhone / iPad / Mac / Web)") {
                     if let email = appState.nuvioEmail {
                         HStack {
@@ -364,15 +367,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            }
-            .navigationTitle("Mon Pinceflix")
-            #if os(iOS)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    TopBarProfileButton(compact: true)
-                }
-            }
-            #endif
             .onAppear {
                 if tmdbKeyInput.isEmpty {
                     tmdbKeyInput = appState.globalTmdbApiKey
@@ -383,6 +377,5 @@ struct SettingsView: View {
                     await updateService.check()
                 }
             }
-        }
     }
 }

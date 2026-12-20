@@ -27,20 +27,27 @@ struct RandomPickerView: View {
     }
 
     var body: some View {
+        #if os(tvOS)
+        randomContent
+        #else
         NavigationStack {
-            ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
+            randomContent
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TopBarProfileButton(compact: true)
+                    }
+                }
+        }
+        #endif
+    }
 
-                ScrollView {
-                    VStack(spacing: isTV ? 28 : 18) {
-                        HStack {
-                            Spacer()
-                            TopBarProfileButton(compact: !isTV)
-                        }
-                        .padding(.horizontal)
-                        .padding(.top, 6)
+    private var randomContent: some View {
+        ZStack {
+            Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
-                        VStack(spacing: 6) {
+            ScrollView {
+                VStack(spacing: isTV ? 28 : 18) {
+                    VStack(spacing: 6) {
                             Text("Au hasard")
                                 .font(isTV ? .largeTitle.bold() : .title2.bold())
                                 .foregroundStyle(.white)
@@ -103,7 +110,6 @@ struct RandomPickerView: View {
                     await rollRandom()
                 }
             }
-        }
     }
 
     @ViewBuilder

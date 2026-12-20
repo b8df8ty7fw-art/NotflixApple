@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.7.0";
+  const APP_VERSION = "3.7.1";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -431,7 +431,12 @@
 
   // ==================== NAVIGATION & CHARGEMENT PARALLÈLE ====================
   async function selectProfile(id) {
+    const switched = state.activeId !== id;
     state.activeId = id;
+    if (switched && loadNuvioSession()) {
+      state.history = [];
+      state.favs = [];
+    }
     saveState();
     profileScreen.classList.add("hidden");
     appShell.classList.remove("hidden");
@@ -2989,39 +2994,51 @@
         saveState();
         renderProfileScreen();
       }
+      const targetProfileId = state.activeId;
       const profIdx = activeProfile()?.nuvioProfileIndex || 1;
       if (!activeProfile()?.tmdbKey && !state.settings.globalTmdbKey) {
         await pullNuvioTmdbKey(profIdx);
       }
       const remoteLib = (await nuvioRpc("sync_pull_library", { p_profile_id: profIdx, p_limit: 200, p_offset: 0 })) || [];
-      const favKeys = new Set(state.favs.map(f => `${f.type}:${f.id}`));
+      if (state.activeId !== targetProfileId) return;
+      const prevFavMap = new Map(state.favs.map(f => [`${f.type}:${f.id}`, f]));
+      const freshFavs = [];
+      const seenFavKeys = new Set();
       for (const it of remoteLib) {
         const k = `${it.content_type}:${it.content_id}`;
-        if (!favKeys.has(k)) {
-          favKeys.add(k);
-          state.favs.push({
-            id: it.content_id, type: it.content_type, name: it.name || it.content_id,
-            poster: it.poster || null, background: it.background || null,
-            description: it.description || null, releaseInfo: it.release_info || null,
-            imdbRating: it.imdb_rating != null ? String(it.imdb_rating) : null, genres: it.genres || []
-          });
-        }
+        if (seenFavKeys.has(k)) continue;
+        seenFavKeys.add(k);
+        const rem = {
+          id: it.content_id, type: it.content_type, name: it.name || it.content_id,
+          poster: it.poster || null, background: it.background || null,
+          description: it.description || null, releaseInfo: it.release_info || null,
+          imdbRating: it.imdb_rating != null ? String(it.imdb_rating) : null, genres: it.genres || []
+        };
+        const cached = prevFavMap.get(k);
+        freshFavs.push((needsMetaRepair(rem) && cached && !needsMetaRepair(cached)) ? cached : rem);
       }
-      const remoteProg = (await nuvioRpc("sync_pull_watch_progress", { p_profile_id: profIdx, p_limit: 50 })) || [];
-      const histMap = new Map(state.history.map(h => [h.key, h]));
+      state.favs = freshFavs;
+
+      const remoteProg = (await nuvioRpc("sync_pull_watch_progress", { p_profile_id: profIdx })) || [];
+      if (state.activeId !== targetProfileId) return;
+      const prevHistMap = new Map(state.history.map(h => [h.key, h]));
       const poolMap = new Map([...state.allCatalogItems, ...state.favs].map(i => [`${i.type}:${i.id}`, i]));
       const base = activeProfile() ? baseUrl(activeProfile().manifestUrl) : "";
-      const toProcess = [];
+      const latestByKey = new Map();
       for (const rec of remoteProg) {
         const pos = (rec.position || 0) / 1000, dur = (rec.duration || 0) / 1000;
         if (pos < 10 || dur < 30 || (pos / dur) >= 0.94) continue;
         const key = `${rec.content_type}:${rec.content_id}`;
-        const ts = rec.last_watched || Date.now();
-        const prev = histMap.get(key);
-        if (prev && (prev.updatedAt || 0) >= ts && !needsMetaRepair(prev.item)) continue;
-        toProcess.push({ rec, pos, dur, key, ts, prev });
+        const ts = rec.last_watched || 0;
+        const prev = latestByKey.get(key);
+        if (prev && (prev.last_watched || 0) >= ts) continue;
+        latestByKey.set(key, rec);
       }
-      await Promise.allSettled(toProcess.map(async ({ rec, pos, dur, key, ts, prev }) => {
+      const freshHist = [];
+      await Promise.allSettled(Array.from(latestByKey.entries()).map(async ([key, rec]) => {
+        const pos = (rec.position || 0) / 1000, dur = (rec.duration || 0) / 1000;
+        const ts = rec.last_watched || Date.now();
+        const prev = prevHistMap.get(key);
         const candPrev = prev?.item && !needsMetaRepair(prev.item) ? prev.item : null;
         const candPool = poolMap.get(key) && !needsMetaRepair(poolMap.get(key)) ? poolMap.get(key) : null;
         let item = candPrev || candPool || await resolveHistoryMeta(rec.content_type, rec.content_id, base);
@@ -3031,14 +3048,16 @@
           : (rec.content_type === "series" ? rec.video_id : null);
         const epTitle = (rec.season != null && rec.episode != null)
           ? `S${String(rec.season).padStart(2, "0")}E${String(rec.episode).padStart(2, "0")}` : null;
-        histMap.set(key, { key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: Math.max(ts, prev?.updatedAt || 0) });
+        freshHist.push({ key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: ts });
       }));
-      state.history = Array.from(histMap.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 20);
+      if (state.activeId !== targetProfileId) return;
+      state.history = freshHist.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 20);
       await repairWebHistoryMetadata();
       saveState();
       const oldCw = document.getElementById("continue-watching-row");
       const newCw = renderContinueWatchingRow();
       if (oldCw && newCw) oldCw.replaceWith(newCw);
+      else if (oldCw && !newCw) oldCw.remove();
       const nowTxt = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
       updateNuvioUi(`✅ Synchronisé avec Nuvio (${loadNuvioSession()?.email} • ${nowTxt})`);
     } catch (e) {

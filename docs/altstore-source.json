@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.7.0",
-          "date": "2026-12-20T23:45:00+01:00",
-          "localizedDescription": "v3.7.0 : Affiches et titres FR corrigés dans « Reprendre la lecture » (fini les tmdb:... et cadres noirs), icône de profil en haut à droite, intro 60 ips, cache d'affiches 4K et stabilité 4K HDR renforcée.",
+          "version": "3.7.1",
+          "date": "2026-12-20T23:58:00+01:00",
+          "localizedDescription": "v3.7.1 : Icône profil placée tout en haut à l'extrémité droite après la ligne d'onglets (Apple TV) et isolation stricte de « Reprendre la lecture » & « Ma liste » par profil Nuvio.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

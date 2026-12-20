@@ -106,7 +106,8 @@ final class AppState: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: hKey),
            let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data) {
             watchHistory = decoded
-        } else if let data = UserDefaults.standard.data(forKey: historyKey),
+        } else if nuvioEmail == nil,
+                  let data = UserDefaults.standard.data(forKey: historyKey),
                   let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data),
                   profileId == profiles.first?.id {
             watchHistory = decoded
@@ -118,7 +119,8 @@ final class AppState: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: fKey),
            let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
             favorites = decoded
-        } else if let data = UserDefaults.standard.data(forKey: favsKey),
+        } else if nuvioEmail == nil,
+                  let data = UserDefaults.standard.data(forKey: favsKey),
                   let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data),
                   profileId == profiles.first?.id {
             favorites = decoded
@@ -145,6 +147,7 @@ final class AppState: ObservableObject {
             activeProfileId = profiles.first?.id
         }
         globalTmdbApiKey = UserDefaults.standard.string(forKey: globalTmdbKey) ?? ""
+        nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
         loadProfileScopedData(for: activeProfileId)
         if let arr = UserDefaults.standard.stringArray(forKey: searchesKey) {
             recentSearches = arr
@@ -687,12 +690,20 @@ final class AppState: ObservableObject {
                     if activeProfileId == nil
                         || !profiles.contains(where: { $0.id == activeProfileId })
                         || previouslyMissingPrimary {
-                        activeProfileId = profiles.first(where: { $0.nuvioProfileIndex == 1 })?.id ?? profiles.first?.id
+                        let newActiveId = profiles.first(where: { $0.nuvioProfileIndex == 1 })?.id ?? profiles.first?.id
+                        if newActiveId != activeProfileId {
+                            activeProfileId = newActiveId
+                            loadProfileScopedData(for: newActiveId)
+                        }
                     }
+                    // Purger les anciennes clés globales non isolées pour éviter tout mélange entre profils
+                    UserDefaults.standard.removeObject(forKey: historyKey)
+                    UserDefaults.standard.removeObject(forKey: favsKey)
                     persist()
                 }
             }
 
+            let targetProfileId = activeProfile?.id
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
 
             // 0) Récupérer automatiquement la clé API TMDB depuis Nuvio si elle n'est pas encore renseignée localement
@@ -702,11 +713,16 @@ final class AppState: ObservableObject {
                 saveGlobalTmdbApiKey(remoteKey)
             }
 
-            // 1) Synchronisation « Ma liste » (Library)
-            if let remoteLib = try? await NuvioSyncService.shared.pullLibrary(profileIndex: profIdx), !remoteLib.isEmpty {
-                var byKey: [String: MetaPreview] = Dictionary(uniqueKeysWithValues: favorites.map { ($0.uniqueKey, $0) })
+            // 1) Synchronisation stricte « Ma liste » (Library) — autoritaire pour CE profil uniquement (p_profile_id = profIdx)
+            if let remoteLib = try? await NuvioSyncService.shared.pullLibrary(profileIndex: profIdx) {
+                guard activeProfile?.id == targetProfileId else { return }
+                let localFavMap = Dictionary(favorites.map { ($0.uniqueKey, $0) }, uniquingKeysWith: { first, _ in first })
+                var freshFavs: [MetaPreview] = []
+                var seenFavKeys = Set<String>()
                 for item in remoteLib {
-                    let preview = MetaPreview(
+                    let key = "\(item.contentType):\(item.contentId)"
+                    guard seenFavKeys.insert(key).inserted else { continue }
+                    let remotePreview = MetaPreview(
                         id: item.contentId,
                         type: item.contentType,
                         name: item.name.isEmpty ? item.contentId : item.name,
@@ -717,26 +733,39 @@ final class AppState: ObservableObject {
                         imdbRating: item.imdbRating.map { String(format: "%.1f", $0) },
                         genres: item.genres
                     )
-                    if let existing = byKey[preview.uniqueKey] {
-                        if existing.needsMetadataRepair && !preview.needsMetadataRepair,
-                           let idx = favorites.firstIndex(where: { $0.uniqueKey == preview.uniqueKey }) {
-                            favorites[idx] = preview
-                            byKey[preview.uniqueKey] = preview
-                        }
+                    if remotePreview.needsMetadataRepair, let cached = localFavMap[key], !cached.needsMetadataRepair {
+                        freshFavs.append(cached)
                     } else {
-                        byKey[preview.uniqueKey] = preview
-                        favorites.append(preview)
+                        freshFavs.append(remotePreview)
                     }
                 }
+                favorites = freshFavs
             }
 
-            // 2) Synchronisation « Reprendre la lecture » (WatchProgress) + résolution parallèle des affiches/titres
+            // 2) Synchronisation stricte « Reprendre la lecture » (WatchProgress) — autoritaire pour CE profil uniquement !
+            // Remplace entièrement les éventuelles entrées d'un autre profil qui auraient fui avant l'isolation stricte.
             if let remoteProgress = try? await NuvioSyncService.shared.pullWatchProgress(profileIndex: profIdx) {
-                let localMap = Dictionary(uniqueKeysWithValues: watchHistory.map { ($0.item.uniqueKey, $0) })
+                guard activeProfile?.id == targetProfileId else { return }
+                let localMap = Dictionary(watchHistory.map { ($0.item.uniqueKey, $0) }, uniquingKeysWith: { first, _ in first })
                 let catalogPool = homeRows.flatMap(\.items) + heroSlides.map(\.item) + favorites
                 let catalogByKey = Dictionary(catalogPool.map { ($0.uniqueKey, $0) }, uniquingKeysWith: { first, _ in first })
 
-                // Identifier les entrées valides à fusionner et celles dont le titre/affiche doit être résolu
+                // Garder uniquement l'épisode/avancement le plus récent par contenu (film ou série) pour CE profil
+                var latestByContentKey: [String: NuvioWatchProgressRecord] = [:]
+                for rec in remoteProgress {
+                    let posSec = Double(rec.position) / 1000.0
+                    let durSec = Double(rec.duration) / 1000.0
+                    guard posSec >= 10, durSec > 30 else { continue }
+                    let frac = posSec / durSec
+                    guard frac < 0.94 else { continue }
+
+                    let key = "\(rec.contentType):\(rec.contentId)"
+                    if let prev = latestByContentKey[key], prev.lastWatched >= rec.lastWatched {
+                        continue
+                    }
+                    latestByContentKey[key] = rec
+                }
+
                 struct PendingRec {
                     let rec: NuvioWatchProgressRecord
                     let key: String
@@ -751,21 +780,10 @@ final class AppState: ObservableObject {
                 var pending: [PendingRec] = []
                 var toResolve: [String: (type: String, id: String)] = [:]
 
-                for rec in remoteProgress {
+                for (key, rec) in latestByContentKey {
                     let posSec = Double(rec.position) / 1000.0
                     let durSec = Double(rec.duration) / 1000.0
-                    guard posSec >= 10, durSec > 30 else { continue }
-                    let frac = posSec / durSec
-                    guard frac < 0.94 else { continue }
-
-                    let key = "\(rec.contentType):\(rec.contentId)"
                     let remoteDate = Date(timeIntervalSince1970: Double(rec.lastWatched) / 1000.0)
-                    let existing = localMap[key]
-
-                    // Ne jamais ignorer une entrée existante si son affiche ou son titre est cassé (`tmdb:...` / cadre noir)
-                    if let existing, existing.updatedAt >= remoteDate, !existing.item.needsMetadataRepair {
-                        continue
-                    }
 
                     let epId: String?
                     let epTitle: String?
@@ -782,7 +800,7 @@ final class AppState: ObservableObject {
                         epTitle = nil
                     }
 
-                    let localCandidate = existing?.item
+                    let localCandidate = localMap[key]?.item
                     let catalogCandidate = catalogByKey[key]
                     let goodPreview: MetaPreview? = {
                         if let c = localCandidate, !c.needsMetadataRepair { return c }
@@ -828,7 +846,10 @@ final class AppState: ObservableObject {
                     return map
                 }
 
-                var merged: [String: WatchProgress] = localMap
+                guard activeProfile?.id == targetProfileId else { return }
+
+                // Liste strictement construite à partir des données Nuvio de CE profil uniquement !
+                var freshHistory: [WatchProgress] = []
                 for item in pending {
                     let finalPreview = item.knownGoodPreview
                         ?? resolvedPreviews[item.key]
@@ -845,25 +866,22 @@ final class AppState: ObservableObject {
                             genres: nil
                         )
 
-                    let chosenDate = max(item.remoteDate, localMap[item.key]?.updatedAt ?? .distantPast)
-                    merged[item.key] = WatchProgress(
+                    freshHistory.append(WatchProgress(
                         item: finalPreview,
-                        episodeId: item.epId ?? localMap[item.key]?.episodeId,
-                        episodeTitle: item.epTitle ?? localMap[item.key]?.episodeTitle,
-                        positionSeconds: (localMap[item.key]?.updatedAt ?? .distantPast) > item.remoteDate
-                            ? (localMap[item.key]?.positionSeconds ?? item.posSec)
-                            : item.posSec,
-                        durationSeconds: (localMap[item.key]?.updatedAt ?? .distantPast) > item.remoteDate
-                            ? (localMap[item.key]?.durationSeconds ?? item.durSec)
-                            : item.durSec,
-                        updatedAt: chosenDate
-                    )
+                        episodeId: item.epId,
+                        episodeTitle: item.epTitle,
+                        positionSeconds: item.posSec,
+                        durationSeconds: item.durSec,
+                        updatedAt: item.remoteDate
+                    ))
                 }
 
-                watchHistory = Array(merged.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
+                watchHistory = Array(freshHistory.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
             }
 
-            // Réparer automatiquement les éventuelles anciennes fiches locales encore en `tmdb:...` ou sans affiche
+            guard activeProfile?.id == targetProfileId else { return }
+
+            // Réparer automatiquement les éventuelles fiches locales encore en `tmdb:...` ou sans affiche
             await repairWatchHistoryMetadata(force: false)
 
             persist()

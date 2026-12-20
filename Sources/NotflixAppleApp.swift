@@ -1,5 +1,89 @@
 import SwiftUI
 
+#if os(tvOS)
+private enum TVMainTab: String, CaseIterable, Identifiable {
+    case home = "Accueil"
+    case search = "Recherche"
+    case random = "Au hasard"
+    case settings = "Mon Pinceflix"
+
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .home: return "house.fill"
+        case .search: return "magnifyingglass"
+        case .random: return "shuffle"
+        case .settings: return "person.crop.circle"
+        }
+    }
+}
+
+/// Coque principale Apple TV avec une seule barre de navigation tout en haut :
+/// [PINCEFLIX à gauche] — [Accueil | Recherche | Au hasard | Mon Pinceflix au centre] — [Icône profil à l'extrémité tout en haut à droite]
+private struct TVRootShell: View {
+    @EnvironmentObject var appState: AppState
+    @State private var selectedTab: TVMainTab = .home
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 24) {
+                    PinceflixBrandView(height: 30)
+
+                    Spacer(minLength: 20)
+
+                    HStack(spacing: 14) {
+                        ForEach(TVMainTab.allCases) { tab in
+                            let isSelected = (selectedTab == tab)
+                            Button {
+                                selectedTab = tab
+                            } label: {
+                                Label(tab.rawValue, systemImage: tab.icon)
+                                    .font(.headline.weight(isSelected ? .bold : .semibold))
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 12)
+                                    .background(isSelected ? Color.white : Color.white.opacity(0.10))
+                                    .foregroundStyle(isSelected ? Color.black : Color.white)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.card)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                    }
+
+                    Spacer(minLength: 20)
+
+                    // Extrémité tout en haut à droite de l'écran, juste après la ligne des onglets
+                    TopBarProfileButton()
+                }
+                .padding(.horizontal, 48)
+                .padding(.top, 26)
+                .padding(.bottom, 16)
+                .background(Color(red: 0.04, green: 0.04, blue: 0.06))
+
+                Group {
+                    switch selectedTab {
+                    case .home:
+                        HomeView()
+                    case .search:
+                        SearchView()
+                    case .random:
+                        RandomPickerView()
+                    case .settings:
+                        SettingsView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea())
+        }
+        .onChange(of: appState.activeProfileId) { _, _ in
+            selectedTab = .home
+        }
+    }
+}
+#endif
+
 @main
 struct NotflixAppleApp: App {
     @StateObject private var appState = AppState()
@@ -18,22 +102,28 @@ struct NotflixAppleApp: App {
             ZStack {
                 Color(red: 0.04, green: 0.04, blue: 0.06).ignoresSafeArea()
 
-                // Garder la TabView montée en arrière-plan lors de l'ouverture de « Qui est-ce ? » :
+                // Garder l'interface principale montée en arrière-plan lors de l'ouverture de « Qui est-ce ? » :
                 // zéro destruction de hiérarchie, zéro écran noir / flash HDR au changement de profil !
                 if appState.activeProfile != nil {
                     let pickerVisible = appState.showProfilePicker || appState.showIntroNow
-                    TabView {
-                        HomeView()
-                            .tabItem { Label("Accueil", systemImage: "house.fill") }
+                    Group {
+                        #if os(tvOS)
+                        TVRootShell()
+                        #else
+                        TabView {
+                            HomeView()
+                                .tabItem { Label("Accueil", systemImage: "house.fill") }
 
-                        SearchView()
-                            .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
+                            SearchView()
+                                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
 
-                        RandomPickerView()
-                            .tabItem { Label("Au hasard", systemImage: "shuffle") }
+                            RandomPickerView()
+                                .tabItem { Label("Au hasard", systemImage: "shuffle") }
 
-                        SettingsView()
-                            .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
+                            SettingsView()
+                                .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
+                        }
+                        #endif
                     }
                     .opacity(pickerVisible ? 0.0 : 1.0)
                     .allowsHitTesting(!pickerVisible)
@@ -63,7 +153,6 @@ struct NotflixAppleApp: App {
             .environment(\.locale, Locale(identifier: "fr_FR"))
             .environmentObject(appState)
             .task {
-                // Attendre la fin de l'intro pour ne jamais provoquer de micro-saccade pendant l'animation
                 if !appState.showIntroNow {
                     await runInitialSyncIfNeeded()
                 }

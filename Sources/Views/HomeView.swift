@@ -105,20 +105,31 @@ struct HomeView: View {
     @State private var heroIndex: Int = 0
 
     var body: some View {
+        #if os(tvOS)
+        homeContent
+        #else
         NavigationStack {
-            ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
+            homeContent
+        }
+        #endif
+    }
 
-                VStack(spacing: 0) {
-                    // Barre supérieure persistante : Logo PINCEFLIX à gauche + Icône du profil actif en haut à droite
-                    HStack {
-                        PinceflixBrandView(height: 28)
-                        Spacer()
-                        TopBarProfileButton()
-                    }
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-                    .padding(.bottom, 6)
+    private var homeContent: some View {
+        ZStack {
+            Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                #if os(iOS)
+                // Sur iPhone / iPad / Mac : barre supérieure persistante avec avatar profil tout en haut à droite
+                HStack {
+                    PinceflixBrandView(height: 28)
+                    Spacer()
+                    TopBarProfileButton()
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                #endif
 
                     if appState.activeProfile == nil {
                         Spacer()
@@ -250,7 +261,6 @@ struct HomeView: View {
                     }
                 }
             }
-        }
     }
 
     @ViewBuilder
