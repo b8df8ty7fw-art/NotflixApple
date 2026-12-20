@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.6.0",
-          "date": "2026-12-20T23:02:00+01:00",
-          "localizedDescription": "v3.6.0 : Connexion rapide Nuvio par QR Code (nuvio.tv/link) + synchronisation profils, historique et Ma liste sur tous vos appareils.",
+          "version": "3.6.1",
+          "date": "2026-12-20T23:25:00+01:00",
+          "localizedDescription": "v3.6.1 : Correction import de tous les profils Nuvio dans l'ordre exact (#1 principal en premier, #2, #3) sans écrasement si plusieurs profils partagent la même source AIOStreams.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

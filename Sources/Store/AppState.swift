@@ -367,6 +367,9 @@ final class AppState: ObservableObject {
         showProfilePicker = false
         persist()
         await refreshHome()
+        if nuvioEmail != nil {
+            await syncWithNuvio(pullProfiles: false)
+        }
     }
 
     func deleteProfile(_ profile: AddonProfile) {
@@ -487,28 +490,53 @@ final class AppState: ObservableObject {
             if pullProfiles {
                 let imported = try await NuvioSyncService.shared.pullProfilesWithAddons()
                 if !imported.isEmpty {
+                    let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
+                    let previouslyMissingPrimary = !profiles.contains(where: { $0.nuvioProfileIndex == 1 })
+
                     for (rp, manifestURL) in imported {
-                        if let idx = profiles.firstIndex(where: {
-                            $0.nuvioProfileIndex == rp.profileIndex
-                                || $0.name.caseInsensitiveCompare(rp.name) == .orderedSame
-                                || $0.manifestURL == manifestURL
-                        }) {
-                            profiles[idx].name = rp.name.isEmpty ? profiles[idx].name : rp.name
+                        let cleanName = rp.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let displayName = cleanName.isEmpty
+                            ? (rp.profileIndex == 1 ? "Profil principal" : "Profil \(rp.profileIndex)")
+                            : cleanName
+                        let fallbackColor = palette[max(0, rp.profileIndex - 1) % palette.count]
+                        let colorHex = (rp.avatarColorHex?.isEmpty == false) ? rp.avatarColorHex! : fallbackColor
+
+                        // 1) Correspondance stricte par index Nuvio (#1, #2, #3...) :
+                        // ne jamais écraser un autre profil Nuvio même s'ils partagent la même URL AIOStreams !
+                        if let idx = profiles.firstIndex(where: { $0.nuvioProfileIndex == rp.profileIndex }) {
+                            profiles[idx].name = displayName
+                            profiles[idx].manifestURL = manifestURL
+                            if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                        }
+                        // 2) Rattachement d'un ancien profil local sans index Nuvio ayant exactement le même nom
+                        else if !cleanName.isEmpty,
+                                let idx = profiles.firstIndex(where: {
+                                    $0.nuvioProfileIndex == nil && $0.name.caseInsensitiveCompare(cleanName) == .orderedSame
+                                }) {
+                            profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
                             if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
                             profiles[idx].nuvioProfileIndex = rp.profileIndex
-                        } else {
+                        }
+                        // 3) Création d'un profil Nuvio distinct (ex. restauration du profil #1 en tête)
+                        else {
                             profiles.append(AddonProfile(
-                                name: rp.name.isEmpty ? "Profil \(rp.profileIndex)" : rp.name,
+                                name: displayName,
                                 manifestURL: manifestURL,
-                                colorHex: rp.avatarColorHex ?? "#B91C1C",
+                                colorHex: colorHex,
                                 tmdbApiKey: nil,
                                 nuvioProfileIndex: rp.profileIndex
                             ))
                         }
                     }
-                    if activeProfileId == nil || !profiles.contains(where: { $0.id == activeProfileId }) {
-                        activeProfileId = profiles.first?.id
+
+                    // Toujours ordonner les profils Nuvio par index croissant (#1 en premier, puis #2, #3...)
+                    profiles.sort { ($0.nuvioProfileIndex ?? 999) < ($1.nuvioProfileIndex ?? 999) }
+
+                    if activeProfileId == nil
+                        || !profiles.contains(where: { $0.id == activeProfileId })
+                        || previouslyMissingPrimary {
+                        activeProfileId = profiles.first(where: { $0.nuvioProfileIndex == 1 })?.id ?? profiles.first?.id
                     }
                     persist()
                 }
@@ -617,7 +645,7 @@ final class AppState: ObservableObject {
             syncTopShelfCache()
             let fmt = DateFormatter()
             fmt.timeStyle = .short
-            nuvioSyncStatus = "Synchronisé avec Nuvio (\(fmt.string(from: Date())))"
+            nuvioSyncStatus = "Synchronisé avec Nuvio (\(profiles.count) profil(s) • \(fmt.string(from: Date())))"
         } catch {
             nuvioSyncStatus = "Synchro Nuvio : \(error.localizedDescription)"
         }

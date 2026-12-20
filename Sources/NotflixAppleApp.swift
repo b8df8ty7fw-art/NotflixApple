@@ -41,6 +41,11 @@ struct NotflixAppleApp: App {
             .preferredColorScheme(.dark)
             .environment(\.locale, Locale(identifier: "fr_FR"))
             .environmentObject(appState)
+            .task {
+                if appState.nuvioEmail != nil {
+                    await appState.syncWithNuvio(pullProfiles: true)
+                }
+            }
             .onOpenURL { url in
                 appState.handleDeepLink(url)
             }

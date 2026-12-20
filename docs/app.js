@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.6.0";
+  const APP_VERSION = "3.6.1";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -439,6 +439,7 @@
     switchTab("home");
     if (state.settings.playIntro) runIntro();
     await loadHome();
+    if (loadNuvioSession()) nuvioSyncAll(false).catch(() => {});
   }
 
   function updateActiveAvatarBtn() {
@@ -2784,6 +2785,32 @@
       }]
     });
   }
+  async function fetchNuvioAddonRows(query, tok) {
+    try {
+      const ar = await fetch(`${NUVIO_URL}/rest/v1/${query}`, {
+        headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${tok}` }
+      });
+      if (!ar.ok) return [];
+      const rows = await ar.json();
+      return (Array.isArray(rows) ? rows : [])
+        .filter(x => String(x?.url || "").trim().length > 0)
+        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    } catch { return []; }
+  }
+  function pickBestNuvioManifest(rows) {
+    const norm = r => {
+      const u = String(r.url || "").trim().replace(/\/+$/, "");
+      return u.endsWith("/manifest.json") ? u : `${u}/manifest.json`;
+    };
+    const enabled = rows.filter(r => r.enabled !== false).map(norm);
+    const all = rows.map(norm);
+    return enabled.find(u => u.toLowerCase().includes("aiostreams"))
+      || enabled.find(u => !u.toLowerCase().includes("cinemeta"))
+      || enabled[0]
+      || all.find(u => u.toLowerCase().includes("aiostreams"))
+      || all.find(u => !u.toLowerCase().includes("cinemeta"))
+      || all[0] || null;
+  }
   async function nuvioSyncAll(pullProfiles = false) {
     const tok = await getNuvioToken();
     if (!tok) return;
@@ -2792,42 +2819,66 @@
       if (pullProfiles) {
         const remoteProfiles = (await nuvioRpc("sync_pull_profiles", {})) || [];
         remoteProfiles.sort((a, b) => (a.profile_index || 0) - (b.profile_index || 0));
+
         const addonCache = {};
+        let primaryRows = await fetchNuvioAddonRows("addons?select=*&profile_id=eq.1&order=sort_order.asc", tok);
+        if (!primaryRows.length) {
+          primaryRows = await fetchNuvioAddonRows("addons?select=*&profile_id=is.null&order=sort_order.asc", tok);
+        }
+        addonCache[1] = primaryRows;
+
+        if (!remoteProfiles.some(rp => rp.profile_index === 1) && primaryRows.length) {
+          remoteProfiles.unshift({ profile_index: 1, name: "Profil principal", avatar_color_hex: "#b91c1c", uses_primary_addons: false });
+        }
+
+        let fallbackAllRows = null;
+        const previouslyMissingPrimary = !state.profiles.some(p => p.nuvioProfileIndex === 1);
+
         for (const rp of remoteProfiles) {
-          const effIdx = rp.uses_primary_addons ? 1 : rp.profile_index;
+          const effIdx = (rp.uses_primary_addons && rp.profile_index !== 1) ? 1 : rp.profile_index;
           if (!addonCache[effIdx]) {
-            const ar = await fetch(`${NUVIO_URL}/rest/v1/addons?profile_id=eq.${effIdx}&order=sort_order.asc&select=url`, {
-              headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${tok}` }
-            });
-            const rows = ar.ok ? await ar.json() : [];
-            addonCache[effIdx] = rows.map(x => {
-              const u = String(x.url || "").trim().replace(/\/+$/, "");
-              return u.endsWith("/manifest.json") ? u : `${u}/manifest.json`;
-            });
+            addonCache[effIdx] = await fetchNuvioAddonRows(`addons?select=*&profile_id=eq.${effIdx}&order=sort_order.asc`, tok);
           }
-          const urls = addonCache[effIdx] || [];
-          const manifestUrl = urls.find(u => u.toLowerCase().includes("aiostreams")) || urls.find(u => !u.toLowerCase().includes("cinemeta")) || urls[0];
+          let manifestUrl = pickBestNuvioManifest(addonCache[effIdx] || []);
+          if (!manifestUrl && effIdx !== 1) manifestUrl = pickBestNuvioManifest(primaryRows);
+          if (!manifestUrl) {
+            if (fallbackAllRows === null) {
+              fallbackAllRows = await fetchNuvioAddonRows("addons?select=*&order=profile_id.asc,sort_order.asc", tok);
+            }
+            manifestUrl = pickBestNuvioManifest(fallbackAllRows);
+          }
           if (!manifestUrl) continue;
-          const existing = state.profiles.find(p => p.nuvioProfileIndex === rp.profile_index || p.manifestUrl === manifestUrl || (p.name || "").toLowerCase() === (rp.name || "").toLowerCase());
+
+          const cleanName = String(rp.name || "").trim();
+          const displayName = cleanName || (rp.profile_index === 1 ? "Profil principal" : `Profil ${rp.profile_index}`);
+          // 1) Correspondance stricte par index Nuvio (#1, #2, #3...) pour ne jamais écraser un autre profil partageant la même URL AIOStreams
+          let existing = state.profiles.find(p => p.nuvioProfileIndex === rp.profile_index);
+          if (!existing && cleanName) {
+            existing = state.profiles.find(p => p.nuvioProfileIndex == null && (p.name || "").trim().toLowerCase() === cleanName.toLowerCase());
+          }
           if (existing) {
-            existing.name = rp.name || existing.name;
+            existing.name = displayName;
             existing.manifestUrl = manifestUrl;
             if (rp.avatar_color_hex) existing.color = rp.avatar_color_hex;
             existing.nuvioProfileIndex = rp.profile_index;
           } else {
             state.profiles.push({
-              id: `nuvio_${rp.profile_index}_${Date.now()}`,
-              name: rp.name || `Profil ${rp.profile_index}`,
+              id: `nuvio_${rp.profile_index}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name: displayName,
               manifestUrl,
               tmdbKey: "",
-              color: rp.avatar_color_hex || AVATAR_COLORS[(rp.profile_index - 1) % AVATAR_COLORS.length].bg,
+              color: rp.avatar_color_hex || AVATAR_COLORS[Math.max(0, rp.profile_index - 1) % AVATAR_COLORS.length].bg,
               nuvioProfileIndex: rp.profile_index
             });
           }
         }
-        if (!state.activeId && state.profiles.length) state.activeId = state.profiles[0].id;
+        state.profiles.sort((a, b) => (a.nuvioProfileIndex ?? 999) - (b.nuvioProfileIndex ?? 999));
+        if (!state.activeId || !state.profiles.some(p => p.id === state.activeId) || previouslyMissingPrimary) {
+          const primaryProf = state.profiles.find(p => p.nuvioProfileIndex === 1) || state.profiles[0];
+          if (primaryProf) state.activeId = primaryProf.id;
+        }
         saveState();
-        renderProfiles();
+        renderProfileScreen();
       }
       const profIdx = activeProfile()?.nuvioProfileIndex || 1;
       const remoteLib = (await nuvioRpc("sync_pull_library", { p_profile_id: profIdx, p_limit: 200, p_offset: 0 })) || [];
@@ -3014,5 +3065,5 @@
   initGatewayAutoConfig();
   showProfileScreen(false);
   checkForAppUpdate(false);
-  if (loadNuvioSession()) nuvioSyncAll(false).catch(() => {});
+  if (loadNuvioSession()) nuvioSyncAll(true).catch(() => {});
 })();

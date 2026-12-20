@@ -34,23 +34,51 @@ struct NuvioSession: Codable, Equatable {
 }
 
 struct NuvioRemoteProfile: Decodable {
-    let id: String?
     let profileIndex: Int
     let name: String
     let avatarColorHex: String?
-    let usesPrimaryAddons: Bool?
+    let usesPrimaryAddons: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id
         case profileIndex = "profile_index"
         case name
         case avatarColorHex = "avatar_color_hex"
         case usesPrimaryAddons = "uses_primary_addons"
     }
+
+    init(profileIndex: Int, name: String, avatarColorHex: String? = nil, usesPrimaryAddons: Bool = false) {
+        self.profileIndex = profileIndex
+        self.name = name
+        self.avatarColorHex = avatarColorHex
+        self.usesPrimaryAddons = usesPrimaryAddons
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profileIndex = try c.decode(Int.self, forKey: .profileIndex)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        avatarColorHex = try? c.decodeIfPresent(String.self, forKey: .avatarColorHex)
+        usesPrimaryAddons = (try? c.decode(Bool.self, forKey: .usesPrimaryAddons)) ?? false
+    }
 }
 
 struct NuvioAddonRow: Decodable {
     let url: String
+    let enabled: Bool
+    let sortOrder: Int
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case enabled
+        case sortOrder = "sort_order"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = (try? c.decode(String.self, forKey: .url)) ?? ""
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
+        sortOrder = (try? c.decode(Int.self, forKey: .sortOrder)) ?? 0
+    }
 }
 
 struct NuvioWatchProgressRecord: Codable {
@@ -467,43 +495,96 @@ final class NuvioSyncService {
         }
     }
 
-    func fetchAddons(forProfileIndex profileIndex: Int) async throws -> [String] {
-        let token = try await validAccessToken()
-        guard let url = URL(string: "\(baseURL)/rest/v1/addons?profile_id=eq.\(profileIndex)&order=sort_order.asc&select=url") else {
-            return []
-        }
+    private func fetchAddonRows(query: String, token: String) async -> [NuvioAddonRow] {
+        guard let url = URL(string: "\(baseURL)/rest/v1/\(query)") else { return [] }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue(apiKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-        let (data, resp) = try await urlSession.data(for: req)
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200...299).contains(status) else { return [] }
-        let rows = (try? JSONDecoder().decode([NuvioAddonRow].self, from: data)) ?? []
-        return rows.map { ensureManifestURL($0.url) }
+        guard let (data, resp) = try? await urlSession.data(for: req),
+              let status = (resp as? HTTPURLResponse)?.statusCode,
+              (200...299).contains(status),
+              let rows = try? JSONDecoder().decode([NuvioAddonRow].self, from: data) else {
+            return []
+        }
+        return rows.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    private func pickBestManifestURL(from rows: [NuvioAddonRow]) -> String? {
+        let enabledURLs = rows.filter(\.enabled).map { ensureManifestURL($0.url) }
+        let allURLs = rows.map { ensureManifestURL($0.url) }
+        return enabledURLs.first(where: { $0.lowercased().contains("aiostreams") })
+            ?? enabledURLs.first(where: { !$0.lowercased().contains("cinemeta") })
+            ?? enabledURLs.first
+            ?? allURLs.first(where: { $0.lowercased().contains("aiostreams") })
+            ?? allURLs.first(where: { !$0.lowercased().contains("cinemeta") })
+            ?? allURLs.first
+    }
+
+    func fetchAddons(forProfileIndex profileIndex: Int) async throws -> [NuvioAddonRow] {
+        let token = try await validAccessToken()
+        var rows = await fetchAddonRows(
+            query: "addons?select=*&profile_id=eq.\(profileIndex)&order=sort_order.asc",
+            token: token
+        )
+        // Repli pour les anciens comptes dont les addons du profil principal (#1) ont profile_id NULL
+        if rows.isEmpty && profileIndex == 1 {
+            rows = await fetchAddonRows(
+                query: "addons?select=*&profile_id=is.null&order=sort_order.asc",
+                token: token
+            )
+        }
+        return rows
     }
 
     func pullProfilesWithAddons() async throws -> [(profile: NuvioRemoteProfile, manifestURL: String)] {
-        let remoteProfiles: [NuvioRemoteProfile] = try await callRPC("sync_pull_profiles")
-        let sorted = remoteProfiles.sorted { $0.profileIndex < $1.profileIndex }
-        var addonsByIdx: [Int: [String]] = [:]
+        let token = try await validAccessToken()
+        var remoteProfiles: [NuvioRemoteProfile] = try await callRPC("sync_pull_profiles")
+        remoteProfiles.sort { $0.profileIndex < $1.profileIndex }
+
+        var addonsByIdx: [Int: [NuvioAddonRow]] = [:]
+        let primaryRows = (try? await fetchAddons(forProfileIndex: 1)) ?? []
+        addonsByIdx[1] = primaryRows
+
+        // Si le serveur Nuvio omet la ligne du profil #1 mais possède des addons pour #1, le recréer en tête
+        if !remoteProfiles.contains(where: { $0.profileIndex == 1 }) && !primaryRows.isEmpty {
+            remoteProfiles.insert(
+                NuvioRemoteProfile(profileIndex: 1, name: "Profil principal", avatarColorHex: "#B91C1C", usesPrimaryAddons: false),
+                at: 0
+            )
+        }
+
+        // Repli global si un profil n'a pas encore d'addon attaché à son profile_id
+        var fallbackAllRows: [NuvioAddonRow]? = nil
         var result: [(NuvioRemoteProfile, String)] = []
 
-        for rp in sorted {
-            let effIdx = (rp.usesPrimaryAddons == true) ? 1 : rp.profileIndex
-            let urls: [String]
+        for rp in remoteProfiles {
+            let effIdx = (rp.usesPrimaryAddons && rp.profileIndex != 1) ? 1 : rp.profileIndex
+            let rows: [NuvioAddonRow]
             if let cached = addonsByIdx[effIdx] {
-                urls = cached
+                rows = cached
             } else {
                 let fetched = (try? await fetchAddons(forProfileIndex: effIdx)) ?? []
                 addonsByIdx[effIdx] = fetched
-                urls = fetched
+                rows = fetched
             }
-            // Priorité à AIOStreams si plusieurs addons sont installés dans le profil Nuvio
-            let chosen = urls.first(where: { $0.lowercased().contains("aiostreams") })
-                ?? urls.first(where: { !$0.lowercased().contains("cinemeta") })
-                ?? urls.first
+
+            var chosen = pickBestManifestURL(from: rows)
+            if chosen == nil && effIdx != 1 {
+                chosen = pickBestManifestURL(from: primaryRows)
+            }
+            if chosen == nil {
+                if fallbackAllRows == nil {
+                    fallbackAllRows = await fetchAddonRows(
+                        query: "addons?select=*&order=profile_id.asc,sort_order.asc",
+                        token: token
+                    )
+                }
+                chosen = pickBestManifestURL(from: fallbackAllRows ?? [])
+            }
+
             if let chosen, !chosen.isEmpty {
                 result.append((rp, chosen))
             }
