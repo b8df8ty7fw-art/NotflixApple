@@ -18,8 +18,10 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var durationSeconds: Double = 0
     @Published var audioTracks: [MediaTrackOption] = []
     @Published var currentAudioTrackId: Int32 = -1
+    @Published var currentAudioTrackName: String = ""
     @Published var embeddedSubtitleTracks: [MediaTrackOption] = []
     @Published var currentEmbeddedSubId: Int32 = -1
+    @Published var currentEmbeddedSubName: String = ""
 
     var onTimeUpdate: ((Double, Double, Bool) -> Void)?
 
@@ -41,7 +43,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         currentTimeSeconds = 0
         durationSeconds = 0
         audioTracks = []
+        currentAudioTrackName = ""
         embeddedSubtitleTracks = []
+        currentEmbeddedSubName = ""
         pendingSeekSeconds = startAtSeconds
         hasAppliedInitialTrackPrefs = false
         self.preferFrenchAudio = preferFrenchAudio
@@ -84,16 +88,21 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     func selectAudioTrack(_ trackId: Int32) {
         mediaPlayer.currentAudioTrackIndex = trackId
         currentAudioTrackId = trackId
+        currentAudioTrackName = audioTracks.first(where: { $0.id == trackId })?.name ?? ""
     }
 
     func selectEmbeddedSubtitle(_ trackId: Int32) {
+        disableEmbeddedSubsByDefault = false
         mediaPlayer.currentVideoSubTitleIndex = trackId
         currentEmbeddedSubId = trackId
+        currentEmbeddedSubName = embeddedSubtitleTracks.first(where: { $0.id == trackId })?.name ?? ""
     }
 
     func disableEmbeddedSubtitles() {
+        disableEmbeddedSubsByDefault = true
         mediaPlayer.currentVideoSubTitleIndex = -1
         currentEmbeddedSubId = -1
+        currentEmbeddedSubName = ""
     }
 
     func stop() {
@@ -113,6 +122,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             }
             audioTracks = list
             currentAudioTrackId = mediaPlayer.currentAudioTrackIndex
+            currentAudioTrackName = list.first(where: { $0.id == currentAudioTrackId })?.name ?? ""
         }
 
         if let subNames = mediaPlayer.videoSubTitlesNames as? [String],
@@ -126,6 +136,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             }
             embeddedSubtitleTracks = list
             currentEmbeddedSubId = mediaPlayer.currentVideoSubTitleIndex
+            currentEmbeddedSubName = list.first(where: { $0.id == currentEmbeddedSubId })?.name ?? ""
         }
 
         if !hasAppliedInitialTrackPrefs && (!audioTracks.isEmpty || !embeddedSubtitleTracks.isEmpty) {
@@ -141,10 +152,18 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             // Évite les doubles sous-titres quand nos sous-titres adaptés/VoiceOver externes sont actifs
             if disableEmbeddedSubsByDefault {
                 disableEmbeddedSubtitles()
-            } else if let frSub = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) }) {
-                selectEmbeddedSubtitle(frSub.id)
+            } else if let frFull = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) && !isForcedTrackName($0.name) }) {
+                selectEmbeddedSubtitle(frFull.id)
+            } else if let frAny = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) }) {
+                selectEmbeddedSubtitle(frAny.id)
             }
         }
+    }
+
+    private func isForcedTrackName(_ name: String) -> Bool {
+        let l = name.lowercased()
+        let keys = ["forced", "forc", "signs", "songs", "panneau", "chanson", "texte", "ecrit", "écrit"]
+        return keys.contains { l.contains($0) }
     }
 
     private func isFrenchTrackName(_ name: String) -> Bool {

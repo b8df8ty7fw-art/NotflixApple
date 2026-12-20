@@ -136,6 +136,7 @@ final class SubtitleVoiceController: ObservableObject {
     private let synthesizer = AVSpeechSynthesizer()
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
+    private var growingRefreshTask: Task<Void, Never>?
 
     func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float, offset: Double = 0.0) {
         self.isReadingEnabled = enabled
@@ -145,6 +146,8 @@ final class SubtitleVoiceController: ObservableObject {
     }
 
     func clearSubtitles() {
+        growingRefreshTask?.cancel()
+        growingRefreshTask = nil
         cues = []
         cuesCount = 0
         currentText = ""
@@ -153,7 +156,9 @@ final class SubtitleVoiceController: ObservableObject {
         stopSpeaking()
     }
 
-    func load(from urlString: String) async {
+    func load(from urlString: String, isGrowingVTT: Bool = false) async {
+        growingRefreshTask?.cancel()
+        growingRefreshTask = nil
         isLoadingSubtitles = true
         statusMessage = "Chargement des sous-titres..."
         defer { isLoadingSubtitles = false }
@@ -165,7 +170,24 @@ final class SubtitleVoiceController: ObservableObject {
             self.cuesCount = parsed.count
             self.currentText = ""
             self.lastSpokenCueId = nil
-            self.statusMessage = parsed.isEmpty ? "Sous-titres vides" : "\(parsed.count) lignes chargées"
+            self.statusMessage = parsed.isEmpty ? "Sous-titres en cours d'extraction..." : "\(parsed.count) lignes chargées"
+
+            if isGrowingVTT || urlString.contains("/hls/") && urlString.hasSuffix(".vtt") {
+                growingRefreshTask = Task { [weak self] in
+                    for _ in 0..<18 {
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        guard !Task.isCancelled, let self else { return }
+                        if let updatedRaw = try? await StremioClient.shared.downloadSubtitleText(from: urlString) {
+                            let updated = SubtitleParser.parse(updatedRaw)
+                            if updated.count > self.cues.count {
+                                self.cues = updated
+                                self.cuesCount = updated.count
+                                self.statusMessage = "\(updated.count) lignes chargées"
+                            }
+                        }
+                    }
+                }
+            }
         } catch {
             self.cues = []
             self.cuesCount = 0
@@ -187,6 +209,8 @@ final class SubtitleVoiceController: ObservableObject {
     }
 
     func detach() {
+        growingRefreshTask?.cancel()
+        growingRefreshTask = nil
         if let obs = timeObserver, let player = observedPlayer {
             player.removeTimeObserver(obs)
         }

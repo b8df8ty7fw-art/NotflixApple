@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "2.7.1";
+  const APP_VERSION = "3.0.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -83,6 +83,7 @@
   let embeddedSubRefreshTimers = [];
   let isSwitchingStream = false;
   let heroAutoTimer = null;
+  let toastHideTimer = null;
 
   const ICON_PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   const ICON_PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
@@ -132,6 +133,10 @@
     activeAudioTracks: [],
     embeddedSubs: [],
     selectedSubIsEmbedded: false,
+    selectedSubLabel: "",
+    userSubPref: "auto",
+    multiAudioMuxed: false,
+    muxedAudioIndices: [],
     selectedAudioIdx: null,
     hlsStartOffset: 0,
     hlsTotalDuration: 0,
@@ -1150,6 +1155,10 @@
         .sort((a, b) => (isFrenchLang(b.lang) ? 1 : 0) - (isFrenchLang(a.lang) ? 1 : 0));
       state.currentSubtitles = subs;
       state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
+    state.selectedSubLabel = "";
+    state.userSubPref = "auto";
+    state.multiAudioMuxed = false;
+    state.muxedAudioIndices = [];
 
       subEl.innerHTML = "";
       if (subs.length) {
@@ -1179,8 +1188,11 @@
         .filter(s => s.url && /^https?:\/\//i.test(s.url));
 
       const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
-      const streams = [...rawStreams].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
       const hasRemux = Boolean(getActiveGateway());
+      // Quand la passerelle HLS Multi-Audio est active, garder l'ordre exact AIOStreams (flux MULTI VF+VO+ST en #1) !
+      const streams = hasRemux
+        ? [...rawStreams]
+        : [...rawStreams].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
       const srcCountEl = document.getElementById("detail-sources-count");
       if (srcCountEl) srcCountEl.textContent = `Sources (${streams.length})`;
 
@@ -1259,6 +1271,9 @@
   const sourcesDrawer = document.getElementById("player-sources-drawer");
   const sourcesDrawerList = document.getElementById("player-sources-list");
   const avDrawer = document.getElementById("player-av-drawer");
+  const avLiveStatus = document.getElementById("av-live-status");
+  const nfToast = document.getElementById("nf-toast");
+  const btnDesktopFs = document.getElementById("btn-desktop-fullscreen");
   const audioListEl = document.getElementById("player-audio-list");
   const subsDrawerList = document.getElementById("player-subs-list");
   const subOffsetLabel = document.getElementById("sub-offset-label");
@@ -1442,11 +1457,155 @@
     });
   }
 
+  function showToast(msg, durationMs = 2200) {
+    if (!nfToast || !msg) return;
+    clearTimeout(toastHideTimer);
+    nfToast.textContent = msg;
+    nfToast.classList.remove("hidden");
+    toastHideTimer = setTimeout(() => nfToast.classList.add("hidden"), durationMs);
+  }
+
+  function updatePlayerStatusLine() {
+    const activeTrackObj = state.activeAudioTracks.find(t => t.index === state.selectedAudioIdx);
+    const audioLbl = activeTrackObj ? activeTrackObj.label : "";
+    let subLbl = "";
+    if (!state.selectedSubUrl) subLbl = "ST Désactivés";
+    else if (state.selectedSubLabel) subLbl = `ST ${state.selectedSubLabel.replace(/\s*\(MKV\)\s*$/i, "")}`;
+    else subLbl = "ST Actifs";
+
+    const parts = [audioLbl, subLbl].filter(Boolean);
+    nfSubline.textContent = parts.join(" • ");
+
+    if (avLiveStatus) {
+      const linesTxt = state.cues.length ? ` (${state.cues.length} lignes)` : (state.selectedSubUrl ? " (chargement…)" : "");
+      const voiceTxt = state.voiceStActive ? "Voix ON" : "Voix OFF";
+      avLiveStatus.textContent = [
+        audioLbl ? `Audio : ${audioLbl}` : "Audio : piste par défaut",
+        `Sous-titres : ${state.selectedSubUrl ? (state.selectedSubLabel || "Actifs") + linesTxt : "Désactivés"}`,
+        voiceTxt
+      ].join(" • ");
+    }
+  }
+
+  function evaluateSubtitlesNow() {
+    if (!state.cues.length || !state.selectedSubUrl) {
+      subBanner.classList.add("hidden");
+      return;
+    }
+    const baseTime = state.selectedSubIsEmbedded
+      ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
+      : realCurrentTime();
+    const idx = findCueIndex(baseTime + (state.subOffset || 0));
+    if (idx === -1) {
+      subBanner.classList.add("hidden");
+      return;
+    }
+    const cue = state.cues[idx];
+    if (!inNativeAppleFullscreen) {
+      subBanner.textContent = cue.text;
+      subBanner.classList.remove("hidden");
+    }
+  }
+
+  function resolvePreferredSubTrack() {
+    // Respecte strictement le choix utilisateur lors d'un seek ou changement de session
+    const pref = state.userSubPref;
+    if (pref === "off") return null;
+
+    if (pref && typeof pref === "object") {
+      if (pref.kind === "embedded") {
+        const hit = state.embeddedSubs.find(s => s.index === pref.index);
+        if (hit) return { url: hit.fullUrl, isEmbedded: true, label: hit.label };
+      }
+      if (pref.kind === "external") {
+        const hit = state.currentSubtitles.find(s => s.url === pref.url);
+        if (hit) return { url: hit.url, isEmbedded: false, label: isFrenchLang(hit.lang) ? "Français (Externe)" : (hit.lang || "Externe") };
+      }
+    }
+
+    // Mode auto : priorité absolue au Français COMPLET (jamais Forcé/Panneaux s'il existe une piste complète !)
+    const bestMkv = state.embeddedSubs.find(s => s.isFrench && !s.isForced)
+      || state.embeddedSubs.find(s => s.isFrench)
+      || state.embeddedSubs[0];
+    if (bestMkv) return { url: bestMkv.fullUrl, isEmbedded: true, label: bestMkv.label };
+
+    const bestExt = state.currentSubtitles.find(s => isFrenchLang(s.lang)) || state.currentSubtitles[0];
+    if (bestExt) return { url: bestExt.url, isEmbedded: false, label: isFrenchLang(bestExt.lang) ? "Français (Externe)" : (bestExt.lang || "Externe") };
+
+    return null;
+  }
+
+  function isFrenchAudioTrack(tr) {
+    if (!tr) return false;
+    const l = (tr.lang || "").toLowerCase();
+    const lbl = (tr.label || "").toLowerCase();
+    return l === "fre" || l === "fra" || l === "fr" || lbl.includes("français") || lbl.includes("francais");
+  }
+
+  function switchAudioTrackLive(targetAudioIdx, label) {
+    const prevIdx = state.selectedAudioIdx;
+    state.selectedAudioIdx = targetAudioIdx;
+    state.lastSpokenIdx = -1;
+    stopSpeech();
+
+    const targetMeta = state.activeAudioTracks.find(t => t.index === targetAudioIdx);
+    // Si passage en VO (Japonais/Anglais...) et sous-titres en mode auto, activer les sous-titres FR complets
+    if (!isFrenchAudioTrack(targetMeta) && state.userSubPref !== "off" && !state.selectedSubUrl) {
+      const picked = resolvePreferredSubTrack();
+      if (picked) {
+        state.selectedSubUrl = picked.url;
+        state.selectedSubIsEmbedded = picked.isEmbedded;
+        state.selectedSubLabel = picked.label;
+        loadSubtitleCues(picked.url, picked.isEmbedded);
+      }
+    }
+
+    renderPlayerAvDrawer();
+    updatePlayerStatusLine();
+    showToast(`Audio : ${label}`);
+
+    if (prevIdx === targetAudioIdx) return;
+
+    const muxPos = state.muxedAudioIndices.indexOf(targetAudioIdx);
+
+    // Voie 1 : Basculement natif INSTANTANÉ sur Safari iOS / iPadOS / macOS (videoEl.audioTracks)
+    if (state.multiAudioMuxed && muxPos >= 0 && videoEl.audioTracks && videoEl.audioTracks.length > 1 && muxPos < videoEl.audioTracks.length) {
+      for (let i = 0; i < videoEl.audioTracks.length; i++) {
+        videoEl.audioTracks[i].enabled = (i === muxPos);
+      }
+      // Micro-recalage pour vider immédiatement le tampon audio décodé dans Safari
+      try {
+        if (Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0.1) {
+          videoEl.currentTime = Math.max(0, videoEl.currentTime - 0.04);
+        }
+      } catch {}
+      return;
+    }
+
+    // Voie 2 : Basculement natif INSTANTANÉ sur hls.js (PC Windows / Linux / Chrome / Android)
+    if (state.multiAudioMuxed && muxPos >= 0 && activeHlsInstance && activeHlsInstance.audioTracks && activeHlsInstance.audioTracks.length > 1) {
+      activeHlsInstance.audioTrack = muxPos;
+      return;
+    }
+
+    // Voie 3 : Repli serveur garanti (singleAudio=1) avec réinitialisation synchrone DANS le geste tactile
+    const pos = realCurrentTime();
+    isSwitchingStream = true;
+    try {
+      videoEl.pause();
+      videoEl.load();
+    } catch {}
+    triedCount = 0;
+    setSpinner(true, "");
+    playStreamAtIndex(state.activeStreamIdx, { audioIdx: targetAudioIdx, startSec: pos, forceSingleAudio: true });
+  }
+
   function renderPlayerAvDrawer() {
     subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
     if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
+    updatePlayerStatusLine();
 
-    // Colonne Audio (Français / Japonais / Anglais...)
+    // Colonne Audio (Français / Japonais / Anglais...) — ne ferme pas le tiroir pour combiner Audio + ST facilement
     audioListEl.innerHTML = "";
     if (state.activeAudioTracks.length) {
       state.activeAudioTracks.forEach(tr => {
@@ -1456,22 +1615,11 @@
         const isSel = tr.index === state.selectedAudioIdx;
         if (isSel) b.style.border = "2px solid #e50914";
         b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(tr.label)}</strong>`;
-        b.addEventListener("click", () => {
-          avDrawer.classList.add("hidden");
-          if (tr.index === state.selectedAudioIdx) return;
-          const pos = realCurrentTime();
-          state.selectedAudioIdx = tr.index;
-          state.lastSpokenIdx = -1;
-          stopSpeech();
-          triedCount = 0;
-          nfSubline.textContent = `Changement audio : ${tr.label}…`;
-          setSpinner(true, "");
-          playStreamAtIndex(state.activeStreamIdx, { audioIdx: tr.index, startSec: pos });
-        });
+        b.addEventListener("click", () => switchAudioTrackLive(tr.index, tr.label));
         audioListEl.appendChild(b);
       });
     } else {
-      audioListEl.innerHTML = '<div class="status-text" style="padding:4px 0">Piste audio unique ou flux direct Safari (changez de source pour une autre langue).</div>';
+      audioListEl.innerHTML = '<div class="status-text" style="padding:4px 0">Piste audio unique sur cette source (essayez une source MULTI pour Japonais/VF).</div>';
     }
 
     // Colonne Sous-titres & VoiceOver (Sous-titres intégrés MKV + sous-titres externes AIOStreams)
@@ -1483,14 +1631,16 @@
     offBtn.innerHTML = `<strong>${!state.selectedSubUrl ? "✓ " : ""}Désactivés</strong>`;
     offBtn.addEventListener("click", () => {
       clearEmbeddedSubTimers();
+      state.userSubPref = "off";
       state.selectedSubUrl = null;
       state.selectedSubIsEmbedded = false;
+      state.selectedSubLabel = "";
       state.cues = [];
       subBanner.classList.add("hidden");
       syncNativeVttTrack();
       stopSpeech();
-      avDrawer.classList.add("hidden");
-      scheduleHudHide();
+      renderPlayerAvDrawer();
+      showToast("Sous-titres désactivés");
     });
     subsDrawerList.appendChild(offBtn);
 
@@ -1502,11 +1652,14 @@
       if (isSel) b.style.border = "2px solid #e50914";
       b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(es.label)}</strong>`;
       b.addEventListener("click", async () => {
+        state.userSubPref = { kind: "embedded", index: es.index };
         state.selectedSubUrl = es.fullUrl;
         state.selectedSubIsEmbedded = true;
-        avDrawer.classList.add("hidden");
+        state.selectedSubLabel = es.label;
+        renderPlayerAvDrawer();
+        showToast(`Sous-titres : ${es.label.replace(/\s*\(MKV\)\s*$/i, "")}`);
         await loadSubtitleCues(es.fullUrl, true);
-        scheduleHudHide();
+        renderPlayerAvDrawer();
       });
       subsDrawerList.appendChild(b);
     });
@@ -1517,31 +1670,37 @@
       b.className = "stream-card";
       const isSel = state.selectedSubUrl === s.url;
       if (isSel) b.style.border = "2px solid #e50914";
-      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${isFrenchLang(s.lang) ? "Français (Externe)" : escapeHtml(s.lang || "ST")} #${idx + 1}</strong>`;
+      const lbl = `${isFrenchLang(s.lang) ? "Français (Externe)" : (s.lang || "ST")} #${idx + 1}`;
+      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(lbl)}</strong>`;
       b.addEventListener("click", async () => {
         clearEmbeddedSubTimers();
+        state.userSubPref = { kind: "external", url: s.url };
         state.selectedSubUrl = s.url;
         state.selectedSubIsEmbedded = false;
-        avDrawer.classList.add("hidden");
+        state.selectedSubLabel = lbl;
+        renderPlayerAvDrawer();
+        showToast(`Sous-titres : ${lbl}`);
         await loadSubtitleCues(s.url, false);
-        scheduleHudHide();
+        renderPlayerAvDrawer();
       });
       subsDrawerList.appendChild(b);
     });
   }
 
-  async function fetchSubtitleTextSafe(url, isEmbedded) {
+  async function fetchSubtitleWithMeta(url, isEmbedded) {
     const gw = getActiveGateway();
     const alreadyOnGateway = Boolean(gw && url.startsWith(gw));
     if (!isEmbedded && !alreadyOnGateway && gw && /^https?:\/\//i.test(url)) {
       try {
         const pr = await fetch(`${gw}/proxy/sub?url=${encodeURIComponent(url)}`, { cache: "no-store" });
-        if (pr.ok) return await pr.text();
+        if (pr.ok) return { text: await pr.text(), complete: true };
       } catch {}
     }
     const res = await fetch(url, { cache: "no-store" });
-    if (res.ok) return await res.text();
-    return "";
+    if (res.ok) {
+      return { text: await res.text(), complete: res.headers.get("X-Subs-Complete") === "1" };
+    }
+    return { text: "", complete: false };
   }
 
   async function loadSubtitleCues(url, isEmbedded = false) {
@@ -1549,30 +1708,41 @@
     state.cues = [];
     state.lastSpokenIdx = -1;
     state.selectedSubIsEmbedded = isEmbedded;
-    if (!url) { syncNativeVttTrack(); return; }
+    if (!url) { syncNativeVttTrack(); updatePlayerStatusLine(); return; }
 
+    let isDone = false;
     const loadOnce = async () => {
       try {
-        const txt = await fetchSubtitleTextSafe(url, isEmbedded);
-        if (txt) {
-          const parsed = parseSubtitles(txt);
+        const { text, complete } = await fetchSubtitleWithMeta(url, isEmbedded);
+        if (complete) isDone = true;
+        if (text) {
+          const parsed = parseSubtitles(text);
           if (parsed.length > state.cues.length) {
             state.cues = parsed;
             syncNativeVttTrack();
+            evaluateSubtitlesNow();
+            updatePlayerStatusLine();
           }
         }
       } catch {}
+      return isDone;
     };
 
     await loadOnce();
-    if (isEmbedded) {
-      [2500, 9000, 22000, 45000].forEach(delay => {
-        embeddedSubRefreshTimers.push(setTimeout(() => {
-          if (state.selectedSubUrl === url && !playerOverlay.classList.contains("hidden")) {
-            loadOnce();
-          }
+    if (isEmbedded && !isDone) {
+      const schedulePoll = (delay) => {
+        embeddedSubRefreshTimers.push(setTimeout(async () => {
+          if (state.selectedSubUrl !== url || playerOverlay.classList.contains("hidden")) return;
+          const finished = await loadOnce();
+          if (!finished) schedulePoll(5000);
         }, delay));
+      };
+      [600, 1800, 4000].forEach(d => {
+        embeddedSubRefreshTimers.push(setTimeout(() => {
+          if (state.selectedSubUrl === url && !playerOverlay.classList.contains("hidden") && !isDone) loadOnce();
+        }, d));
       });
+      schedulePoll(7000);
     }
   }
 
@@ -1584,6 +1754,10 @@
     state.activeAudioTracks = [];
     state.embeddedSubs = [];
     state.selectedSubIsEmbedded = false;
+    state.selectedSubLabel = "";
+    state.userSubPref = "auto";
+    state.multiAudioMuxed = false;
+    state.muxedAudioIndices = [];
     state.selectedAudioIdx = null;
     state.hlsStartOffset = 0;
     state.hlsTotalDuration = 0;
@@ -1659,7 +1833,12 @@
         videoEl.src = finalUrl;
         videoEl.load();
         releaseGuard();
-        videoEl.play().catch(() => {});
+        videoEl.play().catch((err) => {
+          if (err && err.name === "NotAllowedError") {
+            setSpinner(false, "");
+            showHud(false);
+          }
+        });
         const retryPlay = () => {
           videoEl.removeEventListener("canplay", retryPlay);
           videoEl.play().catch(() => {});
@@ -1671,6 +1850,10 @@
         activeHlsInstance.attachMedia(videoEl);
         releaseGuard();
         activeHlsInstance.on(window.Hls.Events.MANIFEST_PARSED, () => {
+          const muxPos = state.muxedAudioIndices.indexOf(state.selectedAudioIdx);
+          if (state.multiAudioMuxed && muxPos >= 0 && activeHlsInstance.audioTracks?.length > muxPos) {
+            activeHlsInstance.audioTrack = muxPos;
+          }
           videoEl.play().catch(() => {});
         });
         activeHlsInstance.on(window.Hls.Events.ERROR, (_, data) => {
@@ -1722,6 +1905,7 @@
         let qs = `url=${encodeURIComponent(streamUrl)}`;
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
         if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
+        if (opts.forceSingleAudio) qs += `&single=1`;
         const resp = await fetch(`${remuxBase}/hls/start?${qs}`, { signal: ctrl.signal });
         const data = await resp.json();
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
@@ -1730,22 +1914,27 @@
         }
         state.activeAudioTracks = data.audioTracks || [];
         state.selectedAudioIdx = data.selectedAudio ?? 0;
+        state.multiAudioMuxed = Boolean(data.multiAudioMuxed);
+        state.muxedAudioIndices = data.muxedAudioIndices || [];
         state.hlsStartOffset = Number(data.startOffset || 0);
         state.hlsTotalDuration = Number(data.duration || 0);
         state.embeddedSubs = (data.subtitleTracks || []).map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
 
-        const activeTrackObj = state.activeAudioTracks.find(t => t.index === state.selectedAudioIdx);
-        nfSubline.textContent = activeTrackObj ? activeTrackObj.label : "";
-
-        const bestMkvSub = state.embeddedSubs.find(s => s.isFrench && !s.isForced)
-          || state.embeddedSubs.find(s => s.isFrench)
-          || state.embeddedSubs[0];
-        if (bestMkvSub) {
-          state.selectedSubUrl = bestMkvSub.fullUrl;
-          loadSubtitleCues(bestMkvSub.fullUrl, true);
-        } else if (state.selectedSubUrl) {
-          loadSubtitleCues(state.selectedSubUrl, false);
+        const chosenSub = resolvePreferredSubTrack();
+        if (chosenSub) {
+          state.selectedSubUrl = chosenSub.url;
+          state.selectedSubIsEmbedded = chosenSub.isEmbedded;
+          state.selectedSubLabel = chosenSub.label;
+          loadSubtitleCues(chosenSub.url, chosenSub.isEmbedded);
+        } else {
+          state.selectedSubUrl = null;
+          state.selectedSubIsEmbedded = false;
+          state.selectedSubLabel = "";
+          state.cues = [];
+          subBanner.classList.add("hidden");
         }
+        updatePlayerStatusLine();
+        if (!avDrawer.classList.contains("hidden")) renderPlayerAvDrawer();
 
         const hlsUrl = `${remuxBase}${data.playlistUrl}`;
         attachHlsOrDirect(hlsUrl, true);
@@ -1828,6 +2017,14 @@
 
   playerStage.addEventListener("click", (e) => {
     if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice")) return;
+
+    // Fermer d'abord un tiroir ouvert (Audio & ST ou Sources) au clic à l'extérieur
+    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
+      avDrawer.classList.add("hidden");
+      sourcesDrawer.classList.add("hidden");
+      scheduleHudHide();
+      return;
+    }
 
     const voActive = voiceOverDetected || state.settings.mode === "voiceover";
     const rect = playerStage.getBoundingClientRect();
@@ -1950,7 +2147,53 @@
       state.subOffset = d === 0 ? 0 : Number((state.subOffset + d).toFixed(1));
       subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
       syncNativeVttTrack();
+      evaluateSubtitlesNow();
+      showToast(`Décalage ST : ${subOffsetLabel.textContent}`);
     });
+  });
+
+  // Plein écran Bureau PC/Mac (conserve notre lecteur Netflix complet avec sous-titres adaptés & VoiceOver)
+  btnDesktopFs?.addEventListener("click", () => {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (playerOverlay.requestFullscreen) playerOverlay.requestFullscreen().catch(() => {});
+    } catch {}
+  });
+
+  // Raccourcis clavier PC/Mac dans le lecteur
+  document.addEventListener("keydown", (e) => {
+    if (playerOverlay.classList.contains("hidden")) return;
+    const tag = (e.target && e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.code === "Space" || e.key === "k" || e.key === "K") {
+      e.preventDefault();
+      if (videoEl.paused) { videoEl.play().catch(() => {}); scheduleHudHide(); }
+      else { videoEl.pause(); showHud(false); }
+    } else if (e.code === "ArrowLeft") {
+      e.preventDefault();
+      triggerDoubleTapSeek(-10);
+    } else if (e.code === "ArrowRight") {
+      e.preventDefault();
+      triggerDoubleTapSeek(10);
+    } else if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (playerOverlay.requestFullscreen) playerOverlay.requestFullscreen().catch(() => {});
+    } else if (e.key === "c" || e.key === "C") {
+      e.preventDefault();
+      sourcesDrawer.classList.add("hidden");
+      renderPlayerAvDrawer();
+      avDrawer.classList.toggle("hidden");
+      showHud(false);
+    } else if (e.key === "Escape") {
+      if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
+        avDrawer.classList.add("hidden");
+        sourcesDrawer.classList.add("hidden");
+        scheduleHudHide();
+      } else if (!document.fullscreenElement) {
+        closePlayer();
+      }
+    }
   });
 
   btnNextEpisode.addEventListener("click", async () => {
@@ -1969,7 +2212,9 @@
     ]);
     const raw = (stRes.status === "fulfilled" ? (stRes.value.streams || []) : []).filter(s => s.url && /^https?:\/\//i.test(s.url));
     const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
-    const streams = [...raw].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
+    const streams = getActiveGateway()
+      ? [...raw]
+      : [...raw].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
     if (!streams.length) {
       setSpinner(false, "");
       nfSubline.textContent = `Aucun flux pour ${formatEpLabel(nextEp)}.`;
@@ -1981,6 +2226,10 @@
     state.currentEpisodeTitle = formatEpLabel(nextEp);
     state.currentSubtitles = subs;
     state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
+    state.selectedSubLabel = "";
+    state.userSubPref = "auto";
+    state.multiAudioMuxed = false;
+    state.muxedAudioIndices = [];
     state.activeStreams = streams;
     state.activeMediaTitle = `${state.currentDetail.name} — ${state.currentEpisodeTitle}`;
     state.pendingResumeSeconds = 0;

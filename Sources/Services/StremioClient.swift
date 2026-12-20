@@ -87,6 +87,8 @@ final class StremioClient {
         }
     }
 
+    private var cachedGatewayURL: String?
+
     func downloadSubtitleText(from urlString: String) async throws -> String {
         guard let url = URL(string: urlString) else { throw StremioClientError.invalidURL }
         let (data, response) = try await session.data(from: url)
@@ -96,10 +98,42 @@ final class StremioClient {
         if let utf8 = String(data: data, encoding: .utf8) {
             return utf8
         }
+        if let cp1252 = String(data: data, encoding: .windowsCP1252) {
+            return cp1252
+        }
         if let latin1 = String(data: data, encoding: .isoLatin1) {
             return latin1
         }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    func fetchGatewayURL() async -> String? {
+        if let cachedGatewayURL { return cachedGatewayURL }
+        guard let url = URL(string: "https://b8df8ty7fw-art.github.io/NotflixApple/gateway.json?ts=\(Int(Date().timeIntervalSince1970))") else {
+            return nil
+        }
+        guard let resp: GatewayConfig = try? await fetch(url.absoluteString) else { return nil }
+        let clean = (resp.remuxUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.hasPrefix("https://") else { return nil }
+        let trimmed = clean.hasSuffix("/") ? String(clean.dropLast()) : clean
+        cachedGatewayURL = trimmed
+        return trimmed
+    }
+
+    func extractEmbeddedSubtitlesViaGateway(streamURL: String) async -> [StremioSubtitle] {
+        guard let gw = await fetchGatewayURL() else { return [] }
+        guard let encoded = streamURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let resp: SubExtractResponse = try? await fetch("\(gw)/sub/extract?url=\(encoded)"),
+              resp.ok == true else {
+            return []
+        }
+        return (resp.subtitleTracks ?? []).map { tr in
+            StremioSubtitle(
+                id: "mkv_\(tr.index)",
+                url: "\(gw)\(tr.url)",
+                lang: tr.label
+            )
+        }
     }
 
     // MARK: - Enrichissement TMDB en français (fr-FR)
@@ -407,6 +441,24 @@ private struct TMDBListItem: Codable {
 
 private struct TMDBExternalIds: Codable {
     let imdb_id: String?
+}
+
+private struct GatewayConfig: Codable {
+    let remuxUrl: String?
+}
+
+private struct SubExtractResponse: Codable {
+    let ok: Bool?
+    let subtitleTracks: [GatewaySubTrack]?
+}
+
+private struct GatewaySubTrack: Codable {
+    let index: Int
+    let lang: String
+    let label: String
+    let isFrench: Bool?
+    let isForced: Bool?
+    let url: String
 }
 
 private extension String {

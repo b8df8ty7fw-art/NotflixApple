@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.7.1",
-          "date": "2026-12-20T13:52:00+01:00",
-          "localizedDescription": "Double-tap gauche/droite (-10s / +10s) style Netflix quand VoiceOver est désactivé, et boutons -10s/+10s automatiques quand VoiceOver est activé.",
+          "version": "3.0.0",
+          "date": "2026-12-20T14:15:00+01:00",
+          "localizedDescription": "Refonte v3.0.0 : Multi-Audio instantané (VF/Japonais), extraction vocale des sous-titres MKV complets via passerelle pour VoiceOver, feuille Audio & ST interactive sans fermeture forcée.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

@@ -777,6 +777,12 @@ struct DetailView: View {
     }
 }
 
+private extension Collection {
+    subscript(safe index: Index) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
+
 struct PlayerScreen: View {
     @EnvironmentObject var appState: AppState
     let request: PlaybackRequest
@@ -941,6 +947,16 @@ struct PlayerScreen: View {
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
+                                let hudSub = [
+                                    vlc.currentAudioTrackName.isEmpty ? nil : vlc.currentAudioTrackName,
+                                    activeSelectedSub != nil ? "ST \(subtitleController.cuesCount > 0 ? "(\(subtitleController.cuesCount))" : "Actifs")" : (vlc.currentEmbeddedSubId >= 0 ? "ST MKV" : "ST Désactivés")
+                                ].compactMap { $0 }.joined(separator: " • ")
+                                if !hudSub.isEmpty {
+                                    Text(hudSub)
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.75))
+                                        .lineLimit(1)
+                                }
                             }
 
                             Spacer()
@@ -1176,7 +1192,7 @@ struct PlayerScreen: View {
         .sheet(isPresented: $showAvSheet) {
             NavigationStack {
                 Form {
-                    // Section 1 : Audio (Français, Japonais, Anglais...)
+                    // Section 1 : Audio (Français, Japonais, Anglais...) — reste ouvert pour régler Audio + ST d'un coup
                     Section("Audio (Langue)") {
                         if vlc.audioTracks.isEmpty {
                             Text("Piste audio unique")
@@ -1185,7 +1201,6 @@ struct PlayerScreen: View {
                             ForEach(vlc.audioTracks) { track in
                                 Button {
                                     vlc.selectAudioTrack(track.id)
-                                    showAvSheet = false
                                 } label: {
                                     HStack {
                                         Text(track.name)
@@ -1202,6 +1217,12 @@ struct PlayerScreen: View {
 
                     // Section 2 : Lecture vocale VoiceOver + décalage + taille
                     Section("Lecture vocale & affichage") {
+                        if !subtitleController.statusMessage.isEmpty {
+                            Text(subtitleController.statusMessage)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.green)
+                        }
+
                         Toggle("Lire les sous-titres à voix haute (VoiceOver)", isOn: $subtitleController.isReadingEnabled)
                             .onChange(of: subtitleController.isReadingEnabled) { _, on in
                                 if !on { subtitleController.stopSpeaking() }
@@ -1231,12 +1252,11 @@ struct PlayerScreen: View {
                         }
                     }
 
-                    // Section 3 : Sous-titres AIOStreams (avec VoiceOver)
+                    // Section 3 : Sous-titres AIOStreams & MKV Vocaux (avec VoiceOver)
                     Section("Sous-titres (avec VoiceOver)") {
                         Button {
                             activeSelectedSub = nil
                             subtitleController.clearSubtitles()
-                            showAvSheet = false
                         } label: {
                             HStack {
                                 Text("Désactivés")
@@ -1247,15 +1267,14 @@ struct PlayerScreen: View {
                             }
                         }
 
-                        ForEach(Array(activeSubtitles.prefix(12).enumerated()), id: \.element.id) { idx, sub in
+                        ForEach(Array(activeSubtitles.prefix(14).enumerated()), id: \.element.id) { idx, sub in
                             Button {
                                 activeSelectedSub = sub
                                 vlc.disableEmbeddedSubtitles()
-                                showAvSheet = false
-                                Task { await subtitleController.load(from: sub.url) }
+                                Task { await subtitleController.load(from: sub.url, isGrowingVTT: sub.id.hasPrefix("mkv_")) }
                             } label: {
                                 HStack {
-                                    Text("\(sub.displayLabel) #\(idx + 1)")
+                                    Text(sub.id.hasPrefix("mkv_") ? (sub.lang ?? "Français (MKV)") : "\(sub.displayLabel) #\(idx + 1)")
                                         .foregroundStyle(activeSelectedSub?.id == sub.id ? .red : .primary)
                                     Spacer()
                                     if activeSelectedSub?.id == sub.id {
@@ -1270,14 +1289,12 @@ struct PlayerScreen: View {
                         Section("Sous-titres intégrés au MKV (visuels)") {
                             Button("Désactiver piste MKV") {
                                 vlc.disableEmbeddedSubtitles()
-                                showAvSheet = false
                             }
                             ForEach(vlc.embeddedSubtitleTracks) { track in
                                 Button {
                                     activeSelectedSub = nil
                                     subtitleController.clearSubtitles()
                                     vlc.selectEmbeddedSubtitle(track.id)
-                                    showAvSheet = false
                                 } label: {
                                     HStack {
                                         Text(track.name)
@@ -1333,6 +1350,20 @@ struct PlayerScreen: View {
         .task {
             if let subURL = request.selectedSubtitle?.url {
                 await subtitleController.load(from: subURL)
+            } else if !request.subtitles.contains(where: \.isFrench),
+                      let streamStr = request.streams[safe: request.startIndex]?.playableURL?.absoluteString {
+                // Extraction automatique des sous-titres MKV complets via la passerelle pour VoiceOver !
+                let extracted = await StremioClient.shared.extractEmbeddedSubtitlesViaGateway(streamURL: streamStr)
+                if !extracted.isEmpty {
+                    let existingIds = Set(activeSubtitles.map(\.id))
+                    let fresh = extracted.filter { !existingIds.contains($0.id) }
+                    activeSubtitles.insert(contentsOf: fresh, at: 0)
+                    if let first = fresh.first {
+                        activeSelectedSub = first
+                        vlc.disableEmbeddedSubtitles()
+                        await subtitleController.load(from: first.url, isGrowingVTT: true)
+                    }
+                }
             }
         }
         .onDisappear {

@@ -1,18 +1,23 @@
 """
-Serveur Apple HLS PINCEFLIX v2.5 (Démarrage ultra-rapide + Local PC + Cloud Gratuit) :
-- Résout les redirections (StremThru/Comet/Torrentio/UwU -> URL CDN directe AllDebrid) en cache.
-- Probe ultra-rapide (500 Ko / 0,5 s) + copie audio AAC directe sans réencodage quand compatible.
-- Segments courts (-hls_init_time 1 -hls_time 2) + #EXT-X-START:TIME-OFFSET=0 -> démarrage 3x plus rapide !
-- Exécute ffmpeg dans cwd=sdir (zéro 404 init.mp4 / sub_*.vtt) + proxy CORS /proxy/sub.
+Serveur Apple HLS Multi-Audio PINCEFLIX v3.0 (Local PC + Cloud Gratuit Hugging Face / Render / Koyeb) :
+- Vrai Multi-Audio Apple HLS (master.m3u8 + #EXT-X-MEDIA:TYPE=AUDIO) : jusqu'à 4 pistes audio (VF / Japonais VO / Anglais...)
+  multiplexées en fMP4 dans un seul processus ffmpeg => bascule audio INSTANTANÉE (< 0,2 s) sur Safari iOS/iPadOS/Mac & hls.js !
+- Repli automatique singleAudio=1 si demandé par le client ou si ffmpeg échoue sur un codec exotique.
+- Détection fiable des pistes forcées (disposition AV_DISPOSITION_FORCED 0x40 + mots-clés), priorité absolue aux sous-titres complets FR.
+- En-tête X-Subs-Complete: 1/0 sur sub_*.vtt + /proxy/sub avec décompression gzip & UTF-8/cp1252.
+- Endpoint /sub/extract?url=... pour permettre à l'App Native (VLCKit iOS/iPadOS/tvOS) de lire les sous-titres MKV via VoiceOver !
 """
+import gzip
 import hashlib
 import json
 import mimetypes
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -39,6 +44,7 @@ PROBE_CACHE: dict[str, tuple[float, dict]] = {}
 REDIRECT_CACHE: dict[str, tuple[float, str]] = {}
 
 TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "utf8"}
+FORCED_KEYWORDS = ("forced", "forc", "signs", "songs", "panneau", "chanson", "texte", "ecrit", "écrit")
 
 LANG_LABELS = {
     "fre": "Français",
@@ -54,10 +60,28 @@ LANG_LABELS = {
     "es": "Espagnol",
     "ger": "Allemand",
     "deu": "Allemand",
+    "de": "Allemand",
     "ita": "Italien",
+    "it": "Italien",
     "por": "Portugais",
+    "pt": "Portugais",
     "und": "Piste originale",
 }
+
+ISO_HLS_MAP = {
+    "fre": "fr", "fra": "fr", "fr": "fr",
+    "jpn": "ja", "ja": "ja",
+    "eng": "en", "en": "en",
+    "kor": "ko", "ko": "ko",
+    "spa": "es", "es": "es",
+    "ger": "de", "deu": "de", "de": "de",
+    "ita": "it", "it": "it",
+    "por": "pt", "pt": "pt",
+}
+
+
+def log(msg: str):
+    print(msg, flush=True)
 
 
 def get_lan_ip() -> str:
@@ -95,13 +119,60 @@ def is_french_meta(lang: str, title: str) -> bool:
     ) and "comment" not in t
 
 
-def format_track_label(lang: str, title: str, idx: int, kind: str = "Audio") -> str:
+def is_forced_sub(disposition: int, title: str) -> bool:
+    if bool(disposition & 0x40):  # AV_DISPOSITION_FORCED
+        return True
+    t = (title or "").lower()
+    return any(k in t for k in FORCED_KEYWORDS)
+
+
+def format_audio_label(lang: str, title: str, idx: int) -> str:
     l = (lang or "").strip().lower()
     t = (title or "").strip()
-    base = LANG_LABELS.get(l, l.upper() if l else f"{kind} #{idx + 1}")
+    base = LANG_LABELS.get(l, l.upper() if l else f"Audio #{idx + 1}")
     if t and t.lower() not in (base.lower(), l):
         return f"{base} — {t[:34]}"
     return base
+
+
+def format_sub_label(lang: str, title: str, idx: int, is_forced: bool) -> str:
+    l = (lang or "").strip().lower()
+    t = (title or "").strip()
+    base = LANG_LABELS.get(l, l.upper() if l else f"Sous-titre #{idx + 1}")
+    if is_forced:
+        return f"{base} — Forcés / Panneaux (MKV)"
+    t_low = t.lower()
+    if t and t_low not in (base.lower(), l, "full", "complet", "complete", "normal", "standard"):
+        return f"{base} — {t[:30]} (MKV)"
+    return f"{base} — Complet (MKV)"
+
+
+def to_hls_iso_lang(lang: str) -> str:
+    l = re.sub(r"[^a-z]", "", (lang or "").lower())
+    if l in ISO_HLS_MAP:
+        return ISO_HLS_MAP[l]
+    if 2 <= len(l) <= 3:
+        return l
+    return "und"
+
+
+def decode_subtitle_bytes(raw: bytes) -> str:
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = gzip.decompress(raw)
+        except Exception:
+            pass
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return raw.decode("utf-16")
+        except Exception:
+            pass
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 def probe_media(direct_url: str) -> dict:
@@ -137,8 +208,8 @@ def probe_media(direct_url: str) -> dict:
             v_streams = [s for s in container.streams if s.type == "video"]
             if v_streams:
                 v0 = v_streams[0]
-                info["v_codec"] = (v0.codec_context.name or "unknown").lower()
-                info["pix_fmt"] = (v0.codec_context.pix_fmt or "unknown").lower()
+                info["v_codec"] = (getattr(v0.codec_context, "name", None) or "unknown").lower()
+                info["pix_fmt"] = (getattr(v0.codec_context, "pix_fmt", None) or "unknown").lower()
 
             a_streams = [s for s in container.streams if s.type == "audio"]
             if a_streams:
@@ -148,9 +219,9 @@ def probe_media(direct_url: str) -> dict:
                 for i, s in enumerate(a_streams):
                     lang = (s.metadata.get("language") or "").lower()
                     title = (s.metadata.get("title") or "").strip()
-                    a_codec = (s.codec_context.name or "").lower()
+                    a_codec = (getattr(s.codec_context, "name", None) or "").lower()
                     a_ch = int(getattr(s.codec_context, "channels", 0) or 0)
-                    label = format_track_label(lang, title, i, "Audio")
+                    label = format_audio_label(lang, title, i)
                     tracks.append({
                         "index": i,
                         "lang": lang or "und",
@@ -167,14 +238,15 @@ def probe_media(direct_url: str) -> dict:
             s_streams = [s for s in container.streams if s.type == "subtitle"]
             sub_tracks = []
             for i, s in enumerate(s_streams):
-                codec = (s.codec_context.name or "").lower()
+                codec = (getattr(s.codec_context, "name", None) or "").lower()
                 if codec not in TEXT_SUB_CODECS:
                     continue
                 lang = (s.metadata.get("language") or "").lower()
                 title = (s.metadata.get("title") or "").strip()
+                disp = int(getattr(s, "disposition", 0) or 0)
                 is_fr = is_french_meta(lang, title)
-                is_forced = any(k in title.lower() for k in ("forced", "forcé", "signs", "songs"))
-                label = format_track_label(lang, title, i, "Sous-titre") + " (MKV)"
+                forced = is_forced_sub(disp, title)
+                label = format_sub_label(lang, title, i, forced)
                 sub_tracks.append({
                     "index": i,
                     "lang": lang or "und",
@@ -182,14 +254,20 @@ def probe_media(direct_url: str) -> dict:
                     "label": label,
                     "codec": codec,
                     "isFrench": is_fr,
-                    "isForced": is_forced,
+                    "isForced": forced,
                 })
-            sub_tracks.sort(key=lambda x: (0 if (x["isFrench"] and not x["isForced"]) else (1 if x["isFrench"] else 2), x["index"]))
+            # Priorité absolue : 0 = Français complet, 1 = Français forcé/panneaux, 2 = autre langue complète, 3 = autre forcé
+            sub_tracks.sort(key=lambda x: (
+                0 if (x["isFrench"] and not x["isForced"]) else
+                1 if x["isFrench"] else
+                2 if not x["isForced"] else 3,
+                x["index"]
+            ))
             info["subtitle_tracks"] = sub_tracks
         finally:
             container.close()
     except Exception as e:
-        print(f"[Probe] Avertissement : {e}")
+        log(f"[Probe] Avertissement : {e}")
 
     PROBE_CACHE[direct_url] = (time.time(), info)
     return info
@@ -229,7 +307,6 @@ def cleanup_old_sessions(keep_sid: str | None = None):
             continue
         if now - s.get("last_access", 0) > 600:
             to_remove.append(sid)
-    # Garde jusqu'à 3 sessions récentes pour éviter de couper une lecture en cours lors d'un changement
     remaining = [sid for sid, _ in ordered if sid != keep_sid and sid not in to_remove]
     while len(remaining) > 2:
         to_remove.append(remaining.pop(0))
@@ -237,7 +314,53 @@ def cleanup_old_sessions(keep_sid: str | None = None):
         stop_session(sid)
 
 
-def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0) -> dict:
+def _audio_encode_args(track_meta: dict, out_idx: int | None = None) -> list[str]:
+    is_direct_aac = (
+        track_meta.get("codec") == "aac"
+        and 0 < int(track_meta.get("channels") or 0) <= 2
+    )
+    if out_idx is None:
+        return ["-c:a", "copy"] if is_direct_aac else ["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000"]
+    sel = f":a:{out_idx}"
+    if is_direct_aac:
+        return [f"-c{sel}", "copy"]
+    return [f"-c{sel}", "aac", f"-ac{sel}", "2", f"-b{sel}", "192k", f"-ar{sel}", "48000"]
+
+
+def build_master_playlist(sess: dict) -> str:
+    """Génère un master.m3u8 RFC 8216 100 % complet (même quand ffmpeg n'a pas le bitrate en -c:v copy)."""
+    mux_tracks = sess.get("mux_audio_tracks") or []
+    chosen_audio = sess.get("selected_audio", 0)
+    mode = sess.get("mode") or ""
+    codecs = 'hvc1.1.6.L120.90,mp4a.40.2' if "hevc" in mode else 'avc1.640028,mp4a.40.2'
+    used_names: dict[str, int] = {}
+
+    def unique_name(label: str) -> str:
+        clean = label.replace('"', "'").strip() or "Audio"
+        cnt = used_names.get(clean, 0) + 1
+        used_names[clean] = cnt
+        return clean if cnt == 1 else f"{clean} #{cnt}"
+
+    lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"]
+    for k, tr in enumerate(mux_tracks):
+        nice = unique_name(tr.get("label") or f"Audio #{k + 1}")
+        iso = to_hls_iso_lang(tr.get("lang", "und"))
+        is_def = "YES" if tr.get("index") == chosen_audio else "NO"
+        ch = int(tr.get("channels") or 2)
+        if ch <= 0:
+            ch = 2
+        ch = min(ch, 2)  # ffmpeg downmix en stéréo sauf copy AAC <= 2ch
+        lines.append(
+            f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_aud",NAME="{nice}",'
+            f'LANGUAGE="{iso}",DEFAULT={is_def},AUTOSELECT=YES,CHANNELS="{ch}",'
+            f'URI="stream_aud{k}.m3u8"'
+        )
+    lines.append(f'#EXT-X-STREAM-INF:BANDWIDTH=4500000,AVERAGE-BANDWIDTH=3000000,CODECS="{codecs}",AUDIO="group_aud"')
+    lines.append("stream_vid.m3u8")
+    return "\n".join(lines) + "\n"
+
+
+def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0, single_audio: bool = False) -> dict:
     direct_url = resolve_direct_url(url)
     info = probe_media(direct_url)
     tracks = info["audio_tracks"]
@@ -247,15 +370,23 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         chosen_audio = audio_idx
     start_sec = max(0.0, float(start_sec or 0.0))
 
-    key_str = f"{url}|a={chosen_audio}|t={int(start_sec)}"
+    use_multi = info["has_audio"] and len(tracks) > 1 and not single_audio
+    if use_multi:
+        key_str = f"{url}|multi|def={chosen_audio}|t={int(start_sec)}"
+    else:
+        key_str = f"{url}|single|a={chosen_audio}|t={int(start_sec)}"
     sid = hashlib.sha1(key_str.encode("utf-8")).hexdigest()[:12]
 
     with SESSIONS_LOCK:
         existing = SESSIONS.get(sid)
         if existing:
-            playlist = pathlib.Path(existing["dir"]) / "index.m3u8"
+            pl_name = existing.get("playlist_name", "index.m3u8")
+            playlist = pathlib.Path(existing["dir"]) / pl_name
             proc = existing.get("proc")
-            if playlist.exists() and (proc is None or proc.poll() is None or "#EXT-X-ENDLIST" in playlist.read_text(errors="ignore")):
+            if playlist.exists() and (proc is None or proc.poll() is None or existing.get("subs_ready_flag")):
+                existing["last_access"] = time.time()
+                return existing
+            if playlist.exists():
                 existing["last_access"] = time.time()
                 return existing
             stop_session(sid)
@@ -264,16 +395,9 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     if sdir.exists():
         shutil.rmtree(sdir, ignore_errors=True)
     sdir.mkdir(parents=True, exist_ok=True)
-    playlist_path = sdir / "index.m3u8"
 
     v_codec = info["v_codec"]
     pix_fmt = info["pix_fmt"]
-    chosen_track_meta = tracks[chosen_audio] if 0 <= chosen_audio < len(tracks) else {}
-    # Si la piste audio est déjà en AAC stéréo/mono, copie directe sans réencodage (démarrage quasi instantané !)
-    if chosen_track_meta.get("codec") == "aac" and 0 < int(chosen_track_meta.get("channels") or 0) <= 2:
-        audio_args = ["-c:a", "copy"]
-    else:
-        audio_args = ["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000"]
 
     cmd = [
         FFMPEG_EXE,
@@ -291,81 +415,109 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         cmd += ["-ss", f"{start_sec:.2f}"]
     cmd += ["-i", direct_url]
 
-    # Sortie 1 : Flux vidéo + audio Apple HLS (chemins relatifs car cwd=sdir => init.mp4 TOUJOURS dans sdir !)
     cmd += ["-map", "0:v:0"]
-    if info["has_audio"]:
-        cmd += ["-map", f"0:a:{chosen_audio}"]
+    mux_tracks: list[dict] = []
+    if use_multi:
+        # Jusqu'à 4 pistes audio (garantir que chosen_audio est incluse)
+        selected = list(tracks[:4])
+        if all(t["index"] != chosen_audio for t in selected):
+            picked = next((t for t in tracks if t["index"] == chosen_audio), None)
+            if picked:
+                selected[-1] = picked
+                selected.sort(key=lambda x: x["index"])
+        mux_tracks = selected
+        for tr in mux_tracks:
+            cmd += ["-map", f"0:a:{tr['index']}"]
     else:
-        cmd += ["-map", "0:a:0?"]
+        if info["has_audio"]:
+            cmd += ["-map", f"0:a:{chosen_audio}"]
+            if 0 <= chosen_audio < len(tracks):
+                mux_tracks = [tracks[chosen_audio]]
+        else:
+            cmd += ["-map", "0:a:0?"]
+
     cmd += ["-avoid_negative_ts", "make_zero"]
 
     need_init_mp4 = False
-    if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
-        mode = "copy-h264"
-        cmd += [
-            "-c:v", "copy",
-            "-bsf:v", "h264_mp4toannexb",
-            *audio_args,
-            "-f", "hls",
-            "-hls_init_time", "1",
-            "-hls_time", "2",
-            "-hls_list_size", "0",
-            "-hls_playlist_type", "event",
-            "-hls_flags", "independent_segments+temp_file",
-            "-hls_segment_filename", "seg_%05d.ts",
-            "index.m3u8",
+    playlist_name = "master.m3u8" if use_multi else "index.m3u8"
+
+    if use_multi:
+        if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
+            mode = "copy-h264-multi"
+            cmd += ["-c:v", "copy"]
+        elif v_codec in ("hevc", "h265"):
+            mode = "copy-hevc-multi"
+            cmd += ["-c:v", "copy", "-tag:v", "hvc1"]
+        else:
+            mode = f"transcode-h264-multi({v_codec}/{pix_fmt})"
+            cmd += [
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-crf", "22", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                "-level", "4.1", "-g", "48", "-keyint_min", "24",
+            ]
+        for k, tr in enumerate(mux_tracks):
+            cmd += _audio_encode_args(tr, out_idx=k)
+
+        vsm_parts = [
+            f"a:{k},agroup:aud,language:{to_hls_iso_lang(tr.get('lang', 'und'))},name:aud{k},default:{'YES' if tr['index'] == chosen_audio else 'NO'}"
+            for k, tr in enumerate(mux_tracks)
         ]
-    elif v_codec in ("hevc", "h265"):
-        mode = "copy-hevc"
-        need_init_mp4 = True
+        vsm_parts.append("v:0,agroup:aud,name:vid")
+
         cmd += [
-            "-c:v", "copy",
-            "-tag:v", "hvc1",
-            *audio_args,
             "-f", "hls",
             "-hls_init_time", "1",
             "-hls_time", "2",
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
             "-hls_segment_type", "fmp4",
-            "-hls_fmp4_init_filename", "init.mp4",
+            "-hls_fmp4_init_filename", "init_%v.mp4",
             "-hls_flags", "independent_segments+temp_file",
-            "-hls_segment_filename", "seg_%05d.m4s",
-            "index.m3u8",
+            "-master_pl_name", "master.m3u8",
+            "-var_stream_map", " ".join(vsm_parts),
+            "-hls_segment_filename", "seg_%v_%05d.m4s",
+            "stream_%v.m3u8",
         ]
     else:
-        mode = f"transcode-h264({v_codec}/{pix_fmt})"
-        cmd += [
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-tune", "zerolatency",
-            "-crf", "22",
-            "-pix_fmt", "yuv420p",
-            "-profile:v", "high",
-            "-level", "4.1",
-            "-g", "48",
-            "-keyint_min", "24",
-            *audio_args,
-            "-f", "hls",
-            "-hls_init_time", "1",
-            "-hls_time", "2",
-            "-hls_list_size", "0",
-            "-hls_playlist_type", "event",
-            "-hls_flags", "independent_segments+temp_file",
-            "-hls_segment_filename", "seg_%05d.ts",
-            "index.m3u8",
-        ]
+        chosen_meta = tracks[chosen_audio] if 0 <= chosen_audio < len(tracks) else {}
+        a_args = _audio_encode_args(chosen_meta, out_idx=None)
+        if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
+            mode = "copy-h264"
+            cmd += [
+                "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", *a_args,
+                "-f", "hls", "-hls_init_time", "1", "-hls_time", "2",
+                "-hls_list_size", "0", "-hls_playlist_type", "event",
+                "-hls_flags", "independent_segments+temp_file",
+                "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
+            ]
+        elif v_codec in ("hevc", "h265"):
+            mode = "copy-hevc"
+            need_init_mp4 = True
+            cmd += [
+                "-c:v", "copy", "-tag:v", "hvc1", *a_args,
+                "-f", "hls", "-hls_init_time", "1", "-hls_time", "2",
+                "-hls_list_size", "0", "-hls_playlist_type", "event",
+                "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
+                "-hls_flags", "independent_segments+temp_file",
+                "-hls_segment_filename", "seg_%05d.m4s", "index.m3u8",
+            ]
+        else:
+            mode = f"transcode-h264({v_codec}/{pix_fmt})"
+            cmd += [
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-crf", "22", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                "-level", "4.1", "-g", "48", "-keyint_min", "24", *a_args,
+                "-f", "hls", "-hls_init_time", "1", "-hls_time", "2",
+                "-hls_list_size", "0", "-hls_playlist_type", "event",
+                "-hls_flags", "independent_segments+temp_file",
+                "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
+            ]
 
-    # Extraction simultanée des jusqu'à 3 premières pistes texte intégrées au MKV (FR en priorité)
+    # Extraction simultanée des jusqu'à 4 pistes texte intégrées au MKV (FR Complet en #0 !)
     extracted_subs = []
-    for st in sub_tracks[:3]:
+    for st in sub_tracks[:4]:
         sub_fname = f"sub_{st['index']}.vtt"
-        cmd += [
-            "-map", f"0:s:{st['index']}",
-            "-c:s", "webvtt",
-            "-f", "webvtt",
-            sub_fname,
-        ]
+        cmd += ["-map", f"0:s:{st['index']}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", sub_fname]
         extracted_subs.append({
             "index": st["index"],
             "lang": st["lang"],
@@ -375,7 +527,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
             "url": f"/hls/{sid}/{sub_fname}",
         })
 
-    print(f"[HLS] Session {sid} | mode={mode} | audio=#{chosen_audio} | subs={len(extracted_subs)} | ss={start_sec:.1f}s")
+    log(f"[HLS] Session {sid} | mode={mode} | defAudio=#{chosen_audio} | mux={len(mux_tracks)} | subs={len(extracted_subs)} | ss={start_sec:.1f}s")
     log_path = sdir / "ffmpeg.log"
     log_file = open(log_path, "wb")
     proc = subprocess.Popen(cmd, cwd=str(sdir), stdout=subprocess.DEVNULL, stderr=log_file)
@@ -387,8 +539,10 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         "proc": proc,
         "log_file": log_file,
         "mode": mode,
+        "playlist_name": playlist_name,
         "selected_audio": chosen_audio,
         "audio_tracks": tracks,
+        "mux_audio_tracks": mux_tracks,
         "subtitle_tracks": extracted_subs,
         "start_sec": start_sec,
         "duration": info["duration"],
@@ -398,13 +552,24 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     deadline = time.time() + 22.0
     ready = False
     while time.time() < deadline:
-        if playlist_path.exists():
-            txt = playlist_path.read_text(encoding="utf-8", errors="ignore")
-            has_seg = "seg_00000." in txt
-            has_init = (not need_init_mp4) or (sdir / "init.mp4").is_file()
-            if has_seg and has_init:
-                ready = True
-                break
+        if use_multi:
+            vid_p = sdir / "stream_vid.m3u8"
+            init_vid = sdir / "init_vid.mp4"
+            aud_inits_ok = all((sdir / f"init_aud{k}.mp4").is_file() and (sdir / f"stream_aud{k}.m3u8").is_file() for k in range(len(mux_tracks)))
+            if vid_p.is_file() and init_vid.is_file() and aud_inits_ok:
+                vtxt = vid_p.read_text(encoding="utf-8", errors="ignore")
+                if "seg_vid_00000." in vtxt:
+                    ready = True
+                    break
+        else:
+            playlist_path = sdir / "index.m3u8"
+            if playlist_path.exists():
+                txt = playlist_path.read_text(encoding="utf-8", errors="ignore")
+                has_seg = "seg_00000." in txt
+                has_init = (not need_init_mp4) or (sdir / "init.mp4").is_file()
+                if has_seg and has_init:
+                    ready = True
+                    break
         if proc.poll() is not None:
             break
         time.sleep(0.10)
@@ -413,7 +578,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         err_tail = ""
         try:
             log_file.flush()
-            err_tail = log_path.read_text(encoding="utf-8", errors="ignore")[-400:]
+            err_tail = log_path.read_text(encoding="utf-8", errors="ignore")[-500:]
         except Exception:
             pass
         if proc.poll() is None:
@@ -427,18 +592,21 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         except Exception:
             pass
         shutil.rmtree(sdir, ignore_errors=True)
-        # Si -ss a échoué, retente proprement à t=0 avant d'abandonner !
+        # Repli automatique : si multi-audio échoue sur un fichier atypique, retente en single_audio
+        if use_multi:
+            log(f"[HLS] Mode multi-audio échoué ({sid}), repli single_audio...")
+            return start_hls_session(url, audio_idx=audio_idx, start_sec=start_sec, single_audio=True)
         if start_sec >= 2.0:
-            print(f"[HLS] Reprise ss={start_sec}s échouée, repli sur t=0s...")
-            return start_hls_session(url, audio_idx=audio_idx, start_sec=0.0)
-        print(f"[HLS] Échec démarrage session {sid}: {err_tail}")
+            log(f"[HLS] Reprise ss={start_sec}s échouée, repli sur t=0s...")
+            return start_hls_session(url, audio_idx=audio_idx, start_sec=0.0, single_audio=single_audio)
+        log(f"[HLS] Échec démarrage session {sid}: {err_tail}")
         raise RuntimeError(f"HLS non démarré ({mode}): {err_tail.strip() or 'flux inaccessible'}")
 
     with SESSIONS_LOCK:
         SESSIONS[sid] = sess
         cleanup_old_sessions(keep_sid=sid)
 
-    print(f"[HLS] Session {sid} prête ({mode}) !")
+    log(f"[HLS] Session {sid} prête ({mode}) -> {playlist_name} !")
     return sess
 
 
@@ -447,13 +615,14 @@ class HLSHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         first = str(args[0]) if args else ""
-        if "/seg_" not in first:
-            print(f"[HTTP] {self.address_string()} - {format % args}")
+        if "/seg_" not in first and "/GET /health" not in first and '"GET /health ' not in first:
+            log(f"[HTTP] {self.address_string()} - {format % args}")
 
     def send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Expose-Headers", "X-Subs-Complete")
 
     def do_OPTIONS(self):
         try:
@@ -466,18 +635,37 @@ class HLSHandler(BaseHTTPRequestHandler):
 
     def send_json(self, obj: dict, status: int = 200):
         try:
-            body = json.dumps(obj).encode("utf-8")
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
 
-    def serve_file(self, path: pathlib.Path, content_type: str | None = None, no_cache: bool = False):
+    def send_bytes(self, raw: bytes, content_type: str, no_cache: bool = False, extra_headers: dict | None = None):
+        try:
+            self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Accept-Ranges", "bytes")
+            if no_cache:
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            pass
+
+    def serve_file(self, path: pathlib.Path, content_type: str | None = None, no_cache: bool = False, extra_headers: dict | None = None):
         if not path.is_file():
             try:
                 self.send_error(404, "Not found")
@@ -487,16 +675,7 @@ class HLSHandler(BaseHTTPRequestHandler):
         try:
             data = path.read_bytes()
             ctype = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-            self.send_response(200)
-            self.send_cors_headers()
-            self.send_header("Content-Type", ctype)
-            self.send_header("Accept-Ranges", "bytes")
-            if no_cache:
-                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(data)
+            self.send_bytes(data, ctype, no_cache=no_cache, extra_headers=extra_headers)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
 
@@ -511,10 +690,12 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "2.5.0",
+                "version": "3.0.0",
                 "hls": True,
                 "multiAudio": True,
+                "multiAudioMaster": True,
                 "embeddedSubs": True,
+                "subExtract": True,
             })
             return
 
@@ -525,21 +706,35 @@ class HLSHandler(BaseHTTPRequestHandler):
                 self.send_error(400, "Missing url")
                 return
             try:
-                req = urllib.request.Request(target_url, headers={"User-Agent": "Mozilla/5.0"})
+                req = urllib.request.Request(target_url, headers={"User-Agent": "Mozilla/5.0", "Accept-Encoding": "gzip, identity"})
                 with urllib.request.urlopen(req, timeout=12) as resp:
                     raw = resp.read()
-                self.send_response(200)
-                self.send_cors_headers()
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(raw)
+                text = decode_subtitle_bytes(raw)
+                self.send_bytes(text.encode("utf-8"), "text/plain; charset=utf-8", no_cache=True)
             except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                 pass
             except Exception as e:
-                self.send_error(502, f"Subtitle proxy error: {e}")
+                try:
+                    self.send_error(502, f"Subtitle proxy error: {e}")
+                except Exception:
+                    pass
+            return
+
+        if path == "/sub/extract":
+            qs = urllib.parse.parse_qs(parsed.query)
+            target_url = (qs.get("url") or [""])[0]
+            if not target_url.startswith(("http://", "https://")):
+                self.send_json({"ok": False, "error": "Paramètre url manquant"}, status=400)
+                return
+            try:
+                sess = start_hls_session(target_url, single_audio=True)
+                self.send_json({
+                    "ok": True,
+                    "sessionId": sess["id"],
+                    "subtitleTracks": sess["subtitle_tracks"],
+                })
+            except Exception as e:
+                self.send_json({"ok": False, "error": str(e)}, status=502)
             return
 
         if path == "/hls/start":
@@ -550,19 +745,23 @@ class HLSHandler(BaseHTTPRequestHandler):
                 return
             audio_raw = (qs.get("audio") or [""])[0]
             audio_idx = int(audio_raw) if audio_raw.isdigit() else None
+            single_audio = (qs.get("single") or ["0"])[0] == "1"
             t_raw = (qs.get("t") or ["0"])[0]
             try:
                 start_sec = max(0.0, float(t_raw))
             except Exception:
                 start_sec = 0.0
             try:
-                sess = start_hls_session(target_url, audio_idx=audio_idx, start_sec=start_sec)
+                sess = start_hls_session(target_url, audio_idx=audio_idx, start_sec=start_sec, single_audio=single_audio)
+                mux_tracks = sess.get("mux_audio_tracks") or []
                 self.send_json({
                     "ok": True,
                     "sessionId": sess["id"],
-                    "playlistUrl": f"/hls/{sess['id']}/index.m3u8",
+                    "playlistUrl": f"/hls/{sess['id']}/{sess['playlist_name']}",
                     "mode": sess["mode"],
                     "selectedAudio": sess["selected_audio"],
+                    "multiAudioMuxed": len(mux_tracks) > 1,
+                    "muxedAudioIndices": [t["index"] for t in mux_tracks],
                     "audioTracks": sess["audio_tracks"],
                     "subtitleTracks": sess["subtitle_tracks"],
                     "startOffset": sess["start_sec"],
@@ -580,31 +779,28 @@ class HLSHandler(BaseHTTPRequestHandler):
                     self.send_error(403)
                     return
                 with SESSIONS_LOCK:
-                    if sid in SESSIONS:
-                        SESSIONS[sid]["last_access"] = time.time()
+                    sess = SESSIONS.get(sid)
+                    if sess:
+                        sess["last_access"] = time.time()
                 fpath = HLS_ROOT / sid / fname
-                if fname.endswith(".m3u8"):
-                    # Injecte #EXT-X-START:TIME-OFFSET=0 pour que Safari démarre immédiatement dès le segment 0
+                if fname == "master.m3u8":
+                    if not sess or not sess.get("mux_audio_tracks"):
+                        self.send_error(404, "Not found")
+                        return
+                    fixed = build_master_playlist(sess)
+                    self.send_bytes(fixed.encode("utf-8"), "application/vnd.apple.mpegurl", no_cache=True)
+                elif fname.endswith(".m3u8"):
                     if not fpath.is_file():
                         self.send_error(404, "Not found")
                         return
-                    try:
-                        m3u = fpath.read_text(encoding="utf-8", errors="ignore")
-                        if "#EXT-X-START:" not in m3u and "#EXTM3U" in m3u:
-                            m3u = m3u.replace("#EXTM3U\n", "#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\n", 1)
-                        raw = m3u.encode("utf-8")
-                        self.send_response(200)
-                        self.send_cors_headers()
-                        self.send_header("Content-Type", "application/vnd.apple.mpegurl")
-                        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-                        self.send_header("Content-Length", str(len(raw)))
-                        self.end_headers()
-                        if self.command != "HEAD":
-                            self.wfile.write(raw)
-                    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-                        pass
+                    m3u = fpath.read_text(encoding="utf-8", errors="ignore")
+                    if "#EXT-X-START:" not in m3u and "#EXTM3U" in m3u:
+                        m3u = m3u.replace("#EXTM3U\n", "#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\n", 1)
+                    self.send_bytes(m3u.encode("utf-8"), "application/vnd.apple.mpegurl", no_cache=True)
                 elif fname.endswith(".vtt"):
-                    self.serve_file(fpath, "text/vtt; charset=utf-8", no_cache=True)
+                    proc = (sess or {}).get("proc")
+                    done = "1" if (proc is not None and proc.poll() is not None) else "0"
+                    self.serve_file(fpath, "text/vtt; charset=utf-8", no_cache=True, extra_headers={"X-Subs-Complete": done})
                 elif fname.endswith(".ts"):
                     self.serve_file(fpath, "video/mp2t")
                 elif fname.endswith(".m4s"):
@@ -631,7 +827,6 @@ class QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def handle_error(self, request, client_address):
-        import sys
         _, exc, _ = sys.exc_info()
         if isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)):
             return
@@ -641,8 +836,9 @@ class QuietThreadingHTTPServer(ThreadingHTTPServer):
 if __name__ == "__main__":
     ip = get_lan_ip()
     port = int(os.environ.get("PORT", os.environ.get("PINCEFLIX_PORT", "8787")))
-    print("=" * 68)
-    print(f"Moteur Apple HLS PINCEFLIX v2.5 (Démarrage rapide 2s + AAC copy + MKV subs) port {port}")
-    print(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
-    print("=" * 68)
+    log("=" * 72)
+    log(f"Moteur Apple HLS Multi-Audio PINCEFLIX v3.0 (master.m3u8 + MKV VoiceOver) port {port}")
+    log(f"  - Accès PC (Bureau)       : http://127.0.0.1:{port}/")
+    log(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
+    log("=" * 72)
     QuietThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()

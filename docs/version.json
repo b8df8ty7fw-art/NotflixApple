@@ -1,8 +1,8 @@
 {
-  "version": "2.7.1",
-  "build": 25,
+  "version": "3.0.0",
+  "build": 26,
   "releaseDate": "2026-12-20",
-  "notes": "v2.7.1 : Double-tap gauche/droite (-10s / +10s) style Netflix/YouTube quand VoiceOver est désactivé + boutons -10s/+10s affichés automatiquement quand VoiceOver est activé.",
+  "notes": "v3.0.0 : Refonte complète — vrai Multi-Audio HLS natif Apple (master.m3u8) pour basculer Français ↔ Japonais instantanément (< 0,2 s), sous-titres MKV complets prioritaires (hors forcés) + lecture vocale VoiceOver sur Web & Apps natives, raccourcis & plein écran Bureau PC/Mac.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",

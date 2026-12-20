@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=2.7.1" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.7.1" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=2.7.1" />
-  <link rel="stylesheet" href="styles.css?v=2.7.1" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.0.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.0.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.0.0" />
+  <link rel="stylesheet" href="styles.css?v=3.0.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.7.1" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.0.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -220,7 +220,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v2.7.1</div>
+          <div id="update-status" class="status-text">Version installée : v3.0.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -278,6 +278,9 @@
         <span id="seek-flash-right-txt">+10s</span>
       </div>
 
+      <!-- Toast de confirmation instantané (audio, sous-titres, raccourcis) -->
+      <div id="nf-toast" class="nf-toast hidden" role="status" aria-live="polite"></div>
+
       <!-- Indicateur de chargement épuré style Netflix (sans texte technique) -->
       <div id="nf-spinner" class="nf-spinner hidden" aria-label="Chargement en cours">
         <div class="nf-ring"></div>
@@ -294,7 +297,10 @@
             <div id="player-title" class="nf-title"></div>
             <div id="nf-subtitle-line" class="nf-subline"></div>
           </div>
-          <div style="width:42px;height:42px;flex-shrink:0" aria-hidden="true"></div>
+          <button id="btn-desktop-fullscreen" class="nf-icon-btn desktop-only-btn" type="button" aria-label="Plein écran Bureau">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
+          <div class="mobile-spacer" aria-hidden="true"></div>
         </div>
 
         <div class="nf-hud-center">
@@ -342,6 +348,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
+        <div id="av-live-status" class="av-live-status" role="status" aria-live="polite"></div>
         <div class="nf-av-grid">
           <div class="nf-av-col">
             <div class="nf-col-title">Audio (Langue)</div>
@@ -395,6 +402,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=2.7.1"></script>
+  <script src="app.js?v=3.0.0"></script>
 </body>
 </html>
