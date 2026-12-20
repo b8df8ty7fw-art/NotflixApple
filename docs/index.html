@@ -11,11 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=1.5.0" />
+  <link rel="stylesheet" href="styles.css?v=1.5.1" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
+  <audio id="intro-audio-el" src="intro-audio.mp3" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (RESSERREMENT + ZOOM SUR LE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -119,8 +120,8 @@
 
           <label class="field-label" for="set-intro-sound">Son de l'intro</label>
           <select id="set-intro-sound" class="input">
-            <option value="tudum">Tu-dum Cinéma (recommandé)</option>
-            <option value="krabs">« J'aime l'argent ! » (humour Pinceflix)</option>
+            <option value="custom">Audio PINCEFLIX (« J'aime l'argent »)</option>
+            <option value="tudum">Tu-dum Cinéma</option>
             <option value="mute">Muet</option>
           </select>
 
@@ -171,7 +172,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v1.5.0</div>
+          <div id="update-status" class="status-text">Version installée : v1.5.1</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -229,6 +230,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.5.0"></script>
+  <script src="app.js?v=1.5.1"></script>
 </body>
 </html>

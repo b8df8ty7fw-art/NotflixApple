@@ -3,15 +3,15 @@ import AVFoundation
 import UIKit
 
 enum IntroSoundMode: String, Codable, CaseIterable, Identifiable {
+    case custom = "custom"
     case tudum = "tudum"
-    case krabs = "krabs"
     case mute = "mute"
 
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .tudum: return "Tu-dum Cinéma (recommandé)"
-        case .krabs: return "« J'aime l'argent ! » (humour Pinceflix)"
+        case .custom: return "Audio PINCEFLIX (« J'aime l'argent »)"
+        case .tudum: return "Tu-dum Cinéma"
         case .mute: return "Muet"
         }
     }
@@ -182,13 +182,13 @@ struct IntroView: View {
         switch appState.introSoundMode {
         case .mute:
             return
-        case .krabs:
-            playWav(Self.makeCashRegisterWavData())
-            let u = AVSpeechUtterance(string: "J'aime l'argent !")
-            u.voice = AVSpeechSynthesisVoice(language: "fr-FR")
-            u.pitchMultiplier = 0.78
-            u.rate = 0.54
-            speechSynthesizer.speak(u)
+        case .custom:
+            if let mp3Url = Bundle.main.url(forResource: "intro-audio", withExtension: "mp3"),
+               let data = try? Data(contentsOf: mp3Url) {
+                playWav(data)
+            } else {
+                playWav(Self.makeTudumWavData())
+            }
         case .tudum:
             playWav(Self.makeTudumWavData())
         }

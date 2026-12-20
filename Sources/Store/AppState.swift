@@ -18,7 +18,7 @@ final class AppState: ObservableObject {
     @Published var errorMessage: String?
     @Published var favorites: [MetaPreview] = []
     @Published var playIntroOnLaunch: Bool = true
-    @Published var introSoundMode: IntroSoundMode = .tudum
+    @Published var introSoundMode: IntroSoundMode = .custom
     @Published var autoPlayFirstStream: Bool = true
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech

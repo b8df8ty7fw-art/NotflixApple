@@ -48,14 +48,14 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.5.0";
+  const APP_VERSION = "1.5.1";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
     activeId: localStorage.getItem(STORAGE.activeId) || null,
     favs: loadJSON(STORAGE.favs, []),
     settings: Object.assign(
-      { playIntro: true, introSound: "tudum", autoPlayFirst: true, defaultPlayer: "auto", autoRead: true, mode: "speech", rate: 1.0 },
+      { playIntro: true, introSound: "custom", autoPlayFirst: true, defaultPlayer: "auto", autoRead: true, mode: "speech", rate: 1.0 },
       loadJSON(STORAGE.settings, {})
     ),
     manageMode: false,
@@ -814,36 +814,16 @@
   let introTimer = null;
 
   function playIntroSound() {
-    const mode = state.settings.introSound || "tudum";
+    const mode = state.settings.introSound || "custom";
     if (mode === "mute") return;
 
-    if (mode === "krabs") {
+    if (mode === "custom" || mode === "krabs") {
       try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const now = ctx.currentTime;
-          // Petit "Ka-ching !" métallique de caisse enregistreuse
-          [1318, 1760, 2637].forEach((f, idx) => {
-            const o = ctx.createOscillator();
-            const g = ctx.createGain();
-            o.type = "sine";
-            o.frequency.setValueAtTime(f, now + 0.08 + idx * 0.05);
-            g.gain.setValueAtTime(0.001, now + 0.08 + idx * 0.05);
-            g.gain.exponentialRampToValueAtTime(0.22, now + 0.1 + idx * 0.05);
-            g.gain.exponentialRampToValueAtTime(0.0001, now + 0.65 + idx * 0.05);
-            o.connect(g); g.connect(ctx.destination);
-            o.start(now + 0.08 + idx * 0.05);
-            o.stop(now + 0.7 + idx * 0.05);
-          });
-        }
-        if ("speechSynthesis" in window) {
-          window.speechSynthesis.cancel();
-          const u = new SpeechSynthesisUtterance("J'aime l'argent !");
-          u.lang = "fr-FR";
-          u.pitch = 0.72;
-          u.rate = 1.08;
-          window.speechSynthesis.speak(u);
+        const audioEl = document.getElementById("intro-audio-el");
+        if (audioEl) {
+          audioEl.currentTime = 0;
+          audioEl.volume = 1.0;
+          audioEl.play().catch(() => {});
         }
       } catch {}
       return;
@@ -933,7 +913,7 @@
   const setRate = document.getElementById("set-rate");
 
   setIntro.checked = state.settings.playIntro;
-  setIntroSound.value = state.settings.introSound || "tudum";
+  setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
   setAutoPlay.checked = state.settings.autoPlayFirst;
   setPlayer.value = state.settings.defaultPlayer || "auto";
   setAutoRead.checked = state.settings.autoRead;
