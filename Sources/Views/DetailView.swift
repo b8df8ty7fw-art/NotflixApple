@@ -27,6 +27,7 @@ struct DetailView: View {
 
     @State private var detail: MetaDetail?
     @State private var resolvedTmdbId: Int?
+    @State private var resolvedStreamBaseId: String?
     @State private var frenchEpisodes: [Int: TMDBFrenchEpisode] = [:]
     @State private var isDescExpanded = false
     @State private var showSourcesSection = false
@@ -74,8 +75,26 @@ struct DetailView: View {
         #endif
     }
 
+    private var selectedEpisodeBadge: String? {
+        if let ep = currentEpisodeObj, let s = ep.season, let e = ep.episode {
+            return String(format: "S%02dE%02d", s, e)
+        }
+        if let (s, e) = AppState.extractSeasonEpisode(from: selectedEpisodeId ?? autoResumeEpisodeId) {
+            return String(format: "S%02dE%02d", s, e)
+        }
+        return nil
+    }
+
+    private var playButtonTitle: String {
+        let epPart = selectedEpisodeBadge.map { " \($0)" } ?? ""
+        if savedResumeSeconds > 15 {
+            return "Reprendre\(epPart) (\(formatShortTime(savedResumeSeconds)))"
+        }
+        return "Lecture\(epPart)"
+    }
+
     private var savedResumeSeconds: Double {
-        appState.savedPosition(for: preview.uniqueKey, episodeId: selectedEpisodeId)
+        appState.savedPosition(for: preview.uniqueKey, episodeId: selectedEpisodeId ?? autoResumeEpisodeId)
     }
 
     var body: some View {
@@ -145,16 +164,13 @@ struct DetailView: View {
                                         Button {
                                             launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
                                         } label: {
-                                            Label(
-                                                savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture",
-                                                systemImage: "play.fill"
-                                            )
-                                            .font(isTV ? .headline.bold() : .subheadline.bold())
-                                            .padding(.horizontal, isTV ? 34 : 24)
-                                            .padding(.vertical, isTV ? 16 : 12)
-                                            .background(.white)
-                                            .foregroundStyle(.black)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            Label(playButtonTitle, systemImage: "play.fill")
+                                                .font(isTV ? .headline.bold() : .subheadline.bold())
+                                                .padding(.horizontal, isTV ? 34 : 24)
+                                                .padding(.vertical, isTV ? 16 : 12)
+                                                .background(.white)
+                                                .foregroundStyle(.black)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
                                         }
                                         #if os(tvOS)
                                         .buttonStyle(.card)
@@ -162,7 +178,33 @@ struct DetailView: View {
                                         .buttonStyle(.plain)
                                         #endif
                                     } else if isLoading {
-                                        ProgressView().tint(.red)
+                                        HStack(spacing: 10) {
+                                            ProgressView().tint(.red)
+                                            Text("Recherche des sources...")
+                                                .font(isTV ? .callout.bold() : .caption.bold())
+                                                .foregroundStyle(.white.opacity(0.85))
+                                        }
+                                        .padding(.horizontal, 18)
+                                        .padding(.vertical, 12)
+                                        .background(Color.white.opacity(0.14))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    } else {
+                                        Button {
+                                            Task { await retryCurrentStreams() }
+                                        } label: {
+                                            Label("Réessayer les sources", systemImage: "arrow.clockwise")
+                                                .font(isTV ? .headline.bold() : .subheadline.bold())
+                                                .padding(.horizontal, isTV ? 26 : 18)
+                                                .padding(.vertical, isTV ? 16 : 12)
+                                                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                                .foregroundStyle(.white)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(.card)
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
                                     }
 
                                     Button {
@@ -229,23 +271,33 @@ struct DetailView: View {
                                 Button {
                                     launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
                                 } label: {
-                                    Label(
-                                        savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture",
-                                        systemImage: "play.fill"
-                                    )
-                                    .font(.headline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 13)
-                                    .background(.white)
-                                    .foregroundStyle(.black)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    Label(playButtonTitle, systemImage: "play.fill")
+                                        .font(.headline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 13)
+                                        .background(.white)
+                                        .foregroundStyle(.black)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native et sous-titres vocaux.")
                             } else if isLoading {
-                                ProgressView()
+                                ProgressView("Recherche des sources...")
                                     .tint(.red)
                                     .padding(.vertical, 10)
+                            } else {
+                                Button {
+                                    Task { await retryCurrentStreams() }
+                                } label: {
+                                    Label("Réessayer la recherche de sources", systemImage: "arrow.clockwise")
+                                        .font(.subheadline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 12)
+                                        .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                        .foregroundStyle(.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
                             }
 
                             HStack(spacing: 10) {
@@ -419,17 +471,19 @@ struct DetailView: View {
 
                                         Button {
                                             selectedEpisodeId = ep.id
-                                            Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
+                                            Task {
+                                                await loadStreamsAndSubtitles(
+                                                    for: ep.id,
+                                                    season: ep.season,
+                                                    episode: ep.episode,
+                                                    autoPlay: appState.autoPlayFirstStream
+                                                )
+                                            }
                                         } label: {
                                             VStack(alignment: .leading, spacing: 10) {
                                                 ZStack {
-                                                    AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
-                                                        switch phase {
-                                                        case .success(let image):
-                                                            image.resizable().aspectRatio(contentMode: .fill)
-                                                        default:
-                                                            Rectangle().fill(Color.white.opacity(0.1))
-                                                        }
+                                                    CachedAsyncImage(urlString: thumb) {
+                                                        Rectangle().fill(Color.white.opacity(0.1))
                                                     }
                                                     .frame(width: 340, height: 192)
                                                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -487,18 +541,20 @@ struct DetailView: View {
 
                                     Button {
                                         selectedEpisodeId = ep.id
-                                        Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
+                                        Task {
+                                            await loadStreamsAndSubtitles(
+                                                for: ep.id,
+                                                season: ep.season,
+                                                episode: ep.episode,
+                                                autoPlay: appState.autoPlayFirstStream
+                                            )
+                                        }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 8) {
                                             HStack(spacing: 14) {
                                                 ZStack {
-                                                    AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
-                                                        switch phase {
-                                                        case .success(let image):
-                                                            image.resizable().aspectRatio(contentMode: .fill)
-                                                        default:
-                                                            Rectangle().fill(Color.white.opacity(0.1))
-                                                        }
+                                                    CachedAsyncImage(urlString: thumb) {
+                                                        Rectangle().fill(Color.white.opacity(0.1))
                                                     }
                                                     .frame(width: 168, height: 95)
                                                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -552,18 +608,20 @@ struct DetailView: View {
 
                                     Button {
                                         selectedEpisodeId = ep.id
-                                        Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
+                                        Task {
+                                            await loadStreamsAndSubtitles(
+                                                for: ep.id,
+                                                season: ep.season,
+                                                episode: ep.episode,
+                                                autoPlay: appState.autoPlayFirstStream
+                                            )
+                                        }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 8) {
                                             HStack(spacing: 12) {
                                                 ZStack {
-                                                    AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
-                                                        switch phase {
-                                                        case .success(let image):
-                                                            image.resizable().aspectRatio(contentMode: .fill)
-                                                        default:
-                                                            Rectangle().fill(Color.white.opacity(0.1))
-                                                        }
+                                                    CachedAsyncImage(urlString: thumb) {
+                                                        Rectangle().fill(Color.white.opacity(0.1))
                                                     }
                                                     .frame(width: epThumbWidth, height: epThumbHeight)
                                                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -732,19 +790,45 @@ struct DetailView: View {
         detail = enriched.detail
         resolvedTmdbId = enriched.tmdbId
         streamLookupId = enriched.streamId
+        resolvedStreamBaseId = enriched.streamId
         appState.updateHistoryItemPreview(enrichedPreview)
+
+        let resumeSE = AppState.extractSeasonEpisode(from: autoResumeEpisodeId)
 
         if let videos = enriched.detail.videos, !videos.isEmpty {
             let seasons = videos.compactMap(\.season)
             let preferredSeason = seasons.filter { $0 > 0 }.min() ?? seasons.min() ?? 1
 
-            if let resumeEp = autoResumeEpisodeId,
-               let match = videos.first(where: { $0.id == resumeEp }) {
-                selectedSeason = match.season ?? preferredSeason
-                selectedEpisodeId = match.id
-                await loadFrenchSeason(selectedSeason)
-                await loadStreamsAndSubtitles(for: match.id, autoPlay: autoPlayOnOpen)
-                return
+            // Correspondance par ID exact OU par (saison, épisode) (indispensable quand Nuvio utilise `tmdb:12971:4:13` et AIOStreams `tt0214341:4:13` ou `tt0121220:4:13` !)
+            if let resumeEp = autoResumeEpisodeId {
+                let match = videos.first(where: { $0.id == resumeEp })
+                    ?? resumeSE.flatMap { (s, e) in
+                        videos.first(where: { ($0.season ?? 1) == s && ($0.episode ?? 0) == e })
+                    }
+                if let match {
+                    selectedSeason = match.season ?? preferredSeason
+                    selectedEpisodeId = match.id
+                    await loadFrenchSeason(selectedSeason)
+                    await loadStreamsAndSubtitles(
+                        for: match.id,
+                        season: match.season,
+                        episode: match.episode,
+                        autoPlay: autoPlayOnOpen
+                    )
+                    return
+                } else if let (s, e) = resumeSE {
+                    selectedSeason = s
+                    let syntheticId = "\(streamLookupId):\(s):\(e)"
+                    selectedEpisodeId = syntheticId
+                    await loadFrenchSeason(selectedSeason)
+                    await loadStreamsAndSubtitles(
+                        for: syntheticId,
+                        season: s,
+                        episode: e,
+                        autoPlay: autoPlayOnOpen
+                    )
+                    return
+                }
             }
 
             selectedSeason = preferredSeason
@@ -756,29 +840,106 @@ struct DetailView: View {
 
             if let ep = firstSeasonEp {
                 selectedEpisodeId = ep.id
-                await loadStreamsAndSubtitles(for: ep.id, autoPlay: autoPlayOnOpen)
+                await loadStreamsAndSubtitles(
+                    for: ep.id,
+                    season: ep.season,
+                    episode: ep.episode,
+                    autoPlay: autoPlayOnOpen
+                )
                 return
             }
         }
+
+        // Série sans liste d'épisodes mais ouverte depuis « Reprendre la lecture » (ex. S04E13) : lancer quand même la recherche !
+        if let resumeEp = autoResumeEpisodeId, let (s, e) = resumeSE {
+            selectedSeason = s
+            let target = streamLookupId.hasPrefix("tt") ? "\(streamLookupId):\(s):\(e)" : resumeEp
+            selectedEpisodeId = target
+            await loadStreamsAndSubtitles(for: target, season: s, episode: e, autoPlay: autoPlayOnOpen)
+            return
+        }
+
         await loadStreamsAndSubtitles(for: streamLookupId, autoPlay: autoPlayOnOpen)
     }
 
-    private func loadStreamsAndSubtitles(for targetId: String, autoPlay: Bool = false) async {
+    private func retryCurrentStreams() async {
+        let ep = currentEpisodeObj
+        let se = ep.flatMap { e -> (Int, Int)? in
+            guard let s = e.season, let n = e.episode else { return nil }
+            return (s, n)
+        } ?? AppState.extractSeasonEpisode(from: selectedEpisodeId ?? autoResumeEpisodeId)
+        let target = selectedEpisodeId ?? resolvedStreamBaseId ?? detail?.imdb_id ?? preview.id
+        await loadStreamsAndSubtitles(for: target, season: se?.0, episode: se?.1, autoPlay: false)
+    }
+
+    private func buildStreamCandidates(for targetId: String, season: Int?, episode: Int?) -> [String] {
+        var candidates: [String] = []
+        func add(_ raw: String?) {
+            guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return }
+            if !candidates.contains(s) { candidates.append(s) }
+        }
+
+        if let s = season, let e = episode {
+            // Priorité aux identifiants IMDb `tt...:s:e` (AIOStreams / Torrentio / Comet / MediaFusion), puis IDs alternatifs & TMDB
+            if targetId.hasPrefix("tt") { add(targetId) }
+            if let baseId = resolvedStreamBaseId, baseId.hasPrefix("tt") { add("\(baseId):\(s):\(e)") }
+            if let imdb = detail?.imdb_id, imdb.hasPrefix("tt") { add("\(imdb):\(s):\(e)") }
+            if let vidPrefix = detail?.videos?.first?.id.split(separator: ":").first.map(String.init), vidPrefix.hasPrefix("tt") {
+                add("\(vidPrefix):\(s):\(e)")
+            }
+            add(targetId)
+            if let baseId = resolvedStreamBaseId { add("\(baseId):\(s):\(e)") }
+            add("\(preview.id):\(s):\(e)")
+            add(autoResumeEpisodeId)
+        } else {
+            if let baseId = resolvedStreamBaseId, baseId.hasPrefix("tt") { add(baseId) }
+            if let imdb = detail?.imdb_id, imdb.hasPrefix("tt") { add(imdb) }
+            add(targetId)
+            add(resolvedStreamBaseId)
+            add(preview.id)
+        }
+        return candidates
+    }
+
+    private func loadStreamsAndSubtitles(for targetId: String, season: Int? = nil, episode: Int? = nil, autoPlay: Bool = false) async {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
-        async let fetchedStreams = StremioClient.shared.fetchStreams(base: base, type: preview.type, id: targetId)
-        async let fetchedSubs = try? StremioClient.shared.fetchSubtitles(base: base, type: preview.type, id: targetId)
+        let se = (season != nil && episode != nil)
+            ? (season!, episode!)
+            : AppState.extractSeasonEpisode(from: targetId)
+        let candidates = buildStreamCandidates(for: targetId, season: se?.0, episode: se?.1)
+        let streamType = (preview.type == "movie") ? "movie" : "series"
 
-        do {
-            streams = try await fetchedStreams
-        } catch {
-            errorMessage = error.localizedDescription
+        var foundStreams: [StremioStream] = []
+        var winningId = candidates.first ?? targetId
+        var lastError: String?
+
+        for cand in candidates {
+            do {
+                let res = try await StremioClient.shared.fetchStreams(base: base, type: streamType, id: cand)
+                if !res.isEmpty {
+                    foundStreams = res
+                    winningId = cand
+                    break
+                }
+            } catch {
+                lastError = error.localizedDescription
+            }
         }
 
-        let subs = await fetchedSubs ?? []
+        streams = foundStreams
+        if foundStreams.isEmpty, let lastError {
+            errorMessage = lastError
+        }
+
+        // Sous-titres sur l'ID IMDb gagnant (ou le premier candidat `tt...` pour OpenSubtitles v3)
+        let subTarget = winningId.hasPrefix("tt")
+            ? winningId
+            : (candidates.first(where: { $0.hasPrefix("tt") }) ?? winningId)
+        let subs = (try? await StremioClient.shared.fetchSubtitles(base: base, type: streamType, id: subTarget)) ?? []
         subtitles = subs
         selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
 

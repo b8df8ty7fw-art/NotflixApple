@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.7.2";
+  const APP_VERSION = "3.7.3";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -1109,10 +1109,21 @@
     const seasons = [...rawSeasons.filter(s => s > 0), ...rawSeasons.filter(s => s === 0)];
     let selectedSeason = seasons.length ? seasons[0] : 1;
 
+    const parseSeasonEp = (rawId) => {
+      if (!rawId || !String(rawId).includes(":")) return null;
+      const parts = String(rawId).split(":");
+      if (parts.length < 3) return null;
+      const s = Number(parts[parts.length - 2]);
+      const e = Number(parts[parts.length - 1]);
+      return (Number.isFinite(s) && Number.isFinite(e)) ? { s, e } : null;
+    };
+    const resumeSE = parseSeasonEp(resumeEpisodeId);
+
     let selectedEp = null;
     if (videos.length) {
       if (resumeEpisodeId) {
-        selectedEp = videos.find(v => v.id === resumeEpisodeId) || null;
+        selectedEp = videos.find(v => v.id === resumeEpisodeId)
+          || (resumeSE ? videos.find(v => (v.season ?? 1) === resumeSE.s && (v.episode ?? 0) === resumeSE.e) : null);
         if (selectedEp) selectedSeason = selectedEp.season ?? selectedSeason;
       }
       if (!selectedEp) {
@@ -1120,9 +1131,13 @@
       }
     }
 
-    let targetId = selectedEp ? selectedEp.id : (meta.streamLookupId || meta.id);
-    state.currentEpisodeId = selectedEp ? selectedEp.id : null;
-    state.currentEpisodeTitle = selectedEp ? formatEpLabel(selectedEp) : null;
+    let targetId = selectedEp
+      ? selectedEp.id
+      : (resumeSE && meta.streamLookupId ? `${meta.streamLookupId}:${resumeSE.s}:${resumeSE.e}` : (resumeEpisodeId || meta.streamLookupId || meta.id));
+    state.currentEpisodeId = selectedEp ? selectedEp.id : (resumeEpisodeId || null);
+    state.currentEpisodeTitle = selectedEp
+      ? formatEpLabel(selectedEp)
+      : (resumeSE ? `S${String(resumeSE.s).padStart(2, "0")}E${String(resumeSE.e).padStart(2, "0")}` : null);
 
     async function renderDetailBody() {
       const favLabel = isFav(preview) ? "✓ Ma liste" : "+ Ma liste";
@@ -1244,19 +1259,51 @@
       const quickBtn = document.getElementById("btn-quick-play");
       listEl.innerHTML = '<div class="status-text">Recherche des flux AIOStreams...</div>';
 
-      const [stRes, subRes] = await Promise.allSettled([
-        fetchJson(`${base}/stream/${meta.type}/${encodeURIComponent(id)}.json`),
-        fetchJson(`${base}/subtitles/${meta.type}/${encodeURIComponent(id)}.json`)
+      const se = parseSeasonEp(id);
+      const candidates = [];
+      const addCand = (v) => { if (v && !candidates.includes(v)) candidates.push(v); };
+      if (se) {
+        if (String(id).startsWith("tt")) addCand(id);
+        if (meta.streamLookupId && String(meta.streamLookupId).startsWith("tt")) addCand(`${meta.streamLookupId}:${se.s}:${se.e}`);
+        if (meta.imdb_id && String(meta.imdb_id).startsWith("tt")) addCand(`${meta.imdb_id}:${se.s}:${se.e}`);
+        const firstVidPrefix = videos[0]?.id?.split(":")[0];
+        if (firstVidPrefix && firstVidPrefix.startsWith("tt")) addCand(`${firstVidPrefix}:${se.s}:${se.e}`);
+        addCand(id);
+        if (meta.streamLookupId) addCand(`${meta.streamLookupId}:${se.s}:${se.e}`);
+        addCand(`${preview.id}:${se.s}:${se.e}`);
+        if (resumeEpisodeId) addCand(resumeEpisodeId);
+      } else {
+        if (meta.streamLookupId && String(meta.streamLookupId).startsWith("tt")) addCand(meta.streamLookupId);
+        if (meta.imdb_id && String(meta.imdb_id).startsWith("tt")) addCand(meta.imdb_id);
+        addCand(id);
+        addCand(meta.streamLookupId);
+        addCand(preview.id);
+      }
+
+      const streamType = meta.type === "movie" ? "movie" : "series";
+      let rawStreams = [];
+      let winningId = candidates[0] || id;
+      for (const cand of candidates) {
+        try {
+          const stData = await fetchJson(`${base}/stream/${streamType}/${encodeURIComponent(cand)}.json`);
+          const valid = (stData?.streams || []).filter(s => s.url && /^https?:\/\//i.test(s.url));
+          if (valid.length) { rawStreams = valid; winningId = cand; break; }
+        } catch {}
+      }
+
+      const subTarget = String(winningId).startsWith("tt") ? winningId : (candidates.find(c => String(c).startsWith("tt")) || winningId);
+      const [subRes] = await Promise.allSettled([
+        fetchJson(`${base}/subtitles/${streamType}/${encodeURIComponent(subTarget)}.json`)
       ]);
 
       const subs = (subRes.status === "fulfilled" ? (subRes.value.subtitles || []) : [])
         .sort((a, b) => (isFrenchLang(b.lang) ? 1 : 0) - (isFrenchLang(a.lang) ? 1 : 0));
       state.currentSubtitles = subs;
       state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
-    state.selectedSubLabel = "";
-    state.userSubPref = "auto";
-    state.multiAudioMuxed = false;
-    state.muxedAudioIndices = [];
+      state.selectedSubLabel = "";
+      state.userSubPref = "auto";
+      state.multiAudioMuxed = false;
+      state.muxedAudioIndices = [];
 
       subEl.innerHTML = "";
       if (subs.length) {
@@ -1281,9 +1328,6 @@
 
       const subCountEl = document.getElementById("detail-subs-count");
       if (subCountEl) subCountEl.textContent = subs.length ? `ST (${subs.filter(s => isFrenchLang(s.lang)).length} FR)` : "ST (MKV auto)";
-
-      const rawStreams = (stRes.status === "fulfilled" ? (stRes.value.streams || []) : [])
-        .filter(s => s.url && /^https?:\/\//i.test(s.url));
 
       const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
       const hasRemux = Boolean(getActiveGateway());

@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.7.2",
-          "date": "2026-12-21T00:14:00+01:00",
-          "localizedDescription": "v3.7.2 : Fix blocage focus dans Qui est-ce ?, interface Au hasard 100 % fixe sans saut de bouton, et synopsis/titres/épisodes 100 % en français partout.",
+          "version": "3.7.3",
+          "date": "2026-12-21T00:22:00+01:00",
+          "localizedDescription": "v3.7.3 : Correction de la reprise d'épisodes et films depuis « Reprendre la lecture » (correspondance par saison/épisode + recherche multi-ID IMDb/TMDB pour toujours proposer le bouton Lecture/Reprendre).",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

@@ -345,14 +345,34 @@ final class AppState: ObservableObject {
     }
 
     func savedPosition(for itemKey: String, episodeId: String?) -> Double {
-        if let ep = episodeId,
-           let match = watchHistory.first(where: { $0.episodeId == ep && $0.progressFraction < 0.94 }) {
-            return match.positionSeconds
+        let targetSE = Self.extractSeasonEpisode(from: episodeId)
+        if let ep = episodeId {
+            if let match = watchHistory.first(where: { $0.episodeId == ep && $0.progressFraction < 0.94 }) {
+                return match.positionSeconds
+            }
+            // Correspondance par (saison, épisode) même si l'ID diffère entre tmdb:12971:4:13 et tt0214341:4:13 !
+            if let (s, e) = targetSE,
+               let match = watchHistory.first(where: {
+                   guard $0.item.uniqueKey == itemKey, $0.progressFraction < 0.94,
+                         let se = Self.extractSeasonEpisode(from: $0.episodeId) else { return false }
+                   return se.0 == s && se.1 == e
+               }) {
+                return match.positionSeconds
+            }
         }
         if let match = watchHistory.first(where: { $0.item.uniqueKey == itemKey && $0.episodeId == episodeId && $0.progressFraction < 0.94 }) {
             return match.positionSeconds
         }
         return 0
+    }
+
+    static func extractSeasonEpisode(from episodeId: String?) -> (Int, Int)? {
+        guard let episodeId else { return nil }
+        let parts = episodeId.split(separator: ":")
+        guard parts.count >= 3,
+              let s = Int(parts[parts.count - 2]),
+              let e = Int(parts[parts.count - 1]) else { return nil }
+        return (s, e)
     }
 
     func clearWatchHistory() {
