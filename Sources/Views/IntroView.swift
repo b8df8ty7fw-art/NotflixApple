@@ -51,21 +51,26 @@ struct IntroView: View {
         }
         .onAppear {
             playSynthesizedTudum()
-            withAnimation(.easeOut(duration: 0.85)) {
+            withAnimation(.easeOut(duration: 0.6)) {
                 opacity = 1.0
-                scale = 1.0
-                ribbonOpacity = 0.65
-                ribbonSpread = 1.25
+                scale = 1.05
+                ribbonOpacity = 0.25
+                ribbonSpread = 0.7
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.45) {
-                withAnimation(.easeIn(duration: 0.7)) {
-                    scale = 1.35
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                withAnimation(.timingCurve(0.32, 0.0, 0.18, 1.0, duration: 1.2)) {
+                    scale = 12.0
                     opacity = 0.0
-                    ribbonSpread = 2.6
+                    ribbonSpread = 5.5
+                    ribbonOpacity = 0.95
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.9) {
+                withAnimation(.easeOut(duration: 0.45)) {
                     ribbonOpacity = 0.0
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
                 completeIntro()
             }
         }

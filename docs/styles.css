@@ -331,43 +331,47 @@ button, a.btn-secondary {
 .player-hint { font-size: 0.85rem; color: var(--muted); }
 .external-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* ==================== INTRO CINÉMATIQUE NOTFLIX ==================== */
+/* ==================== INTRO CINÉMATIQUE NOTFLIX (ZOOM FAÇON NETFLIX) ==================== */
 .intro-overlay {
   position: fixed; inset: 0; z-index: 200; background: #000;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
+  perspective: 900px;
 }
-.intro-logo-wrap { position: relative; z-index: 2; }
+.intro-logo-wrap { position: relative; z-index: 2; will-change: transform, opacity; }
 .intro-wordmark {
-  font-size: clamp(3rem, 11vw, 6.2rem); font-weight: 900; letter-spacing: 0.14em;
-  color: #e50914; text-shadow: 0 0 42px rgba(229, 9, 20, 0.72);
-  animation: notflixZoom 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  font-size: clamp(3.2rem, 12vw, 6.8rem); font-weight: 900; letter-spacing: 0.16em;
+  color: #e50914; text-shadow: 0 0 36px rgba(229, 9, 20, 0.85), 0 0 80px rgba(229, 9, 20, 0.45);
+  animation: notflixDeepZoom 2.4s cubic-bezier(0.32, 0, 0.18, 1) forwards;
 }
 .intro-ribbons {
-  position: absolute; inset: 0; display: flex; justify-content: center; gap: 18px;
-  opacity: 0; animation: ribbonsReveal 2.2s ease-out forwards;
+  position: absolute; inset: 0; display: flex; justify-content: center; gap: 14px;
+  opacity: 0; will-change: transform, opacity;
+  animation: ribbonsNetflixZoom 2.4s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
 }
 .ribbon {
-  width: 14px; height: 120vh; filter: blur(8px); transform: translateY(-10vh);
+  width: 16px; height: 130vh; filter: blur(6px); transform: translateY(-15vh);
 }
-.r1 { background: linear-gradient(180deg, transparent, #e50914, transparent); }
-.r2 { background: linear-gradient(180deg, transparent, #ff5e3a, transparent); }
-.r3 { background: linear-gradient(180deg, transparent, #ffffff, transparent); }
-.r4 { background: linear-gradient(180deg, transparent, #3b82f6, transparent); }
-.r5 { background: linear-gradient(180deg, transparent, #e50914, transparent); }
+.r1 { background: linear-gradient(180deg, transparent, #e50914 45%, #ff2a2a 55%, transparent); }
+.r2 { background: linear-gradient(180deg, transparent, #ff6b2b 45%, #ffd166 55%, transparent); }
+.r3 { background: linear-gradient(180deg, transparent, #ffffff 45%, #e50914 55%, transparent); }
+.r4 { background: linear-gradient(180deg, transparent, #38bdf8 45%, #818cf8 55%, transparent); }
+.r5 { background: linear-gradient(180deg, transparent, #e50914 45%, #991b1b 55%, transparent); }
 
 .intro-skip {
   position: absolute; right: 18px; bottom: calc(20px + var(--safe-bottom));
   z-index: 4; color: var(--muted);
 }
 
-@keyframes notflixZoom {
-  0% { opacity: 0; transform: scale(0.72); letter-spacing: 0.3em; }
-  35% { opacity: 1; transform: scale(1.0); letter-spacing: 0.14em; }
-  75% { opacity: 1; transform: scale(1.08); }
-  100% { opacity: 0; transform: scale(1.38); }
+@keyframes notflixDeepZoom {
+  0%   { opacity: 0; transform: scale(0.65); letter-spacing: 0.34em; }
+  22%  { opacity: 1; transform: scale(1.0);  letter-spacing: 0.16em; }
+  52%  { opacity: 1; transform: scale(1.12); letter-spacing: 0.14em; }
+  82%  { opacity: 0.9; transform: scale(6.5); letter-spacing: 0.06em; }
+  100% { opacity: 0; transform: scale(14);   letter-spacing: 0.02em; }
 }
-@keyframes ribbonsReveal {
-  0% { opacity: 0; transform: scaleX(0.4); }
-  45% { opacity: 0.65; transform: scaleX(1.2); }
-  100% { opacity: 0; transform: scaleX(2.6); }
+@keyframes ribbonsNetflixZoom {
+  0%   { opacity: 0; transform: scaleX(0.25) scaleY(0.9); }
+  42%  { opacity: 0.15; transform: scaleX(0.55) scaleY(1.0); }
+  68%  { opacity: 0.95; transform: scaleX(1.8) scaleY(1.15); }
+  100% { opacity: 0; transform: scaleX(5.5) scaleY(1.3); }
 }

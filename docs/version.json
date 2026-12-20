@@ -1,7 +1,7 @@
 {
-  "version": "1.4.1",
-  "build": 6,
-  "notes": "Correctif lecteur MKV Safari iOS (ouverture directe VLC/Outplayer/Infuse + lecteur par défaut) et correctif intro/cache PWA.",
+  "version": "1.4.2",
+  "build": 7,
+  "notes": "Nouvelle intro zoom profond façon Netflix sur toutes les versions + lecteur MKV VLC/Outplayer/Infuse.",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa",
   "webAppUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/"

@@ -48,7 +48,7 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.4.1";
+  const APP_VERSION = "1.4.2";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -857,7 +857,7 @@
     };
     const skipBtn = clone.querySelector("#btn-skip-intro");
     if (skipBtn) skipBtn.addEventListener("click", finish);
-    introTimer = setTimeout(finish, 2250);
+    introTimer = setTimeout(finish, 2450);
   }
 
   // ==================== VÉRIFICATION & MISE À JOUR INTÉGRÉE ====================
