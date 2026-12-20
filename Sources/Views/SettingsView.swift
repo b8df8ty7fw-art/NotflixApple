@@ -49,10 +49,61 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @State private var newName = ""
     @State private var newURL = ""
+    @State private var nuvioEmailInput = ""
+    @State private var nuvioPasswordInput = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Synchronisation Compte Nuvio (Apple TV / iPhone / iPad / Mac / Web)") {
+                    if let email = appState.nuvioEmail {
+                        HStack {
+                            Label(email, systemImage: "checkmark.icloud.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            if appState.isSyncingNuvio {
+                                ProgressView()
+                            }
+                        }
+                        if !appState.nuvioSyncStatus.isEmpty {
+                            Text(appState.nuvioSyncStatus)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Synchroniser profils, historique et liste maintenant") {
+                            Task { await appState.syncWithNuvio(pullProfiles: true) }
+                        }
+                        .disabled(appState.isSyncingNuvio)
+
+                        Button("Déconnecter le compte Nuvio", role: .destructive) {
+                            appState.signOutNuvio()
+                        }
+                    } else {
+                        Text("Connectez votre compte Nuvio pour retrouver automatiquement tous vos profils, vos addons AIOStreams et reprendre vos épisodes entre Apple TV, iPhone, iPad, Mac et PC.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("E-mail du compte Nuvio", text: $nuvioEmailInput)
+                            #if os(iOS)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                        SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
+                        if !appState.nuvioSyncStatus.isEmpty {
+                            Text(appState.nuvioSyncStatus)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter à Nuvio") {
+                            let e = nuvioEmailInput
+                            let p = nuvioPasswordInput
+                            nuvioPasswordInput = ""
+                            Task { await appState.signInNuvio(email: e, password: p) }
+                        }
+                        .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+                    }
+                }
+
                 Section("Ma liste (\(appState.favorites.count))") {
                     if appState.favorites.isEmpty {
                         Text("Votre liste est vide.")

@@ -43,6 +43,9 @@ final class AppState: ObservableObject {
     @Published var showProfilePicker: Bool = true
     @Published var showIntroNow: Bool = true
     @Published var pendingDeepLink: DeepLinkTarget?
+    @Published var nuvioEmail: String? = nil
+    @Published var isSyncingNuvio: Bool = false
+    @Published var nuvioSyncStatus: String = ""
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
@@ -132,6 +135,7 @@ final class AppState: ObservableObject {
         if savedScale > 0 {
             subtitleFontScale = savedScale
         }
+        nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
     }
 
     func saveAccessibilitySettings() {
@@ -178,6 +182,13 @@ final class AppState: ObservableObject {
         }
         persist()
         syncTopShelfCache()
+
+        if nuvioEmail != nil {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            Task {
+                try? await NuvioSyncService.shared.pushWatchProgress(profileIndex: profIdx, progress: entry)
+            }
+        }
     }
 
     func savedPosition(for itemKey: String, episodeId: String?) -> Double {
@@ -370,6 +381,183 @@ final class AppState: ObservableObject {
             favorites.insert(item, at: 0)
         }
         persist()
+        if nuvioEmail != nil {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let favSnapshot = favorites
+            Task {
+                try? await NuvioSyncService.shared.pushLibrary(profileIndex: profIdx, items: favSnapshot)
+            }
+        }
+    }
+
+    // MARK: - Synchronisation Compte Nuvio (Apple TV / iPhone / iPad / Mac / Web)
+    func signInNuvio(email: String, password: String) async {
+        isSyncingNuvio = true
+        nuvioSyncStatus = "Connexion à Nuvio..."
+        defer { isSyncingNuvio = false }
+        do {
+            let sess = try await NuvioSyncService.shared.signIn(email: email, password: password)
+            nuvioEmail = sess.email
+            nuvioSyncStatus = "Connecté ! Import des profils et de l'historique..."
+            await syncWithNuvio(pullProfiles: true)
+            if activeProfile != nil {
+                showProfilePicker = false
+                await refreshHome()
+            }
+        } catch {
+            nuvioSyncStatus = "Erreur : \(error.localizedDescription)"
+        }
+    }
+
+    func signOutNuvio() {
+        NuvioSyncService.shared.signOut()
+        nuvioEmail = nil
+        nuvioSyncStatus = "Déconnecté de Nuvio."
+    }
+
+    func syncWithNuvio(pullProfiles: Bool = false) async {
+        guard nuvioEmail != nil else { return }
+        isSyncingNuvio = true
+        defer { isSyncingNuvio = false }
+
+        do {
+            if pullProfiles {
+                let imported = try await NuvioSyncService.shared.pullProfilesWithAddons()
+                if !imported.isEmpty {
+                    for (rp, manifestURL) in imported {
+                        if let idx = profiles.firstIndex(where: {
+                            $0.nuvioProfileIndex == rp.profileIndex
+                                || $0.name.caseInsensitiveCompare(rp.name) == .orderedSame
+                                || $0.manifestURL == manifestURL
+                        }) {
+                            profiles[idx].name = rp.name.isEmpty ? profiles[idx].name : rp.name
+                            profiles[idx].manifestURL = manifestURL
+                            if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            profiles[idx].nuvioProfileIndex = rp.profileIndex
+                        } else {
+                            profiles.append(AddonProfile(
+                                name: rp.name.isEmpty ? "Profil \(rp.profileIndex)" : rp.name,
+                                manifestURL: manifestURL,
+                                colorHex: rp.avatarColorHex ?? "#B91C1C",
+                                tmdbApiKey: nil,
+                                nuvioProfileIndex: rp.profileIndex
+                            ))
+                        }
+                    }
+                    if activeProfileId == nil || !profiles.contains(where: { $0.id == activeProfileId }) {
+                        activeProfileId = profiles.first?.id
+                    }
+                    persist()
+                }
+            }
+
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+
+            // 1) Synchronisation « Ma liste » (Library)
+            if let remoteLib = try? await NuvioSyncService.shared.pullLibrary(profileIndex: profIdx), !remoteLib.isEmpty {
+                var byKey: [String: MetaPreview] = Dictionary(uniqueKeysWithValues: favorites.map { ($0.uniqueKey, $0) })
+                for item in remoteLib {
+                    let preview = MetaPreview(
+                        id: item.contentId,
+                        type: item.contentType,
+                        name: item.name.isEmpty ? item.contentId : item.name,
+                        poster: item.poster,
+                        background: item.background,
+                        description: item.description,
+                        releaseInfo: item.releaseInfo,
+                        imdbRating: item.imdbRating.map { String(format: "%.1f", $0) },
+                        genres: item.genres
+                    )
+                    if byKey[preview.uniqueKey] == nil {
+                        byKey[preview.uniqueKey] = preview
+                        favorites.append(preview)
+                    }
+                }
+            }
+
+            // 2) Synchronisation « Reprendre la lecture » (WatchProgress)
+            if let remoteProgress = try? await NuvioSyncService.shared.pullWatchProgress(profileIndex: profIdx) {
+                let localMap = Dictionary(uniqueKeysWithValues: watchHistory.map { ($0.item.uniqueKey, $0) })
+                let catalogPool = homeRows.flatMap(\.items) + heroSlides.map(\.item) + favorites
+                let catalogByKey = Dictionary(catalogPool.map { ($0.uniqueKey, $0) }, uniquingKeysWith: { first, _ in first })
+
+                var merged: [String: WatchProgress] = localMap
+                for rec in remoteProgress {
+                    let posSec = Double(rec.position) / 1000.0
+                    let durSec = Double(rec.duration) / 1000.0
+                    guard posSec >= 10, durSec > 30 else { continue }
+                    let frac = posSec / durSec
+                    guard frac < 0.94 else { continue }
+
+                    let key = "\(rec.contentType):\(rec.contentId)"
+                    let remoteDate = Date(timeIntervalSince1970: Double(rec.lastWatched) / 1000.0)
+                    if let existing = merged[key], existing.updatedAt >= remoteDate {
+                        continue
+                    }
+
+                    let epId: String?
+                    let epTitle: String?
+                    if rec.contentType == "series" || rec.season != nil || rec.episode != nil {
+                        if let s = rec.season, let e = rec.episode {
+                            epId = rec.videoId.contains(":") ? rec.videoId : "\(rec.contentId):\(s):\(e)"
+                            epTitle = String(format: "S%02dE%02d", s, e)
+                        } else {
+                            epId = rec.videoId
+                            epTitle = nil
+                        }
+                    } else {
+                        epId = nil
+                        epTitle = nil
+                    }
+
+                    var preview = localMap[key]?.item ?? catalogByKey[key]
+                    if preview == nil, let base = activeBaseURL,
+                       let meta = try? await StremioClient.shared.fetchMeta(base: base, type: rec.contentType, id: rec.contentId) {
+                        preview = MetaPreview(
+                            id: meta.id,
+                            type: meta.type,
+                            name: meta.name,
+                            poster: meta.poster,
+                            background: meta.background,
+                            description: meta.description,
+                            releaseInfo: meta.releaseInfo,
+                            imdbRating: meta.imdbRating,
+                            genres: meta.genres
+                        )
+                    }
+                    let finalPreview = preview ?? MetaPreview(
+                        id: rec.contentId,
+                        type: rec.contentType,
+                        name: rec.contentId,
+                        poster: nil,
+                        background: nil,
+                        description: nil,
+                        releaseInfo: nil,
+                        imdbRating: nil,
+                        genres: nil
+                    )
+
+                    merged[key] = WatchProgress(
+                        item: finalPreview,
+                        episodeId: epId,
+                        episodeTitle: epTitle,
+                        positionSeconds: posSec,
+                        durationSeconds: durSec,
+                        updatedAt: remoteDate
+                    )
+                }
+
+                watchHistory = Array(merged.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
+            }
+
+            persist()
+            syncTopShelfCache()
+            let fmt = DateFormatter()
+            fmt.timeStyle = .short
+            nuvioSyncStatus = "Synchronisé avec Nuvio (\(fmt.string(from: Date())))"
+        } catch {
+            nuvioSyncStatus = "Synchro Nuvio : \(error.localizedDescription)"
+        }
     }
 
     func isFavorite(_ item: MetaPreview) -> Bool {
@@ -439,6 +627,9 @@ final class AppState: ObservableObject {
             self.heroSlides = slides
             self.homeHero = slides.first?.item ?? rows.first?.items.first
             syncTopShelfCache()
+            if nuvioEmail != nil {
+                Task { await syncWithNuvio(pullProfiles: false) }
+            }
         } catch {
             self.errorMessage = error.localizedDescription
         }

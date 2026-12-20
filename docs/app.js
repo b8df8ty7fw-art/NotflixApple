@@ -74,7 +74,10 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.4.0";
+  const APP_VERSION = "3.5.0";
+  const NUVIO_URL = "https://api.nuvio.tv";
+  const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
+  const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -202,6 +205,7 @@
     };
     state.history = [entry, ...state.history.filter(h => h.key !== itemKey)].slice(0, 20);
     saveState();
+    nuvioPushProgress(entry).catch(() => {});
   }
 
   function getSavedResume(item, episodeId) {
@@ -2683,9 +2687,237 @@
     }
   }
 
+  // ==================== SYNCHRONISATION COMPTE NUVIO (MULTI-APPAREILS) ====================
+  function loadNuvioSession() {
+    try { return JSON.parse(localStorage.getItem(NUVIO_SESSION_KEY) || "null"); } catch { return null; }
+  }
+  function saveNuvioSession(sess) {
+    if (sess) localStorage.setItem(NUVIO_SESSION_KEY, JSON.stringify(sess));
+    else localStorage.removeItem(NUVIO_SESSION_KEY);
+  }
+  function updateNuvioUi(msg) {
+    const sess = loadNuvioSession();
+    const stEl = document.getElementById("nuvio-sync-status");
+    const fields = document.getElementById("nuvio-login-fields");
+    const btnIn = document.getElementById("btn-nuvio-login");
+    const btnSync = document.getElementById("btn-nuvio-sync");
+    const btnOut = document.getElementById("btn-nuvio-logout");
+    const btnProf = document.getElementById("btn-profile-nuvio");
+    if (sess && sess.email) {
+      if (fields) fields.classList.add("hidden");
+      if (btnIn) btnIn.classList.add("hidden");
+      if (btnSync) btnSync.classList.remove("hidden");
+      if (btnOut) btnOut.classList.remove("hidden");
+      if (btnProf) btnProf.textContent = `Synchro Nuvio : ${sess.email}`;
+      if (stEl) stEl.textContent = msg || `✅ Connecté à Nuvio (${sess.email}) — profils, historique et liste synchronisés.`;
+    } else {
+      if (fields) fields.classList.remove("hidden");
+      if (btnIn) btnIn.classList.remove("hidden");
+      if (btnSync) btnSync.classList.add("hidden");
+      if (btnOut) btnOut.classList.add("hidden");
+      if (btnProf) btnProf.textContent = "Connecter compte Nuvio (Synchro)";
+      if (stEl && msg) stEl.textContent = msg;
+    }
+  }
+  async function getNuvioToken() {
+    let sess = loadNuvioSession();
+    if (!sess) return null;
+    if (sess.expiresAt && Date.now() < sess.expiresAt - 30000) return sess.accessToken;
+    try {
+      const r = await fetch(`${NUVIO_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: { "apikey": NUVIO_APIKEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: sess.refreshToken })
+      });
+      if (!r.ok) { saveNuvioSession(null); updateNuvioUi("Session Nuvio expirée, reconnectez-vous."); return null; }
+      const d = await r.json();
+      sess = {
+        email: d.user?.email || sess.email,
+        accessToken: d.access_token,
+        refreshToken: d.refresh_token,
+        expiresAt: Date.now() + Math.max(60, (d.expires_in || 3600) - 60) * 1000
+      };
+      saveNuvioSession(sess);
+      return sess.accessToken;
+    } catch { return sess.accessToken; }
+  }
+  async function nuvioRpc(name, params = {}) {
+    const tok = await getNuvioToken();
+    if (!tok) throw new Error("Non connecté à Nuvio");
+    const r = await fetch(`${NUVIO_URL}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${tok}`, "Content-Type": "application/json" },
+      body: JSON.stringify(params)
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const txt = await r.text();
+    return txt ? JSON.parse(txt) : null;
+  }
+  async function nuvioPushProgress(entry) {
+    const sess = loadNuvioSession();
+    if (!sess || !entry || !entry.item) return;
+    const profIdx = activeProfile()?.nuvioProfileIndex || 1;
+    let season = null, episode = null;
+    if (entry.episodeId && entry.episodeId.includes(":")) {
+      const p = entry.episodeId.split(":");
+      const s = Number(p[p.length - 2]), e = Number(p[p.length - 1]);
+      if (Number.isFinite(s) && Number.isFinite(e)) { season = s; episode = e; }
+    }
+    const progressKey = (season != null && episode != null) ? `${entry.item.id}_s${season}e${episode}` : entry.item.id;
+    await nuvioRpc("sync_push_watch_progress", {
+      p_profile_id: profIdx,
+      p_entries: [{
+        content_id: entry.item.id,
+        content_type: entry.item.type,
+        video_id: entry.episodeId || entry.item.id,
+        season,
+        episode,
+        position: Math.round((entry.position || 0) * 1000),
+        duration: Math.round((entry.duration || 0) * 1000),
+        last_watched: entry.updatedAt || Date.now(),
+        progress_key: progressKey
+      }]
+    });
+  }
+  async function nuvioSyncAll(pullProfiles = false) {
+    const tok = await getNuvioToken();
+    if (!tok) return;
+    updateNuvioUi("Synchronisation avec Nuvio en cours...");
+    try {
+      if (pullProfiles) {
+        const remoteProfiles = (await nuvioRpc("sync_pull_profiles", {})) || [];
+        remoteProfiles.sort((a, b) => (a.profile_index || 0) - (b.profile_index || 0));
+        const addonCache = {};
+        for (const rp of remoteProfiles) {
+          const effIdx = rp.uses_primary_addons ? 1 : rp.profile_index;
+          if (!addonCache[effIdx]) {
+            const ar = await fetch(`${NUVIO_URL}/rest/v1/addons?profile_id=eq.${effIdx}&order=sort_order.asc&select=url`, {
+              headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${tok}` }
+            });
+            const rows = ar.ok ? await ar.json() : [];
+            addonCache[effIdx] = rows.map(x => {
+              const u = String(x.url || "").trim().replace(/\/+$/, "");
+              return u.endsWith("/manifest.json") ? u : `${u}/manifest.json`;
+            });
+          }
+          const urls = addonCache[effIdx] || [];
+          const manifestUrl = urls.find(u => u.toLowerCase().includes("aiostreams")) || urls.find(u => !u.toLowerCase().includes("cinemeta")) || urls[0];
+          if (!manifestUrl) continue;
+          const existing = state.profiles.find(p => p.nuvioProfileIndex === rp.profile_index || p.manifestUrl === manifestUrl || (p.name || "").toLowerCase() === (rp.name || "").toLowerCase());
+          if (existing) {
+            existing.name = rp.name || existing.name;
+            existing.manifestUrl = manifestUrl;
+            if (rp.avatar_color_hex) existing.color = rp.avatar_color_hex;
+            existing.nuvioProfileIndex = rp.profile_index;
+          } else {
+            state.profiles.push({
+              id: `nuvio_${rp.profile_index}_${Date.now()}`,
+              name: rp.name || `Profil ${rp.profile_index}`,
+              manifestUrl,
+              tmdbKey: "",
+              color: rp.avatar_color_hex || AVATAR_COLORS[(rp.profile_index - 1) % AVATAR_COLORS.length].bg,
+              nuvioProfileIndex: rp.profile_index
+            });
+          }
+        }
+        if (!state.activeId && state.profiles.length) state.activeId = state.profiles[0].id;
+        saveState();
+        renderProfiles();
+      }
+      const profIdx = activeProfile()?.nuvioProfileIndex || 1;
+      const remoteLib = (await nuvioRpc("sync_pull_library", { p_profile_id: profIdx, p_limit: 200, p_offset: 0 })) || [];
+      const favKeys = new Set(state.favs.map(f => `${f.type}:${f.id}`));
+      for (const it of remoteLib) {
+        const k = `${it.content_type}:${it.content_id}`;
+        if (!favKeys.has(k)) {
+          favKeys.add(k);
+          state.favs.push({
+            id: it.content_id, type: it.content_type, name: it.name || it.content_id,
+            poster: it.poster || null, background: it.background || null,
+            description: it.description || null, releaseInfo: it.release_info || null,
+            imdbRating: it.imdb_rating != null ? String(it.imdb_rating) : null, genres: it.genres || []
+          });
+        }
+      }
+      const remoteProg = (await nuvioRpc("sync_pull_watch_progress", { p_profile_id: profIdx, p_limit: 50 })) || [];
+      const histMap = new Map(state.history.map(h => [h.key, h]));
+      const poolMap = new Map([...state.allCatalogItems, ...state.favs].map(i => [`${i.type}:${i.id}`, i]));
+      const base = activeProfile() ? baseUrl(activeProfile().manifestUrl) : "";
+      for (const rec of remoteProg) {
+        const pos = (rec.position || 0) / 1000, dur = (rec.duration || 0) / 1000;
+        if (pos < 10 || dur < 30 || (pos / dur) >= 0.94) continue;
+        const key = `${rec.content_type}:${rec.content_id}`;
+        const ts = rec.last_watched || Date.now();
+        const prev = histMap.get(key);
+        if (prev && (prev.updatedAt || 0) >= ts) continue;
+        let item = prev?.item || poolMap.get(key);
+        if (!item && base) {
+          try {
+            const m = await fetchJson(`${base}/meta/${rec.content_type}/${encodeURIComponent(rec.content_id)}.json`);
+            if (m && m.meta) item = m.meta;
+          } catch {}
+        }
+        item = item || { id: rec.content_id, type: rec.content_type, name: rec.content_id };
+        const epId = (rec.season != null && rec.episode != null)
+          ? (String(rec.video_id || "").includes(":") ? rec.video_id : `${rec.content_id}:${rec.season}:${rec.episode}`)
+          : (rec.content_type === "series" ? rec.video_id : null);
+        const epTitle = (rec.season != null && rec.episode != null)
+          ? `S${String(rec.season).padStart(2, "0")}E${String(rec.episode).padStart(2, "0")}` : null;
+        histMap.set(key, { key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: ts });
+      }
+      state.history = Array.from(histMap.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 20);
+      saveState();
+      const nowTxt = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      updateNuvioUi(`✅ Synchronisé avec Nuvio (${loadNuvioSession()?.email} • ${nowTxt})`);
+    } catch (e) {
+      updateNuvioUi(`⚠️ Synchro Nuvio : ${e.message || e}`);
+    }
+  }
+  document.getElementById("btn-nuvio-login")?.addEventListener("click", async () => {
+    const email = (document.getElementById("input-nuvio-email")?.value || "").trim();
+    const pass = document.getElementById("input-nuvio-pass")?.value || "";
+    if (!email || !pass) { updateNuvioUi("Entrez votre e-mail et votre mot de passe Nuvio."); return; }
+    updateNuvioUi("Connexion au compte Nuvio...");
+    try {
+      const r = await fetch(`${NUVIO_URL}/auth/v1/token?grant_type=password`, {
+        method: "POST",
+        headers: { "apikey": NUVIO_APIKEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password: pass })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.access_token) throw new Error(d.error_description || d.msg || `HTTP ${r.status}`);
+      document.getElementById("input-nuvio-pass").value = "";
+      saveNuvioSession({
+        email: d.user?.email || email,
+        accessToken: d.access_token,
+        refreshToken: d.refresh_token,
+        expiresAt: Date.now() + Math.max(60, (d.expires_in || 3600) - 60) * 1000
+      });
+      await nuvioSyncAll(true);
+      if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) loadHome();
+    } catch (e) {
+      updateNuvioUi(`❌ Connexion Nuvio échouée : ${e.message || e}`);
+    }
+  });
+  document.getElementById("btn-nuvio-sync")?.addEventListener("click", async () => {
+    await nuvioSyncAll(true);
+    loadHome();
+  });
+  document.getElementById("btn-nuvio-logout")?.addEventListener("click", () => {
+    saveNuvioSession(null);
+    updateNuvioUi("Déconnecté du compte Nuvio.");
+  });
+  document.getElementById("btn-profile-nuvio")?.addEventListener("click", () => {
+    enterApp(false);
+    switchTab("settings");
+    document.getElementById("nuvio-sync-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+
   applySubtitleBannerSize();
   updateVoiceOverSeekButtons();
+  updateNuvioUi();
   initGatewayAutoConfig();
   showProfileScreen(false);
   checkForAppUpdate(false);
+  if (loadNuvioSession()) nuvioSyncAll(false).catch(() => {});
 })();

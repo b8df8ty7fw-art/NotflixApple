@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.4.0",
-          "date": "2026-12-20T21:15:00+01:00",
-          "localizedDescription": "v3.4.0 : Extracteur sous-titres MKV natif intégré dans l'app (VOSTFR lu par VoiceOver sans serveur ni blocage AllDebrid) + fix écran blanc Apple TV.",
+          "version": "3.5.0",
+          "date": "2026-12-20T21:55:00+01:00",
+          "localizedDescription": "v3.5.0 : Synchronisation Compte Nuvio multi-appareils + extracteur MKV natif VoiceOver sur Apple TV, iPhone, iPad et Mac Apple Silicon.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

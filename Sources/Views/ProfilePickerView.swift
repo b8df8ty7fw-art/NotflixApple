@@ -59,6 +59,9 @@ struct ProfilePickerView: View {
     @State private var draftURL = ""
     @State private var draftTmdbKey = ""
     @State private var draftColor = "#B91C1C"
+    @State private var showNuvioLogin = false
+    @State private var nuvioEmailInput = ""
+    @State private var nuvioPasswordInput = ""
 
     private let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
 
@@ -120,11 +123,24 @@ struct ProfilePickerView: View {
                         }
                     }
 
-                    Button(isManaging ? "Terminé" : "Gérer les profils") {
-                        isManaging.toggle()
+                    HStack(spacing: 16) {
+                        Button(isManaging ? "Terminé" : "Gérer les profils") {
+                            isManaging.toggle()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.gray)
+
+                        Button {
+                            showNuvioLogin = true
+                        } label: {
+                            Label(
+                                appState.nuvioEmail != nil ? "Synchro Nuvio active" : "Connecter compte Nuvio",
+                                systemImage: appState.nuvioEmail != nil ? "checkmark.icloud.fill" : "icloud.and.arrow.down"
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(appState.nuvioEmail != nil ? .green : .red)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(.gray)
 
                     Spacer()
                 }
@@ -191,6 +207,66 @@ struct ProfilePickerView: View {
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Annuler") { showEditor = false }
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showNuvioLogin) {
+                NavigationStack {
+                    Form {
+                        Section("Compte Nuvio (Synchro multi-appareils)") {
+                            if let email = appState.nuvioEmail {
+                                Label("Connecté : \(email)", systemImage: "checkmark.icloud.fill")
+                                    .foregroundStyle(.green)
+                                if !appState.nuvioSyncStatus.isEmpty {
+                                    Text(appState.nuvioSyncStatus)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Button("Synchroniser profils & historique maintenant") {
+                                    Task {
+                                        await appState.syncWithNuvio(pullProfiles: true)
+                                        showNuvioLogin = false
+                                    }
+                                }
+                                Button("Déconnecter", role: .destructive) {
+                                    appState.signOutNuvio()
+                                }
+                            } else {
+                                Text("Connectez votre compte Nuvio pour importer automatiquement vos profils, vos liens AIOStreams et synchroniser votre historique sur tous vos appareils.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("E-mail Nuvio", text: $nuvioEmailInput)
+                                    #if os(iOS)
+                                    .keyboardType(.emailAddress)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    #endif
+                                SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
+                                if !appState.nuvioSyncStatus.isEmpty {
+                                    Text(appState.nuvioSyncStatus)
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                                Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter et importer") {
+                                    let e = nuvioEmailInput
+                                    let p = nuvioPasswordInput
+                                    nuvioPasswordInput = ""
+                                    Task {
+                                        await appState.signInNuvio(email: e, password: p)
+                                        if appState.nuvioEmail != nil {
+                                            showNuvioLogin = false
+                                        }
+                                    }
+                                }
+                                .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+                            }
+                        }
+                    }
+                    .navigationTitle("Compte Nuvio")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Fermer") { showNuvioLogin = false }
                         }
                     }
                 }

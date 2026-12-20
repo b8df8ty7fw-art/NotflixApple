@@ -21,6 +21,7 @@ struct AddonProfile: Identifiable, Codable, Equatable {
     var manifestURL: String
     var colorHex: String? = "#B91C1C"
     var tmdbApiKey: String? = nil
+    var nuvioProfileIndex: Int? = nil
 }
 
 struct StremioManifest: Codable {

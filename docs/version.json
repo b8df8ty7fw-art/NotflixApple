@@ -1,8 +1,8 @@
 {
-  "version": "3.4.0",
-  "build": 32,
+  "version": "3.5.0",
+  "build": 33,
   "releaseDate": "2026-12-20",
-  "notes": "v3.4.0 : Extracteur sous-titres MKV natif en streaming pur Swift intégré dans l'app Apple TV / iPhone / iPad (100 % VOSTFR lus par VoiceOver même PC éteint, 0 blocage AllDebrid) + suppression définitive de l'écran blanc après Masquer sur Apple TV.",
+  "notes": "v3.5.0 : Synchronisation complète via compte Nuvio (profils, addons AIOStreams, historique « Reprendre la lecture » et Ma liste entre Apple TV, iPhone, iPad, Mac et PC) + nouveau logo Mr. Krabs Apple TV + extracteur MKV natif VoiceOver sur tous les appareils Apple.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
