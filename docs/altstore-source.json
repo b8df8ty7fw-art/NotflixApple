@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.3.0",
-          "date": "2026-12-20T11:15:00+01:00",
-          "localizedDescription": "Icône Mr. Krabs plein bord sans bordure blanche, lecteur style Netflix fluide, sous-titres MKV FR + VoiceOver en VO.",
+          "version": "2.4.0",
+          "date": "2026-12-20T11:40:00+01:00",
+          "localizedDescription": "Interface Hero & fiche film/série style Netflix (bouton blanc Lecture, épisodes en français avec miniatures 16:9), VLCKit MKV + VoiceOver.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

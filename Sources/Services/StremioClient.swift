@@ -103,7 +103,7 @@ final class StremioClient {
     }
 
     // MARK: - Enrichissement TMDB en français (fr-FR)
-    func enrichFrench(meta: MetaDetail, apiKey: String?) async -> (detail: MetaDetail, streamId: String) {
+    func enrichFrench(meta: MetaDetail, apiKey: String?) async -> (detail: MetaDetail, streamId: String, tmdbId: Int?) {
         let translatedGenres = Self.translateGenres(meta.genres)
         let baseDetail = MetaDetail(
             id: meta.id,
@@ -120,7 +120,7 @@ final class StremioClient {
         )
 
         guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
-            return (baseDetail, meta.id)
+            return (baseDetail, meta.id, nil)
         }
 
         let isMovie = meta.type == "movie"
@@ -136,7 +136,7 @@ final class StremioClient {
                 tmdbId = isMovie ? find.movie_results?.first?.id : find.tv_results?.first?.id
             }
 
-            guard let resolvedTmdbId = tmdbId else { return (baseDetail, meta.id) }
+            guard let resolvedTmdbId = tmdbId else { return (baseDetail, meta.id, nil) }
             let endpoint = isMovie ? "movie" : "tv"
             let detURL = "https://api.themoviedb.org/3/\(endpoint)/\(resolvedTmdbId)?api_key=\(rawKey)&language=fr-FR&append_to_response=external_ids"
             let det: TMDBDetailResponse = try await fetch(detURL)
@@ -155,10 +155,25 @@ final class StremioClient {
                 runtime: baseDetail.runtime,
                 videos: baseDetail.videos
             )
-            return (frDetail, resolvedImdb ?? meta.id)
+            return (frDetail, resolvedImdb ?? meta.id, resolvedTmdbId)
         } catch {
-            return (baseDetail, meta.id)
+            return (baseDetail, meta.id, tmdbId)
         }
+    }
+
+    func fetchSeasonFrench(tmdbId: Int, season: Int, apiKey: String?) async -> [Int: TMDBFrenchEpisode] {
+        guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
+            return [:]
+        }
+        let url = "https://api.themoviedb.org/3/tv/\(tmdbId)/season/\(season)?api_key=\(rawKey)&language=fr-FR"
+        guard let resp: TMDBSeasonResponse = try? await fetch(url) else { return [:] }
+        var map: [Int: TMDBFrenchEpisode] = [:]
+        for ep in (resp.episodes ?? []) {
+            if let num = ep.episode_number {
+                map[num] = ep
+            }
+        }
+        return map
     }
 
     static func translateCatalogTitle(_ raw: String, type: String) -> String {
@@ -245,6 +260,22 @@ private struct TMDBDetailResponse: Codable {
 
 private struct TMDBGenre: Codable {
     let name: String
+}
+
+struct TMDBFrenchEpisode: Codable {
+    let episode_number: Int?
+    let name: String?
+    let overview: String?
+    let still_path: String?
+    let runtime: Int?
+
+    var stillURL: String? {
+        still_path.map { "https://image.tmdb.org/t/p/w500\($0)" }
+    }
+}
+
+private struct TMDBSeasonResponse: Codable {
+    let episodes: [TMDBFrenchEpisode]?
 }
 
 private struct TMDBExternalIds: Codable {

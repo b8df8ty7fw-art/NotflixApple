@@ -73,7 +73,8 @@
   };
 
   const tmdbCache = new Map();
-  const APP_VERSION = "2.3.0";
+  const tmdbSeasonCache = new Map();
+  const APP_VERSION = "2.4.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -230,6 +231,7 @@
       const resolvedImdb = imdbId || det.external_ids?.imdb_id || det.imdb_id || null;
 
       const patch = {
+        tmdbId: tmdbId,
         name: det.title || det.name || meta.name,
         description: det.overview || meta.description,
         genres: (det.genres || []).length ? det.genres.map(g => g.name) : translateGenres(meta.genres),
@@ -242,6 +244,30 @@
       return Object.assign({}, meta, patch);
     } catch {
       return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
+    }
+  }
+
+  async function fetchTmdbSeasonFrench(tmdbId, seasonNum) {
+    const prof = activeProfile();
+    const key = (prof?.tmdbKey || "").trim();
+    if (!key || !tmdbId) return {};
+    const cKey = `${tmdbId}:${seasonNum}`;
+    if (tmdbSeasonCache.has(cKey)) return tmdbSeasonCache.get(cKey);
+    try {
+      const data = await fetchJson(`https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNum}?api_key=${encodeURIComponent(key)}&language=fr-FR`);
+      const map = {};
+      for (const ep of (data.episodes || [])) {
+        map[ep.episode_number] = {
+          name: ep.name || "",
+          overview: ep.overview || "",
+          still: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : "",
+          runtime: ep.runtime ? `${ep.runtime} min` : ""
+        };
+      }
+      tmdbSeasonCache.set(cKey, map);
+      return map;
+    } catch {
+      return {};
     }
   }
 
@@ -478,20 +504,31 @@
 
   function renderHero(item) {
     const heroEl = document.getElementById("home-hero");
-    heroEl.style.backgroundImage = `url('${item.background || item.poster || ""}')`;
+    const isWide = window.innerWidth >= 720;
+    const bgImg = isWide ? (item.background || item.poster || "") : (item.poster || item.background || "");
+    const genresLine = translateGenres(item.genres).slice(0, 3).join(" • ");
+    const favLabel = isFav(item) ? "✓ Ma liste" : "+ Ma liste";
+    heroEl.style.backgroundImage = `url('${bgImg}')`;
     heroEl.innerHTML = `
       <div class="hero-inner">
         <h2 class="hero-title">${escapeHtml(item.name)}</h2>
-        ${item.description ? `<p class="hero-desc">${escapeHtml(item.description.slice(0, 160))}...</p>` : ""}
-        <div class="modal-actions">
-          <button class="btn-primary" type="button" id="hero-play-btn">▶ Lancer</button>
-          <button class="btn-secondary" type="button" id="hero-open-btn">Plus d'infos & sources</button>
+        ${genresLine ? `<p class="hero-genres">${escapeHtml(genresLine)}</p>` : ""}
+        <div class="hero-actions">
+          <button class="btn-nf-white" type="button" id="hero-play-btn">▶ Lecture</button>
+          <button class="btn-nf-dark" type="button" id="hero-fav-btn">${favLabel}</button>
         </div>
       </div>
     `;
     heroEl.classList.remove("hidden");
+    heroEl.onclick = (e) => {
+      if (e.target.closest("button")) return;
+      openDetail(item, false);
+    };
     document.getElementById("hero-play-btn").addEventListener("click", () => openDetail(item, true));
-    document.getElementById("hero-open-btn").addEventListener("click", () => openDetail(item, false));
+    document.getElementById("hero-fav-btn").addEventListener("click", () => {
+      toggleFav(item);
+      document.getElementById("hero-fav-btn").textContent = isFav(item) ? "✓ Ma liste" : "+ Ma liste";
+    });
   }
 
   function createRowElement(title, items) {
@@ -642,30 +679,56 @@
     state.currentEpisodeTitle = selectedEp ? formatEpLabel(selectedEp) : null;
 
     async function renderDetailBody() {
-      const favLabel = isFav(preview) ? "✓ Dans Ma liste" : "+ Ma liste";
+      const favLabel = isFav(preview) ? "✓ Ma liste" : "+ Ma liste";
       const genresFr = translateGenres(meta.genres);
 
       detailContent.innerHTML = `
         <div class="detail-backdrop" style="background-image:url('${meta.background || meta.poster || ""}')"></div>
         <div class="detail-body">
-          <h2 style="margin:0;font-size:1.6rem">${escapeHtml(meta.name)}</h2>
-          <div class="detail-meta">${[meta.releaseInfo, genresFr.slice(0, 3).join(" • "), meta.imdbRating ? `IMDb ${meta.imdbRating}` : ""].filter(Boolean).join(" • ")}</div>
-          <div class="modal-actions">
-            <button id="btn-quick-play" class="btn-primary hidden" type="button">▶ Lancer la 1re source</button>
-            <button id="btn-detail-fav" class="btn-secondary" type="button">${favLabel}</button>
+          <h2 class="detail-title">${escapeHtml(meta.name)}</h2>
+          <div class="detail-meta">
+            ${meta.imdbRating ? `<span class="detail-rating-pill">★ ${escapeHtml(meta.imdbRating)}</span>` : ""}
+            ${meta.releaseInfo ? `<span>${escapeHtml(meta.releaseInfo)}</span>` : ""}
+            ${genresFr.length ? `<span>${escapeHtml(genresFr.slice(0, 3).join(" • "))}</span>` : ""}
           </div>
-          ${meta.description ? `<p class="detail-desc">${escapeHtml(meta.description)}</p>` : ""}
-          <div id="sub-section"></div>
+          <button id="btn-quick-play" class="detail-play-full hidden" type="button">▶ Lecture</button>
+          <div class="detail-action-bar">
+            <button id="btn-detail-fav" class="detail-action-item" type="button"><span>${isFav(preview) ? "✓" : "＋"}</span><span>${favLabel}</span></button>
+            <button id="btn-detail-toggle-sources" class="detail-action-item" type="button"><span>⚡</span><span id="detail-sources-count">Sources</span></button>
+            <button id="btn-detail-toggle-subs" class="detail-action-item" type="button"><span>💬</span><span id="detail-subs-count">Sous-titres</span></button>
+          </div>
+          ${meta.description ? `
+            <div class="detail-desc-wrap">
+              <p id="detail-desc-text" class="detail-desc clamped">${escapeHtml(meta.description)}</p>
+              <button id="btn-more-desc" class="btn-more-desc" type="button">Voir plus</button>
+            </div>` : ""}
+          <div id="sub-section" class="hidden"></div>
+          <div id="sources-section" class="hidden">
+            <div id="streams-list"><div class="status-text">Recherche des flux...</div></div>
+          </div>
           ${seasons.length ? `<div class="pill-row" id="season-pills"></div><div id="episode-list"></div>` : ""}
-          <h3 style="margin:8px 0 0">Choisir une source</h3>
-          <div id="streams-list"><div class="status-text">Recherche des flux AIOStreams...</div></div>
         </div>
       `;
 
       document.getElementById("btn-detail-fav").addEventListener("click", () => {
         toggleFav(preview);
-        document.getElementById("btn-detail-fav").textContent = isFav(preview) ? "✓ Dans Ma liste" : "+ Ma liste";
+        const on = isFav(preview);
+        document.getElementById("btn-detail-fav").innerHTML = `<span>${on ? "✓" : "＋"}</span><span>${on ? "✓ Ma liste" : "+ Ma liste"}</span>`;
       });
+      document.getElementById("btn-detail-toggle-sources").addEventListener("click", () => {
+        document.getElementById("sources-section").classList.toggle("hidden");
+      });
+      document.getElementById("btn-detail-toggle-subs").addEventListener("click", () => {
+        document.getElementById("sub-section").classList.toggle("hidden");
+      });
+      const moreBtn = document.getElementById("btn-more-desc");
+      if (moreBtn) {
+        moreBtn.addEventListener("click", () => {
+          const pEl = document.getElementById("detail-desc-text");
+          const clamped = pEl.classList.toggle("clamped");
+          moreBtn.textContent = clamped ? "Voir plus" : "Voir moins";
+        });
+      }
 
       if (seasons.length) {
         const pills = document.getElementById("season-pills");
@@ -682,27 +745,42 @@
           });
           pills.appendChild(b);
         });
-        renderEpisodes();
+        await renderEpisodes();
       }
 
       await loadStreamsAndSubs(targetId, forceAutoPlay);
     }
 
-    function renderEpisodes() {
+    async function renderEpisodes() {
       const el = document.getElementById("episode-list");
       if (!el) return;
+      const frMap = await fetchTmdbSeasonFrench(meta.tmdbId, selectedSeason);
       el.innerHTML = "";
       videos.filter(v => (v.season ?? 1) === selectedSeason).forEach(ep => {
+        const fr = frMap[ep.episode] || {};
+        const epNum = ep.episode || 0;
+        const frTitle = fr.name || ep.title || ep.name || `Épisode ${epNum}`;
+        const frOverview = fr.overview || ep.overview || "";
+        const thumb = fr.still || ep.thumbnail || meta.background || meta.poster || "";
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "episode-card";
-        if (state.currentEpisodeId === ep.id) b.style.border = "2px solid #e50914";
-        const label = formatEpLabel(ep);
-        b.innerHTML = `<strong>${escapeHtml(label)}</strong>${ep.overview ? `<small>${escapeHtml(ep.overview.slice(0, 110))}</small>` : ""}`;
+        b.className = "nf-ep-card" + (state.currentEpisodeId === ep.id ? " active-ep" : "");
+        b.innerHTML = `
+          <div class="nf-ep-top">
+            <div class="nf-ep-thumb" style="background-image:url('${escapeHtml(thumb)}')">
+              <span class="nf-ep-play-dot" aria-hidden="true">▶</span>
+            </div>
+            <div class="nf-ep-meta">
+              <span class="nf-ep-title">${epNum}. ${escapeHtml(frTitle)}</span>
+              ${fr.runtime ? `<span class="nf-ep-runtime">${escapeHtml(fr.runtime)}</span>` : ""}
+            </div>
+          </div>
+          ${frOverview ? `<p class="nf-ep-overview">${escapeHtml(frOverview.slice(0, 145))}${frOverview.length > 145 ? "…" : ""}</p>` : ""}
+        `;
         b.addEventListener("click", () => {
           targetId = ep.id;
           state.currentEpisodeId = ep.id;
-          state.currentEpisodeTitle = label;
+          state.currentEpisodeTitle = `S${String(ep.season ?? 1).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`;
           renderEpisodes();
           loadStreamsAndSubs(targetId, state.settings.autoPlayFirst);
         });
@@ -747,12 +825,17 @@
         });
       }
 
+      const subCountEl = document.getElementById("detail-subs-count");
+      if (subCountEl) subCountEl.textContent = subs.length ? `ST (${subs.filter(s => isFrenchLang(s.lang)).length} FR)` : "ST (MKV auto)";
+
       const rawStreams = (stRes.status === "fulfilled" ? (stRes.value.streams || []) : [])
         .filter(s => s.url && /^https?:\/\//i.test(s.url));
 
       const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
       const streams = [...rawStreams].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
       const hasRemux = Boolean(getActiveGateway());
+      const srcCountEl = document.getElementById("detail-sources-count");
+      if (srcCountEl) srcCountEl.textContent = `Sources (${streams.length})`;
 
       listEl.innerHTML = "";
       if (!streams.length) {
@@ -767,7 +850,7 @@
       quickBtn.classList.remove("hidden");
       quickBtn.textContent = resumeSec > 15
         ? `▶ Reprendre (${formatShortTime(resumeSec)})`
-        : `▶ Lancer (${(streams[0].name || "1re source").replace(/\n/g, " ")})`;
+        : "▶ Lecture";
       quickBtn.onclick = () => openPlayerWithList(streams, 0, displayTitle, resumeSec);
 
       streams.forEach((st, idx) => {

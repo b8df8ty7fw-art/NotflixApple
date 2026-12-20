@@ -1,8 +1,8 @@
 {
-  "version": "2.3.0",
-  "build": 19,
+  "version": "2.4.0",
+  "build": 20,
   "releaseDate": "2026-12-20",
-  "notes": "v2.3.0 : Icônes Mr. Krabs sans bordure (iPhone/iPad + bannière Apple TV), sous-titres FR extraits des MKV + proxy anti-CORS pour VoiceOver en VO, tap partout pour masquer les boutons, zéro texte technique.",
+  "notes": "v2.4.0 : Fix critique HEVC init.mp4 (x265 10-bit OK) + redirections CDN, nouvelle interface Hero & fiche film/série style Netflix (bouton blanc Lecture, synopsis compact, épisodes en français avec miniatures 16:9).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",

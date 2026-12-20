@@ -21,6 +21,11 @@ struct DetailView: View {
     var autoResumeEpisodeId: String? = nil
 
     @State private var detail: MetaDetail?
+    @State private var resolvedTmdbId: Int?
+    @State private var frenchEpisodes: [Int: TMDBFrenchEpisode] = [:]
+    @State private var isDescExpanded = false
+    @State private var showSourcesSection = false
+    @State private var showSubsSection = false
     @State private var streams: [StremioStream] = []
     @State private var subtitles: [StremioSubtitle] = []
     @State private var selectedSubtitle: StremioSubtitle?
@@ -101,51 +106,106 @@ struct DetailView: View {
                         .padding()
                     }
 
-                    // Actions
-                    HStack(spacing: 12) {
+                    // Actions style Netflix (grand bouton blanc Lecture + barre d'icônes)
+                    VStack(spacing: 10) {
                         if !playableStreams.isEmpty {
                             Button {
                                 launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
                             } label: {
                                 Label(
-                                    savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture rapide",
+                                    savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture",
                                     systemImage: "play.fill"
                                 )
+                                .font(.headline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(.white)
+                                .foregroundStyle(.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                            .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native, bascule automatique et sous-titres vocaux.")
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native et sous-titres vocaux.")
+                        } else if isLoading {
+                            ProgressView()
+                                .tint(.red)
+                                .padding(.vertical, 10)
                         }
 
-                        Button {
-                            appState.toggleFavorite(preview)
-                        } label: {
-                            Label(appState.isFavorite(preview) ? "Dans Ma liste" : "Ma liste",
-                                  systemImage: appState.isFavorite(preview) ? "checkmark" : "plus")
+                        HStack(spacing: 10) {
+                            Button {
+                                appState.toggleFavorite(preview)
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: appState.isFavorite(preview) ? "checkmark" : "plus")
+                                        .font(.headline)
+                                    Text("Ma liste")
+                                        .font(.caption2.bold())
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(Color.white.opacity(0.08))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                withAnimation { showSourcesSection.toggle() }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.headline)
+                                    Text("Sources (\(playableStreams.count))")
+                                        .font(.caption2.bold())
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(showSourcesSection ? Color.red.opacity(0.3) : Color.white.opacity(0.08))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                withAnimation { showSubsSection.toggle() }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: "captions.bubble.fill")
+                                        .font(.headline)
+                                    Text("ST (\(subtitles.filter(\.isFrench).count) FR)")
+                                        .font(.caption2.bold())
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(showSubsSection ? Color.red.opacity(0.3) : Color.white.opacity(0.08))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.bordered)
                     }
                     .padding(.horizontal)
 
+                    // Synopsis compact (3 lignes + Voir plus)
                     if let desc = detail?.description ?? preview.description, !desc.isEmpty {
-                        Text(desc)
-                            .font(.body)
-                            .foregroundStyle(.white.opacity(0.9))
-                            .padding(.horizontal)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(desc)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(isDescExpanded ? nil : 3)
+                            Button(isDescExpanded ? "Voir moins" : "Voir plus") {
+                                withAnimation { isDescExpanded.toggle() }
+                            }
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal)
                     }
 
-                    // Subtitles selector (for VoiceOver / Spoken French subtitles)
-                    if !subtitles.isEmpty {
+                    // Subtitles selector (collapsible)
+                    if showSubsSection && !subtitles.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Image(systemName: "captions.bubble.fill")
-                                    .foregroundStyle(.red)
-                                Text("Sous-titres adaptés & vocaux (\(subtitles.filter(\.isFrench).count) FR disponibles)")
-                                    .font(.headline)
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(.horizontal)
-
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 10) {
                                     Button("Désactivés") {
@@ -167,7 +227,46 @@ struct DetailView: View {
                         }
                     }
 
-                    // Series episodes selector
+                    // Sources selector (collapsible pour garder l'interface épurée façon Netflix)
+                    if showSourcesSection {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .foregroundStyle(.red)
+                                    .padding(.horizontal)
+                            } else if playableStreams.isEmpty {
+                                Text("Aucun flux trouvé.")
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal)
+                            } else {
+                                ForEach(Array(playableStreams.enumerated()), id: \.element.id) { idx, stream in
+                                    Button {
+                                        launchPlayer(startIndex: idx, resume: savedResumeSeconds > 15)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("#\(idx + 1) • \(stream.displayName)")
+                                                .font(.subheadline.bold())
+                                                .foregroundStyle(.white)
+                                            if !stream.displayDetails.isEmpty {
+                                                Text(stream.displayDetails)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(3)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding()
+                                        .background(Color.white.opacity(0.08))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal)
+                                }
+                            }
+                        }
+                    }
+
+                    // Series episodes selector style Netflix (miniatures 16:9 + titres & résumés FR)
                     if !sortedAllEpisodes.isEmpty {
                         let rawSeasons = Array(Set(sortedAllEpisodes.compactMap(\.season))).sorted()
                         let seasons = rawSeasons.filter { $0 > 0 } + rawSeasons.filter { $0 == 0 }
@@ -177,9 +276,11 @@ struct DetailView: View {
                                     ForEach(seasons, id: \.self) { season in
                                         Button(season == 0 ? "Spéciaux" : "Saison \(season)") {
                                             selectedSeason = season
+                                            Task { await loadFrenchSeason(season) }
                                         }
                                         .buttonStyle(.borderedProminent)
-                                        .tint(selectedSeason == season ? .red : .gray.opacity(0.3))
+                                        .tint(selectedSeason == season ? .white : .gray.opacity(0.3))
+                                        .foregroundStyle(selectedSeason == season ? .black : .white)
                                     }
                                 }
                                 .padding(.horizontal)
@@ -188,89 +289,67 @@ struct DetailView: View {
 
                         let seasonVideos = sortedAllEpisodes.filter { ($0.season ?? 1) == selectedSeason }
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Épisodes (\(seasonVideos.count))")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal)
-
+                        VStack(alignment: .leading, spacing: 14) {
                             ForEach(seasonVideos) { ep in
+                                let fr = ep.episode.flatMap { frenchEpisodes[$0] }
+                                let epNum = ep.episode ?? 0
+                                let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
+                                let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
+                                let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
+
                                 Button {
                                     selectedEpisodeId = ep.id
                                     Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
                                 } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(ep.displayTitle)
-                                                .font(.subheadline.bold())
-                                                .foregroundStyle(.white)
-                                            if let overview = ep.overview, !overview.isEmpty {
-                                                Text(overview)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(2)
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack(spacing: 12) {
+                                            ZStack {
+                                                AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
+                                                    switch phase {
+                                                    case .success(let image):
+                                                        image.resizable().aspectRatio(contentMode: .fill)
+                                                    default:
+                                                        Rectangle().fill(Color.white.opacity(0.1))
+                                                    }
+                                                }
+                                                .frame(width: epThumbWidth, height: epThumbHeight)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                                                Image(systemName: "play.fill")
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(.white)
+                                                    .frame(width: 34, height: 34)
+                                                    .background(Color.black.opacity(0.62))
+                                                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
+                                                    .clipShape(Circle())
                                             }
-                                        }
-                                        Spacer()
-                                        if selectedEpisodeId == ep.id {
-                                            Image(systemName: "play.circle.fill")
-                                                .foregroundStyle(.red)
-                                        }
-                                    }
-                                    .padding()
-                                    .background(Color.white.opacity(selectedEpisodeId == ep.id ? 0.16 : 0.07))
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal)
-                            }
-                        }
-                    }
 
-                    // Streams section
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Sources disponibles (\(playableStreams.count))")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal)
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text("\(epNum). \(epTitle)")
+                                                    .font(.subheadline.bold())
+                                                    .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
+                                                    .lineLimit(2)
+                                                if let rt = fr?.runtime, rt > 0 {
+                                                    Text("\(rt) min")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            Spacer()
+                                        }
 
-                        if isLoading {
-                            ProgressView("Recherche des flux AIOStreams...")
-                                .tint(.red)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal)
-                        } else if let errorMessage {
-                            Text(errorMessage)
-                                .foregroundStyle(.red)
-                                .padding(.horizontal)
-                        } else if playableStreams.isEmpty {
-                            Text("Aucun flux trouvé pour cet identifiant (\(selectedEpisodeId ?? detail?.id ?? preview.id)).")
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal)
-                        } else {
-                            ForEach(Array(playableStreams.enumerated()), id: \.element.id) { idx, stream in
-                                Button {
-                                    launchPlayer(startIndex: idx, resume: savedResumeSeconds > 15)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("#\(idx + 1) • \(stream.displayName)")
-                                            .font(.subheadline.bold())
-                                            .foregroundStyle(.white)
-                                        if !stream.displayDetails.isEmpty {
-                                            Text(stream.displayDetails)
+                                        if let overview = epOverview, !overview.isEmpty {
+                                            Text(overview)
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
-                                                .lineLimit(3)
+                                                .lineLimit(2)
                                         }
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding()
-                                    .background(Color.white.opacity(0.08))
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .padding(.vertical, 6)
                                 }
                                 .buttonStyle(.plain)
                                 .padding(.horizontal)
-                                .accessibilityLabel("Source \(idx + 1), \(stream.displayName), \(stream.displayDetails)")
+                                Divider().background(Color.white.opacity(0.08)).padding(.horizontal)
                             }
                         }
                     }
@@ -291,8 +370,33 @@ struct DetailView: View {
         #if os(tvOS)
         return 420
         #else
-        return 260
+        return 240
         #endif
+    }
+
+    private var epThumbWidth: CGFloat {
+        #if os(tvOS)
+        return 240
+        #else
+        return 132
+        #endif
+    }
+
+    private var epThumbHeight: CGFloat {
+        #if os(tvOS)
+        return 135
+        #else
+        return 74
+        #endif
+    }
+
+    private func loadFrenchSeason(_ season: Int) async {
+        guard let tid = resolvedTmdbId else { return }
+        frenchEpisodes = await StremioClient.shared.fetchSeasonFrench(
+            tmdbId: tid,
+            season: season,
+            apiKey: appState.activeProfile?.tmdbApiKey
+        )
     }
 
     private func formatShortTime(_ secs: Double) -> String {
@@ -349,6 +453,7 @@ struct DetailView: View {
 
         let enriched = await StremioClient.shared.enrichFrench(meta: baseMeta, apiKey: appState.activeProfile?.tmdbApiKey)
         detail = enriched.detail
+        resolvedTmdbId = enriched.tmdbId
         streamLookupId = enriched.streamId
 
         if let videos = enriched.detail.videos, !videos.isEmpty {
@@ -359,11 +464,13 @@ struct DetailView: View {
                let match = videos.first(where: { $0.id == resumeEp }) {
                 selectedSeason = match.season ?? preferredSeason
                 selectedEpisodeId = match.id
+                await loadFrenchSeason(selectedSeason)
                 await loadStreamsAndSubtitles(for: match.id, autoPlay: true)
                 return
             }
 
             selectedSeason = preferredSeason
+            await loadFrenchSeason(selectedSeason)
             let firstSeasonEp = videos
                 .filter { ($0.season ?? 1) == preferredSeason }
                 .sorted { ($0.episode ?? 0) < ($1.episode ?? 0) }

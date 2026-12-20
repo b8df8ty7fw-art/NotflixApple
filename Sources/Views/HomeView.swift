@@ -248,8 +248,17 @@ struct HomeView: View {
 
     @ViewBuilder
     private func heroBanner(_ item: MetaPreview) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: URL(string: item.background ?? item.poster ?? "")) { phase in
+        let isCompactPhone: Bool = {
+            #if os(tvOS)
+            return false
+            #else
+            return hSizeClass != .regular
+            #endif
+        }()
+        let heroImgURL = isCompactPhone ? (item.poster ?? item.background ?? "") : (item.background ?? item.poster ?? "")
+
+        ZStack(alignment: .bottom) {
+            AsyncImage(url: URL(string: heroImgURL)) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().aspectRatio(contentMode: .fill)
@@ -261,50 +270,70 @@ struct HomeView: View {
             .clipped()
             .overlay(
                 LinearGradient(
-                    colors: [.clear, Color.black.opacity(0.35), Color(red: 0.05, green: 0.05, blue: 0.07)],
+                    colors: [.clear, Color.black.opacity(0.32), Color(red: 0.05, green: 0.05, blue: 0.07).opacity(0.96)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: isCompactPhone ? .center : .leading, spacing: 8) {
                 Text(item.name)
                     .font(heroTitleFont)
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(isCompactPhone ? .center : .leading)
                     .lineLimit(2)
 
-                if let desc = item.description, !desc.isEmpty {
-                    Text(desc)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(2)
-                        .frame(maxWidth: 560, alignment: .leading)
+                if let genres = item.genres, !genres.isEmpty {
+                    Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.88))
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     NavigationLink(destination: DetailView(preview: item)) {
-                        Label("Voir & Lancer", systemImage: "play.fill")
+                        Label("Lecture", systemImage: "play.fill")
                             .font(.subheadline.bold())
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                            .frame(maxWidth: isCompactPhone ? .infinity : nil)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                            .background(.white)
+                            .foregroundStyle(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        appState.toggleFavorite(item)
+                    } label: {
+                        Label(appState.isFavorite(item) ? "Ma liste" : "Ma liste",
+                              systemImage: appState.isFavorite(item) ? "checkmark" : "plus")
+                            .font(.subheadline.bold())
+                            .frame(maxWidth: isCompactPhone ? .infinity : nil)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .background(Color.white.opacity(0.22))
                             .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.top, 4)
             }
+            .frame(maxWidth: .infinity, alignment: isCompactPhone ? .center : .leading)
             .padding(18)
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+        )
     }
 
     private var heroHeight: CGFloat {
         #if os(tvOS)
-        return 420
+        return 440
         #else
-        return hSizeClass == .regular ? 310 : 220
+        return hSizeClass == .regular ? 340 : 420
         #endif
     }
 
