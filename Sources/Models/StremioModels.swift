@@ -1,0 +1,127 @@
+import Foundation
+
+struct AddonProfile: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var manifestURL: String
+}
+
+struct StremioManifest: Codable {
+    let id: String
+    let name: String
+    let version: String?
+    let description: String?
+    let catalogs: [CatalogDescriptor]?
+}
+
+struct CatalogDescriptor: Codable, Identifiable, Hashable {
+    let type: String
+    let id: String
+    let name: String?
+    let extra: [CatalogExtra]?
+
+    var uniqueKey: String { "\(type)|\(id)" }
+    var displayName: String { name ?? id }
+
+    var isSearchable: Bool {
+        guard let extra else { return false }
+        let hasSearch = extra.contains { $0.name.lowercased() == "search" }
+        let hasOtherRequired = extra.contains { ($0.isRequired ?? false) && $0.name.lowercased() != "search" }
+        return hasSearch && !hasOtherRequired
+    }
+
+    var isHomeVisible: Bool {
+        guard let extra else { return true }
+        return !extra.contains { $0.isRequired ?? false }
+    }
+}
+
+struct CatalogExtra: Codable, Hashable {
+    let name: String
+    let isRequired: Bool?
+    let options: [String]?
+}
+
+struct CatalogResponse: Codable {
+    let metas: [MetaPreview]?
+}
+
+struct MetaPreview: Codable, Identifiable, Hashable {
+    let id: String
+    let type: String
+    let name: String
+    let poster: String?
+    let background: String?
+    let description: String?
+    let releaseInfo: String?
+    let imdbRating: String?
+    let genres: [String]?
+
+    var uniqueKey: String { "\(type):\(id)" }
+}
+
+struct MetaResponse: Codable {
+    let meta: MetaDetail?
+}
+
+struct MetaDetail: Codable, Identifiable {
+    let id: String
+    let type: String
+    let name: String
+    let poster: String?
+    let background: String?
+    let description: String?
+    let releaseInfo: String?
+    let imdbRating: String?
+    let genres: [String]?
+    let runtime: String?
+    let videos: [VideoEpisode]?
+}
+
+struct VideoEpisode: Codable, Identifiable, Hashable {
+    let id: String
+    let title: String?
+    let name: String?
+    let season: Int?
+    let episode: Int?
+    let released: String?
+    let overview: String?
+    let thumbnail: String?
+
+    var displayTitle: String {
+        let epTitle = title ?? name ?? "Épisode \(episode ?? 0)"
+        if let s = season, let e = episode {
+            return String(format: "S%02dE%02d • %@", s, e, epTitle)
+        }
+        return epTitle
+    }
+}
+
+struct StreamsResponse: Codable {
+    let streams: [StremioStream]?
+}
+
+struct StremioStream: Codable, Identifiable {
+    var id: String { (url ?? "") + (name ?? "") + (title ?? "") + (description ?? "") }
+    let name: String?
+    let title: String?
+    let description: String?
+    let url: String?
+
+    var displayName: String {
+        (name ?? "Flux").replacingOccurrences(of: "\n", with: " ")
+    }
+
+    var displayDetails: String {
+        (description ?? title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var playableURL: URL? {
+        guard let url, let parsed = URL(string: url),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        return parsed
+    }
+}

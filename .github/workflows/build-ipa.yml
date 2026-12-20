@@ -1,0 +1,59 @@
+name: Build iOS, iPadOS & tvOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build iOS / iPadOS (.ipa)
+        run: |
+          xcodebuild \
+            -project NotflixApple.xcodeproj \
+            -scheme NotflixApple-iOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p dist/ios/Payload
+          cp -R build/ios/Build/Products/Release-iphoneos/NotflixApple.app dist/ios/Payload/
+          (cd dist/ios && zip -qr ../NotflixApple-iOS-iPadOS.ipa Payload)
+
+      - name: Build tvOS (.ipa)
+        run: |
+          xcodebuild \
+            -project NotflixApple.xcodeproj \
+            -scheme NotflixApple-tvOS \
+            -configuration Release \
+            -sdk appletvos \
+            -derivedDataPath build/tvos \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p dist/tvos/Payload
+          cp -R build/tvos/Build/Products/Release-appletvos/NotflixAppleTV.app dist/tvos/Payload/
+          (cd dist/tvos && zip -qr ../NotflixApple-tvOS.ipa Payload)
+
+      - name: Upload IPA Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NotflixApple-IPAs
+          path: |
+            dist/NotflixApple-iOS-iPadOS.ipa
+            dist/NotflixApple-tvOS.ipa

@@ -1,0 +1,134 @@
+import Foundation
+import SwiftUI
+
+struct HomeRow: Identifiable {
+    let id: String
+    let title: String
+    let type: String
+    let items: [MetaPreview]
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var profiles: [AddonProfile] = []
+    @Published var activeProfileId: UUID?
+    @Published var manifest: StremioManifest?
+    @Published var homeRows: [HomeRow] = []
+    @Published var isLoadingHome = false
+    @Published var errorMessage: String?
+    @Published var favorites: [MetaPreview] = []
+
+    private let profilesKey = "notflix_apple_profiles_v1"
+    private let activeKey = "notflix_apple_active_profile_v1"
+    private let favsKey = "notflix_apple_favorites_v1"
+
+    init() {
+        loadSaved()
+    }
+
+    var activeProfile: AddonProfile? {
+        profiles.first { $0.id == activeProfileId } ?? profiles.first
+    }
+
+    var activeBaseURL: String? {
+        activeProfile.map { StremioClient.shared.baseURL(from: $0.manifestURL) }
+    }
+
+    func loadSaved() {
+        if let data = UserDefaults.standard.data(forKey: profilesKey),
+           let decoded = try? JSONDecoder().decode([AddonProfile].self, from: data) {
+            profiles = decoded
+        }
+        if let idStr = UserDefaults.standard.string(forKey: activeKey),
+           let uuid = UUID(uuidString: idStr) {
+            activeProfileId = uuid
+        } else {
+            activeProfileId = profiles.first?.id
+        }
+        if let data = UserDefaults.standard.data(forKey: favsKey),
+           let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
+            favorites = decoded
+        }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(profiles) {
+            UserDefaults.standard.set(data, forKey: profilesKey)
+        }
+        if let id = activeProfileId {
+            UserDefaults.standard.set(id.uuidString, forKey: activeKey)
+        }
+        if let data = try? JSONEncoder().encode(favorites) {
+            UserDefaults.standard.set(data, forKey: favsKey)
+        }
+    }
+
+    func addProfile(name: String, manifestURL: String) async {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanURL.isEmpty else { return }
+        let profile = AddonProfile(name: cleanName.isEmpty ? "Profil AIOStreams" : cleanName, manifestURL: cleanURL)
+        profiles.append(profile)
+        activeProfileId = profile.id
+        persist()
+        await refreshHome()
+    }
+
+    func selectProfile(_ profile: AddonProfile) async {
+        activeProfileId = profile.id
+        persist()
+        await refreshHome()
+    }
+
+    func deleteProfile(_ profile: AddonProfile) {
+        profiles.removeAll { $0.id == profile.id }
+        if activeProfileId == profile.id {
+            activeProfileId = profiles.first?.id
+        }
+        persist()
+    }
+
+    func toggleFavorite(_ item: MetaPreview) {
+        if let idx = favorites.firstIndex(where: { $0.uniqueKey == item.uniqueKey }) {
+            favorites.remove(at: idx)
+        } else {
+            favorites.insert(item, at: 0)
+        }
+        persist()
+    }
+
+    func isFavorite(_ item: MetaPreview) -> Bool {
+        favorites.contains { $0.uniqueKey == item.uniqueKey }
+    }
+
+    func refreshHome() async {
+        guard let profile = activeProfile else {
+            manifest = nil
+            homeRows = []
+            return
+        }
+        isLoadingHome = true
+        errorMessage = nil
+        defer { isLoadingHome = false }
+
+        do {
+            let loadedManifest = try await StremioClient.shared.fetchManifest(manifestURL: profile.manifestURL)
+            self.manifest = loadedManifest
+            let base = StremioClient.shared.baseURL(from: profile.manifestURL)
+            let visibleCatalogs = (loadedManifest.catalogs ?? [])
+                .filter { $0.isHomeVisible && ($0.type == "movie" || $0.type == "series" || $0.type == "anime") }
+                .prefix(18)
+
+            var rows: [HomeRow] = []
+            for cat in visibleCatalogs {
+                if let metas = try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id),
+                   !metas.isEmpty {
+                    rows.append(HomeRow(id: cat.uniqueKey, title: cat.displayName, type: cat.type, items: Array(metas.prefix(25))))
+                }
+            }
+            self.homeRows = rows
+        } catch {
+            self.errorMessage = error.localizedDescription
+        }
+    }
+}
