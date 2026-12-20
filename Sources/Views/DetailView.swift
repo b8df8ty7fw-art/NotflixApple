@@ -1363,7 +1363,7 @@ struct PlayerScreen: View {
     }
 
     private func triggerDoubleTapSeek(_ delta: Int) {
-        vlc.seek(by: Double(delta))
+        vlc.seek(by: Int32(delta))
         withAnimation(.easeOut(duration: 0.15)) {
             if (delta < 0 && seekFlashDelta < 0) || (delta > 0 && seekFlashDelta > 0) {
                 seekFlashDelta += delta
