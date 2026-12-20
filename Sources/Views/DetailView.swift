@@ -20,6 +20,10 @@ struct DetailView: View {
     let preview: MetaPreview
     var autoResumeEpisodeId: String? = nil
 
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    #endif
+
     @State private var detail: MetaDetail?
     @State private var resolvedTmdbId: Int?
     @State private var frenchEpisodes: [Int: TMDBFrenchEpisode] = [:]
@@ -53,6 +57,22 @@ struct DetailView: View {
         return sortedAllEpisodes.first { $0.id == epId }
     }
 
+    private var isLargeScreen: Bool {
+        #if os(tvOS)
+        return true
+        #else
+        return hSizeClass == .regular
+        #endif
+    }
+
+    private var isTV: Bool {
+        #if os(tvOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     private var savedResumeSeconds: Double {
         appState.savedPosition(for: preview.uniqueKey, episodeId: selectedEpisodeId)
     }
@@ -62,8 +82,8 @@ struct DetailView: View {
             Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Header / Backdrop
+                VStack(alignment: .leading, spacing: isLargeScreen ? 26 : 18) {
+                    // Header / Backdrop : Cinéma Grand Écran (iPad/Apple TV) vs Mobile (iPhone)
                     ZStack(alignment: .bottomLeading) {
                         AsyncImage(url: URL(string: detail?.background ?? preview.background ?? preview.poster ?? "")) { phase in
                             switch phase {
@@ -76,131 +96,232 @@ struct DetailView: View {
                         .frame(height: backdropHeight)
                         .clipped()
                         .overlay(
-                            LinearGradient(
-                                colors: [.clear, Color(red: 0.05, green: 0.05, blue: 0.07)],
-                                startPoint: .center,
-                                endPoint: .bottom
-                            )
+                            ZStack {
+                                LinearGradient(
+                                    colors: [.clear, Color.black.opacity(0.35), Color(red: 0.05, green: 0.05, blue: 0.07)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                if isLargeScreen {
+                                    LinearGradient(
+                                        colors: [Color(red: 0.05, green: 0.05, blue: 0.07).opacity(0.92), Color.black.opacity(0.38), .clear],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                }
+                            }
                         )
 
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: isTV ? 14 : 8) {
                             Text(detail?.name ?? preview.name)
-                                .font(.largeTitle.bold())
+                                .font(isTV ? .system(size: 50, weight: .black) : (isLargeScreen ? .system(size: 36, weight: .black) : .largeTitle.bold()))
                                 .foregroundStyle(.white)
+                                .frame(maxWidth: isTV ? 860 : (isLargeScreen ? 580 : .infinity), alignment: .leading)
 
                             HStack(spacing: 12) {
+                                if let rating = detail?.imdbRating ?? preview.imdbRating, !rating.isEmpty {
+                                    Text("★ \(rating)")
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(.green)
+                                }
                                 if let year = detail?.releaseInfo ?? preview.releaseInfo, !year.isEmpty {
                                     Text(year)
                                 }
                                 if let genres = detail?.genres ?? preview.genres, !genres.isEmpty {
                                     Text(genres.prefix(3).joined(separator: " • "))
                                 }
-                                if let rating = detail?.imdbRating ?? preview.imdbRating, !rating.isEmpty {
-                                    Text("IMDb \(rating)")
-                                        .foregroundStyle(.yellow)
-                                }
                             }
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(isTV ? .headline : .subheadline)
+                            .foregroundStyle(.white.opacity(0.85))
+
+                            // Sur Grand Écran (iPad & Apple TV) : synopsis + boutons directement dans le billboard façon Netflix !
+                            if isLargeScreen {
+                                if let desc = detail?.description ?? preview.description, !desc.isEmpty {
+                                    Text(desc)
+                                        .font(isTV ? .callout : .subheadline)
+                                        .foregroundStyle(.white.opacity(0.88))
+                                        .lineLimit(isTV ? 3 : 3)
+                                        .frame(maxWidth: isTV ? 820 : 560, alignment: .leading)
+                                }
+
+                                HStack(spacing: isTV ? 16 : 12) {
+                                    if !playableStreams.isEmpty {
+                                        Button {
+                                            launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
+                                        } label: {
+                                            Label(
+                                                savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture",
+                                                systemImage: "play.fill"
+                                            )
+                                            .font(isTV ? .headline.bold() : .subheadline.bold())
+                                            .padding(.horizontal, isTV ? 34 : 24)
+                                            .padding(.vertical, isTV ? 16 : 12)
+                                            .background(.white)
+                                            .foregroundStyle(.black)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(.card)
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
+                                    } else if isLoading {
+                                        ProgressView().tint(.red)
+                                    }
+
+                                    Button {
+                                        appState.toggleFavorite(preview)
+                                    } label: {
+                                        Label("Ma liste", systemImage: appState.isFavorite(preview) ? "checkmark" : "plus")
+                                            .font(isTV ? .headline.bold() : .subheadline.bold())
+                                            .padding(.horizontal, isTV ? 24 : 18)
+                                            .padding(.vertical, isTV ? 16 : 12)
+                                            .background(Color.white.opacity(0.2))
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+
+                                    Button {
+                                        withAnimation { showSourcesSection.toggle() }
+                                    } label: {
+                                        Label("Sources (\(playableStreams.count))", systemImage: "bolt.fill")
+                                            .font(isTV ? .headline.bold() : .subheadline.bold())
+                                            .padding(.horizontal, isTV ? 22 : 16)
+                                            .padding(.vertical, isTV ? 16 : 12)
+                                            .background(showSourcesSection ? Color.red.opacity(0.45) : Color.white.opacity(0.16))
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+
+                                    Button {
+                                        withAnimation { showSubsSection.toggle() }
+                                    } label: {
+                                        Label("ST (\(subtitles.filter(\.isFrench).count) FR)", systemImage: "captions.bubble.fill")
+                                            .font(isTV ? .headline.bold() : .subheadline.bold())
+                                            .padding(.horizontal, isTV ? 22 : 16)
+                                            .padding(.vertical, isTV ? 16 : 12)
+                                            .background(showSubsSection ? Color.red.opacity(0.45) : Color.white.opacity(0.16))
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+                                }
+                                .padding(.top, 6)
+                            }
                         }
-                        .padding()
+                        .padding(isTV ? 42 : (isLargeScreen ? 28 : 16))
                     }
 
-                    // Actions style Netflix (grand bouton blanc Lecture + barre d'icônes)
-                    VStack(spacing: 10) {
-                        if !playableStreams.isEmpty {
-                            Button {
-                                launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
-                            } label: {
-                                Label(
-                                    savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture",
-                                    systemImage: "play.fill"
-                                )
-                                .font(.headline.bold())
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                                .background(.white)
-                                .foregroundStyle(.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native et sous-titres vocaux.")
-                        } else if isLoading {
-                            ProgressView()
-                                .tint(.red)
-                                .padding(.vertical, 10)
-                        }
-
-                        HStack(spacing: 10) {
-                            Button {
-                                appState.toggleFavorite(preview)
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: appState.isFavorite(preview) ? "checkmark" : "plus")
-                                        .font(.headline)
-                                    Text("Ma liste")
-                                        .font(.caption2.bold())
+                    // Sur iPhone (Compact) : grand bouton blanc Lecture + barre 3 icônes + synopsis compact
+                    if !isLargeScreen {
+                        VStack(spacing: 10) {
+                            if !playableStreams.isEmpty {
+                                Button {
+                                    launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
+                                } label: {
+                                    Label(
+                                        savedResumeSeconds > 15 ? "Reprendre (\(formatShortTime(savedResumeSeconds)))" : "Lecture",
+                                        systemImage: "play.fill"
+                                    )
+                                    .font(.headline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 13)
+                                    .background(.white)
+                                    .foregroundStyle(.black)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(Color.white.opacity(0.08))
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Lance immédiatement la meilleure source avec lecture MKV native et sous-titres vocaux.")
+                            } else if isLoading {
+                                ProgressView()
+                                    .tint(.red)
+                                    .padding(.vertical, 10)
                             }
-                            .buttonStyle(.plain)
 
-                            Button {
-                                withAnimation { showSourcesSection.toggle() }
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: "bolt.fill")
-                                        .font(.headline)
-                                    Text("Sources (\(playableStreams.count))")
-                                        .font(.caption2.bold())
+                            HStack(spacing: 10) {
+                                Button {
+                                    appState.toggleFavorite(preview)
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: appState.isFavorite(preview) ? "checkmark" : "plus")
+                                            .font(.headline)
+                                        Text("Ma liste")
+                                            .font(.caption2.bold())
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(Color.white.opacity(0.08))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(showSourcesSection ? Color.red.opacity(0.3) : Color.white.opacity(0.08))
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                            .buttonStyle(.plain)
+                                .buttonStyle(.plain)
 
-                            Button {
-                                withAnimation { showSubsSection.toggle() }
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: "captions.bubble.fill")
-                                        .font(.headline)
-                                    Text("ST (\(subtitles.filter(\.isFrench).count) FR)")
-                                        .font(.caption2.bold())
+                                Button {
+                                    withAnimation { showSourcesSection.toggle() }
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.headline)
+                                        Text("Sources (\(playableStreams.count))")
+                                            .font(.caption2.bold())
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(showSourcesSection ? Color.red.opacity(0.3) : Color.white.opacity(0.08))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(showSubsSection ? Color.red.opacity(0.3) : Color.white.opacity(0.08))
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
+                                .buttonStyle(.plain)
 
-                    // Synopsis compact (3 lignes + Voir plus)
-                    if let desc = detail?.description ?? preview.description, !desc.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(desc)
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.88))
-                                .lineLimit(isDescExpanded ? nil : 3)
-                            Button(isDescExpanded ? "Voir moins" : "Voir plus") {
-                                withAnimation { isDescExpanded.toggle() }
+                                Button {
+                                    withAnimation { showSubsSection.toggle() }
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "captions.bubble.fill")
+                                            .font(.headline)
+                                        Text("ST (\(subtitles.filter(\.isFrench).count) FR)")
+                                            .font(.caption2.bold())
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(showSubsSection ? Color.red.opacity(0.3) : Color.white.opacity(0.08))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
-                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal)
+
+                        if let desc = detail?.description ?? preview.description, !desc.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(desc)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .lineLimit(isDescExpanded ? nil : 3)
+                                Button(isDescExpanded ? "Voir moins" : "Voir plus") {
+                                    withAnimation { isDescExpanded.toggle() }
+                                }
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal)
+                        }
                     }
 
                     // Subtitles selector (collapsible)
@@ -289,67 +410,204 @@ struct DetailView: View {
 
                         let seasonVideos = sortedAllEpisodes.filter { ($0.season ?? 1) == selectedSeason }
 
-                        VStack(alignment: .leading, spacing: 14) {
-                            ForEach(seasonVideos) { ep in
-                                let fr = ep.episode.flatMap { frenchEpisodes[$0] }
-                                let epNum = ep.episode ?? 0
-                                let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
-                                let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
-                                let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
+                        if isTV {
+                            // Apple TV : Carrousel horizontal grand écran Netflix TV (miniatures 340x192)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: 28) {
+                                    ForEach(seasonVideos) { ep in
+                                        let fr = ep.episode.flatMap { frenchEpisodes[$0] }
+                                        let epNum = ep.episode ?? 0
+                                        let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
+                                        let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
+                                        let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
 
-                                Button {
-                                    selectedEpisodeId = ep.id
-                                    Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        HStack(spacing: 12) {
-                                            ZStack {
-                                                AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
-                                                    switch phase {
-                                                    case .success(let image):
-                                                        image.resizable().aspectRatio(contentMode: .fill)
-                                                    default:
-                                                        Rectangle().fill(Color.white.opacity(0.1))
+                                        Button {
+                                            selectedEpisodeId = ep.id
+                                            Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 10) {
+                                                ZStack {
+                                                    AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
+                                                        switch phase {
+                                                        case .success(let image):
+                                                            image.resizable().aspectRatio(contentMode: .fill)
+                                                        default:
+                                                            Rectangle().fill(Color.white.opacity(0.1))
+                                                        }
+                                                    }
+                                                    .frame(width: 340, height: 192)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                                                    Image(systemName: "play.fill")
+                                                        .font(.title3.bold())
+                                                        .foregroundStyle(.white)
+                                                        .frame(width: 52, height: 52)
+                                                        .background(Color.black.opacity(0.65))
+                                                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+                                                        .clipShape(Circle())
+                                                }
+
+                                                HStack {
+                                                    Text("\(epNum). \(epTitle)")
+                                                        .font(.headline)
+                                                        .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    if let rt = fr?.runtime, rt > 0 {
+                                                        Text("\(rt) min")
+                                                            .font(.caption)
+                                                            .foregroundStyle(.secondary)
                                                     }
                                                 }
-                                                .frame(width: epThumbWidth, height: epThumbHeight)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                                                Image(systemName: "play.fill")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(.white)
-                                                    .frame(width: 34, height: 34)
-                                                    .background(Color.black.opacity(0.62))
-                                                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
-                                                    .clipShape(Circle())
-                                            }
-
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text("\(epNum). \(epTitle)")
-                                                    .font(.subheadline.bold())
-                                                    .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
-                                                    .lineLimit(2)
-                                                if let rt = fr?.runtime, rt > 0 {
-                                                    Text("\(rt) min")
-                                                        .font(.caption2)
+                                                if let overview = epOverview, !overview.isEmpty {
+                                                    Text(overview)
+                                                        .font(.caption)
                                                         .foregroundStyle(.secondary)
+                                                        .lineLimit(2)
                                                 }
                                             }
-                                            Spacer()
+                                            .frame(width: 340, alignment: .leading)
                                         }
-
-                                        if let overview = epOverview, !overview.isEmpty {
-                                            Text(overview)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(.card)
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
                                     }
-                                    .padding(.vertical, 6)
                                 }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal)
-                                Divider().background(Color.white.opacity(0.08)).padding(.horizontal)
+                                .padding(.horizontal, 42)
+                                .padding(.vertical, 12)
+                            }
+                        } else if isLargeScreen {
+                            // iPad : Grille 2 colonnes façon Netflix iPad
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible(), spacing: 20)], spacing: 20) {
+                                ForEach(seasonVideos) { ep in
+                                    let fr = ep.episode.flatMap { frenchEpisodes[$0] }
+                                    let epNum = ep.episode ?? 0
+                                    let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
+                                    let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
+                                    let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
+
+                                    Button {
+                                        selectedEpisodeId = ep.id
+                                        Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            HStack(spacing: 14) {
+                                                ZStack {
+                                                    AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
+                                                        switch phase {
+                                                        case .success(let image):
+                                                            image.resizable().aspectRatio(contentMode: .fill)
+                                                        default:
+                                                            Rectangle().fill(Color.white.opacity(0.1))
+                                                        }
+                                                    }
+                                                    .frame(width: 168, height: 95)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                                                    Image(systemName: "play.fill")
+                                                        .font(.caption.bold())
+                                                        .foregroundStyle(.white)
+                                                        .frame(width: 38, height: 38)
+                                                        .background(Color.black.opacity(0.62))
+                                                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
+                                                        .clipShape(Circle())
+                                                }
+
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text("\(epNum). \(epTitle)")
+                                                        .font(.subheadline.bold())
+                                                        .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
+                                                        .lineLimit(2)
+                                                    if let rt = fr?.runtime, rt > 0 {
+                                                        Text("\(rt) min")
+                                                            .font(.caption2)
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                }
+                                                Spacer()
+                                            }
+                                            if let overview = epOverview, !overview.isEmpty {
+                                                Text(overview)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        .padding(12)
+                                        .background(Color.white.opacity(0.06))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 28)
+                        } else {
+                            // iPhone : Liste verticale épurée Netflix Mobile
+                            VStack(alignment: .leading, spacing: 14) {
+                                ForEach(seasonVideos) { ep in
+                                    let fr = ep.episode.flatMap { frenchEpisodes[$0] }
+                                    let epNum = ep.episode ?? 0
+                                    let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
+                                    let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
+                                    let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
+
+                                    Button {
+                                        selectedEpisodeId = ep.id
+                                        Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            HStack(spacing: 12) {
+                                                ZStack {
+                                                    AsyncImage(url: thumb.flatMap(URL.init(string:))) { phase in
+                                                        switch phase {
+                                                        case .success(let image):
+                                                            image.resizable().aspectRatio(contentMode: .fill)
+                                                        default:
+                                                            Rectangle().fill(Color.white.opacity(0.1))
+                                                        }
+                                                    }
+                                                    .frame(width: epThumbWidth, height: epThumbHeight)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                                                    Image(systemName: "play.fill")
+                                                        .font(.caption.bold())
+                                                        .foregroundStyle(.white)
+                                                        .frame(width: 34, height: 34)
+                                                        .background(Color.black.opacity(0.62))
+                                                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
+                                                        .clipShape(Circle())
+                                                }
+
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text("\(epNum). \(epTitle)")
+                                                        .font(.subheadline.bold())
+                                                        .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
+                                                        .lineLimit(2)
+                                                    if let rt = fr?.runtime, rt > 0 {
+                                                        Text("\(rt) min")
+                                                            .font(.caption2)
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                }
+                                                Spacer()
+                                            }
+
+                                            if let overview = epOverview, !overview.isEmpty {
+                                                Text(overview)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        .padding(.vertical, 6)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal)
+                                    Divider().background(Color.white.opacity(0.08)).padding(.horizontal)
+                                }
                             }
                         }
                     }
@@ -368,9 +626,9 @@ struct DetailView: View {
 
     private var backdropHeight: CGFloat {
         #if os(tvOS)
-        return 420
+        return 520
         #else
-        return 240
+        return hSizeClass == .regular ? 410 : 240
         #endif
     }
 

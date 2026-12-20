@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "2.4.0";
+  const APP_VERSION = "2.5.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -513,6 +513,7 @@
       <div class="hero-inner">
         <h2 class="hero-title">${escapeHtml(item.name)}</h2>
         ${genresLine ? `<p class="hero-genres">${escapeHtml(genresLine)}</p>` : ""}
+        ${item.description ? `<p class="hero-desc-wide">${escapeHtml(item.description.slice(0, 175))}${item.description.length > 175 ? "…" : ""}</p>` : ""}
         <div class="hero-actions">
           <button class="btn-nf-white" type="button" id="hero-play-btn">▶ Lecture</button>
           <button class="btn-nf-dark" type="button" id="hero-fav-btn">${favLabel}</button>

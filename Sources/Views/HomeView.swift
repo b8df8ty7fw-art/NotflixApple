@@ -255,9 +255,16 @@ struct HomeView: View {
             return hSizeClass != .regular
             #endif
         }()
+        let isTV: Bool = {
+            #if os(tvOS)
+            return true
+            #else
+            return false
+            #endif
+        }()
         let heroImgURL = isCompactPhone ? (item.poster ?? item.background ?? "") : (item.background ?? item.poster ?? "")
 
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: isCompactPhone ? .bottom : .bottomLeading) {
             AsyncImage(url: URL(string: heroImgURL)) { phase in
                 switch phase {
                 case .success(let image):
@@ -269,79 +276,125 @@ struct HomeView: View {
             .frame(height: heroHeight)
             .clipped()
             .overlay(
-                LinearGradient(
-                    colors: [.clear, Color.black.opacity(0.32), Color(red: 0.05, green: 0.05, blue: 0.07).opacity(0.96)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                ZStack {
+                    LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.28), Color(red: 0.05, green: 0.05, blue: 0.07).opacity(0.98)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    if !isCompactPhone {
+                        // Vignette latérale gauche façon Netflix Grand Écran (iPad & Apple TV)
+                        LinearGradient(
+                            colors: [Color(red: 0.05, green: 0.05, blue: 0.07).opacity(0.88), Color.black.opacity(0.35), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
+                }
             )
 
-            VStack(alignment: isCompactPhone ? .center : .leading, spacing: 8) {
+            VStack(alignment: isCompactPhone ? .center : .leading, spacing: isTV ? 14 : 10) {
+                if !isCompactPhone {
+                    HStack(spacing: 10) {
+                        if let rating = item.imdbRating, !rating.isEmpty {
+                            Text("★ \(rating)")
+                                .font(isTV ? .headline.bold() : .caption.bold())
+                                .foregroundStyle(.green)
+                        }
+                        if let year = item.releaseInfo, !year.isEmpty {
+                            Text(year)
+                                .font(isTV ? .headline : .caption)
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        if let genres = item.genres, !genres.isEmpty {
+                            Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
+                                .font(isTV ? .headline : .caption)
+                                .foregroundStyle(.white.opacity(0.82))
+                        }
+                    }
+                }
+
                 Text(item.name)
                     .font(heroTitleFont)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(isCompactPhone ? .center : .leading)
                     .lineLimit(2)
+                    .frame(maxWidth: isTV ? 820 : (isCompactPhone ? .infinity : 540), alignment: isCompactPhone ? .center : .leading)
 
-                if let genres = item.genres, !genres.isEmpty {
-                    Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
-                        .font(.caption.weight(.medium))
+                if isCompactPhone {
+                    if let genres = item.genres, !genres.isEmpty {
+                        Text(StremioClient.translateGenres(genres)?.prefix(3).joined(separator: " • ") ?? "")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+                } else if let desc = item.description, !desc.isEmpty {
+                    Text(desc)
+                        .font(isTV ? .callout : .subheadline)
                         .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(isTV ? 3 : 2)
+                        .frame(maxWidth: isTV ? 760 : 520, alignment: .leading)
                 }
 
-                HStack(spacing: 10) {
+                HStack(spacing: isTV ? 18 : 12) {
                     NavigationLink(destination: DetailView(preview: item)) {
                         Label("Lecture", systemImage: "play.fill")
-                            .font(.subheadline.bold())
+                            .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, isTV ? 34 : 22)
+                            .padding(.vertical, isTV ? 16 : 12)
                             .background(.white)
                             .foregroundStyle(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
+                    #if os(tvOS)
+                    .buttonStyle(.card)
+                    #else
                     .buttonStyle(.plain)
+                    #endif
 
                     Button {
                         appState.toggleFavorite(item)
                     } label: {
-                        Label(appState.isFavorite(item) ? "Ma liste" : "Ma liste",
-                              systemImage: appState.isFavorite(item) ? "checkmark" : "plus")
-                            .font(.subheadline.bold())
+                        Label("Ma liste", systemImage: appState.isFavorite(item) ? "checkmark" : "plus")
+                            .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, isTV ? 28 : 20)
+                            .padding(.vertical, isTV ? 16 : 12)
                             .background(Color.white.opacity(0.22))
                             .foregroundStyle(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
+                    #if os(tvOS)
+                    .buttonStyle(.card)
+                    #else
                     .buttonStyle(.plain)
+                    #endif
                 }
                 .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: isCompactPhone ? .center : .leading)
-            .padding(18)
+            .padding(isTV ? 42 : (isCompactPhone ? 18 : 28))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: isTV ? 20 : 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            RoundedRectangle(cornerRadius: isTV ? 20 : 16)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
     }
 
     private var heroHeight: CGFloat {
         #if os(tvOS)
-        return 440
+        return 540
         #else
-        return hSizeClass == .regular ? 340 : 420
+        return hSizeClass == .regular ? 440 : 420
         #endif
     }
 
     private var heroTitleFont: Font {
         #if os(tvOS)
-        return .largeTitle.bold()
+        return .system(size: 52, weight: .black)
         #else
-        return hSizeClass == .regular ? .title.bold() : .title2.bold()
+        return hSizeClass == .regular ? .system(size: 36, weight: .black) : .title2.bold()
         #endif
     }
 

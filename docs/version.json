@@ -1,8 +1,8 @@
 {
-  "version": "2.4.0",
-  "build": 20,
+  "version": "2.5.0",
+  "build": 21,
   "releaseDate": "2026-12-20",
-  "notes": "v2.4.0 : Fix critique HEVC init.mp4 (x265 10-bit OK) + redirections CDN, nouvelle interface Hero & fiche film/série style Netflix (bouton blanc Lecture, synopsis compact, épisodes en français avec miniatures 16:9).",
+  "notes": "v2.5.0 : 3 interfaces Netflix dédiées — Mobile iPhone, Grand Écran iPad (billboard + grille épisodes 2 colonnes), et Netflix Salon Apple TV (billboard 540pt + carrousel horizontal d'épisodes 16:9 en français).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",

@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.4.0",
-          "date": "2026-12-20T11:40:00+01:00",
-          "localizedDescription": "Interface Hero & fiche film/série style Netflix (bouton blanc Lecture, épisodes en français avec miniatures 16:9), VLCKit MKV + VoiceOver.",
+          "version": "2.5.0",
+          "date": "2026-12-20T11:50:00+01:00",
+          "localizedDescription": "3 interfaces Netflix dédiées : Mobile iPhone, Grand Écran iPad (billboard + grille 2 colonnes) et Salon Apple TV.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"
