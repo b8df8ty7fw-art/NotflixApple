@@ -345,38 +345,35 @@ button, a.btn-secondary {
 .player-hint { font-size: 0.85rem; color: var(--muted); }
 .external-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* ==================== INTRO CINÉMATIQUE PINCEFLIX (RÉTRACTION + ZOOM NETFLIX SUR LE P) ==================== */
+/* ==================== INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) ==================== */
 .intro-overlay {
   position: fixed; inset: 0; z-index: 200; background: #000;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
   perspective: 1000px;
 }
-.intro-stage {
+.intro-logo-wrap {
   position: relative; z-index: 3;
   display: flex; align-items: center; justify-content: center;
-  animation: stageZoomThroughP 2.65s cubic-bezier(0.32, 0, 0.12, 1) forwards;
+  width: 100%; height: 100%;
 }
-.intro-lockup {
-  display: inline-flex; align-items: center; justify-content: center;
+.intro-banner-img {
+  width: min(86vw, 560px); height: auto; object-fit: contain;
+  position: absolute; will-change: transform, opacity;
+  animation: pinceflixCollapse 2.6s cubic-bezier(0.35, 0, 0.2, 1) forwards;
 }
-.intro-claw-img {
-  height: clamp(78px, 18vw, 138px); width: auto; flex: 0 0 auto;
-  filter: drop-shadow(0 0 24px rgba(229, 9, 20, 0.85));
-}
-.intro-letters {
-  display: inline-block; overflow: hidden; white-space: nowrap;
-  font-size: clamp(2.6rem, 10.5vw, 5.4rem); font-weight: 900;
-  color: #e50914; letter-spacing: 0.06em; margin-left: 4px;
-  text-shadow: 0 4px 24px rgba(229, 9, 20, 0.65);
-  max-width: 72vw;
-  animation: lettersCollapseToClaw 2.65s cubic-bezier(0.42, 0, 0.18, 1) forwards;
+.intro-claw-zoom-img {
+  position: absolute;
+  height: clamp(110px, 24vw, 185px); width: auto;
+  filter: drop-shadow(0 0 28px rgba(229, 9, 20, 0.9));
+  opacity: 0; will-change: transform, opacity;
+  animation: pinceflixPZoom 2.6s cubic-bezier(0.32, 0, 0.16, 1) forwards;
 }
 
 .intro-ribbons {
   position: absolute; inset: 0; z-index: 1;
   display: flex; align-items: center; justify-content: center; gap: 6px;
   opacity: 0; will-change: transform, opacity;
-  animation: ribbonsNetflixSpectrum 2.65s cubic-bezier(0.22, 0.1, 0.2, 1) forwards;
+  animation: ribbonsNetflixSpectrum 2.6s cubic-bezier(0.22, 0.1, 0.2, 1) forwards;
 }
 .ribbon { width: 10px; height: 140vh; filter: blur(4px); }
 .c1  { background: linear-gradient(180deg, transparent, #991b1b 40%, #e50914 60%, transparent); }
@@ -399,21 +396,21 @@ button, a.btn-secondary {
   z-index: 4; color: var(--muted);
 }
 
-/* Phase 1: Apparition -> Phase 2: Rétraction INCEFLIX dans la pince au centre */
-@keyframes lettersCollapseToClaw {
-  0%   { max-width: 72vw; opacity: 1; letter-spacing: 0.06em; margin-left: 4px; }
-  36%  { max-width: 72vw; opacity: 1; letter-spacing: 0.04em; margin-left: 4px; }
-  54%  { max-width: 0; opacity: 0; letter-spacing: -0.25em; margin-left: 0; }
-  100% { max-width: 0; opacity: 0; letter-spacing: -0.25em; margin-left: 0; }
+/* Phase 1: Apparition logo PINCEFLIX -> Phase 2: Resserrement fluide au centre */
+@keyframes pinceflixCollapse {
+  0%   { opacity: 0; transform: scale(0.84); }
+  22%  { opacity: 1; transform: scale(1.0); }
+  46%  { opacity: 1; transform: scale(1.02); }
+  62%  { opacity: 0; transform: scaleX(0.14) scaleY(1.05); }
+  100% { opacity: 0; transform: scaleX(0.05) scaleY(1.05); }
 }
 
-/* Phase 1: Apparition -> Phase 3: Grand zoom droit à travers la pince P */
-@keyframes stageZoomThroughP {
-  0%   { opacity: 0; transform: scale(0.84); }
-  18%  { opacity: 1; transform: scale(1.0); }
-  54%  { opacity: 1; transform: scale(1.14); }
-  84%  { opacity: 0.9; transform: scale(8.5); }
-  100% { opacity: 0; transform: scale(22); }
+/* Phase 2->3: La pince P apparaît au centre puis fait le grand zoom Netflix */
+@keyframes pinceflixPZoom {
+  0%, 48% { opacity: 0; transform: scale(0.75); }
+  58%     { opacity: 1; transform: scale(1.08); }
+  84%     { opacity: 0.92; transform: scale(7.5); }
+  100%    { opacity: 0; transform: scale(18); }
 }
 
 @keyframes ribbonsNetflixSpectrum {

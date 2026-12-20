@@ -21,10 +21,11 @@ struct IntroView: View {
     @EnvironmentObject var appState: AppState
     let onFinish: () -> Void
 
-    @State private var stageOpacity: Double = 0.0
-    @State private var stageScale: CGFloat = 0.84
-    @State private var showLetters: Bool = true
-    @State private var lettersOpacity: Double = 1.0
+    @State private var bannerOpacity: Double = 0.0
+    @State private var bannerScaleX: CGFloat = 0.84
+    @State private var bannerScaleY: CGFloat = 0.84
+    @State private var clawOpacity: Double = 0.0
+    @State private var clawScale: CGFloat = 0.75
     @State private var ribbonSpread: CGFloat = 0.15
     @State private var ribbonOpacity: Double = 0.0
     @State private var audioPlayer: AVAudioPlayer?
@@ -36,6 +37,12 @@ struct IntroView: View {
         .orange, .yellow, .white, .cyan, .blue, .purple, .pink,
         Color(red: 0.9, green: 0.04, blue: 0.08), .orange, .purple
     ]
+
+    private var logoImage: UIImage? {
+        guard let url = Bundle.main.url(forResource: "pinceflix-logo", withExtension: "jpg"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: data)
+    }
 
     private var clawImage: UIImage? {
         guard let url = Bundle.main.url(forResource: "pince-claw", withExtension: "png"),
@@ -60,33 +67,28 @@ struct IntroView: View {
             .blur(radius: 7)
             .accessibilityHidden(true)
 
-            // Lockup [Pince]INCEFLIX : les lettres se rétractent dans la pince au centre, puis zoom x20 sur la pince
-            HStack(spacing: showLetters ? 6 : 0) {
-                if let img = clawImage {
-                    Image(uiImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(height: clawHeight)
-                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 24)
-                } else {
-                    Text("P")
-                        .font(.system(size: lettersSize * 1.15, weight: .black))
-                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                }
-
-                if showLetters {
-                    Text("INCEFLIX")
-                        .font(.system(size: lettersSize, weight: .black))
-                        .tracking(4)
-                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.65), radius: 20)
-                        .opacity(lettersOpacity)
-                        .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
-                }
+            // Phase 1 & 2 : Logo PINCEFLIX complet qui se resserre vers le centre
+            if let banner = logoImage {
+                Image(uiImage: banner)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: bannerMaxWidth)
+                    .scaleEffect(x: bannerScaleX, y: bannerScaleY)
+                    .opacity(bannerOpacity)
+                    .accessibilityLabel("Pinceflix")
             }
-            .scaleEffect(stageScale)
-            .opacity(stageOpacity)
-            .accessibilityLabel("Pinceflix")
+
+            // Phase 2 & 3 : Pince P transparente qui apparaît au centre puis zoome façon Netflix
+            if let img = clawImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: clawHeight)
+                    .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.9), radius: 26)
+                    .scaleEffect(clawScale)
+                    .opacity(clawOpacity)
+                    .accessibilityHidden(true)
+            }
 
             VStack {
                 Spacer()
@@ -101,28 +103,31 @@ struct IntroView: View {
         .onAppear {
             playIntroSound()
 
-            // Phase 1 : Apparition PINCEFLIX
-            withAnimation(.easeOut(duration: 0.5)) {
-                stageOpacity = 1.0
-                stageScale = 1.0
+            // Phase 1 : Apparition fluide du vrai logo PINCEFLIX
+            withAnimation(.easeOut(duration: 0.55)) {
+                bannerOpacity = 1.0
+                bannerScaleX = 1.0
+                bannerScaleY = 1.0
             }
 
-            // Phase 2 : Rétraction de INCEFLIX dans la pince -> pince centrée
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.92) {
-                withAnimation(.easeInOut(duration: 0.45)) {
-                    lettersOpacity = 0.0
-                    showLetters = false
-                    stageScale = 1.14
-                    ribbonOpacity = 0.75
+            // Phase 2 : Resserrement horizontal vers le centre + apparition de la pince P
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+                withAnimation(.easeInOut(duration: 0.42)) {
+                    bannerScaleX = 0.12
+                    bannerScaleY = 1.04
+                    bannerOpacity = 0.0
+                    clawOpacity = 1.0
+                    clawScale = 1.08
+                    ribbonOpacity = 0.8
                     ribbonSpread = 1.3
                 }
             }
 
-            // Phase 3 : Grand zoom droit à travers la pince P + éclatement du spectre
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.42) {
-                withAnimation(.timingCurve(0.32, 0.0, 0.12, 1.0, duration: 1.15)) {
-                    stageScale = 20.0
-                    stageOpacity = 0.0
+            // Phase 3 : Grand zoom Netflix sur la pince P + spectre lumineux
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
+                withAnimation(.timingCurve(0.32, 0.0, 0.14, 1.0, duration: 1.05)) {
+                    clawScale = 18.0
+                    clawOpacity = 0.0
                     ribbonSpread = 6.8
                     ribbonOpacity = 0.95
                 }
@@ -134,7 +139,7 @@ struct IntroView: View {
                 }
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.65) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.62) {
                 completeIntro()
             }
         }
@@ -143,19 +148,19 @@ struct IntroView: View {
         }
     }
 
-    private var clawHeight: CGFloat {
+    private var bannerMaxWidth: CGFloat {
         #if os(tvOS)
-        return 190
+        return 920
         #else
-        return 96
+        return 460
         #endif
     }
 
-    private var lettersSize: CGFloat {
+    private var clawHeight: CGFloat {
         #if os(tvOS)
-        return 112
+        return 220
         #else
-        return 46
+        return 130
         #endif
     }
 
