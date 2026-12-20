@@ -79,8 +79,19 @@ final class StremioClient {
     func fetchSubtitles(base: String, type: String, id: String) async throws -> [StremioSubtitle] {
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let url = "\(base)/subtitles/\(type)/\(encodedId).json"
-        let resp: SubtitlesResponse = try await fetch(url)
-        let list = resp.subtitles ?? []
+        var list = (try? await fetch(url) as SubtitlesResponse)?.subtitles ?? []
+
+        // Complément automatique OpenSubtitles v3 public si aucun sous-titre FR trouvé via l'addon
+        if !list.contains(where: \.isFrench), id.hasPrefix("tt") {
+            let osURL = "https://opensubtitles-v3.strem.io/subtitles/\(type)/\(encodedId).json"
+            if let osResp: SubtitlesResponse = try? await fetch(osURL),
+               let osSubs = osResp.subtitles {
+                let frOnly = osSubs.filter(\.isFrench)
+                let existing = Set(list.map(\.url))
+                list.append(contentsOf: frOnly.filter { !existing.contains($0.url) })
+            }
+        }
+
         return list.sorted { lhs, rhs in
             if lhs.isFrench != rhs.isFrench { return lhs.isFrench }
             return lhs.id < rhs.id

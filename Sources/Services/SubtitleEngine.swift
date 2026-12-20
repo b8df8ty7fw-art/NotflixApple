@@ -130,8 +130,12 @@ final class SubtitleVoiceController: ObservableObject {
     @Published var readMode: SubtitleReadMode = .voiceOver
     @Published var speechRate: Float = 0.54
     @Published var timeOffset: Double = 0.0
+    @Published var nativeMKVTracks: [MKVSubtitleTrackInfo] = []
+    @Published var selectedNativeMKVTrackNumber: Int? = nil
 
     private var cues: [SubtitleCue] = []
+    private var nativeMKVCuesByTrack: [Int: [SubtitleCue]] = [:]
+    private let mkvStreamer = MKVSubtitleStreamer()
     private var lastSpokenCueId: Int?
     private let synthesizer = AVSpeechSynthesizer()
     private var timeObserver: Any?
@@ -148,12 +152,85 @@ final class SubtitleVoiceController: ObservableObject {
     func clearSubtitles() {
         growingRefreshTask?.cancel()
         growingRefreshTask = nil
+        selectedNativeMKVTrackNumber = nil
         cues = []
         cuesCount = 0
         currentText = ""
         lastSpokenCueId = nil
         statusMessage = ""
         stopSpeaking()
+    }
+
+    func stopNativeMKVStream() {
+        mkvStreamer.stop()
+        nativeMKVTracks = []
+        nativeMKVCuesByTrack = [:]
+        selectedNativeMKVTrackNumber = nil
+    }
+
+    func startNativeMKVStream(url: URL, autoSelectIfNoExternalFR: Bool, onAutoSelected: @escaping () -> Void) {
+        mkvStreamer.stop()
+        nativeMKVTracks = []
+        nativeMKVCuesByTrack = [:]
+        selectedNativeMKVTrackNumber = nil
+
+        if autoSelectIfNoExternalFR {
+            statusMessage = "Analyse sous-titres MKV..."
+        }
+
+        mkvStreamer.start(
+            url: url,
+            onTracks: { [weak self] tracks in
+                guard let self else { return }
+                self.nativeMKVTracks = tracks
+                if autoSelectIfNoExternalFR, self.cues.isEmpty, let best = tracks.first {
+                    self.selectedNativeMKVTrackNumber = best.trackNumber
+                    self.statusMessage = "\(best.displayLabel) (chargement...)"
+                    onAutoSelected()
+                }
+            },
+            onBatch: { [weak self] trackNum, batch in
+                guard let self, !batch.isEmpty else { return }
+                var list = self.nativeMKVCuesByTrack[trackNum] ?? []
+                list.append(contentsOf: batch)
+                if list.count > 1 {
+                    list.sort { $0.startTime < $1.startTime }
+                }
+                self.nativeMKVCuesByTrack[trackNum] = list
+
+                if self.selectedNativeMKVTrackNumber == trackNum {
+                    self.cues = list
+                    self.cuesCount = list.count
+                    let lbl = self.nativeMKVTracks.first(where: { $0.trackNumber == trackNum })?.displayLabel ?? "MKV"
+                    self.statusMessage = "\(lbl) • \(list.count) lignes"
+                }
+            },
+            onFinished: { [weak self] total in
+                guard let self else { return }
+                if let sel = self.selectedNativeMKVTrackNumber {
+                    let cnt = self.nativeMKVCuesByTrack[sel]?.count ?? 0
+                    if cnt > 0 {
+                        let lbl = self.nativeMKVTracks.first(where: { $0.trackNumber == sel })?.displayLabel ?? "MKV"
+                        self.statusMessage = "\(lbl) • \(cnt) lignes (complet)"
+                    }
+                } else if total == 0 && self.cues.isEmpty {
+                    self.statusMessage = ""
+                }
+            }
+        )
+    }
+
+    func selectNativeMKVTrack(_ trackNumber: Int) {
+        growingRefreshTask?.cancel()
+        growingRefreshTask = nil
+        selectedNativeMKVTrackNumber = trackNumber
+        lastSpokenCueId = nil
+        currentText = ""
+        let list = nativeMKVCuesByTrack[trackNumber] ?? []
+        cues = list
+        cuesCount = list.count
+        let lbl = nativeMKVTracks.first(where: { $0.trackNumber == trackNumber })?.displayLabel ?? "MKV"
+        statusMessage = list.isEmpty ? "\(lbl) (chargement...)" : "\(lbl) • \(list.count) lignes"
     }
 
     func load(from urlString: String, isGrowingVTT: Bool = false) async {
@@ -216,6 +293,10 @@ final class SubtitleVoiceController: ObservableObject {
     func detach() {
         growingRefreshTask?.cancel()
         growingRefreshTask = nil
+        mkvStreamer.stop()
+        nativeMKVTracks = []
+        nativeMKVCuesByTrack = [:]
+        selectedNativeMKVTrackNumber = nil
         if let obs = timeObserver, let player = observedPlayer {
             player.removeTimeObserver(obs)
         }
@@ -307,16 +388,15 @@ final class SubtitleVoiceController: ObservableObject {
     private func speak(_ text: String) {
         switch readMode {
         case .voiceOver:
-            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans file bloquante ni coupure audio
+            // Utilise le vrai VoiceOver Apple forcé en français (fr-FR), posté proprement sur la boucle principale
             if UIAccessibility.isVoiceOverRunning {
                 let attributed = NSAttributedString(
                     string: text,
-                    attributes: [
-                        .accessibilitySpeechLanguage: "fr-FR",
-                        .accessibilitySpeechQueueAnnouncement: false
-                    ]
+                    attributes: [.accessibilitySpeechLanguage: "fr-FR"]
                 )
-                UIAccessibility.post(notification: .announcement, argument: attributed)
+                DispatchQueue.main.async {
+                    UIAccessibility.post(notification: .announcement, argument: attributed)
+                }
             }
         case .frenchSpeech:
             speakWithSynthesizer(text)

@@ -827,26 +827,42 @@ struct PlayerScreen: View {
             VLCVideoSurface(controller: vlc)
                 .ignoresSafeArea()
                 #if os(tvOS)
-                .overlay {
-                    // Cible focusable permanente quand le HUD est masqué : permet à Clic, Haut/Bas, Gauche/Droite, Play/Pause et Menu de fonctionner !
+                .overlay(alignment: .topLeading) {
+                    // Cible focus invisible 1x1 px + capteur UIKit transparent quand le HUD est masqué :
+                    // ZÉRO écran blanc, et Clic central / Haut / Bas / Play-Pause / Menu réaffichent instantanément le HUD !
                     if !showControls {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showControls = true
-                            }
-                            scheduleAutoHideControls()
-                        } label: {
+                        ZStack(alignment: .topLeading) {
+                            TVRemoteHiddenCatcher(
+                                onShowHud: {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        showControls = true
+                                    }
+                                    scheduleAutoHideControls()
+                                },
+                                onPlayPause: {
+                                    vlc.togglePlayPause()
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        showControls = true
+                                    }
+                                    scheduleAutoHideControls()
+                                },
+                                onSeek: { delta in
+                                    triggerDoubleTapSeek(delta)
+                                }
+                            )
+                            .allowsHitTesting(false)
+
                             Color.clear
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .focused($hiddenRemoteFocus)
-                        .accessibilityLabel("Afficher les contrôles du lecteur")
-                        .onAppear {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                                hiddenRemoteFocus = true
-                            }
+                                .frame(width: 1, height: 1)
+                                .opacity(0.001)
+                                .focusable(true)
+                                .focused($hiddenRemoteFocus)
+                                .accessibilityLabel("Afficher les contrôles du lecteur")
+                                .onAppear {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                        hiddenRemoteFocus = true
+                                    }
+                                }
                         }
                     }
                 }
@@ -978,7 +994,9 @@ struct PlayerScreen: View {
                                     .lineLimit(1)
                                 let hudSub = [
                                     vlc.currentAudioTrackName.isEmpty ? nil : vlc.currentAudioTrackName,
-                                    activeSelectedSub != nil ? "ST \(subtitleController.cuesCount > 0 ? "(\(subtitleController.cuesCount))" : "Actifs")" : (vlc.currentEmbeddedSubId >= 0 ? "ST MKV" : "ST Désactivés")
+                                    (activeSelectedSub != nil || subtitleController.selectedNativeMKVTrackNumber != nil)
+                                        ? "ST \(subtitleController.cuesCount > 0 ? "(\(subtitleController.cuesCount))" : "Chargement…")"
+                                        : (vlc.currentEmbeddedSubId >= 0 ? "ST MKV" : "ST Désactivés")
                                 ].compactMap { $0 }.joined(separator: " • ")
                                 if !hudSub.isEmpty {
                                     Text(hudSub)
@@ -1291,10 +1309,24 @@ struct PlayerScreen: View {
                                 .foregroundStyle(.green)
                         }
 
-                        Toggle("Lire les sous-titres à voix haute (VoiceOver)", isOn: $subtitleController.isReadingEnabled)
+                        Toggle("Lire les sous-titres à voix haute", isOn: $subtitleController.isReadingEnabled)
                             .onChange(of: subtitleController.isReadingEnabled) { _, on in
                                 if !on { subtitleController.stopSpeaking() }
                             }
+
+                        Picker("Moteur vocal", selection: $appState.subtitleReadMode) {
+                            ForEach(SubtitleReadMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .onChange(of: appState.subtitleReadMode) { _, newMode in
+                            subtitleController.readMode = newMode
+                            appState.saveAccessibilitySettings()
+                        }
+
+                        Button("Tester la lecture vocale maintenant") {
+                            subtitleController.testFrenchVoice()
+                        }
 
                         HStack(spacing: 8) {
                             Text("Décalage : \(String(format: "%+.1fs", subtitleController.timeOffset))")
@@ -1320,8 +1352,8 @@ struct PlayerScreen: View {
                         }
                     }
 
-                    // Section 3 : Sous-titres AIOStreams & MKV Vocaux (avec VoiceOver)
-                    Section("Sous-titres (avec VoiceOver)") {
+                    // Section 3 : Sous-titres MKV Natifs + AIOStreams (lus par VoiceOver)
+                    Section("Sous-titres (lus par VoiceOver)") {
                         Button {
                             activeSelectedSub = nil
                             subtitleController.clearSubtitles()
@@ -1329,8 +1361,25 @@ struct PlayerScreen: View {
                             HStack {
                                 Text("Désactivés")
                                 Spacer()
-                                if activeSelectedSub == nil {
+                                if activeSelectedSub == nil && subtitleController.selectedNativeMKVTrackNumber == nil {
                                     Image(systemName: "checkmark").foregroundStyle(.red)
+                                }
+                            }
+                        }
+
+                        ForEach(subtitleController.nativeMKVTracks) { tr in
+                            Button {
+                                activeSelectedSub = nil
+                                vlc.disableEmbeddedSubtitles()
+                                subtitleController.selectNativeMKVTrack(tr.trackNumber)
+                            } label: {
+                                HStack {
+                                    Text(tr.displayLabel)
+                                        .foregroundStyle(subtitleController.selectedNativeMKVTrackNumber == tr.trackNumber ? .red : .primary)
+                                    Spacer()
+                                    if subtitleController.selectedNativeMKVTrackNumber == tr.trackNumber {
+                                        Image(systemName: "checkmark").foregroundStyle(.red)
+                                    }
                                 }
                             }
                         }
@@ -1416,19 +1465,13 @@ struct PlayerScreen: View {
             scheduleAutoHideControls()
         }
         .task {
-            let streamStr = request.streams[safe: request.startIndex]?.playableURL?.absoluteString
             if let sub = request.selectedSubtitle, sub.isFrench {
                 await subtitleController.load(from: sub.url)
-                if subtitleController.cuesCount == 0, let streamStr {
-                    await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+                if subtitleController.cuesCount == 0, let firstMkv = subtitleController.nativeMKVTracks.first {
+                    activeSelectedSub = nil
+                    vlc.disableEmbeddedSubtitles()
+                    subtitleController.selectNativeMKVTrack(firstMkv.trackNumber)
                 }
-            } else if let streamStr {
-                await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
-                if subtitleController.cuesCount == 0, let fallbackSub = request.selectedSubtitle {
-                    await subtitleController.load(from: fallbackSub.url)
-                }
-            } else if let sub = request.selectedSubtitle {
-                await subtitleController.load(from: sub.url)
             }
         }
         .onDisappear {
@@ -1573,11 +1616,6 @@ struct PlayerScreen: View {
         playSource(at: 0, resetAttempts: true, startAt: 0)
         if let sub = activeSelectedSub, sub.isFrench {
             await subtitleController.load(from: sub.url)
-            if subtitleController.cuesCount == 0, let streamStr = newStreams.first?.playableURL?.absoluteString {
-                await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
-            }
-        } else if let streamStr = newStreams.first?.playableURL?.absoluteString {
-            await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
         }
     }
 
@@ -1592,21 +1630,22 @@ struct PlayerScreen: View {
         let stream = activeStreams[idx]
         statusMessage = "Source \(idx + 1)/\(activeStreams.count) • \(stream.displayName)"
 
+        let hasExtFR = (activeSelectedSub?.isFrench == true)
         vlc.play(
             url: url,
             startAtSeconds: startAt,
             preferFrenchAudio: appState.preferFrenchAudio,
-            hasExternalSubtitles: activeSelectedSub != nil
+            hasExternalSubtitles: hasExtFR || subtitleController.selectedNativeMKVTrackNumber != nil
         )
 
-        // Si on bascule manuellement sur une autre source MKV sans ST FR déjà chargés, extraire ses ST MKV pour VoiceOver
-        if resetAttempts && (activeSelectedSub == nil || activeSelectedSub?.id.hasPrefix("mkv_") == true || subtitleController.cuesCount == 0) {
-            let streamStr = url.absoluteString
-            subExtractTask?.cancel()
-            subExtractTask = Task {
-                await ensureMkvVoiceOverSubtitles(for: streamStr, force: true)
+        // Extracteur MKV natif en streaming directement depuis l'Apple TV / iPhone / iPad (IP résidentielle -> 0 blocage AllDebrid, PC éteint !)
+        subtitleController.startNativeMKVStream(
+            url: url,
+            autoSelectIfNoExternalFR: !hasExtFR,
+            onAutoSelected: { [weak vlc] in
+                vlc?.disableEmbeddedSubtitles()
             }
-        }
+        )
 
         failoverTask = Task {
             for _ in 0..<14 {
@@ -1716,3 +1755,95 @@ struct PlayerScreen: View {
         #endif
     }
 }
+
+#if os(tvOS)
+/// Capteur télécommande UIKit totalement transparent pour tvOS quand le HUD est masqué :
+/// Intercepte Clic central (Select), Menu/Retour, Play/Pause et Flèches sans afficher aucun halo ni écran blanc.
+private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
+    let onShowHud: () -> Void
+    let onPlayPause: () -> Void
+    let onSeek: (Int) -> Void
+
+    func makeUIViewController(context: Context) -> TVRemoteHiddenVC {
+        let vc = TVRemoteHiddenVC()
+        vc.onShowHud = onShowHud
+        vc.onPlayPause = onPlayPause
+        vc.onSeek = onSeek
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: TVRemoteHiddenVC, context: Context) {
+        uiViewController.onShowHud = onShowHud
+        uiViewController.onPlayPause = onPlayPause
+        uiViewController.onSeek = onSeek
+    }
+
+    final class TVRemoteHiddenVC: UIViewController {
+        var onShowHud: (() -> Void)?
+        var onPlayPause: (() -> Void)?
+        var onSeek: ((Int) -> Void)?
+        private var installedRecognizers: [UIGestureRecognizer] = []
+        private weak var attachedWindow: UIWindow?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            view.isOpaque = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            installRecognizersIfNeeded()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            removeRecognizers()
+        }
+
+        private func installRecognizersIfNeeded() {
+            guard installedRecognizers.isEmpty, let targetView = view.window ?? view else { return }
+            attachedWindow = view.window
+
+            let selectTap = UITapGestureRecognizer(target: self, action: #selector(handleShow))
+            selectTap.allowedPressTypes = [
+                NSNumber(value: UIPress.PressType.select.rawValue),
+                NSNumber(value: UIPress.PressType.upArrow.rawValue),
+                NSNumber(value: UIPress.PressType.downArrow.rawValue),
+                NSNumber(value: UIPress.PressType.menu.rawValue)
+            ]
+
+            let ppTap = UITapGestureRecognizer(target: self, action: #selector(handlePlayPause))
+            ppTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.playPause.rawValue)]
+
+            let leftTap = UITapGestureRecognizer(target: self, action: #selector(handleLeft))
+            leftTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.leftArrow.rawValue)]
+
+            let rightTap = UITapGestureRecognizer(target: self, action: #selector(handleRight))
+            rightTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.rightArrow.rawValue)]
+
+            let recs: [UIGestureRecognizer] = [selectTap, ppTap, leftTap, rightTap]
+            for r in recs {
+                r.cancelsTouchesInView = false
+                targetView.addGestureRecognizer(r)
+            }
+            installedRecognizers = recs
+        }
+
+        private func removeRecognizers() {
+            guard !installedRecognizers.isEmpty else { return }
+            let targetView = attachedWindow ?? view
+            for r in installedRecognizers {
+                targetView?.removeGestureRecognizer(r)
+            }
+            installedRecognizers = []
+            attachedWindow = nil
+        }
+
+        @objc private func handleShow() { onShowHud?() }
+        @objc private func handlePlayPause() { onPlayPause?() }
+        @objc private func handleLeft() { onSeek?(-10) }
+        @objc private func handleRight() { onSeek?(10) }
+    }
+}
+#endif

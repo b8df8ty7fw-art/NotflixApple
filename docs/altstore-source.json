@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.3.2",
-          "date": "2026-12-20T20:15:00+01:00",
-          "localizedDescription": "v3.3.2 : HUD Apple TV réaffichable instantanément après Masquer + extraction VOSTFR/MKV ultra-rapide pour VoiceOver français.",
+          "version": "3.4.0",
+          "date": "2026-12-20T21:15:00+01:00",
+          "localizedDescription": "v3.4.0 : Extracteur sous-titres MKV natif intégré dans l'app (VOSTFR lu par VoiceOver sans serveur ni blocage AllDebrid) + fix écran blanc Apple TV.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"
