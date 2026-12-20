@@ -103,6 +103,9 @@ struct SettingsView: View {
                         Button("Actualiser les catalogues") {
                             Task { await appState.refreshHome() }
                         }
+                        Button("Changer / Gérer les profils") {
+                            appState.showProfilePicker = true
+                        }
                     }
                 }
 

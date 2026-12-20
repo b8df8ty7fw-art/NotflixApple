@@ -4,6 +4,7 @@ struct AddonProfile: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var name: String
     var manifestURL: String
+    var colorHex: String? = "#B91C1C"
 }
 
 struct StremioManifest: Codable {

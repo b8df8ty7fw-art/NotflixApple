@@ -1,0 +1,268 @@
+import SwiftUI
+
+struct ProfileAvatarView: View {
+    let colorHex: String
+    let size: CGFloat
+    let isEditing: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.12)
+                .fill(Color(hex: colorHex))
+                .frame(width: size, height: size)
+
+            // Smiley Netflix-style
+            VStack(spacing: size * 0.12) {
+                HStack(spacing: size * 0.24) {
+                    Circle().fill(.white.opacity(0.92)).frame(width: size * 0.11, height: size * 0.11)
+                    Circle().fill(.white.opacity(0.92)).frame(width: size * 0.11, height: size * 0.11)
+                }
+                SmileArc()
+                    .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
+                    .frame(width: size * 0.44, height: size * 0.18)
+            }
+
+            if isEditing {
+                RoundedRectangle(cornerRadius: size * 0.12)
+                    .fill(Color.black.opacity(0.55))
+                    .frame(width: size, height: size)
+                Image(systemName: "pencil")
+                    .font(.system(size: size * 0.28, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+    }
+}
+
+struct SmileArc: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control: CGPoint(x: rect.midX, y: rect.maxY)
+        )
+        return path
+    }
+}
+
+struct ProfilePickerView: View {
+    @EnvironmentObject var appState: AppState
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    #endif
+
+    @State private var isManaging = false
+    @State private var showEditor = false
+    @State private var editingProfile: AddonProfile?
+    @State private var draftName = ""
+    @State private var draftURL = ""
+    @State private var draftColor = "#B91C1C"
+
+    private let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
+
+    private var useHorizontalLayout: Bool {
+        #if os(tvOS)
+        return true
+        #else
+        return hSizeClass == .regular
+        #endif
+    }
+
+    private var avatarSize: CGFloat {
+        #if os(tvOS)
+        return 210
+        #else
+        return useHorizontalLayout ? 150 : 122
+        #endif
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color(red: 0.04, green: 0.04, blue: 0.06).ignoresSafeArea()
+
+                VStack(spacing: 28) {
+                    HStack {
+                        Text("NOTFLIX")
+                            .font(.title2.bold())
+                            .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                        Spacer()
+                        Button(isManaging ? "Terminé" : "Modifier") {
+                            isManaging.toggle()
+                        }
+                        .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+
+                    Spacer()
+
+                    Text(isManaging ? "Gérer les profils" : "Qui est-ce ?")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.white)
+
+                    if useHorizontalLayout {
+                        // iPad & Apple TV : rangée horizontale centrée
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 32) {
+                                profileTiles
+                            }
+                            .padding(.horizontal, 40)
+                            .padding(.vertical, 16)
+                        }
+                    } else {
+                        // iPhone : grille 2 colonnes centrée
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.fixed(avatarSize + 12)), GridItem(.fixed(avatarSize + 12))], spacing: 26) {
+                                profileTiles
+                            }
+                            .padding(.vertical, 12)
+                        }
+                    }
+
+                    Button(isManaging ? "Terminé" : "Gérer les profils") {
+                        isManaging.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.gray)
+
+                    Spacer()
+                }
+            }
+            .sheet(isPresented: $showEditor) {
+                NavigationStack {
+                    Form {
+                        Section("Informations du profil") {
+                            TextField("Prénom (ex. Yanis, Alex & Justine...)", text: $draftName)
+                            TextField("Lien manifest.json AIOStreams", text: $draftURL)
+                                #if os(iOS)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                        }
+
+                        Section("Couleur d'avatar") {
+                            HStack(spacing: 12) {
+                                ForEach(palette, id: \.self) { hex in
+                                    Button {
+                                        draftColor = hex
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(hex: hex))
+                                            .frame(width: 36, height: 36)
+                                            .overlay(
+                                                Circle().stroke(.white, lineWidth: draftColor == hex ? 3 : 0)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Section {
+                            Button("Enregistrer") {
+                                if let existing = editingProfile {
+                                    appState.updateProfile(existing, name: draftName, manifestURL: draftURL, colorHex: draftColor)
+                                } else {
+                                    Task { await appState.addProfile(name: draftName, manifestURL: draftURL, colorHex: draftColor) }
+                                }
+                                showEditor = false
+                            }
+                            .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            if let existing = editingProfile {
+                                Button("Supprimer ce profil", role: .destructive) {
+                                    appState.deleteProfile(existing)
+                                    showEditor = false
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle(editingProfile == nil ? "Ajouter un profil" : "Modifier le profil")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Annuler") { showEditor = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var profileTiles: some View {
+        ForEach(appState.profiles) { profile in
+            Button {
+                if isManaging {
+                    editingProfile = profile
+                    draftName = profile.name
+                    draftURL = profile.manifestURL
+                    draftColor = profile.colorHex ?? "#B91C1C"
+                    showEditor = true
+                } else {
+                    Task { await appState.selectProfile(profile) }
+                }
+            } label: {
+                VStack(spacing: 10) {
+                    ProfileAvatarView(
+                        colorHex: profile.colorHex ?? "#B91C1C",
+                        size: avatarSize,
+                        isEditing: isManaging
+                    )
+                    Text(profile.name)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+            }
+            #if os(tvOS)
+            .buttonStyle(.card)
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .accessibilityLabel(isManaging ? "Modifier le profil \(profile.name)" : "Ouvrir le profil \(profile.name)")
+        }
+
+        Button {
+            editingProfile = nil
+            draftName = ""
+            draftURL = ""
+            draftColor = palette[appState.profiles.count % palette.count]
+            showEditor = true
+        } label: {
+            VStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: avatarSize * 0.12)
+                    .strokeBorder(Color.gray.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [8]))
+                    .frame(width: avatarSize, height: avatarSize)
+                    .overlay(
+                        Image(systemName: "plus")
+                            .font(.system(size: avatarSize * 0.32, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    )
+                Text("Ajouter un profil")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        #if os(tvOS)
+        .buttonStyle(.card)
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityLabel("Ajouter un profil")
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: clean).scanHexInt64(&int)
+        let r = Double((int >> 16) & 0xFF) / 255.0
+        let g = Double((int >> 8) & 0xFF) / 255.0
+        let b = Double(int & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b)
+    }
+}

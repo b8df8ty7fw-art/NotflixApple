@@ -20,6 +20,7 @@ final class AppState: ObservableObject {
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech
     @Published var subtitleSpeechRate: Float = 0.54
+    @Published var showProfilePicker: Bool = true
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
@@ -86,19 +87,33 @@ final class AppState: ObservableObject {
         }
     }
 
-    func addProfile(name: String, manifestURL: String) async {
+    func addProfile(name: String, manifestURL: String, colorHex: String = "#B91C1C") async {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanURL.isEmpty else { return }
-        let profile = AddonProfile(name: cleanName.isEmpty ? "Profil AIOStreams" : cleanName, manifestURL: cleanURL)
+        let profile = AddonProfile(
+            name: cleanName.isEmpty ? "Profil AIOStreams" : cleanName,
+            manifestURL: cleanURL,
+            colorHex: colorHex
+        )
         profiles.append(profile)
         activeProfileId = profile.id
+        showProfilePicker = false
         persist()
         await refreshHome()
     }
 
+    func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String) {
+        guard let idx = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[idx].name = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? profile.name : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        profiles[idx].manifestURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        profiles[idx].colorHex = colorHex
+        persist()
+    }
+
     func selectProfile(_ profile: AddonProfile) async {
         activeProfileId = profile.id
+        showProfilePicker = false
         persist()
         await refreshHome()
     }

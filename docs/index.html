@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Notflix" />
+  <meta name="theme-color" content="#0B0B0F" />
+  <title>Notflix</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Zone VoiceOver live pour annonces de sous-titres -->
+  <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
+
+  <!-- ÉCRAN DE SÉLECTION DE PROFIL ("Qui est-ce ?") -->
+  <section id="profile-screen" class="profile-screen" aria-label="Choix du profil">
+    <header class="profile-header">
+      <div class="brand-logo" aria-label="Notflix">NOTFLIX</div>
+      <h1 id="profile-screen-title">Qui est-ce ?</h1>
+      <button id="btn-toggle-manage" class="btn-ghost" type="button" aria-pressed="false">Modifier</button>
+    </header>
+
+    <main class="profile-grid-wrap">
+      <div id="profile-grid" class="profile-grid" role="list"></div>
+      <button id="btn-manage-bottom" class="btn-outline-wide" type="button">Gérer les profils</button>
+    </main>
+  </section>
+
+  <!-- MODAL AJOUT / ÉDITION PROFIL -->
+  <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h2 id="modal-title">Ajouter un profil</h2>
+      <label class="field-label" for="input-prof-name">Prénom du profil</label>
+      <input id="input-prof-name" class="input" type="text" placeholder="Ex. Yanis, Alex & Justine, Damien..." autocomplete="off" />
+
+      <label class="field-label" for="input-prof-url">Lien manifest.json AIOStreams</label>
+      <input id="input-prof-url" class="input" type="url" placeholder="https://aiostreams.noplay.fr/stremio/.../manifest.json" autocomplete="off" autocapitalize="none" spellcheck="false" />
+
+      <div class="field-label">Couleur d'avatar</div>
+      <div id="color-picker" class="color-picker" role="radiogroup" aria-label="Couleur de l'avatar"></div>
+
+      <div class="modal-actions">
+        <button id="btn-save-profile" class="btn-primary" type="button">Enregistrer</button>
+        <button id="btn-delete-profile" class="btn-danger hidden" type="button">Supprimer</button>
+        <button id="btn-cancel-profile" class="btn-secondary" type="button">Annuler</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APPLICATION PRINCIPALE -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="top-bar">
+      <div class="brand-logo">NOTFLIX</div>
+      <nav class="top-nav" aria-label="Navigation principale">
+        <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
+        <button class="nav-btn" data-tab="search" type="button">Rechercher</button>
+        <button class="nav-btn" data-tab="mylist" type="button">Ma liste</button>
+        <button class="nav-btn" data-tab="settings" type="button">Réglages</button>
+      </nav>
+      <button id="btn-switch-profile" class="active-avatar-btn" type="button" aria-label="Changer de profil"></button>
+    </header>
+
+    <main id="main-content" class="main-content">
+      <!-- ONGLET ACCUEIL -->
+      <section id="tab-home" class="tab-panel">
+        <div id="home-hero" class="hero hidden"></div>
+        <div id="home-rows" class="rows-container"></div>
+      </section>
+
+      <!-- ONGLET RECHERCHE -->
+      <section id="tab-search" class="tab-panel hidden">
+        <form id="search-form" class="search-bar" role="search">
+          <input id="search-input" class="input" type="search" placeholder="Rechercher un film, une série ou un ID tt..." aria-label="Rechercher un titre ou un identifiant IMDb" />
+          <button class="btn-primary" type="submit">Chercher</button>
+        </form>
+        <div id="search-status" class="status-text"></div>
+        <div id="search-results" class="poster-grid"></div>
+      </section>
+
+      <!-- ONGLET MA LISTE -->
+      <section id="tab-mylist" class="tab-panel hidden">
+        <h2 class="section-heading">Ma liste</h2>
+        <div id="mylist-empty" class="status-text">Votre liste est vide.</div>
+        <div id="mylist-grid" class="poster-grid"></div>
+      </section>
+
+      <!-- ONGLET RÉGLAGES ACCESSIBILITÉ & PROFIL -->
+      <section id="tab-settings" class="tab-panel hidden">
+        <h2 class="section-heading">Accessibilité & Sous-titres vocaux</h2>
+        <div class="settings-card">
+          <label class="toggle-row">
+            <span>Lire automatiquement les sous-titres FR à voix haute</span>
+            <input id="set-autoread" type="checkbox" />
+          </label>
+
+          <label class="field-label" for="set-mode">Moteur de lecture vocale</label>
+          <select id="set-mode" class="input">
+            <option value="speech">Voix française intégrée (recommandé)</option>
+            <option value="voiceover">Annonce VoiceOver directe (aria-live)</option>
+          </select>
+
+          <label class="field-label" for="set-rate">Vitesse de lecture vocale</label>
+          <select id="set-rate" class="input">
+            <option value="0.85">Lente (0,85x)</option>
+            <option value="1.0">Normale (1,0x)</option>
+            <option value="1.15">Rapide (1,15x)</option>
+            <option value="1.3">Très rapide (1,3x)</option>
+          </select>
+
+          <button id="btn-test-voice" class="btn-secondary" type="button">Tester la voix française</button>
+        </div>
+
+        <h2 class="section-heading">Profil actif</h2>
+        <div class="settings-card">
+          <div id="settings-profile-info" class="status-text"></div>
+          <div class="modal-actions">
+            <button id="btn-refresh-catalogs" class="btn-primary" type="button">Actualiser les catalogues</button>
+            <button id="btn-open-profiles" class="btn-secondary" type="button">Changer / Gérer les profils</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BARRE DE NAVIGATION BASSE (iPhone) -->
+    <nav class="bottom-nav" aria-label="Navigation mobile">
+      <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
+      <button class="nav-btn" data-tab="search" type="button">Rechercher</button>
+      <button class="nav-btn" data-tab="mylist" type="button">Ma liste</button>
+      <button class="nav-btn" data-tab="settings" type="button">Réglages</button>
+    </nav>
+  </div>
+
+  <!-- FICHE DÉTAIL FILM / SÉRIE -->
+  <div id="detail-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Détails du contenu">
+    <div class="detail-sheet">
+      <button id="btn-close-detail" class="btn-close-floating" type="button" aria-label="Fermer la fiche">✕ Fermer</button>
+      <div id="detail-content"></div>
+    </div>
+  </div>
+
+  <!-- LECTEUR VIDÉO PLEIN ÉCRAN + SOUS-TITRES VOCAUX -->
+  <div id="player-overlay" class="player-overlay hidden" role="dialog" aria-modal="true" aria-label="Lecteur vidéo">
+    <div class="player-top-bar">
+      <button id="btn-close-player" class="btn-secondary" type="button">✕ Quitter</button>
+      <div id="player-title" class="player-title"></div>
+      <button id="btn-toggle-voice-st" class="btn-primary" type="button">Voix ST : ON</button>
+    </div>
+
+    <div class="player-stage">
+      <video id="video-el" controls playsinline webkit-playsinline></video>
+      <div id="subtitle-banner" class="subtitle-banner hidden" aria-hidden="true"></div>
+    </div>
+
+    <div id="player-fallback-bar" class="player-fallback-bar">
+      <span id="player-hint" class="player-hint">Si l'image ou le son ne démarre pas (fichier MKV sur Safari iOS), ouvrez directement dans :</span>
+      <div class="external-buttons">
+        <a id="link-vlc" class="btn-secondary" href="#">VLC</a>
+        <a id="link-outplayer" class="btn-secondary" href="#">Outplayer</a>
+        <a id="link-infuse" class="btn-secondary" href="#">Infuse</a>
+        <button id="btn-copy-stream" class="btn-ghost" type="button">Copier le lien</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
