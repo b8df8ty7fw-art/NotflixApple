@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.3.0",
-          "date": "2026-12-20T19:45:00+01:00",
-          "localizedDescription": "v3.3.0 : Nom unifié « Pinceflix » + Top Shelf dynamique Apple TV (bannières historique & à l'affiche accessibles par flèche du haut).",
+          "version": "3.3.1",
+          "date": "2026-12-20T19:52:00+01:00",
+          "localizedDescription": "v3.3.1 : Passerelle Cloud permanente 24h/24 (PC éteint) + VoiceOver 100 % français + Top Shelf dynamique Apple TV.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

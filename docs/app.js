@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.3.0";
+  const APP_VERSION = "3.3.1";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -2638,35 +2638,45 @@
         }
       }
     } catch {}
-    // Vérifie si la passerelle enregistrée répond ; sinon charge ./gateway.json automatiquement
-    const saved = getActiveGateway();
-    let savedOk = false;
+    // Vérifie si ./gateway.json pointe vers un cloud permanent (ex. onrender.com) et migre les anciens tunnels temporaires
+    let gatewayJsonUrl = "";
+    try {
+      const gw = await fetchJson(`./gateway.json?ts=${Date.now()}`);
+      gatewayJsonUrl = (gw.remuxUrl || "").trim().replace(/\/+$/, "");
+      if (gatewayJsonUrl && gatewayJsonUrl.startsWith("https://")) {
+        const curSaved = (state.settings.remuxUrl || "").trim();
+        if (!curSaved || curSaved.includes("trycloudflare.com") || curSaved.startsWith("http://")) {
+          state.settings.remuxUrl = gatewayJsonUrl;
+          saveState();
+          if (setRemux) setRemux.value = gatewayJsonUrl;
+        }
+      }
+    } catch {}
+
+    // Réveille / vérifie la passerelle active en arrière-plan (sans bloquer l'interface)
+    const saved = getActiveGateway() || gatewayJsonUrl;
     if (saved) {
       try {
         const r = await fetch(`${saved}/health`, { cache: "no-store" });
         if (r.ok) {
           const d = await r.json();
           if (d && d.hls) {
-            savedOk = true;
-            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Apple HLS active (v${d.version || "2.1"})`;
+            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS active (v${d.version || "3.1.0"})`;
+            return;
           }
         }
       } catch {}
     }
-    if (!savedOk) {
+    if (gatewayJsonUrl && gatewayJsonUrl !== saved) {
       try {
-        const gw = await fetchJson(`./gateway.json?ts=${Date.now()}`);
-        const candidate = (gw.remuxUrl || "").trim().replace(/\/+$/, "");
-        if (candidate && candidate.startsWith("https://")) {
-          const r = await fetch(`${candidate}/health`, { cache: "no-store" });
-          if (r.ok) {
-            const d = await r.json();
-            if (d && d.hls) {
-              state.settings.remuxUrl = candidate;
-              saveState();
-              if (setRemux) setRemux.value = candidate;
-              if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Apple HLS auto-connectée (v${d.version || "2.1"})`;
-            }
+        const r = await fetch(`${gatewayJsonUrl}/health`, { cache: "no-store" });
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.hls) {
+            state.settings.remuxUrl = gatewayJsonUrl;
+            saveState();
+            if (setRemux) setRemux.value = gatewayJsonUrl;
+            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS connectée (v${d.version || "3.1.0"})`;
           }
         }
       } catch {}

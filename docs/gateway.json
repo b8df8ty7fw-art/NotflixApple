@@ -1,3 +1,6 @@
 {
-  "remuxUrl": "https://record-hobby-shades-justify.trycloudflare.com"
+  "remuxUrl": "https://pinceflix-hls.onrender.com",
+  "updatedAt": "2026-12-20T19:50:00+01:00",
+  "provider": "render-free-frankfurt",
+  "note": "Passerelle Apple HLS Multi-Audio PINCEFLIX permanente 24h/24 (PC éteint)"
 }

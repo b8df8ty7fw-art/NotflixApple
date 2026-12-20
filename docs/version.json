@@ -1,9 +1,10 @@
 {
-  "version": "3.3.0",
-  "build": 29,
+  "version": "3.3.1",
+  "build": 30,
   "releaseDate": "2026-12-20",
-  "notes": "v3.3.0 : Nom Apple TV renommé en « Pinceflix » (sans TV) + nouveau Top Shelf dynamique Apple TV (bannières « Reprendre la lecture » + films/séries à l'affiche accessibles par flèche du haut sur le menu Apple TV avec ouverture directe).",
+  "notes": "v3.3.1 : Passerelle Cloud permanente 24h/24 (https://pinceflix-hls.onrender.com, fonctionne PC éteint) + nom unifié Pinceflix + Top Shelf dynamique Apple TV + VoiceOver 100 % français.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
+  "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa"
