@@ -13,8 +13,8 @@ settings:
     SWIFT_VERSION: "5.10"
     DEVELOPMENT_REGION: fr
     INFOPLIST_KEY_CFBundleDevelopmentRegion: fr
-    MARKETING_VERSION: "3.2.0"
-    CURRENT_PROJECT_VERSION: "28"
+    MARKETING_VERSION: "3.3.0"
+    CURRENT_PROJECT_VERSION: "29"
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
@@ -33,6 +33,9 @@ targets:
       - path: Sources
         excludes:
           - Assets.xcassets/AppIconTV.brandassets
+          - TopShelf
+          - Entitlements
+          - Info-tvOS.plist
     dependencies:
       - package: VLCKit
         product: VLCKit
@@ -48,6 +51,23 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
 
+  TopShelf:
+    type: tv-app-extension
+    platform: tvOS
+    sources:
+      - path: Sources/TopShelf
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: TopShelf
+        PRODUCT_BUNDLE_IDENTIFIER: com.yanis.notflix.tvos.TopShelf
+        TARGETED_DEVICE_FAMILY: "3"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/TopShelf/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/Entitlements/TopShelf.entitlements
+        SKIP_INSTALL: YES
+
   NotflixApple-tvOS:
     type: application
     platform: tvOS
@@ -55,14 +75,33 @@ targets:
       - path: Sources
         excludes:
           - Assets.xcassets/AppIcon.appiconset
+          - TopShelf
+          - Entitlements
+          - Info-tvOS.plist
     dependencies:
       - package: VLCKit
         product: VLCKit
+      - target: TopShelf
+    info:
+      path: Sources/Info-tvOS.plist
+      properties:
+        CFBundleDisplayName: Pinceflix
+        CFBundleDevelopmentRegion: fr
+        CFBundleLocalizations:
+          - fr
+        UIUserInterfaceStyle: Dark
+        UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.yanis.notflix.tvos
+            CFBundleURLSchemes:
+              - pinceflix
     settings:
       base:
         PRODUCT_NAME: NotflixAppleTV
         PRODUCT_BUNDLE_IDENTIFIER: com.yanis.notflix.tvos
         TARGETED_DEVICE_FAMILY: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIconTV
-        INFOPLIST_KEY_CFBundleDisplayName: Pinceflix TV
-        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Sources/Entitlements/NotflixAppleTV.entitlements

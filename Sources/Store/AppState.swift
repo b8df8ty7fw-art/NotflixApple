@@ -1,5 +1,15 @@
 import Foundation
 import SwiftUI
+#if os(tvOS)
+import TVServices
+#endif
+
+struct DeepLinkTarget: Identifiable {
+    let id = UUID()
+    let preview: MetaPreview
+    let episodeId: String?
+    let autoPlay: Bool
+}
 
 struct HomeRow: Identifiable {
     let id: String
@@ -32,6 +42,7 @@ final class AppState: ObservableObject {
     @Published var subtitleFontScale: Double = 1.15
     @Published var showProfilePicker: Bool = true
     @Published var showIntroNow: Bool = true
+    @Published var pendingDeepLink: DeepLinkTarget?
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
@@ -166,6 +177,7 @@ final class AppState: ObservableObject {
             watchHistory = Array(watchHistory.prefix(25))
         }
         persist()
+        syncTopShelfCache()
     }
 
     func savedPosition(for itemKey: String, episodeId: String?) -> Double {
@@ -182,6 +194,119 @@ final class AppState: ObservableObject {
     func clearWatchHistory() {
         watchHistory = []
         persist()
+        syncTopShelfCache()
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "pinceflix",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        let items = comps.queryItems ?? []
+        func val(_ name: String) -> String? { items.first(where: { $0.name == name })?.value }
+        guard let id = val("id"), !id.isEmpty,
+              let type = val("type"), !type.isEmpty else { return }
+
+        let name = val("name") ?? "Contenu"
+        let ep = val("ep")
+        let bg = val("bg")
+        let poster = val("poster")
+        let autoPlay = (url.host?.lowercased() == "play")
+
+        let existing = watchHistory.first(where: { $0.item.id == id && $0.item.type == type })?.item
+            ?? heroSlides.first(where: { $0.item.id == id && $0.item.type == type })?.item
+            ?? homeRows.flatMap(\.items).first(where: { $0.id == id && $0.type == type })
+
+        let preview = existing ?? MetaPreview(
+            id: id,
+            type: type,
+            name: name,
+            poster: poster,
+            background: bg,
+            description: nil,
+            releaseInfo: nil,
+            imdbRating: nil,
+            genres: nil
+        )
+
+        showIntroNow = false
+        if activeProfile != nil {
+            showProfilePicker = false
+        }
+        pendingDeepLink = DeepLinkTarget(preview: preview, episodeId: ep, autoPlay: autoPlay)
+    }
+
+    func syncTopShelfCache() {
+        #if os(tvOS)
+        struct TSEntry: Codable {
+            let id: String
+            let type: String
+            let name: String
+            let episodeId: String?
+            let episodeTitle: String?
+            let contextBadge: String
+            let summary: String?
+            let backdropURL: String?
+            let posterURL: String?
+            let genre: String?
+            let year: String?
+            let progressPercent: Int?
+        }
+        struct TSPayload: Codable {
+            let history: [TSEntry]
+            let featured: [TSEntry]
+        }
+
+        let histEntries: [TSEntry] = continueWatchingItems.prefix(8).map { prog in
+            let pct = Int((prog.progressFraction * 100).rounded())
+            let epPart = prog.episodeTitle.map { " • \($0)" } ?? ""
+            return TSEntry(
+                id: prog.item.id,
+                type: prog.item.type,
+                name: prog.item.name,
+                episodeId: prog.episodeId,
+                episodeTitle: prog.episodeTitle,
+                contextBadge: "Reprendre\(epPart) • \(pct) %",
+                summary: prog.item.description,
+                backdropURL: prog.item.background ?? prog.item.poster,
+                posterURL: prog.item.poster,
+                genre: prog.item.genres?.prefix(2).joined(separator: " • "),
+                year: prog.item.releaseInfo,
+                progressPercent: pct
+            )
+        }
+
+        let featEntries: [TSEntry] = heroSlides.prefix(10).map { slide in
+            TSEntry(
+                id: slide.item.id,
+                type: slide.item.type,
+                name: slide.item.name,
+                episodeId: nil,
+                episodeTitle: nil,
+                contextBadge: slide.badge,
+                summary: slide.item.description,
+                backdropURL: slide.item.background ?? slide.item.poster,
+                posterURL: slide.item.poster,
+                genre: slide.item.genres?.prefix(2).joined(separator: " • "),
+                year: slide.item.releaseInfo,
+                progressPercent: nil
+            )
+        }
+
+        let payload = TSPayload(history: histEntries, featured: featEntries)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+
+        var groups = ["group.com.yanis.notflix.tvos"]
+        if let custom = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String, !custom.isEmpty {
+            groups.insert(custom, at: 0)
+        }
+        for grp in groups {
+            if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: grp) {
+                let file = dir.appendingPathComponent("topshelf_cache.json")
+                try? data.write(to: file, options: .atomic)
+                TVTopShelfContentProvider.topShelfContentDidChange()
+                break
+            }
+        }
+        #endif
     }
 
     func addRecentSearch(_ term: String) {
@@ -313,6 +438,7 @@ final class AppState: ObservableObject {
 
             self.heroSlides = slides
             self.homeHero = slides.first?.item ?? rows.first?.items.first
+            syncTopShelfCache()
         } catch {
             self.errorMessage = error.localizedDescription
         }

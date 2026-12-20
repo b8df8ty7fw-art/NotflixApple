@@ -19,6 +19,7 @@ struct DetailView: View {
     @EnvironmentObject var appState: AppState
     let preview: MetaPreview
     var autoResumeEpisodeId: String? = nil
+    var autoPlayOnOpen: Bool = false
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var hSizeClass
@@ -731,8 +732,7 @@ struct DetailView: View {
                 selectedSeason = match.season ?? preferredSeason
                 selectedEpisodeId = match.id
                 await loadFrenchSeason(selectedSeason)
-                // Ne jamais lancer automatiquement un épisode à l'ouverture de la fiche série
-                await loadStreamsAndSubtitles(for: match.id, autoPlay: false)
+                await loadStreamsAndSubtitles(for: match.id, autoPlay: autoPlayOnOpen)
                 return
             }
 
@@ -745,11 +745,11 @@ struct DetailView: View {
 
             if let ep = firstSeasonEp {
                 selectedEpisodeId = ep.id
-                await loadStreamsAndSubtitles(for: ep.id, autoPlay: false)
+                await loadStreamsAndSubtitles(for: ep.id, autoPlay: autoPlayOnOpen)
                 return
             }
         }
-        await loadStreamsAndSubtitles(for: streamLookupId, autoPlay: false)
+        await loadStreamsAndSubtitles(for: streamLookupId, autoPlay: autoPlayOnOpen)
     }
 
     private func loadStreamsAndSubtitles(for targetId: String, autoPlay: Bool = false) async {

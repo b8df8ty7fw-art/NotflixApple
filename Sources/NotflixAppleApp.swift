@@ -41,6 +41,23 @@ struct NotflixAppleApp: App {
             .preferredColorScheme(.dark)
             .environment(\.locale, Locale(identifier: "fr_FR"))
             .environmentObject(appState)
+            .onOpenURL { url in
+                appState.handleDeepLink(url)
+            }
+            .fullScreenCover(item: $appState.pendingDeepLink) { target in
+                NavigationStack {
+                    DetailView(preview: target.preview, autoResumeEpisodeId: target.episodeId, autoPlayOnOpen: target.autoPlay)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Fermer") {
+                                    appState.pendingDeepLink = nil
+                                }
+                            }
+                        }
+                }
+                .environment(\.locale, Locale(identifier: "fr_FR"))
+                .environmentObject(appState)
+            }
         }
     }
 }
