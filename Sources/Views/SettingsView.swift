@@ -110,6 +110,11 @@ struct SettingsView: View {
                 }
 
                 Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
+                    Toggle("Lancer automatiquement la 1re source (style Notflix)", isOn: $appState.autoPlayFirstStream)
+                        .onChange(of: appState.autoPlayFirstStream) { _, _ in
+                            appState.saveAccessibilitySettings()
+                        }
+
                     Toggle("Lire automatiquement les sous-titres FR à voix haute", isOn: $appState.autoReadSubtitles)
                         .onChange(of: appState.autoReadSubtitles) { _, _ in
                             appState.saveAccessibilitySettings()

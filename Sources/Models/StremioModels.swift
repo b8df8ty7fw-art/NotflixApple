@@ -5,6 +5,7 @@ struct AddonProfile: Identifiable, Codable, Equatable {
     var name: String
     var manifestURL: String
     var colorHex: String? = "#B91C1C"
+    var tmdbApiKey: String? = nil
 }
 
 struct StremioManifest: Codable {

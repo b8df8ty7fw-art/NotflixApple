@@ -17,6 +17,7 @@ final class AppState: ObservableObject {
     @Published var isLoadingHome = false
     @Published var errorMessage: String?
     @Published var favorites: [MetaPreview] = []
+    @Published var autoPlayFirstStream: Bool = true
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech
     @Published var subtitleSpeechRate: Float = 0.54
@@ -25,6 +26,7 @@ final class AppState: ObservableObject {
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
     private let favsKey = "notflix_apple_favorites_v1"
+    private let autoPlayKey = "notflix_apple_auto_play_v1"
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
     private let readModeKey = "notflix_apple_read_mode_v1"
     private let speechRateKey = "notflix_apple_speech_rate_v1"
@@ -56,6 +58,9 @@ final class AppState: ObservableObject {
            let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
             favorites = decoded
         }
+        if UserDefaults.standard.object(forKey: autoPlayKey) != nil {
+            autoPlayFirstStream = UserDefaults.standard.bool(forKey: autoPlayKey)
+        }
         if UserDefaults.standard.object(forKey: autoReadKey) != nil {
             autoReadSubtitles = UserDefaults.standard.bool(forKey: autoReadKey)
         }
@@ -70,6 +75,7 @@ final class AppState: ObservableObject {
     }
 
     func saveAccessibilitySettings() {
+        UserDefaults.standard.set(autoPlayFirstStream, forKey: autoPlayKey)
         UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
@@ -87,14 +93,16 @@ final class AppState: ObservableObject {
         }
     }
 
-    func addProfile(name: String, manifestURL: String, colorHex: String = "#B91C1C") async {
+    func addProfile(name: String, manifestURL: String, colorHex: String = "#B91C1C", tmdbApiKey: String? = nil) async {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanURL.isEmpty else { return }
         let profile = AddonProfile(
             name: cleanName.isEmpty ? "Profil AIOStreams" : cleanName,
             manifestURL: cleanURL,
-            colorHex: colorHex
+            colorHex: colorHex,
+            tmdbApiKey: (cleanKey?.isEmpty == false) ? cleanKey : nil
         )
         profiles.append(profile)
         activeProfileId = profile.id
@@ -103,11 +111,13 @@ final class AppState: ObservableObject {
         await refreshHome()
     }
 
-    func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String) {
+    func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String, tmdbApiKey: String?) {
         guard let idx = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[idx].name = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? profile.name : name.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].manifestURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].colorHex = colorHex
+        let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        profiles[idx].tmdbApiKey = (cleanKey?.isEmpty == false) ? cleanKey : nil
         persist()
     }
 

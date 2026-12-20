@@ -57,6 +57,7 @@ struct ProfilePickerView: View {
     @State private var editingProfile: AddonProfile?
     @State private var draftName = ""
     @State private var draftURL = ""
+    @State private var draftTmdbKey = ""
     @State private var draftColor = "#B91C1C"
 
     private let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
@@ -141,6 +142,11 @@ struct ProfilePickerView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 #endif
+                            TextField("Clé API TMDB (optionnel, titres/synopsis FR)", text: $draftTmdbKey)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
                         }
 
                         Section("Couleur d'avatar") {
@@ -164,9 +170,9 @@ struct ProfilePickerView: View {
                         Section {
                             Button("Enregistrer") {
                                 if let existing = editingProfile {
-                                    appState.updateProfile(existing, name: draftName, manifestURL: draftURL, colorHex: draftColor)
+                                    appState.updateProfile(existing, name: draftName, manifestURL: draftURL, colorHex: draftColor, tmdbApiKey: draftTmdbKey)
                                 } else {
-                                    Task { await appState.addProfile(name: draftName, manifestURL: draftURL, colorHex: draftColor) }
+                                    Task { await appState.addProfile(name: draftName, manifestURL: draftURL, colorHex: draftColor, tmdbApiKey: draftTmdbKey) }
                                 }
                                 showEditor = false
                             }
@@ -199,6 +205,7 @@ struct ProfilePickerView: View {
                     editingProfile = profile
                     draftName = profile.name
                     draftURL = profile.manifestURL
+                    draftTmdbKey = profile.tmdbApiKey ?? ""
                     draftColor = profile.colorHex ?? "#B91C1C"
                     showEditor = true
                 } else {
@@ -229,6 +236,7 @@ struct ProfilePickerView: View {
             editingProfile = nil
             draftName = ""
             draftURL = ""
+            draftTmdbKey = ""
             draftColor = palette[appState.profiles.count % palette.count]
             showEditor = true
         } label: {

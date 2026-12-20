@@ -8,6 +8,37 @@
     { id: "slate", bg: "#334155", label: "Ardoise" }
   ];
 
+  const GENRE_FR = {
+    "Action": "Action",
+    "Adventure": "Aventure",
+    "Action & Adventure": "Action & Aventure",
+    "Animation": "Animation",
+    "Biography": "Biographie",
+    "Comedy": "Comédie",
+    "Crime": "Policier",
+    "Documentary": "Documentaire",
+    "Drama": "Drame",
+    "Family": "Familial",
+    "Fantasy": "Fantastique",
+    "History": "Histoire",
+    "Horror": "Horreur",
+    "Kids": "Enfants",
+    "Music": "Musique",
+    "Mystery": "Mystère",
+    "News": "Actualités",
+    "Reality": "Téléréalité",
+    "Reality-TV": "Téléréalité",
+    "Romance": "Romance",
+    "Sci-Fi": "Science-Fiction",
+    "Science Fiction": "Science-Fiction",
+    "Sci-Fi & Fantasy": "Science-Fiction & Fantastique",
+    "Sport": "Sport",
+    "Thriller": "Thriller",
+    "War": "Guerre",
+    "War & Politics": "Guerre & Politique",
+    "Western": "Western"
+  };
+
   const STORAGE = {
     profiles: "notflix_pwa_profiles_v1",
     activeId: "notflix_pwa_active_v1",
@@ -15,19 +46,20 @@
     settings: "notflix_pwa_settings_v1"
   };
 
+  const tmdbCache = new Map();
+
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
     activeId: localStorage.getItem(STORAGE.activeId) || null,
     favs: loadJSON(STORAGE.favs, []),
     settings: Object.assign(
-      { autoRead: true, mode: "speech", rate: 1.0 },
+      { autoPlayFirst: true, autoRead: true, mode: "speech", rate: 1.0 },
       loadJSON(STORAGE.settings, {})
     ),
     manageMode: false,
     editingProfileId: null,
     selectedColor: AVATAR_COLORS[0].bg,
     manifest: null,
-    rows: [],
     currentDetail: null,
     currentSubtitles: [],
     selectedSubUrl: null,
@@ -61,12 +93,62 @@
     return state.profiles.find(p => p.id === state.activeId) || state.profiles[0] || null;
   }
 
+  function translateGenres(genres) {
+    return (genres || []).map(g => GENRE_FR[g] || g);
+  }
+
   function smileySvg() {
     return `<svg class="avatar-face" viewBox="0 0 100 100" aria-hidden="true">
       <circle cx="32" cy="38" r="7" fill="rgba(255,255,255,0.92)"/>
       <circle cx="68" cy="38" r="7" fill="rgba(255,255,255,0.92)"/>
       <path d="M 28 62 Q 50 80 74 58" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="7" stroke-linecap="round"/>
     </svg>`;
+  }
+
+  // ==================== ENRICHISSEMENT TMDB FR ====================
+  async function enrichMetaFrench(meta) {
+    const prof = activeProfile();
+    const key = (prof?.tmdbKey || "").trim();
+    if (!key || !meta || !meta.id) return meta;
+
+    const cacheKey = `${meta.type}:${meta.id}`;
+    if (tmdbCache.has(cacheKey)) {
+      return Object.assign({}, meta, tmdbCache.get(cacheKey));
+    }
+
+    try {
+      let tmdbId = null;
+      let imdbId = meta.id.startsWith("tt") ? meta.id : (meta.imdb_id || null);
+      const isMovie = meta.type === "movie";
+
+      if (meta.id.startsWith("tmdb:")) {
+        tmdbId = meta.id.split(":")[1];
+      } else if (imdbId) {
+        const find = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+        const hit = isMovie ? (find.movie_results || [])[0] : (find.tv_results || [])[0];
+        if (hit) tmdbId = hit.id;
+      }
+
+      if (!tmdbId) return meta;
+
+      const endpoint = isMovie ? "movie" : "tv";
+      const det = await fetchJson(`https://api.themoviedb.org/3/${endpoint}/${tmdbId}?api_key=${encodeURIComponent(key)}&language=fr-FR&append_to_response=external_ids`);
+      const resolvedImdb = imdbId || det.external_ids?.imdb_id || det.imdb_id || null;
+
+      const patch = {
+        name: det.title || det.name || meta.name,
+        description: det.overview || meta.description,
+        genres: (det.genres || []).length ? det.genres.map(g => g.name) : translateGenres(meta.genres),
+        poster: det.poster_path ? `https://image.tmdb.org/t/p/w500${det.poster_path}` : meta.poster,
+        background: det.backdrop_path ? `https://image.tmdb.org/t/p/w1280${det.backdrop_path}` : meta.background,
+        releaseInfo: (det.release_date || det.first_air_date || "").slice(0, 4) || meta.releaseInfo,
+        streamLookupId: resolvedImdb || meta.id
+      };
+      tmdbCache.set(cacheKey, patch);
+      return Object.assign({}, meta, patch);
+    } catch {
+      return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
+    }
   }
 
   // ==================== ÉCRAN PROFILS ====================
@@ -126,20 +208,15 @@
     renderProfileScreen();
   }
 
-  btnToggleManage.addEventListener("click", () => {
-    state.manageMode = !state.manageMode;
-    renderProfileScreen();
-  });
-  btnManageBottom.addEventListener("click", () => {
-    state.manageMode = !state.manageMode;
-    renderProfileScreen();
-  });
+  btnToggleManage.addEventListener("click", () => { state.manageMode = !state.manageMode; renderProfileScreen(); });
+  btnManageBottom.addEventListener("click", () => { state.manageMode = !state.manageMode; renderProfileScreen(); });
 
   // ==================== MODAL PROFIL ====================
   const profileModal = document.getElementById("profile-modal");
   const modalTitle = document.getElementById("modal-title");
   const inputProfName = document.getElementById("input-prof-name");
   const inputProfUrl = document.getElementById("input-prof-url");
+  const inputProfTmdb = document.getElementById("input-prof-tmdb");
   const colorPicker = document.getElementById("color-picker");
   const btnDeleteProfile = document.getElementById("btn-delete-profile");
 
@@ -151,10 +228,7 @@
       b.className = "color-swatch" + (state.selectedColor === c.bg ? " selected" : "");
       b.style.background = c.bg;
       b.setAttribute("aria-label", c.label);
-      b.addEventListener("click", () => {
-        state.selectedColor = c.bg;
-        renderColorPicker();
-      });
+      b.addEventListener("click", () => { state.selectedColor = c.bg; renderColorPicker(); });
       colorPicker.appendChild(b);
     });
   }
@@ -164,6 +238,7 @@
     modalTitle.textContent = prof ? "Modifier le profil" : "Ajouter un profil";
     inputProfName.value = prof ? prof.name : "";
     inputProfUrl.value = prof ? prof.manifestUrl : "";
+    inputProfTmdb.value = prof ? (prof.tmdbKey || "") : "";
     state.selectedColor = prof ? (prof.color || AVATAR_COLORS[0].bg) : AVATAR_COLORS[state.profiles.length % AVATAR_COLORS.length].bg;
     btnDeleteProfile.classList.toggle("hidden", !prof);
     renderColorPicker();
@@ -171,23 +246,22 @@
     inputProfName.focus();
   }
 
-  document.getElementById("btn-cancel-profile").addEventListener("click", () => {
-    profileModal.classList.add("hidden");
-  });
+  document.getElementById("btn-cancel-profile").addEventListener("click", () => profileModal.classList.add("hidden"));
 
   document.getElementById("btn-save-profile").addEventListener("click", () => {
     const name = inputProfName.value.trim() || "Profil";
     const url = inputProfUrl.value.trim();
+    const tmdbKey = inputProfTmdb.value.trim();
     if (!url) {
       alert("Veuillez coller le lien manifest.json de votre profil AIOStreams.");
       return;
     }
     if (state.editingProfileId) {
       const p = state.profiles.find(x => x.id === state.editingProfileId);
-      if (p) { p.name = name; p.manifestUrl = url; p.color = state.selectedColor; }
+      if (p) { p.name = name; p.manifestUrl = url; p.tmdbKey = tmdbKey; p.color = state.selectedColor; }
     } else {
       const id = "prof_" + Date.now();
-      state.profiles.push({ id, name, manifestUrl: url, color: state.selectedColor });
+      state.profiles.push({ id, name, manifestUrl: url, tmdbKey, color: state.selectedColor });
       state.activeId = id;
     }
     saveState();
@@ -224,7 +298,8 @@
     btn.style.background = p.color || "#b91c1c";
     btn.innerHTML = smileySvg();
     btn.setAttribute("aria-label", `Profil actif : ${p.name}. Appuyer pour changer de profil`);
-    document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name}`;
+    const tmdbInfo = p.tmdbKey ? "TMDB FR activé" : "Ajoutez votre clé TMDB dans Modifier le profil pour traduire 100 % des titres et synopsis";
+    document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name} • ${tmdbInfo}`;
   }
 
   document.getElementById("btn-switch-profile").addEventListener("click", () => showProfileScreen(false));
@@ -233,15 +308,11 @@
   function switchTab(tab) {
     document.querySelectorAll(".tab-panel").forEach(el => el.classList.add("hidden"));
     document.getElementById("tab-" + tab).classList.remove("hidden");
-    document.querySelectorAll(".nav-btn").forEach(b => {
-      b.classList.toggle("active", b.dataset.tab === tab);
-    });
+    document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
     if (tab === "mylist") renderMyList();
   }
 
-  document.querySelectorAll(".nav-btn").forEach(btn => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-  });
+  document.querySelectorAll(".nav-btn").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
 
   async function fetchJson(url) {
     const r = await fetch(url);
@@ -276,10 +347,11 @@
 
           if (!heroSet && metas[0]) {
             heroSet = true;
-            renderHero(metas[0]);
+            const enrichedHero = await enrichMetaFrench(metas[0]);
+            renderHero(enrichedHero);
           }
           rowsEl.appendChild(createRowElement(cat.name || cat.id, metas));
-        } catch { /* ignore individual catalog error */ }
+        } catch {}
       }
       if (!rowsEl.children.length) {
         rowsEl.innerHTML = '<div class="status-text">Aucun catalogue chargé. Vérifiez votre lien manifest.json.</div>';
@@ -296,11 +368,15 @@
       <div class="hero-inner">
         <h2 class="hero-title">${escapeHtml(item.name)}</h2>
         ${item.description ? `<p class="hero-desc">${escapeHtml(item.description.slice(0, 160))}...</p>` : ""}
-        <button class="btn-primary" type="button" id="hero-open-btn">▶ Voir la fiche</button>
+        <div class="modal-actions">
+          <button class="btn-primary" type="button" id="hero-play-btn">▶ Lancer</button>
+          <button class="btn-secondary" type="button" id="hero-open-btn">Plus d'infos & sources</button>
+        </div>
       </div>
     `;
     heroEl.classList.remove("hidden");
-    document.getElementById("hero-open-btn").addEventListener("click", () => openDetail(item));
+    document.getElementById("hero-play-btn").addEventListener("click", () => openDetail(item, true));
+    document.getElementById("hero-open-btn").addEventListener("click", () => openDetail(item, false));
   }
 
   function createRowElement(title, items) {
@@ -325,7 +401,7 @@
       </div>
       <span class="poster-title">${escapeHtml(item.name)}</span>
     `;
-    btn.addEventListener("click", () => openDetail(item));
+    btn.addEventListener("click", () => openDetail(item, false));
     return btn;
   }
 
@@ -352,7 +428,7 @@
           const m = await fetchJson(`${base}/meta/${type}/${imdb}.json`);
           if (m && m.meta && !seen.has(`${m.meta.type}:${m.meta.id}`)) {
             seen.add(`${m.meta.type}:${m.meta.id}`);
-            found.push(m.meta);
+            found.push(await enrichMetaFrench(m.meta));
           }
         } catch {}
       }
@@ -380,19 +456,12 @@
   });
 
   // ==================== MA LISTE ====================
-  function isFav(item) {
-    return state.favs.some(f => f.id === item.id && f.type === item.type);
-  }
-
+  function isFav(item) { return state.favs.some(f => f.id === item.id && f.type === item.type); }
   function toggleFav(item) {
-    if (isFav(item)) {
-      state.favs = state.favs.filter(f => !(f.id === item.id && f.type === item.type));
-    } else {
-      state.favs.unshift(item);
-    }
+    if (isFav(item)) state.favs = state.favs.filter(f => !(f.id === item.id && f.type === item.type));
+    else state.favs.unshift(item);
     saveState();
   }
-
   function renderMyList() {
     const grid = document.getElementById("mylist-grid");
     const empty = document.getElementById("mylist-empty");
@@ -401,46 +470,48 @@
     state.favs.forEach(item => grid.appendChild(createPosterCard(item)));
   }
 
-  // ==================== DÉTAIL & SOUS-TITRES ====================
+  // ==================== DÉTAIL, AUTO-PLAY & CHOIX DE FLUX ====================
   const detailOverlay = document.getElementById("detail-overlay");
   const detailContent = document.getElementById("detail-content");
   document.getElementById("btn-close-detail").addEventListener("click", () => detailOverlay.classList.add("hidden"));
 
-  async function openDetail(preview) {
+  async function openDetail(preview, forceAutoPlay = false) {
     const p = activeProfile();
     if (!p) return;
     const base = baseUrl(p.manifestUrl);
     detailOverlay.classList.remove("hidden");
-    detailContent.innerHTML = '<div class="status-text" style="padding:32px">Chargement de la fiche...</div>';
+    detailContent.innerHTML = '<div class="status-text" style="padding:32px">Chargement de la fiche en français...</div>';
 
     let meta = preview;
     try {
       const m = await fetchJson(`${base}/meta/${preview.type}/${encodeURIComponent(preview.id)}.json`);
       if (m && m.meta) meta = m.meta;
     } catch {}
+    meta = await enrichMetaFrench(meta);
 
     state.currentDetail = meta;
     const videos = meta.videos || [];
     let selectedSeason = videos.length ? Math.min(...videos.map(v => v.season || 1)) : 1;
-    let targetId = (meta.type === "series" && videos.length) ? videos[0].id : meta.id;
+    let targetId = (meta.type === "series" && videos.length) ? videos[0].id : (meta.streamLookupId || meta.id);
 
     async function renderDetailBody() {
       const favLabel = isFav(preview) ? "✓ Dans Ma liste" : "+ Ma liste";
       const seasons = [...new Set(videos.map(v => v.season || 1))].sort((a, b) => a - b);
+      const genresFr = translateGenres(meta.genres);
 
       detailContent.innerHTML = `
         <div class="detail-backdrop" style="background-image:url('${meta.background || meta.poster || ""}')"></div>
         <div class="detail-body">
           <h2 style="margin:0;font-size:1.6rem">${escapeHtml(meta.name)}</h2>
-          <div class="detail-meta">${[meta.releaseInfo, (meta.genres || []).slice(0, 3).join(" • "), meta.imdbRating ? `IMDb ${meta.imdbRating}` : ""].filter(Boolean).join(" • ")}</div>
+          <div class="detail-meta">${[meta.releaseInfo, genresFr.slice(0, 3).join(" • "), meta.imdbRating ? `IMDb ${meta.imdbRating}` : ""].filter(Boolean).join(" • ")}</div>
           <div class="modal-actions">
-            <button id="btn-quick-play" class="btn-primary hidden" type="button">▶ Lecture rapide</button>
+            <button id="btn-quick-play" class="btn-primary hidden" type="button">▶ Lancer la 1re source</button>
             <button id="btn-detail-fav" class="btn-secondary" type="button">${favLabel}</button>
           </div>
           ${meta.description ? `<p class="detail-desc">${escapeHtml(meta.description)}</p>` : ""}
           <div id="sub-section"></div>
           ${seasons.length ? `<div class="pill-row" id="season-pills"></div><div id="episode-list"></div>` : ""}
-          <h3 style="margin:8px 0 0">Sources disponibles</h3>
+          <h3 style="margin:8px 0 0">Choisir une source</h3>
           <div id="streams-list"><div class="status-text">Recherche des flux AIOStreams...</div></div>
         </div>
       `;
@@ -468,7 +539,7 @@
         renderEpisodes();
       }
 
-      await loadStreamsAndSubs(targetId);
+      await loadStreamsAndSubs(targetId, forceAutoPlay);
     }
 
     function renderEpisodes() {
@@ -485,13 +556,13 @@
           b.innerHTML = `<strong>${escapeHtml(label)}</strong>${ep.overview ? `<small>${escapeHtml(ep.overview.slice(0, 110))}</small>` : ""}`;
           b.addEventListener("click", () => {
             targetId = ep.id;
-            loadStreamsAndSubs(targetId);
+            loadStreamsAndSubs(targetId, state.settings.autoPlayFirst);
           });
           el.appendChild(b);
         });
     }
 
-    async function loadStreamsAndSubs(id) {
+    async function loadStreamsAndSubs(id, shouldAutoPlay = false) {
       const listEl = document.getElementById("streams-list");
       const subEl = document.getElementById("sub-section");
       const quickBtn = document.getElementById("btn-quick-play");
@@ -539,6 +610,7 @@
       }
 
       quickBtn.classList.remove("hidden");
+      quickBtn.textContent = `▶ Lancer (${(streams[0].name || "1re source").replace(/\n/g, " ")})`;
       quickBtn.onclick = () => openPlayer(streams[0].url, meta.name);
 
       streams.forEach(st => {
@@ -551,6 +623,10 @@
         b.addEventListener("click", () => openPlayer(st.url, meta.name));
         listEl.appendChild(b);
       });
+
+      if (shouldAutoPlay && streams[0]) {
+        openPlayer(streams[0].url, meta.name);
+      }
     }
 
     await renderDetailBody();
@@ -597,10 +673,7 @@
     if (state.selectedSubUrl) {
       try {
         const res = await fetch(state.selectedSubUrl);
-        if (res.ok) {
-          const text = await res.text();
-          state.cues = parseSubtitles(text);
-        }
+        if (res.ok) state.cues = parseSubtitles(await res.text());
       } catch {}
     }
   }
@@ -614,9 +687,7 @@
   }
 
   document.getElementById("btn-close-player").addEventListener("click", closePlayer);
-  document.getElementById("btn-copy-stream").addEventListener("click", () => {
-    navigator.clipboard?.writeText(state.currentStreamUrl);
-  });
+  document.getElementById("btn-copy-stream").addEventListener("click", () => navigator.clipboard?.writeText(state.currentStreamUrl));
 
   btnToggleVoiceSt.addEventListener("click", () => {
     state.voiceStActive = !state.voiceStActive;
@@ -634,10 +705,7 @@
     if (!state.cues.length) return;
     const t = videoEl.currentTime;
     const idx = state.cues.findIndex(c => t >= c.start && t <= c.end);
-    if (idx === -1) {
-      subBanner.classList.add("hidden");
-      return;
-    }
+    if (idx === -1) { subBanner.classList.add("hidden"); return; }
     const cue = state.cues[idx];
     subBanner.textContent = cue.text;
     subBanner.classList.remove("hidden");
@@ -700,14 +768,17 @@
   }
 
   // ==================== RÉGLAGES ====================
+  const setAutoPlay = document.getElementById("set-autoplay");
   const setAutoRead = document.getElementById("set-autoread");
   const setMode = document.getElementById("set-mode");
   const setRate = document.getElementById("set-rate");
 
+  setAutoPlay.checked = state.settings.autoPlayFirst;
   setAutoRead.checked = state.settings.autoRead;
   setMode.value = state.settings.mode;
   setRate.value = String(state.settings.rate);
 
+  setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });
@@ -718,6 +789,5 @@
     return String(str || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   }
 
-  // Démarrage : toujours ouvrir sur "Qui est-ce ?" (comme Netflix)
   showProfileScreen(false);
 })();

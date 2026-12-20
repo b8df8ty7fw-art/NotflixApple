@@ -164,7 +164,7 @@ struct DetailView: View {
                             ForEach(seasonVideos) { ep in
                                 Button {
                                     selectedEpisodeId = ep.id
-                                    Task { await loadStreamsAndSubtitles(for: ep.id) }
+                                    Task { await loadStreamsAndSubtitles(for: ep.id, autoPlay: appState.autoPlayFirstStream) }
                                 } label: {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 4) {
@@ -276,21 +276,24 @@ struct DetailView: View {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
+        var streamLookupId = preview.id
         if let fetched = try? await StremioClient.shared.fetchMeta(base: base, type: preview.type, id: preview.id) {
-            detail = fetched
-            if let firstSeason = fetched.videos?.compactMap(\.season).min() {
+            let enriched = await StremioClient.shared.enrichFrench(meta: fetched, apiKey: appState.activeProfile?.tmdbApiKey)
+            detail = enriched.detail
+            streamLookupId = enriched.streamId
+            if let firstSeason = enriched.detail.videos?.compactMap(\.season).min() {
                 selectedSeason = firstSeason
             }
-            if preview.type == "series", let firstEp = fetched.videos?.first {
+            if preview.type == "series", let firstEp = enriched.detail.videos?.first {
                 selectedEpisodeId = firstEp.id
-                await loadStreamsAndSubtitles(for: firstEp.id)
+                await loadStreamsAndSubtitles(for: firstEp.id, autoPlay: false)
                 return
             }
         }
-        await loadStreamsAndSubtitles(for: detail?.id ?? preview.id)
+        await loadStreamsAndSubtitles(for: streamLookupId, autoPlay: false)
     }
 
-    private func loadStreamsAndSubtitles(for targetId: String) async {
+    private func loadStreamsAndSubtitles(for targetId: String, autoPlay: Bool = false) async {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
@@ -308,6 +311,10 @@ struct DetailView: View {
         let subs = await fetchedSubs ?? []
         subtitles = subs
         selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
+
+        if autoPlay, let firstURL = streams.first?.playableURL {
+            launchPlayer(url: firstURL)
+        }
     }
 }
 

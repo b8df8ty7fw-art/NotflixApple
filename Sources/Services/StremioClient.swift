@@ -101,4 +101,126 @@ final class StremioClient {
         }
         return String(decoding: data, as: UTF8.self)
     }
+
+    // MARK: - Enrichissement TMDB en français (fr-FR)
+    func enrichFrench(meta: MetaDetail, apiKey: String?) async -> (detail: MetaDetail, streamId: String) {
+        let translatedGenres = Self.translateGenres(meta.genres)
+        let baseDetail = MetaDetail(
+            id: meta.id,
+            type: meta.type,
+            name: meta.name,
+            poster: meta.poster,
+            background: meta.background,
+            description: meta.description,
+            releaseInfo: meta.releaseInfo,
+            imdbRating: meta.imdbRating,
+            genres: translatedGenres,
+            runtime: meta.runtime,
+            videos: meta.videos
+        )
+
+        guard let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty else {
+            return (baseDetail, meta.id)
+        }
+
+        let isMovie = meta.type == "movie"
+        var tmdbId: Int?
+        var imdbId: String? = meta.id.hasPrefix("tt") ? meta.id : nil
+
+        do {
+            if meta.id.hasPrefix("tmdb:") {
+                tmdbId = Int(meta.id.dropFirst(5))
+            } else if let imdb = imdbId {
+                let findURL = "https://api.themoviedb.org/3/find/\(imdb)?api_key=\(rawKey)&external_source=imdb_id&language=fr-FR"
+                let find: TMDBFindResponse = try await fetch(findURL)
+                tmdbId = isMovie ? find.movie_results?.first?.id : find.tv_results?.first?.id
+            }
+
+            guard let resolvedTmdbId = tmdbId else { return (baseDetail, meta.id) }
+            let endpoint = isMovie ? "movie" : "tv"
+            let detURL = "https://api.themoviedb.org/3/\(endpoint)/\(resolvedTmdbId)?api_key=\(rawKey)&language=fr-FR&append_to_response=external_ids"
+            let det: TMDBDetailResponse = try await fetch(detURL)
+            let resolvedImdb = imdbId ?? det.external_ids?.imdb_id ?? det.imdb_id
+
+            let frDetail = MetaDetail(
+                id: meta.id,
+                type: meta.type,
+                name: det.title ?? det.name ?? baseDetail.name,
+                poster: det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? baseDetail.poster,
+                background: det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" } ?? baseDetail.background,
+                description: (det.overview?.isEmpty == false ? det.overview : nil) ?? baseDetail.description,
+                releaseInfo: String((det.release_date ?? det.first_air_date ?? "").prefix(4)).nilIfEmpty ?? baseDetail.releaseInfo,
+                imdbRating: baseDetail.imdbRating,
+                genres: (det.genres?.isEmpty == false ? det.genres?.map(\.name) : nil) ?? translatedGenres,
+                runtime: baseDetail.runtime,
+                videos: baseDetail.videos
+            )
+            return (frDetail, resolvedImdb ?? meta.id)
+        } catch {
+            return (baseDetail, meta.id)
+        }
+    }
+
+    static func translateGenres(_ genres: [String]?) -> [String]? {
+        guard let genres else { return nil }
+        let map: [String: String] = [
+            "Adventure": "Aventure",
+            "Action & Adventure": "Action & Aventure",
+            "Biography": "Biographie",
+            "Comedy": "Comédie",
+            "Crime": "Policier",
+            "Documentary": "Documentaire",
+            "Drama": "Drame",
+            "Family": "Familial",
+            "Fantasy": "Fantastique",
+            "History": "Histoire",
+            "Horror": "Horreur",
+            "Kids": "Enfants",
+            "Music": "Musique",
+            "Mystery": "Mystère",
+            "News": "Actualités",
+            "Reality": "Téléréalité",
+            "Reality-TV": "Téléréalité",
+            "Sci-Fi": "Science-Fiction",
+            "Science Fiction": "Science-Fiction",
+            "Sci-Fi & Fantasy": "Science-Fiction & Fantastique",
+            "War": "Guerre",
+            "War & Politics": "Guerre & Politique"
+        ]
+        return genres.map { map[$0] ?? $0 }
+    }
+}
+
+private struct TMDBFindResponse: Codable {
+    let movie_results: [TMDBHit]?
+    let tv_results: [TMDBHit]?
+}
+
+private struct TMDBHit: Codable {
+    let id: Int
+}
+
+private struct TMDBDetailResponse: Codable {
+    let title: String?
+    let name: String?
+    let overview: String?
+    let poster_path: String?
+    let backdrop_path: String?
+    let release_date: String?
+    let first_air_date: String?
+    let imdb_id: String?
+    let genres: [TMDBGenre]?
+    let external_ids: TMDBExternalIds?
+}
+
+private struct TMDBGenre: Codable {
+    let name: String
+}
+
+private struct TMDBExternalIds: Codable {
+    let imdb_id: String?
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

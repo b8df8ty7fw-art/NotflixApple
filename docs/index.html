@@ -41,6 +41,9 @@
       <label class="field-label" for="input-prof-url">Lien manifest.json AIOStreams</label>
       <input id="input-prof-url" class="input" type="url" placeholder="https://aiostreams.noplay.fr/stremio/.../manifest.json" autocomplete="off" autocapitalize="none" spellcheck="false" />
 
+      <label class="field-label" for="input-prof-tmdb">Clé API TMDB (pour titres & synopsis 100 % en français)</label>
+      <input id="input-prof-tmdb" class="input" type="text" placeholder="Optionnel : votre clé API TMDB v3 (32 caractères)" autocomplete="off" autocapitalize="none" spellcheck="false" />
+
       <div class="field-label">Couleur d'avatar</div>
       <div id="color-picker" class="color-picker" role="radiogroup" aria-label="Couleur de l'avatar"></div>
 
@@ -93,6 +96,11 @@
       <section id="tab-settings" class="tab-panel hidden">
         <h2 class="section-heading">Accessibilité & Sous-titres vocaux</h2>
         <div class="settings-card">
+          <label class="toggle-row">
+            <span>Lancer automatiquement la 1re source (style Notflix)</span>
+            <input id="set-autoplay" type="checkbox" />
+          </label>
+
           <label class="toggle-row">
             <span>Lire automatiquement les sous-titres FR à voix haute</span>
             <input id="set-autoread" type="checkbox" />
