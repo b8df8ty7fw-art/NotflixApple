@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -57,3 +60,18 @@ jobs:
           path: |
             dist/NotflixApple-iOS-iPadOS.ipa
             dist/NotflixApple-tvOS.ipa
+
+      - name: Publish Latest GitHub Release with IPAs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep 'MARKETING_VERSION:' project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/NotflixApple-iOS-iPadOS.ipa dist/NotflixApple-tvOS.ipa --clobber
+          else
+            gh release create "$TAG" dist/NotflixApple-iOS-iPadOS.ipa dist/NotflixApple-tvOS.ipa \
+              --title "NotflixApple $TAG" \
+              --notes "Mise à jour automatique NotflixApple $TAG (iOS, iPadOS et tvOS)." \
+              --latest
+          fi

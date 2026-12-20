@@ -17,15 +17,18 @@ final class AppState: ObservableObject {
     @Published var isLoadingHome = false
     @Published var errorMessage: String?
     @Published var favorites: [MetaPreview] = []
+    @Published var playIntroOnLaunch: Bool = true
     @Published var autoPlayFirstStream: Bool = true
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech
     @Published var subtitleSpeechRate: Float = 0.54
     @Published var showProfilePicker: Bool = true
+    @Published var showIntroNow: Bool = true
 
     private let profilesKey = "notflix_apple_profiles_v1"
     private let activeKey = "notflix_apple_active_profile_v1"
     private let favsKey = "notflix_apple_favorites_v1"
+    private let introKey = "notflix_apple_play_intro_v1"
     private let autoPlayKey = "notflix_apple_auto_play_v1"
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
     private let readModeKey = "notflix_apple_read_mode_v1"
@@ -58,6 +61,10 @@ final class AppState: ObservableObject {
            let decoded = try? JSONDecoder().decode([MetaPreview].self, from: data) {
             favorites = decoded
         }
+        if UserDefaults.standard.object(forKey: introKey) != nil {
+            playIntroOnLaunch = UserDefaults.standard.bool(forKey: introKey)
+        }
+        showIntroNow = playIntroOnLaunch
         if UserDefaults.standard.object(forKey: autoPlayKey) != nil {
             autoPlayFirstStream = UserDefaults.standard.bool(forKey: autoPlayKey)
         }
@@ -75,6 +82,7 @@ final class AppState: ObservableObject {
     }
 
     func saveAccessibilitySettings() {
+        UserDefaults.standard.set(playIntroOnLaunch, forKey: introKey)
         UserDefaults.standard.set(autoPlayFirstStream, forKey: autoPlayKey)
         UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)

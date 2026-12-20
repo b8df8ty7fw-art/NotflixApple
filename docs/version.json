@@ -1,0 +1,8 @@
+{
+  "version": "1.4.0",
+  "build": 5,
+  "notes": "Intro cinématique NOTFLIX avec son, enrichissement TMDB FR, lancement auto 1re source, sous-titres vocaux VoiceOver et mises à jour intégrées.",
+  "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
+  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa",
+  "webAppUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/"
+}

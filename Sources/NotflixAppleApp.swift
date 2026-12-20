@@ -6,23 +6,35 @@ struct NotflixAppleApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if appState.showProfilePicker || appState.activeProfile == nil {
-                    ProfilePickerView()
-                } else {
-                    TabView {
-                        HomeView()
-                            .tabItem { Label("Accueil", systemImage: "house.fill") }
+            ZStack {
+                Group {
+                    if appState.showProfilePicker || appState.activeProfile == nil {
+                        ProfilePickerView()
+                    } else {
+                        TabView {
+                            HomeView()
+                                .tabItem { Label("Accueil", systemImage: "house.fill") }
 
-                        SearchView()
-                            .tabItem { Label("Rechercher", systemImage: "magnifyingglass") }
+                            SearchView()
+                                .tabItem { Label("Rechercher", systemImage: "magnifyingglass") }
 
-                        FavoritesView()
-                            .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
+                            FavoritesView()
+                                .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
 
-                        SettingsView()
-                            .tabItem { Label("Paramètres", systemImage: "gearshape.fill") }
+                            SettingsView()
+                                .tabItem { Label("Paramètres", systemImage: "gearshape.fill") }
+                        }
                     }
+                }
+
+                if appState.showIntroNow {
+                    IntroView {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            appState.showIntroNow = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(10)
                 }
             }
             .tint(Color(red: 0.90, green: 0.04, blue: 0.08))

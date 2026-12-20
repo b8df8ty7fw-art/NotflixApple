@@ -44,6 +44,8 @@ struct FavoritesView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var appState: AppState
+    @StateObject private var updateService = UpdateService()
+    @Environment(\.openURL) private var openURL
     @State private var newName = ""
     @State private var newURL = ""
 
@@ -110,6 +112,11 @@ struct SettingsView: View {
                 }
 
                 Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
+                    Toggle("Jouer l'intro NOTFLIX au démarrage", isOn: $appState.playIntroOnLaunch)
+                        .onChange(of: appState.playIntroOnLaunch) { _, _ in
+                            appState.saveAccessibilitySettings()
+                        }
+
                     Toggle("Lancer automatiquement la 1re source (style Notflix)", isOn: $appState.autoPlayFirstStream)
                         .onChange(of: appState.autoPlayFirstStream) { _, _ in
                             appState.saveAccessibilitySettings()
@@ -139,8 +146,34 @@ struct SettingsView: View {
                         appState.saveAccessibilitySettings()
                     }
                 }
+
+                Section("Mises à jour de l'application") {
+                    Text(updateService.statusText.isEmpty ? "Version installée : v\(updateService.currentVersion)" : updateService.statusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Button(updateService.isChecking ? "Vérification..." : "Vérifier les mises à jour") {
+                        Task { await updateService.check() }
+                    }
+                    .disabled(updateService.isChecking)
+
+                    if updateService.isUpdateAvailable, let dlURL = updateService.downloadURL {
+                        Button("Télécharger la mise à jour (.ipa)") {
+                            openURL(dlURL)
+                        }
+                    }
+
+                    Button("Rejouer l'intro NOTFLIX") {
+                        appState.showIntroNow = true
+                    }
+                }
             }
             .navigationTitle("Paramètres")
+            .task {
+                if updateService.statusText.isEmpty {
+                    await updateService.check()
+                }
+            }
         }
     }
 }

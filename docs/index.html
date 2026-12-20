@@ -17,6 +17,21 @@
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 
+  <!-- INTRO CINÉMATIQUE NOTFLIX -->
+  <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Notflix">
+    <div class="intro-ribbons" aria-hidden="true">
+      <span class="ribbon r1"></span>
+      <span class="ribbon r2"></span>
+      <span class="ribbon r3"></span>
+      <span class="ribbon r4"></span>
+      <span class="ribbon r5"></span>
+    </div>
+    <div class="intro-logo-wrap">
+      <div class="intro-wordmark">NOTFLIX</div>
+    </div>
+    <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
+  </div>
+
   <!-- ÉCRAN DE SÉLECTION DE PROFIL ("Qui est-ce ?") -->
   <section id="profile-screen" class="profile-screen" aria-label="Choix du profil">
     <header class="profile-header">
@@ -97,6 +112,11 @@
         <h2 class="section-heading">Accessibilité & Sous-titres vocaux</h2>
         <div class="settings-card">
           <label class="toggle-row">
+            <span>Jouer l'intro NOTFLIX au démarrage</span>
+            <input id="set-intro" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
             <span>Lancer automatiquement la 1re source (style Notflix)</span>
             <input id="set-autoplay" type="checkbox" />
           </label>
@@ -129,6 +149,15 @@
           <div class="modal-actions">
             <button id="btn-refresh-catalogs" class="btn-primary" type="button">Actualiser les catalogues</button>
             <button id="btn-open-profiles" class="btn-secondary" type="button">Changer / Gérer les profils</button>
+          </div>
+        </div>
+
+        <h2 class="section-heading">Mises à jour de l'application</h2>
+        <div class="settings-card">
+          <div id="update-status" class="status-text">Version installée : v1.4.0</div>
+          <div class="modal-actions">
+            <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
+            <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
           </div>
         </div>
       </section>

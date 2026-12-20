@@ -48,12 +48,14 @@
 
   const tmdbCache = new Map();
 
+  const APP_VERSION = "1.4.0";
+
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
     activeId: localStorage.getItem(STORAGE.activeId) || null,
     favs: loadJSON(STORAGE.favs, []),
     settings: Object.assign(
-      { autoPlayFirst: true, autoRead: true, mode: "speech", rate: 1.0 },
+      { playIntro: true, autoPlayFirst: true, autoRead: true, mode: "speech", rate: 1.0 },
       loadJSON(STORAGE.settings, {})
     ),
     manageMode: false,
@@ -767,27 +769,110 @@
     return null;
   }
 
+  // ==================== INTRO CINÉMATIQUE & SON TUDUM ====================
+  const introOverlay = document.getElementById("intro-overlay");
+  let introTimer = null;
+
+  function playTudumSound() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+
+      const hit = (start, freqStart, freqEnd, dur, gainPeak) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freqStart, start);
+        osc.frequency.exponentialRampToValueAtTime(freqEnd, start + dur);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur + 0.05);
+      };
+
+      // Double percussion grave "Tu-dum" + nappe harmonique
+      hit(now + 0.05, 115, 58, 0.28, 0.45);
+      hit(now + 0.34, 92, 46, 0.95, 0.6);
+      hit(now + 0.36, 184, 138, 1.25, 0.22);
+    } catch {}
+  }
+
+  function runIntro(onDone) {
+    clearTimeout(introTimer);
+    // Réinitialiser l'animation CSS
+    const clone = introOverlay.cloneNode(true);
+    introOverlay.parentNode.replaceChild(clone, introOverlay);
+    const activeOverlay = document.getElementById("intro-overlay");
+    activeOverlay.classList.remove("hidden");
+    playTudumSound();
+
+    const finish = () => {
+      clearTimeout(introTimer);
+      activeOverlay.classList.add("hidden");
+      if (onDone) onDone();
+    };
+    activeOverlay.querySelector("#btn-skip-intro").addEventListener("click", finish);
+    introTimer = setTimeout(finish, 2250);
+  }
+
+  // ==================== VÉRIFICATION & MISE À JOUR INTÉGRÉE ====================
+  async function checkForAppUpdate(autoReloadIfNew = false) {
+    const statusEl = document.getElementById("update-status");
+    statusEl.textContent = `Version actuelle : v${APP_VERSION} — Vérification en cours...`;
+    try {
+      const remote = await fetchJson(`./version.json?ts=${Date.now()}`);
+      if (remote.version && remote.version !== APP_VERSION) {
+        statusEl.textContent = `Nouvelle version v${remote.version} disponible ! ${remote.notes || ""}`;
+        if (autoReloadIfNew) {
+          if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map(k => caches.delete(k)));
+          }
+          window.location.href = `${window.location.pathname}?v=${encodeURIComponent(remote.version)}&t=${Date.now()}`;
+        }
+      } else {
+        statusEl.textContent = `Vous utilisez déjà la dernière version (v${APP_VERSION}).`;
+      }
+    } catch {
+      statusEl.textContent = `Version actuelle : v${APP_VERSION} (vérification hors-ligne impossible).`;
+    }
+  }
+
   // ==================== RÉGLAGES ====================
+  const setIntro = document.getElementById("set-intro");
   const setAutoPlay = document.getElementById("set-autoplay");
   const setAutoRead = document.getElementById("set-autoread");
   const setMode = document.getElementById("set-mode");
   const setRate = document.getElementById("set-rate");
 
+  setIntro.checked = state.settings.playIntro;
   setAutoPlay.checked = state.settings.autoPlayFirst;
   setAutoRead.checked = state.settings.autoRead;
   setMode.value = state.settings.mode;
   setRate.value = String(state.settings.rate);
 
+  setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });
   document.getElementById("btn-test-voice").addEventListener("click", () => speakLine("Bonjour, la lecture vocale des sous-titres en français est prête."));
   document.getElementById("btn-refresh-catalogs").addEventListener("click", () => { switchTab("home"); loadHome(); });
+  document.getElementById("btn-check-update").addEventListener("click", () => checkForAppUpdate(true));
+  document.getElementById("btn-replay-intro").addEventListener("click", () => runIntro());
 
   function escapeHtml(str) {
     return String(str || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   }
 
   showProfileScreen(false);
+  if (state.settings.playIntro) {
+    runIntro();
+  }
+  checkForAppUpdate(false);
 })();
