@@ -39,6 +39,7 @@ struct NotflixAppleApp: App {
             }
             .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
             .preferredColorScheme(.dark)
+            .environment(\.locale, Locale(identifier: "fr_FR"))
             .environmentObject(appState)
         }
     }

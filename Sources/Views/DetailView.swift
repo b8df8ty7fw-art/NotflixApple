@@ -1070,7 +1070,11 @@ struct PlayerScreen: View {
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 6)
                                 }
+                                #if os(tvOS)
+                                .buttonStyle(.bordered)
+                                #else
                                 .buttonStyle(.plain)
+                                #endif
                                 .accessibilityLabel("Choisir la langue audio, les sous-titres et la lecture vocale")
 
                                 if let nextEp = nextEpisode {
@@ -1087,7 +1091,11 @@ struct PlayerScreen: View {
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 6)
                                     }
+                                    #if os(tvOS)
+                                    .buttonStyle(.bordered)
+                                    #else
                                     .buttonStyle(.plain)
+                                    #endif
                                 }
 
                                 if activeStreams.count > 1 {
@@ -1104,7 +1112,11 @@ struct PlayerScreen: View {
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 6)
                                     }
+                                    #if os(tvOS)
+                                    .buttonStyle(.bordered)
+                                    #else
                                     .buttonStyle(.plain)
+                                    #endif
                                 }
 
                                 #if os(tvOS)
@@ -1115,6 +1127,7 @@ struct PlayerScreen: View {
                                         .font(.caption.bold())
                                         .foregroundStyle(.white)
                                 }
+                                .buttonStyle(.bordered)
                                 #endif
                             }
                             .padding(.horizontal, 12)
@@ -1128,11 +1141,30 @@ struct PlayerScreen: View {
         #if os(tvOS)
         .onPlayPauseCommand {
             vlc.togglePlayPause()
-            showControls = true
+            withAnimation { showControls = true }
+            scheduleAutoHideControls()
+        }
+        .onMoveCommand { direction in
+            if !showControls {
+                switch direction {
+                case .left:
+                    triggerDoubleTapSeek(-10)
+                case .right:
+                    triggerDoubleTapSeek(10)
+                case .up, .down:
+                    withAnimation { showControls = true }
+                    scheduleAutoHideControls()
+                @unknown default:
+                    break
+                }
+            } else {
+                scheduleAutoHideControls()
+            }
         }
         .onExitCommand {
             if !showControls {
-                showControls = true
+                withAnimation { showControls = true }
+                scheduleAutoHideControls()
             } else {
                 persistProgressNow()
                 dismiss()
@@ -1350,20 +1382,8 @@ struct PlayerScreen: View {
         .task {
             if let subURL = request.selectedSubtitle?.url {
                 await subtitleController.load(from: subURL)
-            } else if !request.subtitles.contains(where: \.isFrench),
-                      let streamStr = request.streams[safe: request.startIndex]?.playableURL?.absoluteString {
-                // Extraction automatique des sous-titres MKV complets via la passerelle pour VoiceOver !
-                let extracted = await StremioClient.shared.extractEmbeddedSubtitlesViaGateway(streamURL: streamStr)
-                if !extracted.isEmpty {
-                    let existingIds = Set(activeSubtitles.map(\.id))
-                    let fresh = extracted.filter { !existingIds.contains($0.id) }
-                    activeSubtitles.insert(contentsOf: fresh, at: 0)
-                    if let first = fresh.first {
-                        activeSelectedSub = first
-                        vlc.disableEmbeddedSubtitles()
-                        await subtitleController.load(from: first.url, isGrowingVTT: true)
-                    }
-                }
+            } else if let streamStr = request.streams[safe: request.startIndex]?.playableURL?.absoluteString {
+                await ensureMkvVoiceOverSubtitles(for: streamStr)
             }
         }
         .onDisappear {
@@ -1429,11 +1449,15 @@ struct PlayerScreen: View {
     }
 
     private func scheduleAutoHideControls() {
-        #if os(iOS)
         hideControlsTask?.cancel()
         guard !UIAccessibility.isVoiceOverRunning else { return }
+        #if os(tvOS)
+        let delayNs: UInt64 = 4_500_000_000
+        #else
+        let delayNs: UInt64 = 3_500_000_000
+        #endif
         hideControlsTask = Task {
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            try? await Task.sleep(nanoseconds: delayNs)
             if !Task.isCancelled {
                 await MainActor.run {
                     if vlc.isPlaying && !showSourcesSheet && !showAvSheet {
@@ -1444,7 +1468,22 @@ struct PlayerScreen: View {
                 }
             }
         }
-        #endif
+    }
+
+    private func ensureMkvVoiceOverSubtitles(for streamStr: String) async {
+        guard !activeSubtitles.contains(where: \.isFrench) else { return }
+        let extracted = await StremioClient.shared.extractEmbeddedSubtitlesViaGateway(streamURL: streamStr)
+        guard !extracted.isEmpty else { return }
+        let existingIds = Set(activeSubtitles.map(\.id))
+        let fresh = extracted.filter { !existingIds.contains($0.id) }
+        if !fresh.isEmpty {
+            activeSubtitles.insert(contentsOf: fresh, at: 0)
+        }
+        if activeSelectedSub == nil, let first = fresh.first ?? extracted.first {
+            activeSelectedSub = first
+            vlc.disableEmbeddedSubtitles()
+            await subtitleController.load(from: first.url, isGrowingVTT: true)
+        }
     }
 
     private func loadNextEpisode(_ ep: VideoEpisode) async {
@@ -1474,6 +1513,8 @@ struct PlayerScreen: View {
 
         if let subURL = activeSelectedSub?.url {
             await subtitleController.load(from: subURL)
+        } else if let streamStr = newStreams.first?.playableURL?.absoluteString {
+            Task { await ensureMkvVoiceOverSubtitles(for: streamStr) }
         }
         playSource(at: 0, resetAttempts: true, startAt: 0)
     }

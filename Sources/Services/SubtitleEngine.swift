@@ -302,9 +302,13 @@ final class SubtitleVoiceController: ObservableObject {
     private func speak(_ text: String) {
         switch readMode {
         case .voiceOver:
-            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple (voix de l'utilisateur, sans couper la piste audio)
+            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans couper l'audio
             if UIAccessibility.isVoiceOverRunning {
-                UIAccessibility.post(notification: .announcement, argument: text)
+                let attributed = NSAttributedString(
+                    string: text,
+                    attributes: [.accessibilitySpeechLanguage: "fr-FR"]
+                )
+                UIAccessibility.post(notification: .announcement, argument: attributed)
             }
         case .frenchSpeech:
             speakWithSynthesizer(text)

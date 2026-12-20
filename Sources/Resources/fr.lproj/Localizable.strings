@@ -1,0 +1,6 @@
+/* Localisation française principale pour iOS, iPadOS et tvOS (force VoiceOver et les boutons système en français) */
+"CFBundleDisplayName" = "Pinceflix";
+"Back" = "Retour";
+"Cancel" = "Annuler";
+"Done" = "Terminé";
+"Search" = "Recherche";

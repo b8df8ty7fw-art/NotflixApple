@@ -65,7 +65,7 @@ struct SettingsView: View {
                 }
 
                 Section("Ajouter un profil AIOStreams") {
-                    TextField("Nom du profil (ex. Yanis, Alex & Justine...)", text: $newName)
+                    TextField("Nom du profil (ex. Salon, Famille, Invité...)", text: $newName)
                     TextField("URL manifest.json (https://.../manifest.json)", text: $newURL)
                         #if os(iOS)
                         .keyboardType(.URL)

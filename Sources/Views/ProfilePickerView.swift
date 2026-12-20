@@ -133,7 +133,7 @@ struct ProfilePickerView: View {
                 NavigationStack {
                     Form {
                         Section("Informations du profil") {
-                            TextField("Prénom (ex. Yanis, Alex & Justine...)", text: $draftName)
+                            TextField("Nom du profil (ex. Salon, Famille, Invité...)", text: $draftName)
                             TextField("Lien manifest.json AIOStreams", text: $draftURL)
                                 #if os(iOS)
                                 .keyboardType(.URL)

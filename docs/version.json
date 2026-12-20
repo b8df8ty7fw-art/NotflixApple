@@ -1,8 +1,8 @@
 {
-  "version": "3.1.0",
-  "build": 27,
+  "version": "3.2.0",
+  "build": 28,
   "releaseDate": "2026-12-20",
-  "notes": "v3.1.0 : Vrai VoiceOver Apple par défaut (votre propre voix système, sans jamais couper l'audio de l'anime/film sur Web & Apps natives) + démarrage vidéo accéléré (pré-chauffage CDN/probe en arrière-plan, ouverture lecteur instantanée sur les épisodes).",
+  "notes": "v3.2.0 : Localisation fr.lproj complète + VoiceOver forcé 100 % français (ne parle plus en anglais sur Apple TV/iPhone/iPad), finitions télécommande Apple TV (masquage HUD auto, raccourcis -10s/+10s, focus renforcé) et exemples de profils anonymisés.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
