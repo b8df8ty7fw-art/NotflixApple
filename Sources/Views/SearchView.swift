@@ -23,7 +23,9 @@ struct SearchView: View {
                 VStack(spacing: 14) {
                     HStack(spacing: 10) {
                         TextField("Rechercher un film, une série ou un ID tt...", text: $query)
+                            #if os(iOS)
                             .textFieldStyle(.roundedBorder)
+                            #endif
                             .onSubmit {
                                 Task { await runSearch() }
                             }
