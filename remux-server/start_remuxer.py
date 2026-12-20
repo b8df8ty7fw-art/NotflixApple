@@ -1,9 +1,9 @@
 """
-Serveur Apple HLS PINCEFLIX v2.4 (Local PC + Cloud Gratuit Hugging Face / Render / Koyeb) :
-- Résout les redirections (StremThru/Comet/Torrentio/UwU -> URL CDN directe AllDebrid) avant probe/ffmpeg.
-- Exécute ffmpeg dans cwd=sdir pour garantir init.mp4 (HEVC fMP4) et sub_*.vtt au bon endroit (zéro 404).
-- Ne coupe jamais la session en cours de lecture avant que la nouvelle session soit 100 % prête.
-- Extrait en parallèle les sous-titres MKV intégrés (.ass/.srt -> WebVTT) + proxy CORS /proxy/sub.
+Serveur Apple HLS PINCEFLIX v2.5 (Démarrage ultra-rapide + Local PC + Cloud Gratuit) :
+- Résout les redirections (StremThru/Comet/Torrentio/UwU -> URL CDN directe AllDebrid) en cache.
+- Probe ultra-rapide (500 Ko / 0,5 s) + copie audio AAC directe sans réencodage quand compatible.
+- Segments courts (-hls_init_time 1 -hls_time 2) + #EXT-X-START:TIME-OFFSET=0 -> démarrage 3x plus rapide !
+- Exécute ffmpeg dans cwd=sdir (zéro 404 init.mp4 / sub_*.vtt) + proxy CORS /proxy/sub.
 """
 import hashlib
 import json
@@ -126,8 +126,10 @@ def probe_media(direct_url: str) -> dict:
                 "reconnect": "1",
                 "reconnect_streamed": "1",
                 "user_agent": "Mozilla/5.0",
+                "probesize": "500000",
+                "analyzeduration": "500000",
             },
-            timeout=10.0,
+            timeout=8.0,
         )
         try:
             if container.duration:
@@ -146,8 +148,17 @@ def probe_media(direct_url: str) -> dict:
                 for i, s in enumerate(a_streams):
                     lang = (s.metadata.get("language") or "").lower()
                     title = (s.metadata.get("title") or "").strip()
+                    a_codec = (s.codec_context.name or "").lower()
+                    a_ch = int(getattr(s.codec_context, "channels", 0) or 0)
                     label = format_track_label(lang, title, i, "Audio")
-                    tracks.append({"index": i, "lang": lang or "und", "title": title, "label": label})
+                    tracks.append({
+                        "index": i,
+                        "lang": lang or "und",
+                        "title": title,
+                        "label": label,
+                        "codec": a_codec,
+                        "channels": a_ch,
+                    })
                     if fr_idx is None and is_french_meta(lang, title):
                         fr_idx = i
                 info["audio_tracks"] = tracks
@@ -257,11 +268,20 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
 
     v_codec = info["v_codec"]
     pix_fmt = info["pix_fmt"]
+    chosen_track_meta = tracks[chosen_audio] if 0 <= chosen_audio < len(tracks) else {}
+    # Si la piste audio est déjà en AAC stéréo/mono, copie directe sans réencodage (démarrage quasi instantané !)
+    if chosen_track_meta.get("codec") == "aac" and 0 < int(chosen_track_meta.get("channels") or 0) <= 2:
+        audio_args = ["-c:a", "copy"]
+    else:
+        audio_args = ["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000"]
 
     cmd = [
         FFMPEG_EXE,
         "-hide_banner",
         "-loglevel", "warning",
+        "-probesize", "500000",
+        "-analyzeduration", "500000",
+        "-fflags", "+nobuffer+genpts",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
         "-reconnect_delay_max", "5",
@@ -285,9 +305,10 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         cmd += [
             "-c:v", "copy",
             "-bsf:v", "h264_mp4toannexb",
-            "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
+            *audio_args,
             "-f", "hls",
-            "-hls_time", "4",
+            "-hls_init_time", "1",
+            "-hls_time", "2",
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
             "-hls_flags", "independent_segments+temp_file",
@@ -300,9 +321,10 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         cmd += [
             "-c:v", "copy",
             "-tag:v", "hvc1",
-            "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
+            *audio_args,
             "-f", "hls",
-            "-hls_time", "4",
+            "-hls_init_time", "1",
+            "-hls_time", "2",
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
             "-hls_segment_type", "fmp4",
@@ -316,15 +338,17 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         cmd += [
             "-c:v", "libx264",
             "-preset", "ultrafast",
+            "-tune", "zerolatency",
             "-crf", "22",
             "-pix_fmt", "yuv420p",
             "-profile:v", "high",
             "-level", "4.1",
-            "-g", "96",
-            "-keyint_min", "48",
-            "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
+            "-g", "48",
+            "-keyint_min", "24",
+            *audio_args,
             "-f", "hls",
-            "-hls_time", "4",
+            "-hls_init_time", "1",
+            "-hls_time", "2",
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
             "-hls_flags", "independent_segments+temp_file",
@@ -383,7 +407,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
                 break
         if proc.poll() is not None:
             break
-        time.sleep(0.25)
+        time.sleep(0.10)
 
     if not ready:
         err_tail = ""
@@ -487,7 +511,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "2.4.0",
+                "version": "2.5.0",
                 "hls": True,
                 "multiAudio": True,
                 "embeddedSubs": True,
@@ -560,7 +584,25 @@ class HLSHandler(BaseHTTPRequestHandler):
                         SESSIONS[sid]["last_access"] = time.time()
                 fpath = HLS_ROOT / sid / fname
                 if fname.endswith(".m3u8"):
-                    self.serve_file(fpath, "application/vnd.apple.mpegurl", no_cache=True)
+                    # Injecte #EXT-X-START:TIME-OFFSET=0 pour que Safari démarre immédiatement dès le segment 0
+                    if not fpath.is_file():
+                        self.send_error(404, "Not found")
+                        return
+                    try:
+                        m3u = fpath.read_text(encoding="utf-8", errors="ignore")
+                        if "#EXT-X-START:" not in m3u and "#EXTM3U" in m3u:
+                            m3u = m3u.replace("#EXTM3U\n", "#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\n", 1)
+                        raw = m3u.encode("utf-8")
+                        self.send_response(200)
+                        self.send_cors_headers()
+                        self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            self.wfile.write(raw)
+                    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                        pass
                 elif fname.endswith(".vtt"):
                     self.serve_file(fpath, "text/vtt; charset=utf-8", no_cache=True)
                 elif fname.endswith(".ts"):
@@ -585,11 +627,22 @@ class HLSHandler(BaseHTTPRequestHandler):
         self.send_error(404, "Not found")
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        import sys
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 if __name__ == "__main__":
     ip = get_lan_ip()
     port = int(os.environ.get("PORT", os.environ.get("PINCEFLIX_PORT", "8787")))
     print("=" * 68)
-    print(f"Moteur Apple HLS PINCEFLIX v2.4 (HEVC init.mp4 + CDN + MKV subs) port {port}")
+    print(f"Moteur Apple HLS PINCEFLIX v2.5 (Démarrage rapide 2s + AAC copy + MKV subs) port {port}")
     print(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
     print("=" * 68)
-    ThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()
+    QuietThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()

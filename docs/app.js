@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "2.6.1";
+  const APP_VERSION = "2.7.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -1247,14 +1247,12 @@
   const btnPlayPause = document.getElementById("btn-play-pause");
   const btnSeekBack = document.getElementById("btn-seek-back");
   const btnSeekFwd = document.getElementById("btn-seek-fwd");
-  const btnAppleFs = document.getElementById("btn-apple-fullscreen");
   const nfSeek = document.getElementById("nf-seek");
   const nfTimeCur = document.getElementById("nf-time-cur");
   const nfTimeDur = document.getElementById("nf-time-dur");
   const mkvNotice = document.getElementById("mkv-notice");
   const subBanner = document.getElementById("subtitle-banner");
   const voLive = document.getElementById("vo-live");
-  const btnToggleVoiceSt = document.getElementById("btn-toggle-voice-st");
   const avVoiceToggle = document.getElementById("av-voice-toggle");
   const btnNextEpisode = document.getElementById("btn-next-episode");
   const sourceStatusEl = document.getElementById("player-source-status");
@@ -1268,6 +1266,42 @@
   let hudHideTimer = null;
   let triedCount = 0;
   let isSeekingSlider = false;
+  let voiceOverDetected = false;
+  let lastRealTouchTs = 0;
+
+  function updateVoiceOverSeekButtons() {
+    const showSeek = voiceOverDetected || state.settings.mode === "voiceover";
+    btnSeekBack.classList.toggle("hidden", !showSeek);
+    btnSeekFwd.classList.toggle("hidden", !showSeek);
+  }
+
+  // Détection automatique de VoiceOver (double-tap sans toucher direct ou focus par balayage)
+  document.addEventListener("touchstart", () => { lastRealTouchTs = Date.now(); }, { passive: true, capture: true });
+  document.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" && (e.clientX > 0 || e.clientY > 0)) {
+      lastRealTouchTs = Date.now();
+    }
+  }, { passive: true, capture: true });
+  document.addEventListener("click", (e) => {
+    const isSyntheticVO = e.detail === 0 || (e.clientX === 0 && e.clientY === 0 && Date.now() - lastRealTouchTs > 350);
+    if (isSyntheticVO) {
+      if (!voiceOverDetected) {
+        voiceOverDetected = true;
+        updateVoiceOverSeekButtons();
+      }
+    } else if (e.isTrusted && Date.now() - lastRealTouchTs < 350 && voiceOverDetected && state.settings.mode !== "voiceover") {
+      voiceOverDetected = false;
+      updateVoiceOverSeekButtons();
+    }
+  }, true);
+  document.addEventListener("focusin", (e) => {
+    if ("ontouchstart" in window && e.target && e.target.closest("#player-overlay") && Date.now() - lastRealTouchTs > 650) {
+      if (!voiceOverDetected) {
+        voiceOverDetected = true;
+        updateVoiceOverSeekButtons();
+      }
+    }
+  }, true);
 
   function applySubtitleBannerSize() {
     subBanner.classList.remove("size-normal", "size-large", "size-xlarge", "size-giant");
@@ -1719,7 +1753,7 @@
           if (videoEl.readyState < 2 || videoEl.error) {
             tryNextSourceOrFallback("délai dépassé");
           }
-        }, 9000);
+        }, 16000);
       } catch {
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
         tryNextSourceOrFallback("indisponible");
@@ -1763,7 +1797,7 @@
     else hideHud(true);
   });
 
-  // Contrôles centraux style Netflix
+  // Contrôles centraux style Netflix (-10s/+10s uniquement si VoiceOver actif)
   btnPlayPause.addEventListener("click", () => {
     unlockSafariSpeech();
     if (videoEl.paused) { videoEl.play().catch(() => {}); scheduleHudHide(); }
@@ -1776,35 +1810,6 @@
   btnSeekFwd.addEventListener("click", () => {
     videoEl.currentTime = (videoEl.currentTime || 0) + 10;
     scheduleHudHide();
-  });
-
-  // Vrai plein écran natif Apple (comme YouTube sur Safari iPhone/iPad) + plein écran desktop
-  btnAppleFs.addEventListener("click", () => {
-    unlockSafariSpeech();
-    try {
-      if (typeof videoEl.webkitEnterFullscreen === "function") {
-        videoEl.webkitEnterFullscreen();
-      } else if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      } else if (playerOverlay.requestFullscreen) {
-        playerOverlay.requestFullscreen().catch(() => {});
-      }
-    } catch {}
-  });
-
-  videoEl.addEventListener("webkitbeginfullscreen", () => {
-    inNativeAppleFullscreen = true;
-    subBanner.classList.add("hidden");
-    if (videoEl.textTracks && videoEl.textTracks[0]) {
-      videoEl.textTracks[0].mode = "showing";
-    }
-  });
-  videoEl.addEventListener("webkitendfullscreen", () => {
-    inNativeAppleFullscreen = false;
-    if (videoEl.textTracks && videoEl.textTracks[0]) {
-      videoEl.textTracks[0].mode = "hidden";
-    }
-    showHud(true);
   });
 
   nfSeek.addEventListener("input", () => { isSeekingSlider = true; });
@@ -1956,21 +1961,9 @@
   document.getElementById("btn-close-player").addEventListener("click", closePlayer);
   document.getElementById("btn-copy-stream").addEventListener("click", () => navigator.clipboard?.writeText(state.currentStreamUrl));
 
-  btnToggleVoiceSt.addEventListener("click", () => {
-    state.voiceStActive = !state.voiceStActive;
-    if (state.voiceStActive) unlockSafariSpeech();
-    else stopSpeech();
-    updateVoiceButton();
-    scheduleHudHide();
-  });
-
   function updateVoiceButton() {
-    const lbl = document.getElementById("voice-btn-label");
-    if (lbl) lbl.textContent = state.voiceStActive ? "Voix ON" : "Voix OFF";
-    btnToggleVoiceSt.classList.toggle("voice-on", state.voiceStActive);
-    btnToggleVoiceSt.setAttribute("aria-pressed", String(state.voiceStActive));
-    btnToggleVoiceSt.setAttribute("aria-label", state.voiceStActive ? "Lecture vocale activée" : "Lecture vocale désactivée");
     if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
+    updateVoiceOverSeekButtons();
   }
 
   videoEl.addEventListener("pause", () => {
@@ -2031,7 +2024,7 @@
   }
 
   function speakLine(text) {
-    if (state.settings.mode === "voiceover") {
+    if (state.settings.mode === "voiceover" || voiceOverDetected) {
       voLive.textContent = "";
       setTimeout(() => { voLive.textContent = text; }, 20);
       return;
@@ -2228,7 +2221,7 @@
   setPlayer.addEventListener("change", () => { state.settings.defaultPlayer = setPlayer.value; saveState(); });
   if (setRemux) setRemux.addEventListener("change", () => { state.settings.remuxUrl = setRemux.value.trim(); saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
-  setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); });
+  setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); updateVoiceOverSeekButtons(); });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });
   if (setSubSize) setSubSize.addEventListener("change", () => { state.settings.subSize = setSubSize.value; saveState(); applySubtitleBannerSize(); });
 
@@ -2326,6 +2319,7 @@
   }
 
   applySubtitleBannerSize();
+  updateVoiceOverSeekButtons();
   initGatewayAutoConfig();
   showProfileScreen(false);
   checkForAppUpdate(false);

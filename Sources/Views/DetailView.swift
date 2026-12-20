@@ -782,6 +782,7 @@ struct PlayerScreen: View {
     let request: PlaybackRequest
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @StateObject private var vlc = VLCPlayerController()
     @StateObject private var subtitleController = SubtitleVoiceController()
 
@@ -908,20 +909,22 @@ struct PlayerScreen: View {
 
                         Spacer()
 
-                        // Contrôles centraux exacts style Netflix (↺ 10s — ▶/⏸ — 10s ↻)
+                        // Contrôles centraux épurés : -10s / +10s affichés UNIQUEMENT si VoiceOver est activé !
                         HStack(spacing: centerSpacing) {
-                            Button {
-                                vlc.seek(by: -10)
-                                scheduleAutoHideControls()
-                            } label: {
-                                Image(systemName: "gobackward.10")
-                                    .font(.system(size: centerIconSize, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 60, height: 60)
-                                    .background(Color.black.opacity(0.45))
-                                    .clipShape(Circle())
+                            if isVoiceOverEnabled {
+                                Button {
+                                    vlc.seek(by: -10)
+                                    scheduleAutoHideControls()
+                                } label: {
+                                    Image(systemName: "gobackward.10")
+                                        .font(.system(size: centerIconSize, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 60, height: 60)
+                                        .background(Color.black.opacity(0.45))
+                                        .clipShape(Circle())
+                                }
+                                .accessibilityLabel("Reculer de 10 secondes")
                             }
-                            .accessibilityLabel("Reculer de 10 secondes")
 
                             Button {
                                 vlc.togglePlayPause()
@@ -936,18 +939,20 @@ struct PlayerScreen: View {
                             }
                             .accessibilityLabel(vlc.isPlaying ? "Mettre en pause" : "Lire")
 
-                            Button {
-                                vlc.seek(by: 10)
-                                scheduleAutoHideControls()
-                            } label: {
-                                Image(systemName: "goforward.10")
-                                    .font(.system(size: centerIconSize, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 60, height: 60)
-                                    .background(Color.black.opacity(0.45))
-                                    .clipShape(Circle())
+                            if isVoiceOverEnabled {
+                                Button {
+                                    vlc.seek(by: 10)
+                                    scheduleAutoHideControls()
+                                } label: {
+                                    Image(systemName: "goforward.10")
+                                        .font(.system(size: centerIconSize, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 60, height: 60)
+                                        .background(Color.black.opacity(0.45))
+                                        .clipShape(Circle())
+                                }
+                                .accessibilityLabel("Avancer de 10 secondes")
                             }
-                            .accessibilityLabel("Avancer de 10 secondes")
                         }
 
                         Spacer()
@@ -990,7 +995,7 @@ struct PlayerScreen: View {
                             }
                             #endif
 
-                            HStack(spacing: 24) {
+                            HStack(spacing: 28) {
                                 Button {
                                     showAvSheet = true
                                 } label: {
@@ -1006,25 +1011,6 @@ struct PlayerScreen: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Choisir la langue audio, les sous-titres et la lecture vocale")
-
-                                Button {
-                                    subtitleController.isReadingEnabled.toggle()
-                                    if !subtitleController.isReadingEnabled {
-                                        subtitleController.stopSpeaking()
-                                    }
-                                    scheduleAutoHideControls()
-                                } label: {
-                                    VStack(spacing: 4) {
-                                        Image(systemName: subtitleController.isReadingEnabled ? "speaker.wave.2" : "speaker.slash")
-                                            .font(.title3)
-                                        Text(subtitleController.isReadingEnabled ? "Voix ON" : "Voix OFF")
-                                            .font(.caption2.weight(.semibold))
-                                    }
-                                    .foregroundStyle(subtitleController.isReadingEnabled ? Color(red: 1.0, green: 0.42, blue: 0.42) : .white.opacity(0.88))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.plain)
 
                                 if let nextEp = nextEpisode {
                                     Button {

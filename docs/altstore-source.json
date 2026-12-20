@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.6.1",
-          "date": "2026-12-20T12:55:00+01:00",
-          "localizedDescription": "Section Au hasard repensée pour la vraie découverte (films & séries hors de votre liste et de vos habitudes, tous genres et toutes époques).",
+          "version": "2.7.0",
+          "date": "2026-12-20T13:38:00+01:00",
+          "localizedDescription": "Lecteur unique épuré (détection automatique VoiceOver pour les boutons -10s/+10s, suppression du bouton Voix redondant, lecture vocale sous-titres toujours active via Audio & ST).",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

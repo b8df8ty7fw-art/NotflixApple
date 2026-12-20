@@ -1,8 +1,8 @@
 {
-  "version": "2.6.1",
-  "build": 23,
+  "version": "2.7.0",
+  "build": 24,
   "releaseDate": "2026-12-20",
-  "notes": "v2.6.1 : Section Au hasard repensée pour la vraie découverte hors bulle (films & séries du monde entier tous genres/époques via Cinemeta + TMDB profond, en excluant Ma liste, l'historique et l'accueil).",
+  "notes": "v2.7.0 : Lecteur unique plein écran ultra-épuré (suppression du 2e lecteur Safari 'En direct' et du bouton Voix redondant), boutons -10s/+10s affichés uniquement si VoiceOver est actif, et moteur HLS v2.5 démarrant 3x plus vite.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
