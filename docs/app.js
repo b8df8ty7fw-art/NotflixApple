@@ -48,7 +48,7 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.5.3";
+  const APP_VERSION = "1.5.4";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),

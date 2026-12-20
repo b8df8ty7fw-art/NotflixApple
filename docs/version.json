@@ -1,7 +1,7 @@
 {
-  "version": "1.5.3",
-  "build": 11,
-  "notes": "Intro Netflix fidèle (rétraction de INCEFLIX dans la pince P transparente + zoom x22 et 14 faisceaux lumineux) + audio MP3 nettoyé (uniquement « J'aime l'argent » sans rires).",
+  "version": "1.5.4",
+  "build": 12,
+  "notes": "Correctif audio d'intro : « J'aime l'argent » complet (0.26s-1.52s) sur Web App, iOS, iPadOS et Apple TV.",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa",
   "webAppUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/"
