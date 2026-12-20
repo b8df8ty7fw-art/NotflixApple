@@ -1,5 +1,20 @@
 import Foundation
 
+struct WatchProgress: Codable, Identifiable, Equatable {
+    var id: String { episodeId ?? item.uniqueKey }
+    let item: MetaPreview
+    let episodeId: String?
+    let episodeTitle: String?
+    let positionSeconds: Double
+    let durationSeconds: Double
+    let updatedAt: Date
+
+    var progressFraction: Double {
+        guard durationSeconds > 1 else { return 0 }
+        return min(max(positionSeconds / durationSeconds, 0), 1)
+    }
+}
+
 struct AddonProfile: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var name: String

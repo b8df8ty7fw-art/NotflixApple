@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import VLCKit
 
-struct AudioTrackOption: Identifiable, Equatable {
+struct MediaTrackOption: Identifiable, Equatable {
     let id: Int32
     let name: String
 }
@@ -16,17 +16,24 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var didFail: Bool = false
     @Published var currentTimeSeconds: Double = 0
     @Published var durationSeconds: Double = 0
-    @Published var audioTracks: [AudioTrackOption] = []
+    @Published var audioTracks: [MediaTrackOption] = []
     @Published var currentAudioTrackId: Int32 = -1
+    @Published var embeddedSubtitleTracks: [MediaTrackOption] = []
+    @Published var currentEmbeddedSubId: Int32 = -1
 
-    var onTimeUpdate: ((Double, Bool) -> Void)?
+    var onTimeUpdate: ((Double, Double, Bool) -> Void)?
+
+    private var pendingSeekSeconds: Double = 0
+    private var hasAppliedInitialTrackPrefs = false
+    private var preferFrenchAudio = true
+    private var disableEmbeddedSubsByDefault = false
 
     override init() {
         super.init()
         mediaPlayer.delegate = self
     }
 
-    func play(url: URL) {
+    func play(url: URL, startAtSeconds: Double = 0, preferFrenchAudio: Bool = true, hasExternalSubtitles: Bool = false) {
         mediaPlayer.stop()
         didFail = false
         isBuffering = true
@@ -34,6 +41,11 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         currentTimeSeconds = 0
         durationSeconds = 0
         audioTracks = []
+        embeddedSubtitleTracks = []
+        pendingSeekSeconds = startAtSeconds
+        hasAppliedInitialTrackPrefs = false
+        self.preferFrenchAudio = preferFrenchAudio
+        self.disableEmbeddedSubsByDefault = hasExternalSubtitles
 
         let media = VLCMedia(url: url)
         media.addOptions([
@@ -74,23 +86,72 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         currentAudioTrackId = trackId
     }
 
+    func selectEmbeddedSubtitle(_ trackId: Int32) {
+        mediaPlayer.currentVideoSubTitleIndex = trackId
+        currentEmbeddedSubId = trackId
+    }
+
+    func disableEmbeddedSubtitles() {
+        mediaPlayer.currentVideoSubTitleIndex = -1
+        currentEmbeddedSubId = -1
+    }
+
     func stop() {
         mediaPlayer.stop()
         isPlaying = false
     }
 
-    private func refreshAudioTracks() {
-        guard let names = mediaPlayer.audioTrackNames as? [String],
-              let indexes = mediaPlayer.audioTrackIndexes as? [NSNumber] else { return }
-        var list: [AudioTrackOption] = []
-        for (i, num) in indexes.enumerated() {
-            let idx = num.int32Value
-            guard idx >= 0 else { continue }
-            let label = i < names.count ? names[i] : "Piste \(idx)"
-            list.append(AudioTrackOption(id: idx, name: label))
+    private func refreshTracksAndApplyPrefs() {
+        if let names = mediaPlayer.audioTrackNames as? [String],
+           let indexes = mediaPlayer.audioTrackIndexes as? [NSNumber] {
+            var list: [MediaTrackOption] = []
+            for (i, num) in indexes.enumerated() {
+                let idx = num.int32Value
+                guard idx >= 0 else { continue }
+                let label = i < names.count ? names[i] : "Piste \(idx)"
+                list.append(MediaTrackOption(id: idx, name: label))
+            }
+            audioTracks = list
+            currentAudioTrackId = mediaPlayer.currentAudioTrackIndex
         }
-        audioTracks = list
-        currentAudioTrackId = mediaPlayer.currentAudioTrackIndex
+
+        if let subNames = mediaPlayer.videoSubTitlesNames as? [String],
+           let subIndexes = mediaPlayer.videoSubTitlesIndexes as? [NSNumber] {
+            var list: [MediaTrackOption] = []
+            for (i, num) in subIndexes.enumerated() {
+                let idx = num.int32Value
+                guard idx >= 0 else { continue }
+                let label = i < subNames.count ? subNames[i] : "Sous-titre \(idx)"
+                list.append(MediaTrackOption(id: idx, name: label))
+            }
+            embeddedSubtitleTracks = list
+            currentEmbeddedSubId = mediaPlayer.currentVideoSubTitleIndex
+        }
+
+        if !hasAppliedInitialTrackPrefs && (!audioTracks.isEmpty || !embeddedSubtitleTracks.isEmpty) {
+            hasAppliedInitialTrackPrefs = true
+
+            // Préfère automatiquement la piste audio française (VF/VFF) si présente dans le MKV
+            if preferFrenchAudio {
+                if let frTrack = audioTracks.first(where: { isFrenchTrackName($0.name) && !$0.name.lowercased().contains("comment") }) {
+                    selectAudioTrack(frTrack.id)
+                }
+            }
+
+            // Évite les doubles sous-titres quand nos sous-titres adaptés/VoiceOver externes sont actifs
+            if disableEmbeddedSubsByDefault {
+                disableEmbeddedSubtitles()
+            } else if let frSub = embeddedSubtitleTracks.first(where: { isFrenchTrackName($0.name) }) {
+                selectEmbeddedSubtitle(frSub.id)
+            }
+        }
+    }
+
+    private func isFrenchTrackName(_ name: String) -> Bool {
+        let l = name.lowercased()
+        return l.contains("french") || l.contains("français") || l.contains("francais")
+            || l.contains("[fr]") || l.contains("(fr)") || l.contains("vff") || l.contains("truefrench")
+            || l == "fr" || l == "fre" || l == "fra" || l.hasPrefix("fr ") || l.hasPrefix("fre ")
     }
 
     nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
@@ -101,7 +162,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             case .playing:
                 isBuffering = false
                 didFail = false
-                refreshAudioTracks()
+                refreshTracksAndApplyPrefs()
+                if pendingSeekSeconds > 15 {
+                    let target = pendingSeekSeconds
+                    pendingSeekSeconds = 0
+                    mediaPlayer.time = VLCTime(int: Int32(target * 1000))
+                }
             case .buffering, .opening:
                 if currentTimeSeconds < 0.5 {
                     isBuffering = true
@@ -130,8 +196,11 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             if secs > 0.2 {
                 isBuffering = false
                 isPlaying = mediaPlayer.isPlaying
+                if !hasAppliedInitialTrackPrefs {
+                    refreshTracksAndApplyPrefs()
+                }
             }
-            onTimeUpdate?(secs, mediaPlayer.isPlaying)
+            onTimeUpdate?(secs, dur, mediaPlayer.isPlaying)
         }
     }
 }

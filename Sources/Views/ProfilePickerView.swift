@@ -169,6 +169,9 @@ struct ProfilePickerView: View {
                             Button("Enregistrer") {
                                 if let existing = editingProfile {
                                     appState.updateProfile(existing, name: draftName, manifestURL: draftURL, colorHex: draftColor, tmdbApiKey: draftTmdbKey)
+                                    if appState.activeProfileId == existing.id {
+                                        Task { await appState.refreshHome() }
+                                    }
                                 } else {
                                     Task { await appState.addProfile(name: draftName, manifestURL: draftURL, colorHex: draftColor, tmdbApiKey: draftTmdbKey) }
                                 }

@@ -7,7 +7,7 @@ struct FavoritesView: View {
         #if os(tvOS)
         return [GridItem(.adaptive(minimum: 220), spacing: 30)]
         #else
-        return [GridItem(.adaptive(minimum: 120), spacing: 14)]
+        return [GridItem(.adaptive(minimum: 124), spacing: 14)]
         #endif
     }
 
@@ -45,6 +45,7 @@ struct FavoritesView: View {
 struct SettingsView: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var updateService = UpdateService()
+    @StateObject private var voiceTester = SubtitleVoiceController()
     @Environment(\.openURL) private var openURL
     @State private var newName = ""
     @State private var newURL = ""
@@ -108,10 +109,15 @@ struct SettingsView: View {
                         Button("Changer / Gérer les profils") {
                             appState.showProfilePicker = true
                         }
+                        if !appState.watchHistory.isEmpty {
+                            Button("Effacer l'historique « Reprendre la lecture »", role: .destructive) {
+                                appState.clearWatchHistory()
+                            }
+                        }
                     }
                 }
 
-                Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
+                Section("Lecture vidéo (VLCKit MKV) & Intro") {
                     Toggle("Jouer l'intro PINCEFLIX au démarrage", isOn: $appState.playIntroOnLaunch)
                         .onChange(of: appState.playIntroOnLaunch) { _, _ in
                             appState.saveAccessibilitySettings()
@@ -131,6 +137,13 @@ struct SettingsView: View {
                             appState.saveAccessibilitySettings()
                         }
 
+                    Toggle("Audio français (VF/VFF) prioritaire dans les MKV", isOn: $appState.preferFrenchAudio)
+                        .onChange(of: appState.preferFrenchAudio) { _, _ in
+                            appState.saveAccessibilitySettings()
+                        }
+                }
+
+                Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
                     Toggle("Lire automatiquement les sous-titres FR à voix haute", isOn: $appState.autoReadSubtitles)
                         .onChange(of: appState.autoReadSubtitles) { _, _ in
                             appState.saveAccessibilitySettings()
@@ -153,6 +166,25 @@ struct SettingsView: View {
                     }
                     .onChange(of: appState.subtitleSpeechRate) { _, _ in
                         appState.saveAccessibilitySettings()
+                    }
+
+                    Picker("Taille des sous-titres adaptés", selection: $appState.subtitleFontScale) {
+                        Text("Normal").tag(1.0)
+                        Text("Grand").tag(1.15)
+                        Text("Très grand").tag(1.35)
+                        Text("Géant (malvoyant)").tag(1.6)
+                    }
+                    .onChange(of: appState.subtitleFontScale) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
+
+                    Button("Tester la voix française") {
+                        voiceTester.configure(
+                            enabled: true,
+                            mode: appState.subtitleReadMode,
+                            rate: appState.subtitleSpeechRate
+                        )
+                        voiceTester.testFrenchVoice()
                     }
                 }
 

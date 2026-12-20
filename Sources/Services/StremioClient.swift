@@ -161,6 +161,36 @@ final class StremioClient {
         }
     }
 
+    static func translateCatalogTitle(_ raw: String, type: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let exact: [String: String] = [
+            "popular": type == "series" ? "Séries populaires" : "Films populaires",
+            "top": type == "series" ? "Séries les mieux notées" : "Films les mieux notés",
+            "featured": type == "series" ? "Séries à la une" : "Films à la une",
+            "trending": type == "series" ? "Séries tendances" : "Films tendances",
+            "new": type == "series" ? "Nouvelles séries" : "Nouveaux films",
+            "popular - movies": "Films populaires",
+            "popular - series": "Séries populaires",
+            "top - movies": "Films les mieux notés",
+            "top - series": "Séries les mieux notées"
+        ]
+        if let hit = exact[lower] { return hit }
+        var out = raw
+        let replacements: [(String, String)] = [
+            ("Popular", "Populaires"),
+            ("Trending", "Tendances"),
+            ("Featured", "À la une"),
+            ("Top Rated", "Mieux notés"),
+            ("Movies", "Films"),
+            ("Movie", "Film"),
+            ("Series", "Séries")
+        ]
+        for (en, fr) in replacements {
+            out = out.replacingOccurrences(of: en, with: fr)
+        }
+        return out
+    }
+
     static func translateGenres(_ genres: [String]?) -> [String]? {
         guard let genres else { return nil }
         let map: [String: String] = [

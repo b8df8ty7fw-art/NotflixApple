@@ -11,12 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=1.7.0" />
+  <link rel="stylesheet" href="styles.css?v=2.0.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=1.7.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.0.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -28,8 +28,8 @@
       <span class="ribbon c13"></span><span class="ribbon c14"></span>
     </div>
     <div class="intro-logo-wrap">
-      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=1.7.0" alt="Pinceflix" />
-      <img class="intro-claw-zoom-img" src="pince-claw.png?v=1.7.0" alt="" aria-hidden="true" />
+      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.0.0" alt="Pinceflix" />
+      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.0.0" alt="" aria-hidden="true" />
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -141,6 +141,10 @@
 
           <label class="field-label" for="set-remux">Passerelle MKV → Safari (optionnel, ex. http://IP_PC:8787)</label>
           <input id="set-remux" class="input" type="url" placeholder="http://192.168.x.x:8787" />
+          <div class="modal-actions">
+            <button id="btn-test-remux" class="btn-secondary" type="button">Tester la passerelle MKV</button>
+            <span id="remux-status" class="status-text" style="padding:0"></span>
+          </div>
 
           <label class="toggle-row">
             <span>Lire automatiquement les sous-titres FR à voix haute</span>
@@ -161,6 +165,14 @@
             <option value="1.3">Très rapide (1,3x)</option>
           </select>
 
+          <label class="field-label" for="set-sub-size">Taille des sous-titres adaptés</label>
+          <select id="set-sub-size" class="input">
+            <option value="normal">Normal</option>
+            <option value="large">Grand (recommandé)</option>
+            <option value="xlarge">Très grand</option>
+            <option value="giant">Géant (malvoyant)</option>
+          </select>
+
           <button id="btn-test-voice" class="btn-secondary" type="button">Tester la voix française</button>
         </div>
 
@@ -170,12 +182,13 @@
           <div class="modal-actions">
             <button id="btn-refresh-catalogs" class="btn-primary" type="button">Actualiser les catalogues</button>
             <button id="btn-open-profiles" class="btn-secondary" type="button">Changer / Gérer les profils</button>
+            <button id="btn-clear-history" class="btn-ghost" type="button">Effacer l'historique</button>
           </div>
         </div>
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v1.7.0</div>
+          <div id="update-status" class="status-text">Version installée : v2.0.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -210,9 +223,11 @@
         <div id="player-source-status" class="player-source-status"></div>
       </div>
       <div class="player-controls-right">
-        <button id="btn-next-source" class="btn-secondary" type="button" title="Passer au flux suivant">⏭ Suivante</button>
+        <button id="btn-next-episode" class="btn-secondary hidden" type="button" title="Passer à l'épisode suivant">⏭ Ép.</button>
+        <button id="btn-next-source" class="btn-secondary" type="button" title="Passer au flux suivant">⏭ Flux</button>
         <button id="btn-toggle-sources" class="btn-secondary" type="button">Sources</button>
-        <button id="btn-toggle-voice-st" class="btn-primary" type="button">Voix ST : ON</button>
+        <button id="btn-toggle-subs" class="btn-secondary" type="button">ST</button>
+        <button id="btn-toggle-voice-st" class="btn-primary" type="button">Voix : ON</button>
       </div>
     </div>
 
@@ -225,6 +240,22 @@
         </div>
         <div id="player-sources-list"></div>
       </div>
+      <div id="player-subs-drawer" class="sources-drawer hidden" role="region" aria-label="Réglages sous-titres">
+        <div class="sources-drawer-head">
+          <strong>Sous-titres & synchronisation</strong>
+          <button id="btn-close-subs-drawer" class="btn-ghost" type="button">✕</button>
+        </div>
+        <div class="field-label">Décalage : <span id="sub-offset-label">0.0s</span></div>
+        <div class="pill-row">
+          <button class="pill-btn sub-offset-btn" data-delta="-1" type="button">-1s</button>
+          <button class="pill-btn sub-offset-btn" data-delta="-0.5" type="button">-0.5s</button>
+          <button class="pill-btn sub-offset-btn" data-delta="0" type="button">0s</button>
+          <button class="pill-btn sub-offset-btn" data-delta="0.5" type="button">+0.5s</button>
+          <button class="pill-btn sub-offset-btn" data-delta="1" type="button">+1s</button>
+        </div>
+        <div class="field-label">Pistes disponibles</div>
+        <div id="player-subs-list"></div>
+      </div>
       <div id="mkv-notice" class="mkv-notice hidden">
         <p id="mkv-notice-text">Aucune source compatible Safari (.mp4/HLS) n'a démarré (les flux restants sont en .mkv).</p>
         <div class="external-buttons" style="justify-content:center">
@@ -234,7 +265,7 @@
           <a id="center-infuse" class="btn-secondary" href="#">Infuse</a>
         </div>
       </div>
-      <div id="subtitle-banner" class="subtitle-banner hidden" aria-hidden="true"></div>
+      <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
     </div>
 
     <div id="player-fallback-bar" class="player-fallback-bar">
@@ -248,6 +279,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.7.0"></script>
+  <script src="app.js?v=2.0.0"></script>
 </body>
 </html>

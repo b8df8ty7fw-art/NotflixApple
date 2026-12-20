@@ -30,6 +30,12 @@ enum SubtitleParser {
             .replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "\u{FEFF}", with: "")
 
+        // Détection ASS/SSA (très fréquent sur les animes type Hajime no Ippo)
+        if normalized.contains("[Events]") || normalized.contains("Dialogue:") {
+            let assCues = parseASS(normalized)
+            if !assCues.isEmpty { return assCues }
+        }
+
         let blocks = normalized.components(separatedBy: "\n\n")
         var cues: [SubtitleCue] = []
         var nextId = 0
@@ -57,6 +63,30 @@ enum SubtitleParser {
         return cues.sorted { $0.startTime < $1.startTime }
     }
 
+    private static func parseASS(_ text: String) -> [SubtitleCue] {
+        var cues: [SubtitleCue] = []
+        var nextId = 0
+        for rawLine in text.split(separator: "\n") {
+            let line = String(rawLine).trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("Dialogue:") else { continue }
+            let payload = String(line.dropFirst("Dialogue:".count))
+            // Format ASS standard : Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text (9 virgules avant le texte)
+            let parts = payload.split(separator: ",", maxSplits: 9, omittingEmptySubsequences: false)
+            guard parts.count >= 10,
+                  let start = parseTimestamp(String(parts[1])),
+                  let end = parseTimestamp(String(parts[2])) else { continue }
+            let rawDialogue = String(parts[9])
+                .replacingOccurrences(of: "\\N", with: " ")
+                .replacingOccurrences(of: "\\n", with: " ")
+                .replacingOccurrences(of: "\\h", with: " ")
+            let cleaned = cleanText(rawDialogue)
+            guard !cleaned.isEmpty else { continue }
+            cues.append(SubtitleCue(id: nextId, startTime: start, endTime: end, text: cleaned))
+            nextId += 1
+        }
+        return cues.sorted { $0.startTime < $1.startTime }
+    }
+
     private static func parseTimestamp(_ raw: String) -> Double? {
         let token = raw.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
         let fixed = token.replacingOccurrences(of: ",", with: ".")
@@ -76,11 +106,8 @@ enum SubtitleParser {
 
     private static func cleanText(_ text: String) -> String {
         var s = text
-        // Strip HTML tags like <i>, <b>, <font ...>
         s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        // Strip ASS/SSA tags like {\an8}
-        s = s.replacingOccurrences(of: "\\{\\\\[^}]+\\}", with: "", options: .regularExpression)
-        // Basic HTML entities
+        s = s.replacingOccurrences(of: "\\{[^}]+\\}", with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&#39;", with: "'")
@@ -88,7 +115,6 @@ enum SubtitleParser {
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&nbsp;", with: " ")
-        // Collapse extra spaces
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -103,6 +129,7 @@ final class SubtitleVoiceController: ObservableObject {
     @Published var isReadingEnabled: Bool = true
     @Published var readMode: SubtitleReadMode = .frenchSpeech
     @Published var speechRate: Float = 0.54
+    @Published var timeOffset: Double = 0.0
 
     private var cues: [SubtitleCue] = []
     private var lastSpokenCueId: Int?
@@ -110,10 +137,20 @@ final class SubtitleVoiceController: ObservableObject {
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
 
-    func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float) {
+    func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float, offset: Double = 0.0) {
         self.isReadingEnabled = enabled
         self.readMode = mode
         self.speechRate = rate
+        self.timeOffset = offset
+    }
+
+    func clearSubtitles() {
+        cues = []
+        cuesCount = 0
+        currentText = ""
+        lastSpokenCueId = nil
+        statusMessage = ""
+        stopSpeaking()
     }
 
     func load(from urlString: String) async {
@@ -126,11 +163,13 @@ final class SubtitleVoiceController: ObservableObject {
             let parsed = SubtitleParser.parse(raw)
             self.cues = parsed
             self.cuesCount = parsed.count
+            self.currentText = ""
             self.lastSpokenCueId = nil
             self.statusMessage = parsed.isEmpty ? "Sous-titres vides" : "\(parsed.count) lignes chargées"
         } catch {
             self.cues = []
             self.cuesCount = 0
+            self.currentText = ""
             self.statusMessage = "Erreur sous-titres"
         }
     }
@@ -153,6 +192,7 @@ final class SubtitleVoiceController: ObservableObject {
         }
         timeObserver = nil
         observedPlayer = nil
+        currentText = ""
         stopSpeaking()
     }
 
@@ -162,6 +202,11 @@ final class SubtitleVoiceController: ObservableObject {
 
     func updateExternalTime(seconds: Double, isPlaying: Bool) {
         handleTimeUpdate(seconds: seconds, isPlaying: isPlaying)
+    }
+
+    func testFrenchVoice() {
+        configureAudioSession()
+        speak("Bonjour, la lecture vocale des sous-titres en français est prête.")
     }
 
     func stopSpeaking() {
@@ -176,7 +221,7 @@ final class SubtitleVoiceController: ObservableObject {
             try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers, .duckOthers])
             try session.setActive(true)
         } catch {
-            // Non-fatal on simulator/restricted sessions
+            // Non-fatal
         }
     }
 
@@ -188,7 +233,8 @@ final class SubtitleVoiceController: ObservableObject {
             return
         }
 
-        if let cue = cues.first(where: { seconds >= $0.startTime && seconds <= $0.endTime }) {
+        let targetTime = seconds + timeOffset
+        if let cue = findCue(at: targetTime) {
             if currentText != cue.text {
                 currentText = cue.text
             }
@@ -201,6 +247,31 @@ final class SubtitleVoiceController: ObservableObject {
                 currentText = ""
             }
         }
+    }
+
+    private func findCue(at time: Double) -> SubtitleCue? {
+        // Recherche binaire rapide (O(log n)) pour des fichiers de 1500+ lignes
+        var low = 0
+        var high = cues.count - 1
+        var candidate = -1
+        while low <= high {
+            let mid = (low + high) / 2
+            if cues[mid].startTime <= time {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        guard candidate >= 0 else { return nil }
+        // Vérifie la ligne candidate et jusqu'à 2 précédentes en cas de chevauchement
+        for idx in stride(from: candidate, through: max(0, candidate - 2), by: -1) {
+            let c = cues[idx]
+            if time >= c.startTime && time <= c.endTime {
+                return c
+            }
+        }
+        return nil
     }
 
     private func speak(_ text: String) {

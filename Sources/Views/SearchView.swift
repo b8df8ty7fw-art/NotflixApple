@@ -11,7 +11,7 @@ struct SearchView: View {
         #if os(tvOS)
         return [GridItem(.adaptive(minimum: 220), spacing: 30)]
         #else
-        return [GridItem(.adaptive(minimum: 120), spacing: 14)]
+        return [GridItem(.adaptive(minimum: 124), spacing: 14)]
         #endif
     }
 
@@ -30,6 +30,17 @@ struct SearchView: View {
                                 Task { await runSearch() }
                             }
 
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                                results = []
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityLabel("Effacer la recherche")
+                        }
+
                         Button("Chercher") {
                             Task { await runSearch() }
                         }
@@ -39,9 +50,25 @@ struct SearchView: View {
                     .padding(.horizontal)
                     .padding(.top, 10)
 
+                    if query.isEmpty && !appState.recentSearches.isEmpty && results.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(appState.recentSearches, id: \.self) { term in
+                                    Button(term) {
+                                        query = term
+                                        Task { await runSearch() }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(.gray)
+                                }
+                            }
+                            .padding(.horizontal)
+                        }
+                    }
+
                     if isSearching {
                         Spacer()
-                        ProgressView("Recherche en cours...")
+                        ProgressView("Recherche parallèle en cours...")
                             .tint(.red)
                             .foregroundStyle(.white)
                         Spacer()
@@ -83,6 +110,7 @@ struct SearchView: View {
         guard !q.isEmpty, let base = appState.activeBaseURL else { return }
         isSearching = true
         searchError = nil
+        appState.addRecentSearch(q)
         defer { isSearching = false }
 
         var found: [MetaPreview] = []
@@ -114,12 +142,22 @@ struct SearchView: View {
         let searchableCatalogs = (appState.manifest?.catalogs ?? [])
             .filter { $0.isSearchable && ($0.type == "movie" || $0.type == "series" || $0.type == "anime") }
 
-        for cat in searchableCatalogs {
-            if let metas = try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id, search: q) {
-                for m in metas {
-                    if seen.insert(m.uniqueKey).inserted {
-                        found.append(m)
-                    }
+        // Recherche parallèle sur tous les catalogues (beaucoup plus rapide)
+        let batches: [[MetaPreview]] = await withTaskGroup(of: [MetaPreview].self) { group in
+            for cat in searchableCatalogs {
+                group.addTask {
+                    (try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id, search: q)) ?? []
+                }
+            }
+            var all: [[MetaPreview]] = []
+            for await batch in group { all.append(batch) }
+            return all
+        }
+
+        for batch in batches {
+            for m in batch {
+                if seen.insert(m.uniqueKey).inserted {
+                    found.append(m)
                 }
             }
         }

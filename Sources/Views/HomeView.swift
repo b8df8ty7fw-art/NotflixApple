@@ -2,6 +2,12 @@ import SwiftUI
 
 struct PosterCardView: View {
     let item: MetaPreview
+    var progress: Double? = nil
+    var subtitleNote: String? = nil
+
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -21,17 +27,34 @@ struct PosterCardView: View {
                     }
                 }
                 .frame(width: posterWidth, height: posterHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 if let rating = item.imdbRating, !rating.isEmpty {
                     Text("IMDb \(rating)")
                         .font(.caption2.bold())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.75))
+                        .background(Color.black.opacity(0.78))
                         .foregroundStyle(.yellow)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .padding(6)
+                }
+
+                if let progress, progress > 0 {
+                    VStack {
+                        Spacer()
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(Color.white.opacity(0.28))
+                                Rectangle()
+                                    .fill(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    .frame(width: geo.size.width * min(max(progress, 0.05), 1.0))
+                            }
+                        }
+                        .frame(height: 5)
+                    }
+                    .frame(width: posterWidth, height: posterHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }
 
@@ -40,6 +63,14 @@ struct PosterCardView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(width: posterWidth, alignment: .leading)
+
+            if let subtitleNote, !subtitleNote.isEmpty {
+                Text(subtitleNote)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(width: posterWidth, alignment: .leading)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityTitle)
@@ -47,8 +78,10 @@ struct PosterCardView: View {
 
     private var accessibilityTitle: String {
         var parts = [item.name]
+        if let subtitleNote, !subtitleNote.isEmpty { parts.append(subtitleNote) }
         if let year = item.releaseInfo, !year.isEmpty { parts.append(year) }
         if let rating = item.imdbRating, !rating.isEmpty { parts.append("Note IMDb \(rating)") }
+        if let progress, progress > 0 { parts.append("\(Int(progress * 100)) pour cent visionné") }
         return parts.joined(separator: ", ")
     }
 
@@ -56,7 +89,7 @@ struct PosterCardView: View {
         #if os(tvOS)
         return 220
         #else
-        return 125
+        return hSizeClass == .regular ? 156 : 124
         #endif
     }
 
@@ -64,13 +97,16 @@ struct PosterCardView: View {
         #if os(tvOS)
         return 330
         #else
-        return 188
+        return hSizeClass == .regular ? 234 : 186
         #endif
     }
 }
 
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -106,17 +142,68 @@ struct HomeView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 26) {
+                            // En-tête PINCEFLIX + avatar rapide de changement de profil
                             HStack {
                                 PinceflixBrandView(height: 28)
                                 Spacer()
                                 if let prof = appState.activeProfile {
-                                    Text(prof.name)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    Button {
+                                        appState.showProfilePicker = true
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Text(prof.name)
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.secondary)
+                                            ProfileAvatarView(
+                                                colorHex: prof.colorHex ?? "#B91C1C",
+                                                size: avatarHeaderSize,
+                                                isEditing: false
+                                            )
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Profil actif : \(prof.name). Changer de profil")
                                 }
                             }
                             .padding(.horizontal)
 
+                            // Bannière À la une (Hero)
+                            if let hero = appState.homeHero {
+                                heroBanner(hero)
+                                    .padding(.horizontal)
+                            }
+
+                            // Ligne « Reprendre la lecture »
+                            if !appState.continueWatchingItems.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Reprendre la lecture")
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal)
+
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        LazyHStack(spacing: rowSpacing) {
+                                            ForEach(appState.continueWatchingItems) { entry in
+                                                NavigationLink(destination: DetailView(preview: entry.item, autoResumeEpisodeId: entry.episodeId)) {
+                                                    PosterCardView(
+                                                        item: entry.item,
+                                                        progress: entry.progressFraction,
+                                                        subtitleNote: entry.episodeTitle
+                                                    )
+                                                }
+                                                #if os(tvOS)
+                                                .buttonStyle(.card)
+                                                #else
+                                                .buttonStyle(.plain)
+                                                #endif
+                                            }
+                                        }
+                                        .padding(.horizontal)
+                                    }
+                                }
+                            }
+
+                            // Catalogues
                             ForEach(appState.homeRows) { row in
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text(row.title)
@@ -144,6 +231,11 @@ struct HomeView: View {
                         }
                         .padding(.vertical)
                     }
+                    #if os(iOS)
+                    .refreshable {
+                        await appState.refreshHome()
+                    }
+                    #endif
                 }
             }
             .task {
@@ -152,6 +244,84 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func heroBanner(_ item: MetaPreview) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            AsyncImage(url: URL(string: item.background ?? item.poster ?? "")) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().aspectRatio(contentMode: .fill)
+                default:
+                    Rectangle().fill(Color.white.opacity(0.08))
+                }
+            }
+            .frame(height: heroHeight)
+            .clipped()
+            .overlay(
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.35), Color(red: 0.05, green: 0.05, blue: 0.07)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(item.name)
+                    .font(heroTitleFont)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+
+                if let desc = item.description, !desc.isEmpty {
+                    Text(desc)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(2)
+                        .frame(maxWidth: 560, alignment: .leading)
+                }
+
+                HStack(spacing: 12) {
+                    NavigationLink(destination: DetailView(preview: item)) {
+                        Label("Voir & Lancer", systemImage: "play.fill")
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+            .padding(18)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var heroHeight: CGFloat {
+        #if os(tvOS)
+        return 420
+        #else
+        return hSizeClass == .regular ? 310 : 220
+        #endif
+    }
+
+    private var heroTitleFont: Font {
+        #if os(tvOS)
+        return .largeTitle.bold()
+        #else
+        return hSizeClass == .regular ? .title.bold() : .title2.bold()
+        #endif
+    }
+
+    private var avatarHeaderSize: CGFloat {
+        #if os(tvOS)
+        return 48
+        #else
+        return 34
+        #endif
     }
 
     private var rowSpacing: CGFloat {
