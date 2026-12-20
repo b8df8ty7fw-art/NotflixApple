@@ -48,7 +48,7 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.5.1";
+  const APP_VERSION = "1.5.2";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -290,6 +290,10 @@
     appShell.classList.remove("hidden");
     updateActiveAvatarBtn();
     switchTab("home");
+    if (state.settings.playIntro) {
+      // Déclenché directement sur le clic profil => iOS Safari autorise le son MP3 à 100 % !
+      runIntro();
+    }
     await loadHome();
   }
 
@@ -937,8 +941,5 @@
   }
 
   showProfileScreen(false);
-  if (state.settings.playIntro) {
-    runIntro();
-  }
   checkForAppUpdate(false);
 })();

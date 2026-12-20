@@ -38,6 +38,16 @@ struct IntroView: View {
         return UIImage(data: data)
     }
 
+    private var clawCropImage: UIImage? {
+        guard let full = logoImage, let cg = full.cgImage else { return nil }
+        // Découpe la pince de crabe rouge à gauche du logo (x: 13%..29%, y: 24%..76%)
+        let w = CGFloat(cg.width)
+        let h = CGFloat(cg.height)
+        let rect = CGRect(x: w * 0.13, y: h * 0.24, width: w * 0.16, height: h * 0.52)
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: cropped)
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -73,14 +83,24 @@ struct IntroView: View {
             .opacity(bannerOpacity)
             .accessibilityLabel("Pinceflix")
 
-            // Phase 2 -> 3 : Le grand "P" rouge au centre qui fait le zoom Netflix
-            Text("P")
-                .font(.system(size: pFontSize, weight: .black))
-                .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 30)
-                .scaleEffect(pScale)
-                .opacity(pOpacity)
-                .accessibilityHidden(true)
+            // Phase 2 -> 3 : La vraie pince de crabe rouge au centre qui fait le grand zoom Netflix
+            Group {
+                if let clawImg = clawCropImage {
+                    Image(uiImage: clawImg)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(height: pFontSize * 1.15)
+                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 28)
+                } else {
+                    Text("P")
+                        .font(.system(size: pFontSize, weight: .black))
+                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                        .shadow(color: Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.85), radius: 30)
+                }
+            }
+            .scaleEffect(pScale)
+            .opacity(pOpacity)
+            .accessibilityHidden(true)
 
             VStack {
                 Spacer()

@@ -347,11 +347,16 @@ button, a.btn-secondary {
   position: absolute;
   animation: pinceflixCollapse 2.6s cubic-bezier(0.35, 0, 0.2, 1) forwards;
 }
-.intro-center-p {
+/* Découpe exacte de la pince de crabe rouge du logo pour le grand zoom */
+.intro-claw-zoom {
   position: absolute;
-  font-size: clamp(5.5rem, 20vw, 11rem); font-weight: 900;
-  color: #e50914;
-  text-shadow: 0 0 42px rgba(229, 9, 20, 0.9), 0 0 90px rgba(229, 9, 20, 0.5);
+  width: 145px; height: 195px;
+  background-image: url("pinceflix-logo.jpg");
+  background-repeat: no-repeat;
+  background-size: 620px auto;
+  background-position: -86px -78px;
+  border-radius: 18px;
+  filter: drop-shadow(0 0 28px rgba(229, 9, 20, 0.85));
   opacity: 0;
   animation: pinceflixPZoom 2.6s cubic-bezier(0.32, 0, 0.16, 1) forwards;
 }

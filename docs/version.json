@@ -1,7 +1,7 @@
 {
-  "version": "1.5.1",
-  "build": 9,
-  "notes": "Audio MP3 d'introduction intégré par défaut sur toutes les versions PINCEFLIX (Web App, iOS, iPadOS et Apple TV).",
+  "version": "1.5.2",
+  "build": 10,
+  "notes": "Zoom sur la vraie pince de crabe du logo PINCEFLIX + son MP3 automatique sur iPhone/iPad dès la sélection du profil.",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa",
   "webAppUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/"
