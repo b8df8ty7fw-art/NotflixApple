@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=2.7.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.7.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=2.7.0" />
-  <link rel="stylesheet" href="styles.css?v=2.7.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=2.7.1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.7.1" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=2.7.1" />
+  <link rel="stylesheet" href="styles.css?v=2.7.1" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.7.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.7.1" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -220,7 +220,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v2.7.0</div>
+          <div id="update-status" class="status-text">Version installée : v2.7.1</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -267,6 +267,16 @@
 
       <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; en plein écran natif, la piste WebVTT native prend le relais) -->
       <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
+
+      <!-- Feedback visuel discret double-tap gauche/droite (-10s / +10s) -->
+      <div id="seek-flash-left" class="seek-flash seek-flash-left hidden" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>
+        <span id="seek-flash-left-txt">-10s</span>
+      </div>
+      <div id="seek-flash-right" class="seek-flash seek-flash-right hidden" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
+        <span id="seek-flash-right-txt">+10s</span>
+      </div>
 
       <!-- Indicateur de chargement épuré style Netflix (sans texte technique) -->
       <div id="nf-spinner" class="nf-spinner hidden" aria-label="Chargement en cours">
@@ -385,6 +395,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=2.7.0"></script>
+  <script src="app.js?v=2.7.1"></script>
 </body>
 </html>

@@ -523,6 +523,26 @@ button, a.btn-secondary {
   position: relative; flex: 1; width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
   background: #000; overflow: hidden;
+  touch-action: manipulation;
+}
+.seek-flash {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 9;
+  pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  width: 84px; height: 84px; border-radius: 999px;
+  background: rgba(0,0,0,0.58); color: #fff;
+  backdrop-filter: blur(8px);
+  font-size: 0.85rem; font-weight: 800;
+  animation: seekPop 0.55s ease forwards;
+}
+.seek-flash svg { width: 26px; height: 26px; display: block; }
+.seek-flash-left { left: 10%; }
+.seek-flash-right { right: 10%; }
+@keyframes seekPop {
+  0%   { opacity: 0; transform: translateY(-50%) scale(0.75); }
+  22%  { opacity: 1; transform: translateY(-50%) scale(1.04); }
+  75%  { opacity: 0.95; transform: translateY(-50%) scale(1.0); }
+  100% { opacity: 0; transform: translateY(-50%) scale(1.1); }
 }
 .player-stage video {
   width: 100%; height: 100%; object-fit: contain; background: #000;

@@ -802,6 +802,8 @@ struct PlayerScreen: View {
     @State private var failoverTask: Task<Void, Never>?
     @State private var hideControlsTask: Task<Void, Never>?
     @State private var lastProgressSavedAt: Date = .distantPast
+    @State private var seekFlashDelta: Int = 0
+    @State private var seekFlashHideTask: Task<Void, Never>?
 
     private var nextEpisode: VideoEpisode? {
         guard let epId = activeEpisodeId,
@@ -815,13 +817,65 @@ struct PlayerScreen: View {
             VLCVideoSurface(controller: vlc)
                 .ignoresSafeArea()
                 #if os(iOS)
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        showControls.toggle()
+                .overlay {
+                    if !isVoiceOverEnabled {
+                        // Zones double-tap gauche/droite (-10s / +10s) style Netflix quand VoiceOver est désactivé
+                        GeometryReader { geo in
+                            HStack(spacing: 0) {
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .frame(width: geo.size.width * 0.35)
+                                    .onTapGesture(count: 2) {
+                                        triggerDoubleTapSeek(-10)
+                                    }
+                                    .onTapGesture(count: 1) {
+                                        toggleControlsOverlay()
+                                    }
+
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        toggleControlsOverlay()
+                                    }
+
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .frame(width: geo.size.width * 0.35)
+                                    .onTapGesture(count: 2) {
+                                        triggerDoubleTapSeek(10)
+                                    }
+                                    .onTapGesture(count: 1) {
+                                        toggleControlsOverlay()
+                                    }
+                            }
+                        }
+                        .ignoresSafeArea()
+                    } else {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                toggleControlsOverlay()
+                            }
                     }
-                    if showControls { scheduleAutoHideControls() }
                 }
                 #endif
+
+            // Feedback visuel discret double-tap (-10s / +10s)
+            if seekFlashDelta != 0 {
+                HStack {
+                    if seekFlashDelta < 0 {
+                        seekFlashBadge(delta: seekFlashDelta)
+                            .padding(.leading, 36)
+                        Spacer()
+                    } else {
+                        Spacer()
+                        seekFlashBadge(delta: seekFlashDelta)
+                            .padding(.trailing, 36)
+                    }
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
 
             if vlc.isBuffering {
                 ProgressView()
@@ -860,16 +914,7 @@ struct PlayerScreen: View {
                         endPoint: .bottom
                     )
                     .ignoresSafeArea()
-                    #if os(iOS)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            showControls = false
-                        }
-                    }
-                    #else
                     .allowsHitTesting(false)
-                    #endif
 
                     VStack {
                         // Barre haute minimaliste (Retour + Titre centré)
@@ -1308,6 +1353,48 @@ struct PlayerScreen: View {
             position: vlc.currentTimeSeconds,
             duration: vlc.durationSeconds
         )
+    }
+
+    private func toggleControlsOverlay() {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            showControls.toggle()
+        }
+        if showControls { scheduleAutoHideControls() }
+    }
+
+    private func triggerDoubleTapSeek(_ delta: Int) {
+        vlc.seek(by: Double(delta))
+        withAnimation(.easeOut(duration: 0.15)) {
+            if (delta < 0 && seekFlashDelta < 0) || (delta > 0 && seekFlashDelta > 0) {
+                seekFlashDelta += delta
+            } else {
+                seekFlashDelta = delta
+            }
+        }
+        seekFlashHideTask?.cancel()
+        seekFlashHideTask = Task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    seekFlashDelta = 0
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func seekFlashBadge(delta: Int) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: delta < 0 ? "gobackward.10" : "goforward.10")
+                .font(.title2.weight(.semibold))
+            Text("\(delta > 0 ? "+" : "")\(delta)s")
+                .font(.caption.bold())
+        }
+        .foregroundStyle(.white)
+        .frame(width: 82, height: 82)
+        .background(Color.black.opacity(0.62))
+        .clipShape(Circle())
     }
 
     private func scheduleAutoHideControls() {

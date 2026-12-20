@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "2.7.0";
+  const APP_VERSION = "2.7.1";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -1790,11 +1790,66 @@
     }
   }
 
-  // Tap n'importe où (gauche, droite, haut, bas) en dehors des boutons -> masque/affiche TOUJOURS le HUD !
+  // Double-tap gauche/droite (-10s / +10s) style Netflix/YouTube quand VoiceOver est désactivé ;
+  // Tap simple partout en dehors des boutons -> masque/affiche le HUD !
+  const seekFlashLeft = document.getElementById("seek-flash-left");
+  const seekFlashRight = document.getElementById("seek-flash-right");
+  const seekFlashLeftTxt = document.getElementById("seek-flash-left-txt");
+  const seekFlashRightTxt = document.getElementById("seek-flash-right-txt");
+  let lastStageTapTs = 0;
+  let lastStageTapSide = null;
+  let singleTapHudTimer = null;
+  let seekAccumDelta = 0;
+  let seekFlashTimer = null;
+
+  function triggerDoubleTapSeek(delta) {
+    const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : Infinity;
+    videoEl.currentTime = Math.max(0, Math.min(dur, (videoEl.currentTime || 0) + delta));
+    if ((delta < 0 && seekAccumDelta < 0) || (delta > 0 && seekAccumDelta > 0)) {
+      seekAccumDelta += delta;
+    } else {
+      seekAccumDelta = delta;
+    }
+    clearTimeout(seekFlashTimer);
+    const el = delta < 0 ? seekFlashLeft : seekFlashRight;
+    const other = delta < 0 ? seekFlashRight : seekFlashLeft;
+    const txtEl = delta < 0 ? seekFlashLeftTxt : seekFlashRightTxt;
+    other.classList.add("hidden");
+    txtEl.textContent = `${seekAccumDelta > 0 ? "+" : ""}${seekAccumDelta}s`;
+    el.classList.remove("hidden");
+    el.style.animation = "none";
+    void el.offsetWidth;
+    el.style.animation = "";
+    seekFlashTimer = setTimeout(() => {
+      el.classList.add("hidden");
+      seekAccumDelta = 0;
+    }, 600);
+  }
+
   playerStage.addEventListener("click", (e) => {
     if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice")) return;
-    if (nfHud.classList.contains("hud-hidden")) showHud(true);
-    else hideHud(true);
+
+    const voActive = voiceOverDetected || state.settings.mode === "voiceover";
+    const rect = playerStage.getBoundingClientRect();
+    const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+    const side = relX < 0.36 ? "left" : (relX > 0.64 ? "right" : "center");
+    const now = Date.now();
+
+    if (!voActive && side !== "center" && lastStageTapSide === side && (now - lastStageTapTs) < 320) {
+      clearTimeout(singleTapHudTimer);
+      lastStageTapTs = now;
+      triggerDoubleTapSeek(side === "left" ? -10 : 10);
+      return;
+    }
+
+    lastStageTapTs = now;
+    lastStageTapSide = side;
+    clearTimeout(singleTapHudTimer);
+    const delay = (!voActive && side !== "center") ? 230 : 0;
+    singleTapHudTimer = setTimeout(() => {
+      if (nfHud.classList.contains("hud-hidden")) showHud(true);
+      else hideHud(true);
+    }, delay);
   });
 
   // Contrôles centraux style Netflix (-10s/+10s uniquement si VoiceOver actif)
