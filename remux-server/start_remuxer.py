@@ -1,10 +1,10 @@
 """
-Serveur Apple HLS PINCEFLIX v2.2 (Local PC + Cloud Gratuit Hugging Face / Render / Koyeb) :
+Serveur Apple HLS PINCEFLIX v2.3 (Local PC + Cloud Gratuit Hugging Face / Render / Koyeb) :
 - Convertit tout flux MKV / MP4 / Anime Hi10P / HEVC / AC3 / DTS / Opus en Apple HLS (.m3u8).
-- Expose la liste complète des pistes audio (Français, Japonais, Anglais...) et permet de changer
-  de langue en direct à la seconde exacte (?audio=<idx>&t=<secondes>).
-- Compatible Cloud gratuit (écoute sur $PORT, défaut 8787 ; 7860 sur Hugging Face Spaces).
-- Sert aussi directement la Web App PINCEFLIX (docs/) sur la même origine.
+- Expose toutes les pistes audio (Français, Japonais VO, Anglais...) avec changement à la seconde exacte.
+- Extrait en parallèle les sous-titres texte intégrés aux MKV (.ass/.srt -> WebVTT) dans la même passe ffmpeg
+  (zéro téléchargement supplémentaire) pour lecture VoiceOver + sous-titres adaptés en VO !
+- Proxy anti-CORS (/proxy/sub) pour les sous-titres externes AIOStreams/OpenSubtitles.
 """
 import hashlib
 import json
@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import av
@@ -36,6 +37,8 @@ HLS_ROOT.mkdir(parents=True, exist_ok=True)
 SESSIONS_LOCK = threading.Lock()
 SESSIONS: dict[str, dict] = {}
 PROBE_CACHE: dict[str, tuple[float, dict]] = {}
+
+TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "utf8"}
 
 LANG_LABELS = {
     "fre": "Français",
@@ -68,17 +71,26 @@ def get_lan_ip() -> str:
         return "127.0.0.1"
 
 
-def format_audio_label(lang: str, title: str, idx: int) -> str:
+def is_french_meta(lang: str, title: str) -> bool:
+    l = (lang or "").lower()
+    t = (title or "").lower()
+    return (
+        any(k in l for k in ("fre", "fra", "fr"))
+        or any(k in t for k in ("french", "français", "francais", "vff", "truefrench", "vf", "fr "))
+    ) and "comment" not in t
+
+
+def format_track_label(lang: str, title: str, idx: int, kind: str = "Audio") -> str:
     l = (lang or "").strip().lower()
     t = (title or "").strip()
-    base = LANG_LABELS.get(l, l.upper() if l else f"Audio #{idx + 1}")
+    base = LANG_LABELS.get(l, l.upper() if l else f"{kind} #{idx + 1}")
     if t and t.lower() not in (base.lower(), l):
         return f"{base} — {t[:34]}"
     return base
 
 
 def probe_media(url: str) -> dict:
-    """Analyse rapide du flux distant (codec vidéo, pix_fmt, toutes les pistes audio)."""
+    """Analyse rapide du flux distant (codec vidéo, pix_fmt, pistes audio et pistes sous-titres texte)."""
     cached = PROBE_CACHE.get(url)
     if cached and (time.time() - cached[0] < 600):
         return cached[1]
@@ -89,6 +101,7 @@ def probe_media(url: str) -> dict:
         "has_audio": False,
         "default_audio_idx": 0,
         "audio_tracks": [],
+        "subtitle_tracks": [],
         "duration": 0.0,
     }
     try:
@@ -118,17 +131,36 @@ def probe_media(url: str) -> dict:
                 for i, s in enumerate(a_streams):
                     lang = (s.metadata.get("language") or "").lower()
                     title = (s.metadata.get("title") or "").strip()
-                    label = format_audio_label(lang, title, i)
+                    label = format_track_label(lang, title, i, "Audio")
                     tracks.append({"index": i, "lang": lang or "und", "title": title, "label": label})
-                    if fr_idx is None:
-                        tl = title.lower()
-                        if (
-                            any(k in lang for k in ("fre", "fra", "fr"))
-                            or any(k in tl for k in ("french", "français", "francais", "vff", "truefrench", "vf"))
-                        ) and "comment" not in tl:
-                            fr_idx = i
+                    if fr_idx is None and is_french_meta(lang, title):
+                        fr_idx = i
                 info["audio_tracks"] = tracks
                 info["default_audio_idx"] = fr_idx if fr_idx is not None else 0
+
+            s_streams = [s for s in container.streams if s.type == "subtitle"]
+            sub_tracks = []
+            for i, s in enumerate(s_streams):
+                codec = (s.codec_context.name or "").lower()
+                if codec not in TEXT_SUB_CODECS:
+                    continue
+                lang = (s.metadata.get("language") or "").lower()
+                title = (s.metadata.get("title") or "").strip()
+                is_fr = is_french_meta(lang, title)
+                is_forced = "forced" in title.lower() or "forcé" in title.lower() or "signs" in title.lower() or "songs" in title.lower()
+                label = format_track_label(lang, title, i, "Sous-titre") + " (MKV)"
+                sub_tracks.append({
+                    "index": i,
+                    "lang": lang or "und",
+                    "title": title,
+                    "label": label,
+                    "codec": codec,
+                    "isFrench": is_fr,
+                    "isForced": is_forced,
+                })
+            # Priorité : Français complet > Français forcé > autres langues
+            sub_tracks.sort(key=lambda x: (0 if (x["isFrench"] and not x["isForced"]) else (1 if x["isFrench"] else 2), x["index"]))
+            info["subtitle_tracks"] = sub_tracks
         finally:
             container.close()
     except Exception as e:
@@ -178,6 +210,7 @@ def cleanup_old_sessions(keep_sid: str | None = None):
 def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0) -> dict:
     info = probe_media(url)
     tracks = info["audio_tracks"]
+    sub_tracks = info["subtitle_tracks"]
     chosen_audio = info["default_audio_idx"]
     if audio_idx is not None and 0 <= audio_idx < max(len(tracks), 1):
         chosen_audio = audio_idx
@@ -217,8 +250,10 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     ]
     if start_sec >= 2.0:
         cmd += ["-ss", f"{start_sec:.2f}"]
-    cmd += ["-i", url, "-map", "0:v:0"]
+    cmd += ["-i", url]
 
+    # Sortie 1 : Flux vidéo + audio Apple HLS
+    cmd += ["-map", "0:v:0"]
     if info["has_audio"]:
         cmd += ["-map", f"0:a:{chosen_audio}"]
     else:
@@ -276,7 +311,27 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
             str(playlist_path),
         ]
 
-    print(f"[HLS] Session {sid} | mode={mode} | audio=#{chosen_audio} | ss={start_sec:.1f}s")
+    # Sorties supplémentaires (même passe ffmpeg, zéro téléchargement en plus !) :
+    # extraction WebVTT des jusqu'à 4 premières pistes texte intégrées au MKV (FR en priorité)
+    extracted_subs = []
+    for st in sub_tracks[:4]:
+        sub_fname = f"sub_{st['index']}.vtt"
+        cmd += [
+            "-map", f"0:s:{st['index']}",
+            "-c:s", "webvtt",
+            "-f", "webvtt",
+            str(sdir / sub_fname),
+        ]
+        extracted_subs.append({
+            "index": st["index"],
+            "lang": st["lang"],
+            "label": st["label"],
+            "isFrench": st["isFrench"],
+            "isForced": st["isForced"],
+            "url": f"/hls/{sid}/{sub_fname}",
+        })
+
+    print(f"[HLS] Session {sid} | mode={mode} | audio=#{chosen_audio} | subs={len(extracted_subs)} | ss={start_sec:.1f}s")
     log_path = sdir / "ffmpeg.log"
     log_file = open(log_path, "wb")
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log_file)
@@ -290,6 +345,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         "mode": mode,
         "selected_audio": chosen_audio,
         "audio_tracks": tracks,
+        "subtitle_tracks": extracted_subs,
         "start_sec": start_sec,
         "duration": info["duration"],
         "last_access": time.time(),
@@ -378,7 +434,36 @@ class HLSHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/health":
-            self.send_json({"ok": True, "service": "pinceflix-hls", "version": "2.2.0", "hls": True, "multiAudio": True})
+            self.send_json({
+                "ok": True,
+                "service": "pinceflix-hls",
+                "version": "2.3.0",
+                "hls": True,
+                "multiAudio": True,
+                "embeddedSubs": True,
+            })
+            return
+
+        if path == "/proxy/sub":
+            qs = urllib.parse.parse_qs(parsed.query)
+            target_url = (qs.get("url") or [""])[0]
+            if not target_url.startswith(("http://", "https://")):
+                self.send_error(400, "Missing url")
+                return
+            try:
+                req = urllib.request.Request(target_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self.send_cors_headers()
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(raw)
+            except Exception as e:
+                self.send_error(502, f"Subtitle proxy error: {e}")
             return
 
         if path == "/hls/start":
@@ -403,6 +488,7 @@ class HLSHandler(BaseHTTPRequestHandler):
                     "mode": sess["mode"],
                     "selectedAudio": sess["selected_audio"],
                     "audioTracks": sess["audio_tracks"],
+                    "subtitleTracks": sess["subtitle_tracks"],
                     "startOffset": sess["start_sec"],
                     "duration": sess["duration"],
                 })
@@ -423,6 +509,8 @@ class HLSHandler(BaseHTTPRequestHandler):
                 fpath = HLS_ROOT / sid / fname
                 if fname.endswith(".m3u8"):
                     self.serve_file(fpath, "application/vnd.apple.mpegurl", no_cache=True)
+                elif fname.endswith(".vtt"):
+                    self.serve_file(fpath, "text/vtt; charset=utf-8", no_cache=True)
                 elif fname.endswith(".ts"):
                     self.serve_file(fpath, "video/mp2t")
                 elif fname.endswith(".m4s"):
@@ -449,7 +537,7 @@ if __name__ == "__main__":
     ip = get_lan_ip()
     port = int(os.environ.get("PORT", os.environ.get("PINCEFLIX_PORT", "8787")))
     print("=" * 68)
-    print(f"Moteur Apple HLS Multi-Audio PINCEFLIX v2.2 actif sur le port {port} !")
+    print(f"Moteur Apple HLS Multi-Audio + Sous-titres MKV PINCEFLIX v2.3 (port {port})")
     print(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
     print("=" * 68)
     ThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()

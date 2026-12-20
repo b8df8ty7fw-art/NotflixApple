@@ -73,12 +73,13 @@
   };
 
   const tmdbCache = new Map();
-  const APP_VERSION = "2.2.0";
+  const APP_VERSION = "2.3.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
   let activeVttBlobUrl = null;
   let inNativeAppleFullscreen = false;
+  let embeddedSubRefreshTimers = [];
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -119,6 +120,8 @@
     activeStreamIdx: 0,
     activeMediaTitle: "",
     activeAudioTracks: [],
+    embeddedSubs: [],
+    selectedSubIsEmbedded: false,
     selectedAudioIdx: null,
     hlsStartOffset: 0,
     hlsTotalDuration: 0,
@@ -848,9 +851,10 @@
     if (autoHide) scheduleHudHide();
   }
 
-  function hideHud() {
+  function hideHud(force = false) {
     clearTimeout(hudHideTimer);
-    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden") || videoEl.paused) return;
+    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) return;
+    if (!force && videoEl.paused) return;
     nfHud.classList.add("hud-hidden");
     playerOverlay.classList.remove("hud-visible");
   }
@@ -859,9 +863,14 @@
     clearTimeout(hudHideTimer);
     hudHideTimer = setTimeout(() => {
       if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
-        hideHud();
+        hideHud(true);
       }
-    }, 3500);
+    }, 3000);
+  }
+
+  function clearEmbeddedSubTimers() {
+    embeddedSubRefreshTimers.forEach(t => clearTimeout(t));
+    embeddedSubRefreshTimers = [];
   }
 
   function setSpinner(visible, msg = "") {
@@ -922,7 +931,7 @@
     }
     if (!state.cues.length) return;
 
-    const shift = (state.hlsStartOffset || 0) - (state.subOffset || 0);
+    const shift = state.selectedSubIsEmbedded ? -(state.subOffset || 0) : ((state.hlsStartOffset || 0) - (state.subOffset || 0));
     const lines = ["WEBVTT", ""];
     for (const c of state.cues) {
       const st = c.start - shift;
@@ -997,7 +1006,7 @@
       audioListEl.innerHTML = '<div class="status-text" style="padding:4px 0">Piste audio unique ou flux direct Safari (changez de source pour une autre langue).</div>';
     }
 
-    // Colonne Sous-titres & VoiceOver
+    // Colonne Sous-titres & VoiceOver (Sous-titres intégrés MKV + sous-titres externes AIOStreams)
     subsDrawerList.innerHTML = "";
     const offBtn = document.createElement("button");
     offBtn.type = "button";
@@ -1005,14 +1014,34 @@
     if (!state.selectedSubUrl) offBtn.style.border = "2px solid #e50914";
     offBtn.innerHTML = `<strong>${!state.selectedSubUrl ? "✓ " : ""}Désactivés</strong>`;
     offBtn.addEventListener("click", () => {
+      clearEmbeddedSubTimers();
       state.selectedSubUrl = null;
+      state.selectedSubIsEmbedded = false;
       state.cues = [];
       subBanner.classList.add("hidden");
       syncNativeVttTrack();
       stopSpeech();
       avDrawer.classList.add("hidden");
+      scheduleHudHide();
     });
     subsDrawerList.appendChild(offBtn);
+
+    state.embeddedSubs.forEach(es => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "stream-card";
+      const isSel = state.selectedSubUrl === es.fullUrl;
+      if (isSel) b.style.border = "2px solid #e50914";
+      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(es.label)}</strong>`;
+      b.addEventListener("click", async () => {
+        state.selectedSubUrl = es.fullUrl;
+        state.selectedSubIsEmbedded = true;
+        avDrawer.classList.add("hidden");
+        await loadSubtitleCues(es.fullUrl, true);
+        scheduleHudHide();
+      });
+      subsDrawerList.appendChild(b);
+    });
 
     state.currentSubtitles.slice(0, 12).forEach((s, idx) => {
       const b = document.createElement("button");
@@ -1020,25 +1049,62 @@
       b.className = "stream-card";
       const isSel = state.selectedSubUrl === s.url;
       if (isSel) b.style.border = "2px solid #e50914";
-      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${isFrenchLang(s.lang) ? "Français" : escapeHtml(s.lang || "ST")} #${idx + 1}</strong>`;
+      b.innerHTML = `<strong>${isSel ? "✓ " : ""}${isFrenchLang(s.lang) ? "Français (Externe)" : escapeHtml(s.lang || "ST")} #${idx + 1}</strong>`;
       b.addEventListener("click", async () => {
+        clearEmbeddedSubTimers();
         state.selectedSubUrl = s.url;
+        state.selectedSubIsEmbedded = false;
         avDrawer.classList.add("hidden");
-        await loadSubtitleCues(s.url);
+        await loadSubtitleCues(s.url, false);
+        scheduleHudHide();
       });
       subsDrawerList.appendChild(b);
     });
   }
 
-  async function loadSubtitleCues(url) {
+  async function fetchSubtitleTextSafe(url, isEmbedded) {
+    const gw = getActiveGateway();
+    if (!isEmbedded && gw && /^https?:\/\//i.test(url)) {
+      try {
+        const pr = await fetch(`${gw}/proxy/sub?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+        if (pr.ok) return await pr.text();
+      } catch {}
+    }
+    const res = await fetch(url, { cache: "no-store" });
+    if (res.ok) return await res.text();
+    return "";
+  }
+
+  async function loadSubtitleCues(url, isEmbedded = false) {
+    clearEmbeddedSubTimers();
     state.cues = [];
     state.lastSpokenIdx = -1;
+    state.selectedSubIsEmbedded = isEmbedded;
     if (!url) { syncNativeVttTrack(); return; }
-    try {
-      const res = await fetch(url);
-      if (res.ok) state.cues = parseSubtitles(await res.text());
-    } catch {}
-    syncNativeVttTrack();
+
+    const loadOnce = async () => {
+      try {
+        const txt = await fetchSubtitleTextSafe(url, isEmbedded);
+        if (txt) {
+          const parsed = parseSubtitles(txt);
+          if (parsed.length > state.cues.length) {
+            state.cues = parsed;
+            syncNativeVttTrack();
+          }
+        }
+      } catch {}
+    };
+
+    await loadOnce();
+    if (isEmbedded) {
+      [2500, 9000, 22000, 45000].forEach(delay => {
+        embeddedSubRefreshTimers.push(setTimeout(() => {
+          if (state.selectedSubUrl === url && !playerOverlay.classList.contains("hidden")) {
+            loadOnce();
+          }
+        }, delay));
+      });
+    }
   }
 
   async function openPlayerWithList(streams, startIdx, title, resumeSeconds = 0) {
@@ -1047,6 +1113,8 @@
     state.activeStreamIdx = startIdx;
     state.activeMediaTitle = title;
     state.activeAudioTracks = [];
+    state.embeddedSubs = [];
+    state.selectedSubIsEmbedded = false;
     state.selectedAudioIdx = null;
     state.hlsStartOffset = 0;
     state.hlsTotalDuration = 0;
@@ -1142,8 +1210,7 @@
     document.getElementById("center-outplayer").href = links.outplayer;
     document.getElementById("center-infuse").href = links.infuse;
 
-    const label = (st.name || "Flux").replace(/\n/g, " ");
-    nfSubline.textContent = `Source ${safeIdx + 1}/${state.activeStreams.length} • ${label}`;
+    nfSubline.textContent = "";
     renderPlayerSourcesDrawer();
     mkvNotice.classList.add("hidden");
 
@@ -1151,7 +1218,7 @@
     const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl);
 
     if (remuxBase && !alreadySafari) {
-      setSpinner(true, `Chargement Apple HLS (${safeIdx + 1}/${state.activeStreams.length})...`);
+      setSpinner(true, "");
       const ctrl = new AbortController();
       activeHlsAbort = ctrl;
       try {
@@ -1168,29 +1235,41 @@
         state.selectedAudioIdx = data.selectedAudio ?? 0;
         state.hlsStartOffset = Number(data.startOffset || 0);
         state.hlsTotalDuration = Number(data.duration || 0);
+        state.embeddedSubs = (data.subtitleTracks || []).map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
+
         const activeTrackObj = state.activeAudioTracks.find(t => t.index === state.selectedAudioIdx);
-        nfSubline.textContent = `${activeTrackObj ? activeTrackObj.label + " • " : ""}Source ${safeIdx + 1}/${state.activeStreams.length}`;
-        syncNativeVttTrack();
+        nfSubline.textContent = activeTrackObj ? activeTrackObj.label : "";
+
+        const bestMkvSub = state.embeddedSubs.find(s => s.isFrench && !s.isForced)
+          || state.embeddedSubs.find(s => s.isFrench)
+          || state.embeddedSubs[0];
+        if (bestMkvSub) {
+          state.selectedSubUrl = bestMkvSub.fullUrl;
+          loadSubtitleCues(bestMkvSub.fullUrl, true);
+        } else if (state.selectedSubUrl) {
+          loadSubtitleCues(state.selectedSubUrl, false);
+        }
 
         const hlsUrl = `${remuxBase}${data.playlistUrl}`;
         attachHlsOrDirect(hlsUrl, true);
         playbackCheckTimer = setTimeout(() => {
           if (videoEl.readyState < 2 || videoEl.error) {
-            tryNextSourceOrFallback("délai HLS dépassé");
+            tryNextSourceOrFallback("délai dépassé");
           }
         }, 9000);
       } catch {
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
-        tryNextSourceOrFallback("passerelle HLS");
+        tryNextSourceOrFallback("indisponible");
       }
       return;
     }
 
     state.activeAudioTracks = [];
+    state.embeddedSubs = [];
     state.selectedAudioIdx = null;
     state.hlsStartOffset = 0;
     state.hlsTotalDuration = 0;
-    setSpinner(true, `Chargement source ${safeIdx + 1}/${state.activeStreams.length}...`);
+    setSpinner(true, "");
     attachHlsOrDirect(streamUrl, /\.m3u8(\?|$)/i.test(streamUrl));
     playbackCheckTimer = setTimeout(() => {
       if (videoEl.readyState < 2 || videoEl.error) {
@@ -1205,7 +1284,7 @@
     const maxTries = Math.min(state.activeStreams.length, 10);
     if (triedCount < maxTries) {
       const nextIdx = (state.activeStreamIdx + 1) % state.activeStreams.length;
-      setSpinner(true, `Source ${state.activeStreamIdx + 1} indisponible (${reason}) → essai ${nextIdx + 1}/${state.activeStreams.length}...`);
+      setSpinner(true, "");
       playStreamAtIndex(nextIdx);
     } else {
       setSpinner(false, "");
@@ -1214,11 +1293,11 @@
     }
   }
 
-  // Tap sur la zone vidéo -> affiche/masque le HUD Netflix proprement
+  // Tap n'importe où (gauche, droite, haut, bas) en dehors des boutons -> masque/affiche TOUJOURS le HUD !
   playerStage.addEventListener("click", (e) => {
-    if (e.target.closest("button, input, a, .nf-sheet, .mkv-notice")) return;
+    if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice")) return;
     if (nfHud.classList.contains("hud-hidden")) showHud(true);
-    else hideHud();
+    else hideHud(true);
   });
 
   // Contrôles centraux style Netflix
@@ -1295,7 +1374,7 @@
     scheduleHudHide();
   });
   videoEl.addEventListener("waiting", () => {
-    if (!playerOverlay.classList.contains("hidden")) setSpinner(true, "Mise en mémoire tampon...");
+    if (!playerOverlay.classList.contains("hidden")) setSpinner(true, "");
   });
   videoEl.addEventListener("error", () => {
     tryNextSourceOrFallback("format non supporté");
@@ -1395,6 +1474,7 @@
     saveWatchProgress(realCurrentTime(), realDuration());
     clearTimeout(playbackCheckTimer);
     clearTimeout(hudHideTimer);
+    clearEmbeddedSubTimers();
     destroyHls();
     playerOverlay.classList.add("hidden");
     state.activeStreams = [];
@@ -1452,7 +1532,10 @@
     }
 
     if (!state.cues.length) return;
-    const t = cur + state.subOffset;
+    const baseTime = state.selectedSubIsEmbedded
+      ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
+      : cur;
+    const t = baseTime + state.subOffset;
     const idx = findCueIndex(t);
     if (idx === -1) { subBanner.classList.add("hidden"); return; }
     const cue = state.cues[idx];

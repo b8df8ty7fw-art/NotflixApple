@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=2.2.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=2.3.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.3.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=2.3.0" />
+  <link rel="stylesheet" href="styles.css?v=2.3.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
   <div id="vo-live" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.2.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=2.3.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -28,8 +28,8 @@
       <span class="ribbon c13"></span><span class="ribbon c14"></span>
     </div>
     <div class="intro-logo-wrap">
-      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.2.0" alt="Pinceflix" />
-      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.2.0" alt="" aria-hidden="true" />
+      <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.3.0" alt="Pinceflix" />
+      <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.3.0" alt="" aria-hidden="true" />
     </div>
     <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
@@ -188,7 +188,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v2.2.0</div>
+          <div id="update-status" class="status-text">Version installée : v2.3.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -222,10 +222,10 @@
       <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; en plein écran natif, la piste WebVTT native prend le relais) -->
       <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
 
-      <!-- Indicateur de chargement discret -->
-      <div id="nf-spinner" class="nf-spinner hidden" aria-live="polite">
+      <!-- Indicateur de chargement épuré style Netflix (sans texte technique) -->
+      <div id="nf-spinner" class="nf-spinner hidden" aria-label="Chargement en cours">
         <div class="nf-ring"></div>
-        <span id="player-source-status" class="nf-status-text"></span>
+        <span id="player-source-status" class="sr-only"></span>
       </div>
 
       <!-- HUD NETFLIX ÉPURÉ (s'efface automatiquement après 3,5 s pendant la lecture) -->
@@ -317,6 +317,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=2.2.0"></script>
+  <script src="app.js?v=2.3.0"></script>
 </body>
 </html>

@@ -449,19 +449,12 @@ struct PlayerScreen: View {
                 #endif
 
             if vlc.isBuffering {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .tint(.red)
-                        .scaleEffect(1.3)
-                    if !statusMessage.isEmpty {
-                        Text(statusMessage)
-                            .font(.caption.bold())
-                            .foregroundStyle(.white)
-                    }
-                }
-                .padding(20)
-                .background(Color.black.opacity(0.75))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                ProgressView()
+                    .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
+                    .scaleEffect(1.35)
+                    .padding(20)
+                    .background(Color.black.opacity(0.65))
+                    .clipShape(Circle())
             }
 
             // Sous-titres haute lisibilité (toujours propres et dégagés en plein écran)
@@ -483,7 +476,7 @@ struct PlayerScreen: View {
                 }
             }
 
-            // HUD NETFLIX ÉPURÉ (dégradé haut/bas + contrôles centraux + barre d'actions propre)
+            // HUD NETFLIX ÉPURÉ (tap partout en dehors des boutons masque immédiatement les contrôles)
             if showControls {
                 ZStack {
                     LinearGradient(
@@ -492,7 +485,16 @@ struct PlayerScreen: View {
                         endPoint: .bottom
                     )
                     .ignoresSafeArea()
+                    #if os(iOS)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            showControls = false
+                        }
+                    }
+                    #else
                     .allowsHitTesting(false)
+                    #endif
 
                     VStack {
                         // Barre haute minimaliste (Retour + Titre centré)
@@ -519,12 +521,6 @@ struct PlayerScreen: View {
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
-                                if !statusMessage.isEmpty {
-                                    Text(statusMessage)
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.8))
-                                        .lineLimit(1)
-                                }
                             }
 
                             Spacer()

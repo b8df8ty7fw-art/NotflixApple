@@ -3,7 +3,7 @@
   "identifier": "com.yanis.pinceflix.source",
   "subtitle": "PINCEFLIX pour iPhone & iPad (VLCKit MKV + VoiceOver)",
   "description": "Source officielle AltStore / SideStore pour installer et mettre à jour PINCEFLIX sur iPhone et iPad.",
-  "iconURL": "https://b8df8ty7fw-art.github.io/NotflixApple/pince-claw.png",
+  "iconURL": "https://b8df8ty7fw-art.github.io/NotflixApple/icon-1024.png",
   "website": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "tintColor": "#E50914",
   "apps": [
@@ -13,16 +13,16 @@
       "developerName": "Yanis",
       "subtitle": "Streaming AIOStreams MKV natif (VLCKit) + sous-titres vocaux VoiceOver",
       "localizedDescription": "Client AIOStreams / Stremio natif pour iPhone et iPad avec lecteur VLCKit (100 % MKV, HEVC, AC3, DTS), changement de piste audio (Français, Japonais, VO), sous-titres adaptés et lecture vocale VoiceOver.",
-      "iconURL": "https://b8df8ty7fw-art.github.io/NotflixApple/pince-claw.png",
+      "iconURL": "https://b8df8ty7fw-art.github.io/NotflixApple/icon-1024.png",
       "tintColor": "#E50914",
       "category": "entertainment",
       "versions": [
         {
-          "version": "2.2.0",
-          "date": "2026-12-20T10:00:00+01:00",
-          "localizedDescription": "Lecteur style Netflix épuré, changement Audio (FR/Japonais) & Sous-titres + VoiceOver, VLCKit MKV natif.",
+          "version": "2.3.0",
+          "date": "2026-12-20T11:15:00+01:00",
+          "localizedDescription": "Icône Mr. Krabs plein bord sans bordure blanche, lecteur style Netflix fluide, sous-titres MKV FR + VoiceOver en VO.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
-          "size": 47020160,
+          "size": 47027910,
           "minOSVersion": "17.0"
         }
       ],
