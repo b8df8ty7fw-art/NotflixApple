@@ -42,6 +42,8 @@ SESSIONS_LOCK = threading.Lock()
 SESSIONS: dict[str, dict] = {}
 PROBE_CACHE: dict[str, tuple[float, dict]] = {}
 REDIRECT_CACHE: dict[str, tuple[float, str]] = {}
+PREWARM_IN_FLIGHT: set[str] = set()
+PREWARM_LOCK = threading.Lock()
 
 TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "utf8"}
 FORCED_KEYWORDS = ("forced", "forc", "signs", "songs", "panneau", "chanson", "texte", "ecrit", "écrit")
@@ -197,8 +199,8 @@ def probe_media(direct_url: str) -> dict:
                 "reconnect": "1",
                 "reconnect_streamed": "1",
                 "user_agent": "Mozilla/5.0",
-                "probesize": "500000",
-                "analyzeduration": "500000",
+                "probesize": "250000",
+                "analyzeduration": "250000",
             },
             timeout=8.0,
         )
@@ -271,6 +273,34 @@ def probe_media(direct_url: str) -> dict:
 
     PROBE_CACHE[direct_url] = (time.time(), info)
     return info
+
+
+def prewarm_url_async(url: str):
+    """Résout la redirection CDN + analyse rapide en arrière-plan avant le clic Lecture."""
+    with PREWARM_LOCK:
+        if url in PREWARM_IN_FLIGHT:
+            return
+        cached = REDIRECT_CACHE.get(url)
+        if cached and (time.time() - cached[0] < 300):
+            direct = cached[1]
+            pc = PROBE_CACHE.get(direct)
+            if pc and (time.time() - pc[0] < 600):
+                return
+        PREWARM_IN_FLIGHT.add(url)
+
+    def _worker():
+        try:
+            t0 = time.time()
+            direct = resolve_direct_url(url)
+            probe_media(direct)
+            log(f"[Prewarm] Prêt en {time.time() - t0:.2f}s")
+        except Exception:
+            pass
+        finally:
+            with PREWARM_LOCK:
+                PREWARM_IN_FLIGHT.discard(url)
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def stop_session(sid: str):
@@ -403,8 +433,8 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         FFMPEG_EXE,
         "-hide_banner",
         "-loglevel", "warning",
-        "-probesize", "500000",
-        "-analyzeduration", "500000",
+        "-probesize", "250000",
+        "-analyzeduration", "250000",
         "-fflags", "+nobuffer+genpts",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
@@ -690,13 +720,24 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.0.0",
+                "version": "3.1.0",
                 "hls": True,
                 "multiAudio": True,
                 "multiAudioMaster": True,
                 "embeddedSubs": True,
                 "subExtract": True,
+                "prewarm": True,
             })
+            return
+
+        if path == "/hls/prewarm":
+            qs = urllib.parse.parse_qs(parsed.query)
+            target_url = (qs.get("url") or [""])[0]
+            if target_url.startswith(("http://", "https://")):
+                prewarm_url_async(target_url)
+                self.send_json({"ok": True, "queued": True})
+            else:
+                self.send_json({"ok": False, "error": "Missing url"}, status=400)
             return
 
         if path == "/proxy/sub":
@@ -837,7 +878,7 @@ if __name__ == "__main__":
     ip = get_lan_ip()
     port = int(os.environ.get("PORT", os.environ.get("PINCEFLIX_PORT", "8787")))
     log("=" * 72)
-    log(f"Moteur Apple HLS Multi-Audio PINCEFLIX v3.0 (master.m3u8 + MKV VoiceOver) port {port}")
+    log(f"Moteur Apple HLS Multi-Audio PINCEFLIX v3.1 (master.m3u8 + prewarm + MKV VoiceOver) port {port}")
     log(f"  - Accès PC (Bureau)       : http://127.0.0.1:{port}/")
     log(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
     log("=" * 72)

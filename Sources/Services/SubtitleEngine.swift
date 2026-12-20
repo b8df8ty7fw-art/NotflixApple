@@ -10,8 +10,8 @@ enum SubtitleReadMode: String, Codable, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .voiceOver: return "VoiceOver (annonce directe)"
-        case .frenchSpeech: return "Voix française intégrée (recommandé)"
+        case .voiceOver: return "VoiceOver Apple (votre voix, ne coupe pas le son — recommandé)"
+        case .frenchSpeech: return "Synthèse vocale intégrée (secours)"
         }
     }
 }
@@ -242,7 +242,8 @@ final class SubtitleVoiceController: ObservableObject {
     private func configureAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers, .duckOthers])
+            // Jamais .duckOthers : ne baisse et ne coupe jamais la piste audio de la vidéo/anime
+            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
             // Non-fatal
@@ -301,10 +302,9 @@ final class SubtitleVoiceController: ObservableObject {
     private func speak(_ text: String) {
         switch readMode {
         case .voiceOver:
+            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple (voix de l'utilisateur, sans couper la piste audio)
             if UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .announcement, argument: text)
-            } else {
-                speakWithSynthesizer(text)
             }
         case .frenchSpeech:
             speakWithSynthesizer(text)

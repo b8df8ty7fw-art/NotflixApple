@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.0.0",
-          "date": "2026-12-20T14:15:00+01:00",
-          "localizedDescription": "Refonte v3.0.0 : Multi-Audio instantané (VF/Japonais), extraction vocale des sous-titres MKV complets via passerelle pour VoiceOver, feuille Audio & ST interactive sans fermeture forcée.",
+          "version": "3.1.0",
+          "date": "2026-12-20T17:20:00+01:00",
+          "localizedDescription": "v3.1.0 : Vrai VoiceOver Apple (votre voix système, sans jamais couper l'audio de la vidéo/anime) + démarrage accéléré.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

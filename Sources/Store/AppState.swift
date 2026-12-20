@@ -27,7 +27,7 @@ final class AppState: ObservableObject {
     @Published var autoPlayFirstStream: Bool = true
     @Published var preferFrenchAudio: Bool = true
     @Published var autoReadSubtitles: Bool = true
-    @Published var subtitleReadMode: SubtitleReadMode = .frenchSpeech
+    @Published var subtitleReadMode: SubtitleReadMode = .voiceOver
     @Published var subtitleSpeechRate: Float = 0.54
     @Published var subtitleFontScale: Double = 1.15
     @Published var showProfilePicker: Bool = true
@@ -44,6 +44,7 @@ final class AppState: ObservableObject {
     private let preferFrAudioKey = "notflix_apple_prefer_fr_audio_v1"
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
     private let readModeKey = "notflix_apple_read_mode_v1"
+    private let voMigratedV31Key = "notflix_apple_vo_migrated_v31"
     private let speechRateKey = "notflix_apple_speech_rate_v1"
     private let subScaleKey = "notflix_apple_sub_scale_v1"
 
@@ -104,7 +105,11 @@ final class AppState: ObservableObject {
         if UserDefaults.standard.object(forKey: autoReadKey) != nil {
             autoReadSubtitles = UserDefaults.standard.bool(forKey: autoReadKey)
         }
-        if let rawMode = UserDefaults.standard.string(forKey: readModeKey),
+        if !UserDefaults.standard.bool(forKey: voMigratedV31Key) {
+            subtitleReadMode = .voiceOver
+            UserDefaults.standard.set(SubtitleReadMode.voiceOver.rawValue, forKey: readModeKey)
+            UserDefaults.standard.set(true, forKey: voMigratedV31Key)
+        } else if let rawMode = UserDefaults.standard.string(forKey: readModeKey),
            let mode = SubtitleReadMode(rawValue: rawMode) {
             subtitleReadMode = mode
         }

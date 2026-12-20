@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.0.0";
+  const APP_VERSION = "3.1.0";
   let activeHlsInstance = null;
   let activeHlsAbort = null;
   let sameOriginGateway = "";
@@ -84,6 +84,7 @@
   let isSwitchingStream = false;
   let heroAutoTimer = null;
   let toastHideTimer = null;
+  let voAnnounceToggle = false;
 
   const ICON_PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   const ICON_PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
@@ -105,7 +106,8 @@
         defaultPlayer: "auto",
         remuxUrl: "",
         autoRead: true,
-        mode: "speech",
+        mode: "voiceover",
+        voMigratedV31: false,
         rate: 1.0,
         subSize: "large"
       },
@@ -162,6 +164,13 @@
     localStorage.setItem(STORAGE.favs, JSON.stringify(state.favs));
     localStorage.setItem(STORAGE.history, JSON.stringify(state.history));
     localStorage.setItem(STORAGE.settings, JSON.stringify(state.settings));
+  }
+
+  // Migration v3.1 : passe sur le vrai VoiceOver Apple par défaut (votre voix, ne coupe jamais l'audio)
+  if (!state.settings.voMigratedV31) {
+    state.settings.mode = "voiceover";
+    state.settings.voMigratedV31 = true;
+    saveState();
   }
 
   function baseUrl(manifestUrl) {
@@ -1134,6 +1143,9 @@
           state.currentEpisodeId = ep.id;
           state.currentEpisodeTitle = `S${String(ep.season ?? 1).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`;
           renderEpisodes();
+          if (state.settings.autoPlayFirst && !["vlc", "outplayer", "infuse"].includes(state.settings.defaultPlayer)) {
+            showPlayerLoadingImmediate(`${meta.name} — ${state.currentEpisodeTitle}`);
+          }
           loadStreamsAndSubs(targetId, state.settings.autoPlayFirst);
         });
         el.appendChild(b);
@@ -1198,9 +1210,17 @@
 
       listEl.innerHTML = "";
       if (!streams.length) {
+        if (shouldAutoPlay && !playerOverlay.classList.contains("hidden") && !state.activeStreams.length) {
+          closePlayer();
+        }
         quickBtn.classList.add("hidden");
         listEl.innerHTML = `<div class="status-text">Aucun flux trouvé pour ${escapeHtml(id)}.</div>`;
         return;
+      }
+
+      // Pré-chauffage silencieux (redirection CDN + probe) des 2 premières sources dès l'arrivée des flux
+      if (hasRemux) {
+        prewarmTopStreams(streams.slice(0, 2));
       }
 
       const resumeSec = getSavedResume(preview, state.currentEpisodeId);
@@ -1285,9 +1305,9 @@
   let lastRealTouchTs = 0;
 
   function updateVoiceOverSeekButtons() {
-    const showSeek = voiceOverDetected || state.settings.mode === "voiceover";
-    btnSeekBack.classList.toggle("hidden", !showSeek);
-    btnSeekFwd.classList.toggle("hidden", !showSeek);
+    // Affiche -10s / +10s uniquement quand VoiceOver est réellement actif (sinon double-tap style Netflix)
+    btnSeekBack.classList.toggle("hidden", !voiceOverDetected);
+    btnSeekFwd.classList.toggle("hidden", !voiceOverDetected);
   }
 
   // Détection automatique de VoiceOver (double-tap sans toucher direct ou focus par balayage)
@@ -1304,7 +1324,7 @@
         voiceOverDetected = true;
         updateVoiceOverSeekButtons();
       }
-    } else if (e.isTrusted && Date.now() - lastRealTouchTs < 350 && voiceOverDetected && state.settings.mode !== "voiceover") {
+    } else if (e.isTrusted && Date.now() - lastRealTouchTs < 350 && voiceOverDetected) {
       voiceOverDetected = false;
       updateVoiceOverSeekButtons();
     }
@@ -1376,6 +1396,8 @@
   }
 
   function unlockSafariSpeech() {
+    // Ne jamais toucher à speechSynthesis en mode VoiceOver Apple (sinon iOS coupe l'audio vidéo !)
+    if (state.settings.mode !== "speech" || voiceOverDetected) return;
     try {
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -1385,6 +1407,29 @@
         window.speechSynthesis.speak(silent);
       }
     } catch {}
+  }
+
+  function prewarmTopStreams(list) {
+    const gw = getActiveGateway();
+    if (!gw || !Array.isArray(list)) return;
+    list.forEach(st => {
+      if (!st || !st.url || /\.(mp4|m4v|m3u8)(\?|$)/i.test(st.url)) return;
+      fetch(`${gw}/hls/prewarm?url=${encodeURIComponent(st.url)}`, { cache: "no-store" }).catch(() => {});
+    });
+  }
+
+  function showPlayerLoadingImmediate(title) {
+    applySubtitleBannerSize();
+    document.getElementById("player-title").textContent = title || "";
+    nfSubline.textContent = "Préparation du flux…";
+    sourcesDrawer.classList.add("hidden");
+    avDrawer.classList.add("hidden");
+    mkvNotice.classList.add("hidden");
+    subBanner.classList.add("hidden");
+    subBanner.textContent = "";
+    playerOverlay.classList.remove("hidden");
+    setSpinner(true, "");
+    showHud(true);
   }
 
   function getNextEpisodeObj() {
@@ -1811,12 +1856,14 @@
   }
 
   function attachHlsOrDirect(playUrl, isHls) {
-    // Réinitialisation complète du <video> indispensable sur Safari iOS pour forcer le changement de piste audio HLS !
+    // Réinitialisation du <video> uniquement si une source était déjà chargée (évite un double cycle au 1er lancement)
     isSwitchingStream = true;
     try {
-      videoEl.pause();
-      videoEl.removeAttribute("src");
-      videoEl.load();
+      if (videoEl.getAttribute("src") || videoEl.currentSrc) {
+        videoEl.pause();
+        videoEl.removeAttribute("src");
+        videoEl.load();
+      }
     } catch {}
 
     const finalUrl = isHls
@@ -2026,7 +2073,7 @@
       return;
     }
 
-    const voActive = voiceOverDetected || state.settings.mode === "voiceover";
+    const voActive = voiceOverDetected;
     const rect = playerStage.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
     const side = relX < 0.36 ? "left" : (relX > 0.64 ? "right" : "center");
@@ -2328,9 +2375,13 @@
   }
 
   function speakLine(text) {
+    if (!text) return;
     if (state.settings.mode === "voiceover" || voiceOverDetected) {
+      // Vrai VoiceOver Apple via aria-live : utilise VOTRE voix système sans jamais couper le son de l'anime !
+      voAnnounceToggle = !voAnnounceToggle;
+      const payload = voAnnounceToggle ? text : `${text}\u200B`;
       voLive.textContent = "";
-      setTimeout(() => { voLive.textContent = text; }, 20);
+      setTimeout(() => { voLive.textContent = payload; }, 25);
       return;
     }
     if (!("speechSynthesis" in window)) return;

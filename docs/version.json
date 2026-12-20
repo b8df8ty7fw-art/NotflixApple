@@ -1,8 +1,8 @@
 {
-  "version": "3.0.0",
-  "build": 26,
+  "version": "3.1.0",
+  "build": 27,
   "releaseDate": "2026-12-20",
-  "notes": "v3.0.0 : Refonte complète — vrai Multi-Audio HLS natif Apple (master.m3u8) pour basculer Français ↔ Japonais instantanément (< 0,2 s), sous-titres MKV complets prioritaires (hors forcés) + lecture vocale VoiceOver sur Web & Apps natives, raccourcis & plein écran Bureau PC/Mac.",
+  "notes": "v3.1.0 : Vrai VoiceOver Apple par défaut (votre propre voix système, sans jamais couper l'audio de l'anime/film sur Web & Apps natives) + démarrage vidéo accéléré (pré-chauffage CDN/probe en arrière-plan, ouverture lecteur instantanée sur les épisodes).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
