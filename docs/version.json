@@ -1,8 +1,8 @@
 {
-  "version": "2.0.0",
-  "build": 16,
+  "version": "2.1.0",
+  "build": 17,
   "releaseDate": "2026-12-20",
-  "notes": "v2.0.0 : VLCKit MKV + audio FR auto, sous-titres SRT/VTT/ASS avec taille & décalage + VoiceOver, Reprendre la lecture, Épisode suivant, Hero Banner et chargement parallèle 5x plus rapide.",
+  "notes": "v2.1.0 : Moteur Apple HLS (.m3u8) natif pour lire 100% des MKV & animes 10-bit directement dans Safari iPhone avec VoiceOver + audio FR auto.",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-iOS-iPadOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/NotflixApple-tvOS.ipa"

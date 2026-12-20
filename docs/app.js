@@ -73,7 +73,10 @@
   };
 
   const tmdbCache = new Map();
-  const APP_VERSION = "2.0.0";
+  const APP_VERSION = "2.1.0";
+  let activeHlsInstance = null;
+  let activeHlsAbort = null;
+  let sameOriginGateway = "";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
@@ -740,7 +743,7 @@
 
       const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
       const streams = [...rawStreams].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
-      const hasRemux = Boolean((state.settings.remuxUrl || "").trim());
+      const hasRemux = Boolean(getActiveGateway());
 
       listEl.innerHTML = "";
       if (!streams.length) {
@@ -940,8 +943,57 @@
     if (state.selectedSubUrl) await loadSubtitleCues(state.selectedSubUrl);
   }
 
-  function playStreamAtIndex(idx) {
+  function getActiveGateway() {
+    if (sameOriginGateway) return sameOriginGateway;
+    const saved = (state.settings.remuxUrl || "").trim().replace(/\/+$/, "");
+    if (!saved) return "";
+    // Safari bloque http:// depuis une page https://
+    if (window.location.protocol === "https:" && saved.startsWith("http://")) return "";
+    return saved;
+  }
+
+  function destroyHls() {
+    if (activeHlsAbort) {
+      try { activeHlsAbort.abort(); } catch {}
+      activeHlsAbort = null;
+    }
+    if (activeHlsInstance) {
+      try { activeHlsInstance.destroy(); } catch {}
+      activeHlsInstance = null;
+    }
+  }
+
+  function attachHlsOrDirect(playUrl, isHls) {
+    if (isHls) {
+      const canNativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
+      if (canNativeHls) {
+        videoEl.src = playUrl;
+        videoEl.play().catch(() => {});
+      } else if (window.Hls && window.Hls.isSupported()) {
+        activeHlsInstance = new window.Hls({ lowLatencyMode: false, maxBufferLength: 30 });
+        activeHlsInstance.loadSource(playUrl);
+        activeHlsInstance.attachMedia(videoEl);
+        activeHlsInstance.on(window.Hls.Events.MANIFEST_PARSED, () => {
+          videoEl.play().catch(() => {});
+        });
+        activeHlsInstance.on(window.Hls.Events.ERROR, (_, data) => {
+          if (data?.fatal) tryNextSourceOrFallback("erreur HLS");
+        });
+      } else {
+        videoEl.src = playUrl;
+        videoEl.play().catch(() => {});
+      }
+    } else {
+      videoEl.src = playUrl;
+      videoEl.play().catch(() => {});
+    }
+  }
+
+  async function playStreamAtIndex(idx) {
     if (!state.activeStreams.length || playerOverlay.classList.contains("hidden")) return;
+    destroyHls();
+    clearTimeout(playbackCheckTimer);
+
     const safeIdx = idx % state.activeStreams.length;
     state.activeStreamIdx = safeIdx;
     const st = state.activeStreams[safeIdx];
@@ -960,24 +1012,43 @@
     const label = (st.name || "Flux").replace(/\n/g, " ");
     sourceStatusEl.textContent = `Source ${safeIdx + 1}/${state.activeStreams.length} • ${label}`;
     renderPlayerSourcesDrawer();
-
     mkvNotice.classList.add("hidden");
-    clearTimeout(playbackCheckTimer);
 
-    const remuxBase = (state.settings.remuxUrl || "").trim().replace(/\/+$/, "");
+    const remuxBase = getActiveGateway();
     const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl);
-    const playUrl = (remuxBase && !alreadySafari)
-      ? `${remuxBase}/remux.mp4?url=${encodeURIComponent(streamUrl)}`
-      : streamUrl;
 
-    videoEl.src = playUrl;
-    videoEl.play().catch(() => {});
+    if (remuxBase && !alreadySafari) {
+      sourceStatusEl.textContent = `Préparation Apple HLS • Source ${safeIdx + 1}/${state.activeStreams.length}...`;
+      const ctrl = new AbortController();
+      activeHlsAbort = ctrl;
+      try {
+        const resp = await fetch(`${remuxBase}/hls/start?url=${encodeURIComponent(streamUrl)}`, { signal: ctrl.signal });
+        const data = await resp.json();
+        if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
+        if (!resp.ok || !data.ok || !data.playlistUrl) {
+          throw new Error(data.error || `HTTP ${resp.status}`);
+        }
+        const hlsUrl = `${remuxBase}${data.playlistUrl}`;
+        sourceStatusEl.textContent = `Apple HLS prêt (${data.mode || "HLS"}) • Source ${safeIdx + 1}/${state.activeStreams.length}`;
+        attachHlsOrDirect(hlsUrl, true);
+        playbackCheckTimer = setTimeout(() => {
+          if (videoEl.readyState < 2 || videoEl.error) {
+            tryNextSourceOrFallback("délai HLS dépassé");
+          }
+        }, 8500);
+      } catch (err) {
+        if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
+        tryNextSourceOrFallback("passerelle HLS");
+      }
+      return;
+    }
 
+    attachHlsOrDirect(streamUrl, /\.m3u8(\?|$)/i.test(streamUrl));
     playbackCheckTimer = setTimeout(() => {
       if (videoEl.readyState < 2 || videoEl.error) {
         tryNextSourceOrFallback("délai dépassé");
       }
-    }, remuxBase ? 9000 : 4200);
+    }, 4500);
   }
 
   function tryNextSourceOrFallback(reason) {
@@ -1084,6 +1155,7 @@
   function closePlayer() {
     saveWatchProgress(videoEl.currentTime, videoEl.duration);
     clearTimeout(playbackCheckTimer);
+    destroyHls();
     // Cache l'overlay et vide activeStreams AVANT videoEl.load() pour éviter un faux événement error
     playerOverlay.classList.add("hidden");
     state.activeStreams = [];
@@ -1355,15 +1427,19 @@
 
   document.getElementById("btn-test-remux")?.addEventListener("click", async () => {
     const base = (setRemux?.value || "").trim().replace(/\/+$/, "");
-    if (!base) { remuxStatus.textContent = "Entrez l'URL affichée par Lancer-Passerelle-Safari.bat"; return; }
+    if (!base) { remuxStatus.textContent = "Entrez l'URL https://...trycloudflare.com ou ouvrez http://192.168.1.168:8787/"; return; }
+    if (window.location.protocol === "https:" && base.startsWith("http://")) {
+      remuxStatus.textContent = "⚠️ Safari bloque http:// depuis une page https://. Utilisez l'URL https://...trycloudflare.com !";
+      return;
+    }
     state.settings.remuxUrl = base;
     saveState();
     remuxStatus.textContent = "Test en cours...";
     try {
       const res = await fetchJson(`${base}/health`);
-      remuxStatus.textContent = res.ok ? `✅ Passerelle connectée (v${res.version || "2.0"})` : "⚠️ Réponse inattendue";
+      remuxStatus.textContent = res.ok ? `✅ Passerelle Apple HLS connectée (v${res.version || "2.1"})` : "⚠️ Réponse inattendue";
     } catch {
-      remuxStatus.textContent = "❌ Impossible de joindre la passerelle (vérifiez que le PC est sur le même Wi-Fi)";
+      remuxStatus.textContent = "❌ Impossible de joindre la passerelle (vérifiez qu'elle tourne sur le PC)";
     }
   });
 
@@ -1384,7 +1460,66 @@
     return String(str || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   }
 
+  // Auto-configuration de la passerelle Apple HLS via ?remux=..., même origine (/health), ou ./gateway.json
+  async function initGatewayAutoConfig() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qRemux = (params.get("remux") || "").trim().replace(/\/+$/, "");
+      if (qRemux && /^https?:\/\//i.test(qRemux)) {
+        state.settings.remuxUrl = qRemux;
+        saveState();
+        if (setRemux) setRemux.value = qRemux;
+        if (remuxStatus) remuxStatus.textContent = "✅ Passerelle HLS configurée automatiquement";
+      }
+    } catch {}
+    try {
+      const res = await fetch(`${window.location.origin}/health`, { cache: "no-store" });
+      if (res.ok) {
+        const d = await res.json();
+        if (d && d.hls) {
+          sameOriginGateway = window.location.origin;
+          if (remuxStatus) remuxStatus.textContent = `✅ Moteur Apple HLS intégré actif (v${d.version || "2.1"})`;
+          return;
+        }
+      }
+    } catch {}
+    // Vérifie si la passerelle enregistrée répond ; sinon charge ./gateway.json automatiquement
+    const saved = getActiveGateway();
+    let savedOk = false;
+    if (saved) {
+      try {
+        const r = await fetch(`${saved}/health`, { cache: "no-store" });
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.hls) {
+            savedOk = true;
+            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Apple HLS active (v${d.version || "2.1"})`;
+          }
+        }
+      } catch {}
+    }
+    if (!savedOk) {
+      try {
+        const gw = await fetchJson(`./gateway.json?ts=${Date.now()}`);
+        const candidate = (gw.remuxUrl || "").trim().replace(/\/+$/, "");
+        if (candidate && candidate.startsWith("https://")) {
+          const r = await fetch(`${candidate}/health`, { cache: "no-store" });
+          if (r.ok) {
+            const d = await r.json();
+            if (d && d.hls) {
+              state.settings.remuxUrl = candidate;
+              saveState();
+              if (setRemux) setRemux.value = candidate;
+              if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Apple HLS auto-connectée (v${d.version || "2.1"})`;
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
   applySubtitleBannerSize();
+  initGatewayAutoConfig();
   showProfileScreen(false);
   checkForAppUpdate(false);
 })();

@@ -1,14 +1,38 @@
 """
-Passerelle locale PINCEFLIX v2.0 : remuxe tout flux MKV en MP4 fragmenté à la volée
-pour Safari iPhone/iPad, avec sélection automatique de la piste audio française (VF/VFF).
-Usage : uv run --with av python start_remuxer.py
+Serveur Apple HLS PINCEFLIX v2.1 :
+- Convertit n'importe quel flux MKV / MP4 / Anime Hi10P / HEVC / AC3 / DTS / Opus
+  en flux Apple HLS natif (.m3u8 + segments .ts/.m4s) lisible instantanément dans Safari iPhone/iPad
+  avec sous-titres adaptés et VoiceOver !
+- Sélectionne automatiquement la piste audio française (VF/VFF) quand disponible.
+- Sert aussi directement la Web App PINCEFLIX (docs/) sur le même port (zéro blocage CORS/mixed-content).
+
+Usage : uv run --with av --with imageio-ffmpeg python start_remuxer.py
 """
-import io
+import hashlib
 import json
+import mimetypes
+import os
+import pathlib
+import shutil
 import socket
+import subprocess
+import tempfile
+import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import av
+import imageio_ffmpeg
+
+FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
+ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
+DOCS_DIR = ROOT_DIR / "docs"
+HLS_ROOT = pathlib.Path(tempfile.gettempdir()) / "pinceflix_hls_sessions"
+HLS_ROOT.mkdir(parents=True, exist_ok=True)
+
+SESSIONS_LOCK = threading.Lock()
+SESSIONS: dict[str, dict] = {}
 
 
 def get_lan_ip() -> str:
@@ -22,133 +46,369 @@ def get_lan_ip() -> str:
         return "127.0.0.1"
 
 
-def pick_french_audio_stream(container):
-    audio_streams = [s for s in container.streams if s.type == "audio"]
-    if not audio_streams:
-        return None
-    for s in audio_streams:
-        lang = (s.metadata.get("language") or "").lower()
-        title = (s.metadata.get("title") or "").lower()
-        if any(k in lang for k in ("fre", "fra", "fr")) or any(k in title for k in ("french", "français", "francais", "vff", "truefrench", "vf")):
-            if "comment" not in title:
-                return s
-    return audio_streams[0]
+def probe_media(url: str) -> dict:
+    """Analyse rapide du flux distant (codec vidéo, pix_fmt 8-bit vs 10-bit, piste audio FR)."""
+    info = {
+        "v_codec": "unknown",
+        "pix_fmt": "unknown",
+        "v_idx": 0,
+        "a_rel_idx": 0,
+        "a_lang": "default",
+        "has_audio": False,
+        "duration": 0.0,
+    }
+    try:
+        container = av.open(
+            url,
+            options={
+                "reconnect": "1",
+                "reconnect_streamed": "1",
+                "user_agent": "Mozilla/5.0",
+            },
+            timeout=10.0,
+        )
+        try:
+            if container.duration:
+                info["duration"] = container.duration / 1_000_000.0
+            v_streams = [s for s in container.streams if s.type == "video"]
+            if v_streams:
+                v0 = v_streams[0]
+                info["v_codec"] = (v0.codec_context.name or "unknown").lower()
+                info["pix_fmt"] = (v0.codec_context.pix_fmt or "unknown").lower()
+
+            a_streams = [s for s in container.streams if s.type == "audio"]
+            if a_streams:
+                info["has_audio"] = True
+                chosen_i = 0
+                chosen_lang = "default"
+                for i, s in enumerate(a_streams):
+                    lang = (s.metadata.get("language") or "").lower()
+                    title = (s.metadata.get("title") or "").lower()
+                    if (
+                        any(k in lang for k in ("fre", "fra", "fr"))
+                        or any(k in title for k in ("french", "français", "francais", "vff", "truefrench", "vf"))
+                    ) and "comment" not in title:
+                        chosen_i = i
+                        chosen_lang = lang or "fr"
+                        break
+                info["a_rel_idx"] = chosen_i
+                info["a_lang"] = chosen_lang
+        finally:
+            container.close()
+    except Exception as e:
+        print(f"[Probe] Avertissement sur {url[:80]}... : {e}")
+    return info
 
 
-class StreamingWriter(io.RawIOBase):
-    def __init__(self, wfile):
-        self._wfile = wfile
+def stop_session(sid: str):
+    sess = SESSIONS.pop(sid, None)
+    if not sess:
+        return
+    proc = sess.get("proc")
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    sdir = sess.get("dir")
+    if sdir and pathlib.Path(sdir).exists():
+        shutil.rmtree(sdir, ignore_errors=True)
 
-    def writable(self):
-        return True
 
-    def write(self, b):
-        self._wfile.write(b)
-        return len(b)
+def cleanup_old_sessions(keep_sid: str | None = None):
+    now = time.time()
+    to_remove = []
+    for sid, s in list(SESSIONS.items()):
+        if sid == keep_sid:
+            continue
+        # Garde au plus 2 sessions récentes et nettoie les sessions > 15 min
+        if now - s.get("last_access", 0) > 900 or len(SESSIONS) > 2:
+            to_remove.append(sid)
+    for sid in to_remove:
+        stop_session(sid)
 
 
-class RemuxHandler(BaseHTTPRequestHandler):
+def start_hls_session(url: str) -> dict:
+    sid = hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
+    with SESSIONS_LOCK:
+        existing = SESSIONS.get(sid)
+        if existing:
+            playlist = pathlib.Path(existing["dir"]) / "index.m3u8"
+            proc = existing.get("proc")
+            if playlist.exists() and (proc is None or proc.poll() is None or "#EXT-X-ENDLIST" in playlist.read_text(errors="ignore")):
+                existing["last_access"] = time.time()
+                return existing
+            stop_session(sid)
+        cleanup_old_sessions(keep_sid=sid)
+
+    info = probe_media(url)
+    sdir = HLS_ROOT / sid
+    if sdir.exists():
+        shutil.rmtree(sdir, ignore_errors=True)
+    sdir.mkdir(parents=True, exist_ok=True)
+    playlist_path = sdir / "index.m3u8"
+
+    v_codec = info["v_codec"]
+    pix_fmt = info["pix_fmt"]
+
+    cmd = [
+        FFMPEG_EXE,
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-reconnect", "1",
+        "-reconnect_streamed", "1",
+        "-reconnect_delay_max", "5",
+        "-user_agent", "Mozilla/5.0",
+        "-i", url,
+        "-map", "0:v:0",
+    ]
+
+    if info["has_audio"]:
+        cmd += ["-map", f"0:a:{info['a_rel_idx']}"]
+    else:
+        cmd += ["-map", "0:a:0?"]
+
+    # Stratégie vidéo 100 % compatible Safari iOS :
+    # - H.264 8-bit => copy instantané (MPEG-TS)
+    # - HEVC => copy instantané avec tag hvc1 (fMP4, obligatoire sur Safari iOS)
+    # - H.264 10-bit (Hi10P anime !) ou VP9/AV1/MPEG4/inconnu => transcodage H.264 8-bit ultrafast
+    if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
+        mode = "copy-h264"
+        cmd += [
+            "-c:v", "copy",
+            "-bsf:v", "h264_mp4toannexb",
+            "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
+            "-f", "hls",
+            "-hls_time", "4",
+            "-hls_list_size", "0",
+            "-hls_playlist_type", "event",
+            "-hls_flags", "independent_segments",
+            "-hls_segment_filename", str(sdir / "seg_%05d.ts"),
+            str(playlist_path),
+        ]
+    elif v_codec in ("hevc", "h265"):
+        mode = "copy-hevc"
+        cmd += [
+            "-c:v", "copy",
+            "-tag:v", "hvc1",
+            "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
+            "-f", "hls",
+            "-hls_time", "4",
+            "-hls_list_size", "0",
+            "-hls_playlist_type", "event",
+            "-hls_segment_type", "fmp4",
+            "-hls_fmp4_init_filename", "init.mp4",
+            "-hls_flags", "independent_segments",
+            "-hls_segment_filename", str(sdir / "seg_%05d.m4s"),
+            str(playlist_path),
+        ]
+    else:
+        mode = f"transcode-h264({v_codec}/{pix_fmt})"
+        cmd += [
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "22",
+            "-pix_fmt", "yuv420p",
+            "-profile:v", "high",
+            "-level", "4.1",
+            "-g", "96",
+            "-keyint_min", "48",
+            "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
+            "-f", "hls",
+            "-hls_time", "4",
+            "-hls_list_size", "0",
+            "-hls_playlist_type", "event",
+            "-hls_flags", "independent_segments",
+            "-hls_segment_filename", str(sdir / "seg_%05d.ts"),
+            str(playlist_path),
+        ]
+
+    print(f"[HLS] Démarrage session {sid} | mode={mode} | audio={info['a_lang']}")
+    log_path = sdir / "ffmpeg.log"
+    log_file = open(log_path, "wb")
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log_file)
+
+    sess = {
+        "id": sid,
+        "url": url,
+        "dir": str(sdir),
+        "proc": proc,
+        "log_file": log_file,
+        "mode": mode,
+        "audio_lang": info["a_lang"],
+        "last_access": time.time(),
+    }
+    with SESSIONS_LOCK:
+        SESSIONS[sid] = sess
+
+    # Attend jusqu'à 18s que le premier segment HLS soit écrit et prêt pour Safari
+    deadline = time.time() + 18.0
+    ready = False
+    while time.time() < deadline:
+        if playlist_path.exists():
+            txt = playlist_path.read_text(encoding="utf-8", errors="ignore")
+            if "seg_00000." in txt:
+                ready = True
+                break
+        if proc.poll() is not None:
+            break
+        time.sleep(0.25)
+
+    if not ready:
+        err_tail = ""
+        try:
+            log_file.flush()
+            err_tail = log_path.read_text(encoding="utf-8", errors="ignore")[-400:]
+        except Exception:
+            pass
+        print(f"[HLS] Échec démarrage session {sid}: {err_tail}")
+        with SESSIONS_LOCK:
+            stop_session(sid)
+        raise RuntimeError(f"HLS non démarré ({mode}): {err_tail.strip() or 'flux inaccessible'}")
+
+    print(f"[HLS] Session {sid} prête ({mode}) !")
+    return sess
+
+
+class HLSHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, format, *args):
-        print(f"[Remux] {self.address_string()} - {format % args}")
+        # Logs concis
+        if "/seg_" not in (args[0] if args else ""):
+            print(f"[HTTP] {self.address_string()} - {format % args}")
+
+    def send_cors_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "*")
 
     def do_OPTIONS(self):
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_cors_headers()
+        self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def send_json(self, obj: dict, status: int = 200):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(status)
+        self.send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def serve_file(self, path: pathlib.Path, content_type: str | None = None, no_cache: bool = False):
+        if not path.is_file():
+            self.send_error(404, "Not found")
+            return
+        data = path.read_bytes()
+        ctype = content_type or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_cors_headers()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        if no_cache:
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == "/health":
-            payload = json.dumps({"ok": True, "service": "pinceflix-remuxer", "version": "2.0.0"}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+        path = parsed.path
+
+        if path == "/health":
+            self.send_json({"ok": True, "service": "pinceflix-hls", "version": "2.1.0", "hls": True})
             return
 
-        if parsed.path != "/remux.mp4":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(b"Passerelle PINCEFLIX v2.0 MKV -> Safari active.\n")
-            return
-
-        qs = urllib.parse.parse_qs(parsed.query)
-        target_url = (qs.get("url") or [""])[0]
-        if not target_url.startswith(("http://", "https://")):
-            self.send_error(400, "Missing url parameter")
-            return
-
-        try:
-            in_container = av.open(target_url, options={"reconnect": "1", "reconnect_streamed": "1"})
-        except Exception as e:
-            self.send_error(502, f"Cannot open stream: {e}")
-            return
-
-        self.send_response(200)
-        self.send_header("Content-Type", "video/mp4")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-
-        writer = StreamingWriter(self.wfile)
-        try:
-            out_container = av.open(
-                writer,
-                mode="w",
-                format="mp4",
-                options={"movflags": "frag_keyframe+empty_moov+default_base_moof"},
-            )
-            in_v = next((s for s in in_container.streams if s.type == "video"), None)
-            in_a = pick_french_audio_stream(in_container)
-            out_v = out_container.add_stream(template=in_v) if in_v else None
-            out_a = None
-            audio_reencode = False
-            if in_a:
-                if in_a.codec_context.name in ("aac", "mp3", "alac"):
-                    out_a = out_container.add_stream(template=in_a)
-                else:
-                    out_a = out_container.add_stream("aac", rate=in_a.rate or 48000)
-                    out_a.bit_rate = 192000
-                    audio_reencode = True
-
-            for packet in in_container.demux([s for s in (in_v, in_a) if s is not None]):
-                if packet.dts is None:
-                    continue
-                if packet.stream == in_v and out_v is not None:
-                    packet.stream = out_v
-                    out_container.mux(packet)
-                elif packet.stream == in_a and out_a is not None:
-                    if not audio_reencode:
-                        packet.stream = out_a
-                        out_container.mux(packet)
-                    else:
-                        for frame in packet.decode():
-                            frame.pts = None
-                            for enc_pkt in out_a.encode(frame):
-                                out_container.mux(enc_pkt)
-            out_container.close()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        except Exception as e:
-            print(f"[Remux] Fin de flux : {e}")
-        finally:
+        if path == "/hls/start":
+            qs = urllib.parse.parse_qs(parsed.query)
+            target_url = (qs.get("url") or [""])[0]
+            if not target_url.startswith(("http://", "https://")):
+                self.send_json({"ok": False, "error": "Paramètre url manquant"}, status=400)
+                return
             try:
-                in_container.close()
-            except Exception:
-                pass
+                sess = start_hls_session(target_url)
+                self.send_json({
+                    "ok": True,
+                    "sessionId": sess["id"],
+                    "playlistUrl": f"/hls/{sess['id']}/index.m3u8",
+                    "mode": sess["mode"],
+                    "audioLang": sess["audio_lang"],
+                })
+            except Exception as e:
+                self.send_json({"ok": False, "error": str(e)}, status=502)
+            return
+
+        if path == "/hls/play.m3u8":
+            qs = urllib.parse.parse_qs(parsed.query)
+            target_url = (qs.get("url") or [""])[0]
+            if not target_url.startswith(("http://", "https://")):
+                self.send_error(400, "Missing url")
+                return
+            try:
+                sess = start_hls_session(target_url)
+                self.send_response(302)
+                self.send_cors_headers()
+                self.send_header("Location", f"/hls/{sess['id']}/index.m3u8")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            except Exception as e:
+                self.send_error(502, str(e))
+            return
+
+        if path.startswith("/hls/"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3:
+                _, sid, fname = parts
+                if ".." in sid or ".." in fname:
+                    self.send_error(403)
+                    return
+                with SESSIONS_LOCK:
+                    if sid in SESSIONS:
+                        SESSIONS[sid]["last_access"] = time.time()
+                fpath = HLS_ROOT / sid / fname
+                if fname.endswith(".m3u8"):
+                    self.serve_file(fpath, "application/vnd.apple.mpegurl", no_cache=True)
+                elif fname.endswith(".ts"):
+                    self.serve_file(fpath, "video/mp2t")
+                elif fname.endswith(".m4s"):
+                    self.serve_file(fpath, "video/iso.segment")
+                elif fname.endswith(".mp4"):
+                    self.serve_file(fpath, "video/mp4")
+                else:
+                    self.serve_file(fpath)
+                return
+
+        # Sert directement la Web App PINCEFLIX (docs/) pour un usage local 0-config !
+        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        if ".." in rel:
+            self.send_error(403)
+            return
+        doc_path = DOCS_DIR / rel
+        if doc_path.is_file():
+            self.serve_file(doc_path, no_cache=rel.endswith((".html", ".json", ".js", ".css")))
+            return
+
+        self.send_error(404, "Not found")
 
 
 if __name__ == "__main__":
     ip = get_lan_ip()
-    port = 8787
-    print("=" * 60)
-    print(f"Passerelle PINCEFLIX MKV -> Safari prête : http://{ip}:{port}")
-    print("Colle cette adresse dans PINCEFLIX -> Réglages -> Passerelle MKV -> Safari")
-    print("=" * 60)
-    ThreadingHTTPServer(("0.0.0.0", port), RemuxHandler).serve_forever()
+    port = int(os.environ.get("PINCEFLIX_PORT", "8787"))
+    print("=" * 68)
+    print(f"Moteur Apple HLS PINCEFLIX v2.1 actif !")
+    print(f"  - Accès direct Wi-Fi iPhone/iPad : http://{ip}:{port}/")
+    print(f"  - API HLS                        : http://{ip}:{port}/hls/start?url=...")
+    print("=" * 68)
+    ThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()
