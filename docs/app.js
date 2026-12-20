@@ -48,14 +48,14 @@
 
   const tmdbCache = new Map();
 
-  const APP_VERSION = "1.4.0";
+  const APP_VERSION = "1.4.1";
 
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
     activeId: localStorage.getItem(STORAGE.activeId) || null,
     favs: loadJSON(STORAGE.favs, []),
     settings: Object.assign(
-      { playIntro: true, autoPlayFirst: true, autoRead: true, mode: "speech", rate: 1.0 },
+      { playIntro: true, autoPlayFirst: true, defaultPlayer: "auto", autoRead: true, mode: "speech", rate: 1.0 },
       loadJSON(STORAGE.settings, {})
     ),
     manageMode: false,
@@ -647,12 +647,30 @@
   // ==================== LECTEUR + SOUS-TITRES VOCAUX ====================
   const playerOverlay = document.getElementById("player-overlay");
   const videoEl = document.getElementById("video-el");
+  const mkvNotice = document.getElementById("mkv-notice");
   const subBanner = document.getElementById("subtitle-banner");
   const voLive = document.getElementById("vo-live");
   const btnToggleVoiceSt = document.getElementById("btn-toggle-voice-st");
+  let playbackCheckTimer = null;
+
+  function externalUrls(streamUrl) {
+    const enc = encodeURIComponent(streamUrl);
+    return {
+      vlc: `vlc-x-callback://x-callback-url/stream?url=${enc}`,
+      outplayer: `outplayer://${streamUrl.replace(/^https?:\/\//, "")}`,
+      infuse: `infuse://x-callback-url/play?url=${enc}`
+    };
+  }
 
   async function openPlayer(streamUrl, title) {
     state.currentStreamUrl = streamUrl;
+    const links = externalUrls(streamUrl);
+
+    // Si l'utilisateur a choisi VLC / Outplayer / Infuse par défaut, ouvrir directement sans écran noir !
+    if (state.settings.defaultPlayer === "vlc") { window.location.href = links.vlc; return; }
+    if (state.settings.defaultPlayer === "outplayer") { window.location.href = links.outplayer; return; }
+    if (state.settings.defaultPlayer === "infuse") { window.location.href = links.infuse; return; }
+
     state.voiceStActive = state.settings.autoRead;
     state.cues = [];
     state.lastSpokenIdx = -1;
@@ -660,17 +678,29 @@
     document.getElementById("player-title").textContent = title;
     updateVoiceButton();
 
-    const enc = encodeURIComponent(streamUrl);
-    document.getElementById("link-vlc").href = `vlc-x-callback://x-callback-url/stream?url=${enc}`;
-    document.getElementById("link-outplayer").href = `outplayer://${streamUrl.replace(/^https?:\/\//, "")}`;
-    document.getElementById("link-infuse").href = `infuse://x-callback-url/play?url=${enc}`;
+    document.getElementById("link-vlc").href = links.vlc;
+    document.getElementById("link-outplayer").href = links.outplayer;
+    document.getElementById("link-infuse").href = links.infuse;
+    document.getElementById("center-vlc").href = links.vlc;
+    document.getElementById("center-outplayer").href = links.outplayer;
+    document.getElementById("center-infuse").href = links.infuse;
 
+    mkvNotice.classList.add("hidden");
     subBanner.classList.add("hidden");
     subBanner.textContent = "";
     playerOverlay.classList.remove("hidden");
 
+    clearTimeout(playbackCheckTimer);
     videoEl.src = streamUrl;
     videoEl.play().catch(() => {});
+
+    // Si MKV ou aucune image après 2,5 s sur Safari iOS, afficher le panneau d'ouverture directe VLC/Outplayer/Infuse
+    const looksUnsupported = /\.(mkv|avi)(\?|$)/i.test(streamUrl);
+    playbackCheckTimer = setTimeout(() => {
+      if (state.settings.defaultPlayer !== "web" && (looksUnsupported || videoEl.readyState < 2)) {
+        mkvNotice.classList.remove("hidden");
+      }
+    }, looksUnsupported ? 900 : 2800);
 
     if (state.selectedSubUrl) {
       try {
@@ -680,11 +710,22 @@
     }
   }
 
+  videoEl.addEventListener("playing", () => {
+    clearTimeout(playbackCheckTimer);
+    mkvNotice.classList.add("hidden");
+  });
+  videoEl.addEventListener("error", () => {
+    clearTimeout(playbackCheckTimer);
+    mkvNotice.classList.remove("hidden");
+  });
+
   function closePlayer() {
+    clearTimeout(playbackCheckTimer);
     videoEl.pause();
     videoEl.removeAttribute("src");
     videoEl.load();
     stopSpeech();
+    mkvNotice.classList.add("hidden");
     playerOverlay.classList.add("hidden");
   }
 
@@ -770,7 +811,6 @@
   }
 
   // ==================== INTRO CINÉMATIQUE & SON TUDUM ====================
-  const introOverlay = document.getElementById("intro-overlay");
   let introTimer = null;
 
   function playTudumSound() {
@@ -795,7 +835,6 @@
         osc.stop(start + dur + 0.05);
       };
 
-      // Double percussion grave "Tu-dum" + nappe harmonique
       hit(now + 0.05, 115, 58, 0.28, 0.45);
       hit(now + 0.34, 92, 46, 0.95, 0.6);
       hit(now + 0.36, 184, 138, 1.25, 0.22);
@@ -804,19 +843,20 @@
 
   function runIntro(onDone) {
     clearTimeout(introTimer);
-    // Réinitialiser l'animation CSS
-    const clone = introOverlay.cloneNode(true);
-    introOverlay.parentNode.replaceChild(clone, introOverlay);
-    const activeOverlay = document.getElementById("intro-overlay");
-    activeOverlay.classList.remove("hidden");
+    const currentOverlay = document.getElementById("intro-overlay");
+    if (!currentOverlay) return;
+    const clone = currentOverlay.cloneNode(true);
+    currentOverlay.parentNode.replaceChild(clone, currentOverlay);
+    clone.classList.remove("hidden");
     playTudumSound();
 
     const finish = () => {
       clearTimeout(introTimer);
-      activeOverlay.classList.add("hidden");
+      clone.classList.add("hidden");
       if (onDone) onDone();
     };
-    activeOverlay.querySelector("#btn-skip-intro").addEventListener("click", finish);
+    const skipBtn = clone.querySelector("#btn-skip-intro");
+    if (skipBtn) skipBtn.addEventListener("click", finish);
     introTimer = setTimeout(finish, 2250);
   }
 
@@ -846,18 +886,21 @@
   // ==================== RÉGLAGES ====================
   const setIntro = document.getElementById("set-intro");
   const setAutoPlay = document.getElementById("set-autoplay");
+  const setPlayer = document.getElementById("set-player");
   const setAutoRead = document.getElementById("set-autoread");
   const setMode = document.getElementById("set-mode");
   const setRate = document.getElementById("set-rate");
 
   setIntro.checked = state.settings.playIntro;
   setAutoPlay.checked = state.settings.autoPlayFirst;
+  setPlayer.value = state.settings.defaultPlayer || "auto";
   setAutoRead.checked = state.settings.autoRead;
   setMode.value = state.settings.mode;
   setRate.value = String(state.settings.rate);
 
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
+  setPlayer.addEventListener("change", () => { state.settings.defaultPlayer = setPlayer.value; saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });

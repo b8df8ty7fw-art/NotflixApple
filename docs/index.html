@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=1.4.1" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres -->
@@ -121,6 +121,15 @@
             <input id="set-autoplay" type="checkbox" />
           </label>
 
+          <label class="field-label" for="set-player">Lecteur vidéo par défaut (iPhone / iPad)</label>
+          <select id="set-player" class="input">
+            <option value="auto">Automatique (Safari pour MP4, bouton VLC/Infuse pour MKV)</option>
+            <option value="vlc">Ouvrir directement dans VLC (recommandé pour MKV)</option>
+            <option value="outplayer">Ouvrir directement dans Outplayer</option>
+            <option value="infuse">Ouvrir directement dans Infuse</option>
+            <option value="web">Toujours dans Safari (avec sous-titres vocaux)</option>
+          </select>
+
           <label class="toggle-row">
             <span>Lire automatiquement les sous-titres FR à voix haute</span>
             <input id="set-autoread" type="checkbox" />
@@ -190,6 +199,14 @@
 
     <div class="player-stage">
       <video id="video-el" controls playsinline webkit-playsinline></video>
+      <div id="mkv-notice" class="mkv-notice hidden">
+        <p id="mkv-notice-text">Ce fichier vidéo (.mkv) n'est pas lisible directement dans Safari iOS.</p>
+        <div class="external-buttons" style="justify-content:center">
+          <a id="center-vlc" class="btn-primary" href="#">▶ Ouvrir dans VLC</a>
+          <a id="center-outplayer" class="btn-secondary" href="#">Outplayer</a>
+          <a id="center-infuse" class="btn-secondary" href="#">Infuse</a>
+        </div>
+      </div>
       <div id="subtitle-banner" class="subtitle-banner hidden" aria-hidden="true"></div>
     </div>
 
@@ -204,6 +221,6 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=1.4.1"></script>
 </body>
 </html>
