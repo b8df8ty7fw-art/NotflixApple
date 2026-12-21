@@ -1,0 +1,477 @@
+package com.pinceflix.app.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pinceflix.app.data.*
+import com.pinceflix.app.store.AppState
+import kotlinx.coroutines.launch
+
+private enum class AndroidSettingsCat(val title: String, val icon: ImageVector, val color: Color) {
+    PLAYBACK("Lecture & Audio", Icons.Default.PlayCircle, Color(0xFFE50914)),
+    ACCOUNTS("Comptes & Synchro", Icons.Default.Sync, Color(0xFF2563EB)),
+    ACCESSIBILITY("TalkBack & ST", Icons.Default.RecordVoiceOver, Color(0xFF9333EA)),
+    PROFILES("Profils & Ma liste", Icons.Default.People, Color(0xFFEA580C)),
+    METADATA("TMDB & Goûts", Icons.Default.AutoAwesome, Color(0xFF16A34A)),
+    GUIDE("Guide & MàJ", Icons.Default.Info, Color(0xFF64748B))
+}
+
+@Composable
+fun SettingsScreen(appState: AppState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var selectedCat by remember { mutableStateOf(AndroidSettingsCat.PLAYBACK) }
+    val voiceTester = remember { TalkBackSubtitleEngine(context) }
+
+    var nuvioEmailIn by remember { mutableStateOf("") }
+    var nuvioPassIn by remember { mutableStateOf("") }
+    var traktIdIn by remember { mutableStateOf(appState.traktClientId) }
+    var traktSecIn by remember { mutableStateOf(appState.traktClientSecret) }
+    var simklIdIn by remember { mutableStateOf(appState.simklClientId) }
+    var tmdbIn by remember { mutableStateOf(appState.globalTmdbApiKey) }
+    var newProfName by remember { mutableStateOf("") }
+    var newProfUrl by remember { mutableStateOf("") }
+
+    DisposableEffect(Unit) { onDispose { voiceTester.release() } }
+    LaunchedEffect(Unit) { if (appState.updateStatus.isEmpty()) appState.checkForUpdate() }
+
+    if (appState.isTV) {
+        // Vue 2 colonnes Android TV / Google TV : 6 catégories à gauche + détails aérés à droite
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 36.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            LazyColumn(
+                modifier = Modifier.width(340.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item { SettingsSummaryBanner(appState) }
+                items(AndroidSettingsCat.entries) { cat ->
+                    val sel = selectedCat == cat
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel) Color.White else Color(0xFF151520))
+                            .clickable { selectedCat = cat }
+                            .focusable()
+                            .padding(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(cat.color),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(cat.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+                        Text(cat.title, color = if (sel) Color.Black else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(bottom = 36.dp)
+            ) {
+                item {
+                    CategoryDetailContent(
+                        cat = selectedCat, appState = appState, voiceTester = voiceTester,
+                        nuvioEmailIn = nuvioEmailIn, onNuvioEmail = { nuvioEmailIn = it },
+                        nuvioPassIn = nuvioPassIn, onNuvioPass = { nuvioPassIn = it },
+                        traktIdIn = traktIdIn, onTraktId = { traktIdIn = it },
+                        traktSecIn = traktSecIn, onTraktSec = { traktSecIn = it },
+                        simklIdIn = simklIdIn, onSimklId = { simklIdIn = it },
+                        tmdbIn = tmdbIn, onTmdb = { tmdbIn = it },
+                        newProfName = newProfName, onNewProfName = { newProfName = it },
+                        newProfUrl = newProfUrl, onNewProfUrl = { newProfUrl = it },
+                        onOpenUrl = { u -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+                    )
+                }
+            }
+        }
+    } else {
+        // Vue Téléphone / Tablette : bandeau état + 6 onglets pilules + panneau sélectionné
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 36.dp)
+        ) {
+            item { SettingsSummaryBanner(appState) }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(AndroidSettingsCat.entries) { cat ->
+                        FilterChip(
+                            selected = selectedCat == cat,
+                            onClick = { selectedCat = cat },
+                            label = { Text(cat.title) }
+                        )
+                    }
+                }
+            }
+            item {
+                CategoryDetailContent(
+                    cat = selectedCat, appState = appState, voiceTester = voiceTester,
+                    nuvioEmailIn = nuvioEmailIn, onNuvioEmail = { nuvioEmailIn = it },
+                    nuvioPassIn = nuvioPassIn, onNuvioPass = { nuvioPassIn = it },
+                    traktIdIn = traktIdIn, onTraktId = { traktIdIn = it },
+                    traktSecIn = traktSecIn, onTraktSec = { traktSecIn = it },
+                    simklIdIn = simklIdIn, onSimklId = { simklIdIn = it },
+                    tmdbIn = tmdbIn, onTmdb = { tmdbIn = it },
+                    newProfName = newProfName, onNewProfName = { newProfName = it },
+                    newProfUrl = newProfUrl, onNewProfUrl = { newProfUrl = it },
+                    onOpenUrl = { u -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSummaryBanner(appState: AppState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF151520))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(appState.activeProfile?.name ?: "Pinceflix", color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
+            Spacer(Modifier.weight(1f))
+            Text("v3.11.0", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFE50914).copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusChip("Nuvio", appState.nuvioEmail != null)
+            StatusChip("Trakt", appState.traktUsername != null)
+            StatusChip("Simkl", appState.simklUsername != null)
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(label: String, active: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (active) Color(0xFF16A34A).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (active) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.3f)))
+        Text(label, color = if (active) Color(0xFF86EFAC) else Color.White.copy(alpha = 0.65f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF14141F))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        content()
+    }
+}
+
+@Composable
+private fun QRBlock(qr: QRLoginSession, waitingText: String, onRetry: () -> Unit, onCancel: () -> Unit) {
+    val bmp = remember(qr.qrURL) { QRCodeHelper.generate(qr.qrURL, 360) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "QR Code ${qr.userCode}",
+                modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(8.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        Text(qr.userCode, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, letterSpacing = 4.sp)
+        Text("Scannez ou ouvrez ${qr.verificationURI}", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+        Text(waitingText, color = Color(0xFFFBBF24), fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = onRetry) { Text("Nouveau QR", color = Color.White) }
+            OutlinedButton(onClick = onCancel) { Text("Annuler", color = Color(0xFFF87171)) }
+        }
+    }
+}
+
+@Composable
+private fun CategoryDetailContent(
+    cat: AndroidSettingsCat,
+    appState: AppState,
+    voiceTester: TalkBackSubtitleEngine,
+    nuvioEmailIn: String, onNuvioEmail: (String) -> Unit,
+    nuvioPassIn: String, onNuvioPass: (String) -> Unit,
+    traktIdIn: String, onTraktId: (String) -> Unit,
+    traktSecIn: String, onTraktSec: (String) -> Unit,
+    simklIdIn: String, onSimklId: (String) -> Unit,
+    tmdbIn: String, onTmdb: (String) -> Unit,
+    newProfName: String, onNewProfName: (String) -> Unit,
+    newProfUrl: String, onNewProfUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        when (cat) {
+            AndroidSettingsCat.PLAYBACK -> {
+                SettingsCard("Fin d'épisode & Enchaînement") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Enchaîner automatiquement l'épisode suivant (10 s)", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (appState.autoPlayNextEpisode) "Activé : lance automatiquement l'épisode suivant après 10 s."
+                                else "Désactivé (recommandé) : affiche « Lancer l'épisode suivant » ou « Revenir à l'accueil » sans jamais enchaîner seul.",
+                                color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp
+                            )
+                        }
+                        Switch(checked = appState.autoPlayNextEpisode, onCheckedChange = { appState.autoPlayNextEpisode = it; appState.saveSettings() })
+                    }
+                }
+
+                SettingsCard("Langue par défaut (VF / VOSTFR) & Sources") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlaybackLanguageMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = appState.playbackLanguageMode == mode,
+                                onClick = { appState.playbackLanguageMode = mode; appState.saveSettings() },
+                                label = { Text(mode.shortLabel) }
+                            )
+                        }
+                    }
+                    Text(appState.playbackLanguageMode.label, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Lancer automatiquement la 1re source", color = Color.White, modifier = Modifier.weight(1f))
+                        Switch(checked = appState.autoPlayFirstStream, onCheckedChange = { appState.autoPlayFirstStream = it; appState.saveSettings() })
+                    }
+                }
+
+                SettingsCard("Audio Casque / Bluetooth & Intro PINCEFLIX") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HeadphoneAudioMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = appState.headphoneAudioMode == m,
+                                onClick = { appState.headphoneAudioMode = m; appState.saveSettings() },
+                                label = { Text(when (m) { HeadphoneAudioMode.AUTO -> "Auto"; HeadphoneAudioMode.ALWAYS -> "Toujours"; HeadphoneAudioMode.OFF -> "Off" }) }
+                            )
+                        }
+                    }
+                    Text("Sortie audio détectée : ${AudioOutputHelper.activeOutputSummary(context)}", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Jouer l'intro PINCEFLIX au démarrage", color = Color.White, modifier = Modifier.weight(1f))
+                        Switch(checked = appState.playIntroOnLaunch, onCheckedChange = { appState.playIntroOnLaunch = it; appState.saveSettings() })
+                    }
+                }
+            }
+
+            AndroidSettingsCat.ACCOUNTS -> {
+                SettingsCard("Compte Nuvio (Profils, AIOStreams & Historique)") {
+                    if (appState.nuvioEmail != null) {
+                        Text("✅ Connecté : ${appState.nuvioEmail}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                        if (appState.nuvioStatus.isNotBlank()) Text(appState.nuvioStatus, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { scope.launch { appState.syncWithNuvio(true) } }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))) { Text("Synchroniser") }
+                            OutlinedButton(onClick = { appState.signOutNuvio() }) { Text("Déconnecter", color = Color(0xFFF87171)) }
+                        }
+                    } else {
+                        val qr = appState.nuvioQR
+                        if (qr != null) {
+                            QRBlock(qr, "En attente sur Nuvio...", { appState.startNuvioQRLogin() }, { appState.cancelNuvioQR() })
+                        } else {
+                            Button(onClick = { appState.startNuvioQRLogin() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))) {
+                                Text("Se connecter par QR Code Nuvio")
+                            }
+                        }
+                        OutlinedTextField(value = nuvioEmailIn, onValueChange = onNuvioEmail, label = { Text("Ou e-mail Nuvio") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = nuvioPassIn, onValueChange = onNuvioPass, label = { Text("Mot de passe Nuvio") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = { appState.signInNuvio(nuvioEmailIn, nuvioPassIn); onNuvioPass("") }, enabled = nuvioEmailIn.isNotBlank() && nuvioPassIn.isNotBlank()) {
+                            Text("Se connecter par e-mail")
+                        }
+                    }
+                }
+
+                SettingsCard("Liaison Trakt par QR Code") {
+                    if (appState.traktUsername != null) {
+                        Text("✅ Connecté : @${appState.traktUsername}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                        if (appState.traktStatus.isNotBlank()) Text(appState.traktStatus, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { scope.launch { appState.syncTraktNow() } }) { Text("Synchroniser Trakt") }
+                            OutlinedButton(onClick = { appState.signOutTrakt() }) { Text("Déconnecter", color = Color(0xFFF87171)) }
+                        }
+                    } else {
+                        appState.traktQR?.let { QRBlock(it, "En attente sur Trakt...", { appState.startTraktQRLogin() }, { appState.cancelTraktQR() }) }
+                        if (appState.traktStatus.isNotBlank()) Text(appState.traktStatus, color = Color(0xFFFBBF24), fontSize = 12.sp)
+                        OutlinedTextField(value = traktIdIn, onValueChange = onTraktId, label = { Text("Trakt Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = traktSecIn, onValueChange = onTraktSec, label = { Text("Trakt Client Secret") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = {
+                            appState.saveTrackerCredentials(traktId = traktIdIn, traktSecret = traktSecIn, pushToNuvio = true)
+                            appState.startTraktQRLogin()
+                        }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))) {
+                            Text("Enregistrer & Générer QR Code Trakt")
+                        }
+                    }
+                }
+
+                SettingsCard("Liaison Simkl par QR Code (Films, Séries & Animés)") {
+                    if (appState.simklUsername != null) {
+                        Text("✅ Connecté : @${appState.simklUsername}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                        if (appState.simklStatus.isNotBlank()) Text(appState.simklStatus, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { scope.launch { appState.syncSimklNow() } }) { Text("Synchroniser Simkl") }
+                            OutlinedButton(onClick = { appState.signOutSimkl() }) { Text("Déconnecter", color = Color(0xFFF87171)) }
+                        }
+                    } else {
+                        appState.simklQR?.let { QRBlock(it, "En attente sur Simkl...", { appState.startSimklQRLogin() }, { appState.cancelSimklQR() }) }
+                        if (appState.simklStatus.isNotBlank()) Text(appState.simklStatus, color = Color(0xFFFBBF24), fontSize = 12.sp)
+                        OutlinedTextField(value = simklIdIn, onValueChange = onSimklId, label = { Text("Simkl Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = {
+                            appState.saveTrackerCredentials(simklId = simklIdIn, pushToNuvio = true)
+                            appState.startSimklQRLogin()
+                        }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))) {
+                            Text("Enregistrer & Générer QR Code Simkl")
+                        }
+                    }
+                }
+            }
+
+            AndroidSettingsCat.ACCESSIBILITY -> {
+                SettingsCard("Sous-titres vocaux TalkBack FR (Équivalent VoiceOver)") {
+                    val tbActive = voiceTester.isTalkBackRunning()
+                    Text(
+                        if (tbActive) "✅ TalkBack détecté actif : lecture directe sur votre voix TalkBack française sans couper l'audio !"
+                        else "ℹ️ TalkBack inactif : Pinceflix peut utiliser la synthèse vocale Android FR automatiquement.",
+                        color = if (tbActive) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.75f), fontSize = 12.sp
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Lire automatiquement les sous-titres FR en VOSTFR", color = Color.White, modifier = Modifier.weight(1f))
+                        Switch(checked = appState.autoReadSubtitles, onCheckedChange = { appState.autoReadSubtitles = it; appState.saveSettings() })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SubtitleReadMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = appState.subtitleReadMode == m,
+                                onClick = { appState.subtitleReadMode = m; appState.saveSettings() },
+                                label = { Text(if (m == SubtitleReadMode.TALKBACK) "TalkBack (recommandé)" else "Synthèse FR") }
+                            )
+                        }
+                    }
+                    Text("Vitesse vocale : %.2fx".format(appState.subtitleSpeechRate), color = Color.White, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0.85f to "Lente", 1.05f to "Normale", 1.25f to "Rapide", 1.45f to "Très rapide").forEach { (r, lbl) ->
+                            FilterChip(selected = kotlin.math.abs(appState.subtitleSpeechRate - r) < 0.05f, onClick = { appState.subtitleSpeechRate = r; appState.saveSettings() }, label = { Text(lbl) })
+                        }
+                    }
+                    Text("Taille des sous-titres à l'écran", color = Color.White, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1.0f to "Normal", 1.15f to "Grand", 1.35f to "Très grand", 1.6f to "Géant").forEach { (sc, lbl) ->
+                            FilterChip(selected = kotlin.math.abs(appState.subtitleFontScale - sc) < 0.05f, onClick = { appState.subtitleFontScale = sc; appState.saveSettings() }, label = { Text(lbl) })
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            voiceTester.readMode = appState.subtitleReadMode
+                            voiceTester.speechRate = appState.subtitleSpeechRate
+                            voiceTester.testFrenchVoice()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9333EA))
+                    ) { Text("Tester la lecture vocale française") }
+                }
+            }
+
+            AndroidSettingsCat.PROFILES -> {
+                SettingsCard("Ma liste (${appState.favorites.size}) & Profils") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { appState.showProfilePicker = true }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))) {
+                            Text("Changer de profil")
+                        }
+                        OutlinedButton(onClick = { scope.launch { appState.refreshHome() } }) { Text("Actualiser catalogues", color = Color.White) }
+                        if (appState.watchHistory.isNotEmpty()) {
+                            OutlinedButton(onClick = { appState.clearWatchHistory() }) { Text("Effacer historique", color = Color(0xFFF87171)) }
+                        }
+                    }
+                    if (appState.favorites.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(appState.favorites, key = { it.uniqueKey }) { m ->
+                                PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                            }
+                        }
+                    }
+                }
+
+                SettingsCard("Ajouter un profil AIOStreams") {
+                    OutlinedTextField(value = newProfName, onValueChange = onNewProfName, label = { Text("Nom du profil (ex. Salon, Famille...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newProfUrl, onValueChange = onNewProfUrl, label = { Text("URL manifest.json") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { appState.addProfile(newProfName, newProfUrl); onNewProfName(""); onNewProfUrl("") }, enabled = newProfUrl.isNotBlank()) {
+                        Text("Ajouter et activer")
+                    }
+                }
+            }
+
+            AndroidSettingsCat.METADATA -> {
+                SettingsCard("Algorithme de goûts & Clé TMDB") {
+                    val likes = appState.contentRatings.values.count { it.rating == ContentRating.LIKED }
+                    val dislikes = appState.contentRatings.values.count { it.rating == ContentRating.DISLIKED }
+                    Text("Vos votes : $likes J'aime 👍 • $dislikes Je n'aime pas 👎. Vos votes améliorent « Sélectionné pour vous », les suggestions de fin et « Au hasard ».", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
+                    OutlinedTextField(value = tmdbIn, onValueChange = onTmdb, label = { Text("Clé API TMDB (optionnelle, partagée)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { appState.saveGlobalTmdbKey(tmdbIn) }) { Text("Enregistrer la clé TMDB") }
+                }
+            }
+
+            AndroidSettingsCat.GUIDE -> {
+                SettingsCard("Mises à jour de Pinceflix Android") {
+                    Text(appState.updateStatus.ifBlank { "Version installée : v3.11.0" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { appState.checkForUpdate() }, enabled = !appState.isCheckingUpdate) { Text("Vérifier les mises à jour") }
+                        appState.updateDownloadUrl?.let { dl ->
+                            OutlinedButton(onClick = { onOpenUrl(dl) }) { Text("Télécharger l'APK", color = Color.White) }
+                        }
+                        OutlinedButton(onClick = { appState.showIntroNow = true }) { Text("Rejouer l'intro", color = Color.White) }
+                    }
+                }
+
+                SettingsCard("Guide rapide Pinceflix Android & Android TV") {
+                    Text("1. Synchronisation : Scannez le QR Code Nuvio dans « Comptes & Synchro » pour retrouver vos profils AIOStreams et votre historique. Liez Trakt et/ou Simkl par QR Code.", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                    Text("2. TalkBack FR : En mode VOSTFR, TalkBack lit instantanément chaque sous-titre français (MKV intégré ou externe) sans jamais couper l'audio du film ou de l'anime.", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                    Text("3. Intro / Outro & Fin d'épisode : Boutons « Passer l'intro / l'outro » 100 % cliquables (zéro saut auto). À la fin d'un épisode, choisissez « Lancer l'épisode suivant » ou « Revenir à l'accueil ».", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                    Text("4. Télécommande Android TV : Play/Pause instantané, Gauche/Droite (-10s/+10s), OK/Haut/Bas pour afficher le HUD (masqué seul après 4,5 s).", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,573 @@
+package com.pinceflix.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.pinceflix.app.data.ContentRating
+import com.pinceflix.app.data.MetaPreview
+import com.pinceflix.app.data.StremioClient
+import com.pinceflix.app.store.AppState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun PosterCard(
+    item: MetaPreview,
+    isTV: Boolean,
+    progress: Double? = null,
+    subtitleNote: String? = null,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val w = if (isTV) 168.dp else 118.dp
+    val h = if (isTV) 252.dp else 177.dp
+
+    Column(
+        modifier = Modifier
+            .width(w)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .focusable()
+            .semantics {
+                contentDescription = buildString {
+                    append(item.name)
+                    if (!subtitleNote.isNullOrBlank()) append(", $subtitleNote")
+                    if (!item.imdbRating.isNullOrBlank()) append(", Note ${item.imdbRating}")
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .width(w)
+                .height(h)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1A1A22))
+                .border(
+                    width = if (focused) 3.dp else 0.dp,
+                    color = if (focused) Color.White else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp)
+                )
+        ) {
+            if (!item.poster.isNullOrBlank() || !item.background.isNullOrBlank()) {
+                AsyncImage(
+                    model = item.poster ?: item.background,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (!item.imdbRating.isNullOrBlank()) {
+                Text(
+                    "★ ${item.imdbRating}",
+                    color = Color(0xFFFACC15),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+            if (progress != null && progress > 0.0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .background(Color.White.copy(alpha = 0.25f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress.coerceIn(0.05, 1.0).toFloat())
+                            .background(Color(0xFFE50914))
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            item.name,
+            color = Color.White,
+            fontSize = if (isTV) 14.sp else 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!subtitleNote.isNullOrBlank()) {
+            Text(
+                subtitleNote,
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(appState: AppState) {
+    var heroIdx by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(appState.activeProfileId) {
+        heroIdx = 0
+        if (appState.homeRows.isEmpty() && appState.activeProfile != null) {
+            appState.refreshHome()
+        }
+    }
+
+    LaunchedEffect(appState.heroSlides.size) {
+        if (appState.heroSlides.size > 1) {
+            while (true) {
+                delay(6500)
+                heroIdx = (heroIdx + 1) % appState.heroSlides.size
+            }
+        }
+    }
+
+    if (appState.isLoadingHome && appState.homeRows.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color(0xFFE50914))
+                Spacer(Modifier.height(12.dp))
+                Text("Chargement des catalogues...", color = Color.White.copy(alpha = 0.8f))
+            }
+        }
+        return
+    }
+
+    if (appState.errorMessage != null && appState.homeRows.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                Text("Erreur : ${appState.errorMessage}", color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { scope.launch { appState.refreshHome() } },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                ) { Text("Réessayer") }
+            }
+        }
+        return
+    }
+
+    val hPad = if (appState.isTV) 42.dp else 16.dp
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        // Carrousel Hero évolutif
+        if (appState.heroSlides.isNotEmpty()) {
+            item {
+                val slide = appState.heroSlides[heroIdx % appState.heroSlides.size]
+                val heroH = if (appState.isTV) 380.dp else 250.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad)
+                        .height(heroH)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF14141D))
+                ) {
+                    AsyncImage(
+                        model = slide.item.background ?: slide.item.poster,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(if (appState.isTV) 28.dp else 16.dp)
+                    ) {
+                        Text(
+                            slide.badge.uppercase(),
+                            color = Color(0xFFE50914),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            slide.item.name,
+                            color = Color.White,
+                            fontSize = if (appState.isTV) 32.sp else 22.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!slide.item.description.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                slide.item.description,
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = if (appState.isTV) 14.sp else 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 680.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { appState.openDetail(slide.item) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Lecture", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(onClick = { appState.toggleFavorite(slide.item) }) {
+                                Text(if (appState.isFavorite(slide.item)) "✓ Ma liste" else "+ Ma liste", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ligne « Reprendre la lecture »
+        val cw = appState.continueWatchingItems
+        if (cw.isNotEmpty()) {
+            item {
+                Column {
+                    Text(
+                        "Reprendre la lecture",
+                        color = Color.White,
+                        fontSize = if (appState.isTV) 20.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
+                    ) {
+                        items(cw, key = { it.item.uniqueKey }) { entry ->
+                            PosterCard(
+                                item = entry.item,
+                                isTV = appState.isTV,
+                                progress = entry.progressFraction,
+                                subtitleNote = entry.episodeTitle,
+                                onClick = { appState.openDetail(entry.item, entry.episodeId) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ligne « Sélectionné pour vous » (algorithme J'aime / Je n'aime pas)
+        if (appState.recommendedForYou.isNotEmpty()) {
+            item {
+                Column {
+                    Text(
+                        if (appState.contentRatings.values.any { it.rating == ContentRating.LIKED }) "✨ Sélectionné pour vous" else "✨ Suggestions pour vous",
+                        color = Color.White,
+                        fontSize = if (appState.isTV) 20.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
+                    ) {
+                        items(appState.recommendedForYou, key = { it.uniqueKey }) { m ->
+                            PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Catalogues AIOStreams (en masquant les titres dislikés)
+        items(appState.homeRows, key = { it.id }) { row ->
+            val visible = row.items.filterNot { appState.isDisliked(it) }
+            if (visible.isNotEmpty()) {
+                Column {
+                    Text(
+                        row.title,
+                        color = Color.White,
+                        fontSize = if (appState.isTV) 20.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
+                    ) {
+                        items(visible, key = { it.uniqueKey }) { m ->
+                            PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(appState: AppState) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<MetaPreview>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun doSearch() {
+        val q = query.trim()
+        val base = appState.activeBaseURL ?: return
+        if (q.length < 2) return
+        scope.launch {
+            searching = true
+            results = StremioClient.search(base, appState.manifest, q)
+            searching = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = if (appState.isTV) 42.dp else 16.dp, vertical = 12.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Rechercher un film, une série ou un animé...") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = { doSearch() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+            ) {
+                Icon(Icons.Default.Search, contentDescription = "Rechercher")
+                Spacer(Modifier.width(4.dp))
+                Text("Chercher")
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        if (searching) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color(0xFFE50914))
+            }
+        } else if (results.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Tapez un titre puis validez pour lancer la recherche.", color = Color.White.copy(alpha = 0.6f))
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(if (appState.isTV) 175.dp else 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(bottom = 32.dp)
+            ) {
+                items(results, key = { it.uniqueKey }) { m ->
+                    PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RandomPickerScreen(appState: AppState) {
+    var filter by remember { mutableStateOf("all") }
+    var picked by remember { mutableStateOf<MetaPreview?>(null) }
+    var rolling by remember { mutableStateOf(false) }
+    val recent = remember { mutableStateListOf<String>() }
+    val scope = rememberCoroutineScope()
+
+    fun roll() {
+        scope.launch {
+            rolling = true
+            val targetType = when (filter) {
+                "movie" -> "movie"
+                "series" -> "series"
+                else -> if (Math.random() < 0.5) "movie" else "series"
+            }
+            val excluded = buildSet {
+                addAll(recent)
+                appState.favorites.forEach { add(it.uniqueKey) }
+                appState.watchHistory.forEach { add(it.item.uniqueKey) }
+                appState.contentRatings.values.filter { it.rating == ContentRating.DISLIKED }.forEach { add(it.key) }
+            }
+            val discovered = StremioClient.fetchRandomDiscovery(targetType, appState.effectiveTmdbApiKey)
+            var pool = discovered.filterNot { excluded.contains(it.uniqueKey) }
+            if (pool.isEmpty()) pool = appState.homeRows.flatMap { it.items }.filterNot { appState.isDisliked(it) }
+            val weights = appState.genreAffinityWeights()
+            val choice = if (weights.isNotEmpty() && Math.random() < 0.70 && pool.isNotEmpty()) {
+                pool.sortedByDescending { appState.tasteScore(it, weights) }.take(6).random()
+            } else pool.randomOrNull()
+            if (choice != null) {
+                val enriched = StremioClient.resolveMetaPreview(appState.activeBaseURL, choice.type, choice.id, appState.effectiveTmdbApiKey) ?: choice
+                picked = enriched
+                recent.add(0, enriched.uniqueKey)
+                if (recent.size > 35) recent.removeAt(recent.lastIndex)
+            }
+            rolling = false
+        }
+    }
+
+    LaunchedEffect(Unit) { if (picked == null) roll() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = if (appState.isTV) 48.dp else 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Au hasard", color = Color.White, fontSize = if (appState.isTV) 26.sp else 20.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.weight(1f))
+            listOf("all" to "Tout", "movie" to "Films", "series" to "Séries").forEach { (k, lbl) ->
+                FilterChip(
+                    selected = filter == k,
+                    onClick = { filter = k; roll() },
+                    label = { Text(lbl) }
+                )
+            }
+            Button(
+                onClick = { roll() },
+                enabled = !rolling,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+            ) {
+                Icon(Icons.Default.Shuffle, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(if (rolling) "Tirage..." else "Autre tirage")
+            }
+        }
+
+        val item = picked
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF14141D))
+                .padding(if (appState.isTV) 28.dp else 16.dp)
+        ) {
+            if (item == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color(0xFFE50914))
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(
+                        model = item.poster ?: item.background,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(if (appState.isTV) 240.dp else 130.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (item.type == "movie") "DÉCOUVERTE • FILM" else "DÉCOUVERTE • SÉRIE",
+                            color = Color(0xFFE50914),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(item.name, color = Color.White, fontSize = if (appState.isTV) 30.sp else 20.sp, fontWeight = FontWeight.Black, maxLines = 2)
+                        Text(
+                            listOfNotNull(item.releaseInfo, item.imdbRating?.let { "★ $it" }, item.genres.take(3).joinToString(" • ").takeIf { it.isNotBlank() }).joinToString(" • "),
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            item.description?.takeIf { it.isNotBlank() } ?: "Aucun résumé disponible.",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 14.sp,
+                            maxLines = if (appState.isTV) 5 else 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { appState.openDetail(item) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Voir la fiche", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(onClick = { appState.toggleFavorite(item) }) {
+                                Text(if (appState.isFavorite(item)) "✓ Ma liste" else "+ Ma liste", color = Color.White)
+                            }
+                            IconButton(
+                                onClick = { appState.setRating(ContentRating.LIKED, item) },
+                                modifier = Modifier.clip(CircleShape).background(if (appState.isLiked(item)) Color(0xFF16A34A) else Color.White.copy(alpha = 0.14f))
+                            ) { Icon(Icons.Default.ThumbUp, contentDescription = "J'aime", tint = Color.White) }
+                            IconButton(
+                                onClick = {
+                                    appState.setRating(ContentRating.DISLIKED, item)
+                                    if (appState.isDisliked(item)) roll()
+                                },
+                                modifier = Modifier.clip(CircleShape).background(if (appState.isDisliked(item)) Color(0xFFDC2626) else Color.White.copy(alpha = 0.14f))
+                            ) { Icon(Icons.Default.ThumbDown, contentDescription = "Je n'aime pas, autre proposition", tint = Color.White) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

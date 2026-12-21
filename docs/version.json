@@ -7,5 +7,6 @@
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
-  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-tvOS.ipa"
+  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-tvOS.ipa",
+  "androidApkUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
 }

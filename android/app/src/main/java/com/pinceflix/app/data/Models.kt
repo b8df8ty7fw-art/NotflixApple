@@ -1,0 +1,242 @@
+package com.pinceflix.app.data
+
+import java.util.UUID
+
+enum class PlaybackLanguageMode(val id: String, val shortLabel: String, val label: String) {
+    VF("vf", "VF", "VF (Français — sous-titres coupés)"),
+    VOSTFR("vostfr", "VOSTFR", "VOSTFR (Version Originale + sous-titres FR)");
+
+    companion object {
+        fun fromId(id: String?): PlaybackLanguageMode = entries.firstOrNull { it.id == id } ?: VF
+    }
+}
+
+enum class SubtitleReadMode(val id: String, val label: String) {
+    TALKBACK("talkback", "TalkBack Android (votre voix, ne coupe pas l'audio — recommandé)"),
+    TTS_FR("tts_fr", "Synthèse vocale Android FR (fonctionne même sans TalkBack)");
+
+    companion object {
+        fun fromId(id: String?): SubtitleReadMode = entries.firstOrNull { it.id == id } ?: TALKBACK
+    }
+}
+
+enum class HeadphoneAudioMode(val id: String, val label: String) {
+    AUTO("auto", "Auto (Casque / Bluetooth détecté — recommandé)"),
+    ALWAYS("always", "Toujours actif (Stéréo + voix claires)"),
+    OFF("off", "Désactivé (Multicanal brut HDMI)");
+
+    companion object {
+        fun fromId(id: String?): HeadphoneAudioMode = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class IntroSoundMode(val id: String, val label: String) {
+    CUSTOM("custom", "Audio PINCEFLIX (« J'aime l'argent »)"),
+    MUTE("mute", "Muet");
+
+    companion object {
+        fun fromId(id: String?): IntroSoundMode = entries.firstOrNull { it.id == id } ?: CUSTOM
+    }
+}
+
+enum class ContentRating(val id: String) {
+    LIKED("liked"),
+    DISLIKED("disliked");
+
+    companion object {
+        fun fromId(id: String?): ContentRating? = entries.firstOrNull { it.id == id }
+    }
+}
+
+enum class SkipSegmentKind(val id: String, val buttonTitle: String) {
+    RECAP("recap", "Passer le récap"),
+    INTRO("intro", "Passer l'intro"),
+    OUTRO("outro", "Passer l'outro")
+}
+
+data class SkipSegment(
+    val kind: SkipSegmentKind,
+    val startSeconds: Double,
+    val endSeconds: Double,
+    val source: String
+) {
+    val id: String get() = "${kind.id}_${startSeconds.toInt()}_${endSeconds.toInt()}"
+}
+
+data class AddonProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val manifestURL: String,
+    val colorHex: String = "#B91C1C",
+    val tmdbApiKey: String? = null,
+    val nuvioProfileIndex: Int? = null
+)
+
+data class StremioCatalogDef(
+    val type: String,
+    val id: String,
+    val name: String,
+    val isHomeVisible: Boolean
+) {
+    val uniqueKey: String get() = "$type:$id"
+}
+
+data class StremioManifest(
+    val id: String,
+    val name: String,
+    val catalogs: List<StremioCatalogDef>
+)
+
+data class MetaPreview(
+    val id: String,
+    val type: String,
+    val name: String,
+    val poster: String? = null,
+    val background: String? = null,
+    val description: String? = null,
+    val releaseInfo: String? = null,
+    val imdbRating: String? = null,
+    val genres: List<String> = emptyList()
+) {
+    val uniqueKey: String get() = "$type:$id"
+
+    val needsMetadataRepair: Boolean
+        get() = poster.isNullOrBlank() || looksLikeRawId(name, id)
+
+    companion object {
+        fun looksLikeRawId(name: String, id: String): Boolean {
+            val clean = name.trim()
+            if (clean.isEmpty() || clean.equals(id, ignoreCase = true)) return true
+            val low = clean.lowercase()
+            return low.startsWith("tmdb:") || low.startsWith("tt") && clean.drop(2).all { it.isDigit() }
+        }
+    }
+}
+
+data class VideoEpisode(
+    val id: String,
+    val title: String?,
+    val name: String?,
+    val season: Int?,
+    val episode: Int?,
+    val released: String? = null,
+    val overview: String? = null,
+    val thumbnail: String? = null
+) {
+    val displayTitle: String
+        get() {
+            val s = season ?: 1
+            val e = episode ?: 0
+            val base = title?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "Épisode $e"
+            return if (e > 0) "S%02dE%02d • %s".format(s, e, base) else base
+        }
+}
+
+data class MetaDetail(
+    val id: String,
+    val type: String,
+    val name: String,
+    val poster: String? = null,
+    val background: String? = null,
+    val description: String? = null,
+    val releaseInfo: String? = null,
+    val imdbRating: String? = null,
+    val genres: List<String> = emptyList(),
+    val runtime: String? = null,
+    val videos: List<VideoEpisode> = emptyList(),
+    val streamId: String = id
+) {
+    fun toPreview(): MetaPreview = MetaPreview(
+        id = id,
+        type = type,
+        name = name,
+        poster = poster,
+        background = background,
+        description = description,
+        releaseInfo = releaseInfo,
+        imdbRating = imdbRating,
+        genres = genres
+    )
+}
+
+data class StremioStream(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String?,
+    val title: String?,
+    val description: String?,
+    val url: String?
+) {
+    val displayName: String get() = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Flux"
+    val displayDetails: String get() = (description ?: title ?: "").trim()
+}
+
+data class StremioSubtitle(
+    val id: String,
+    val url: String,
+    val lang: String
+) {
+    val isFrench: Boolean
+        get() {
+            val l = lang.lowercase()
+            return l == "fre" || l == "fra" || l == "fr" || l.startsWith("fr-") || l.contains("french") || l.contains("français")
+        }
+}
+
+data class WatchProgress(
+    val item: MetaPreview,
+    val episodeId: String? = null,
+    val episodeTitle: String? = null,
+    val positionSeconds: Double,
+    val durationSeconds: Double,
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    val progressFraction: Double
+        get() = if (durationSeconds > 1.0) (positionSeconds / durationSeconds).coerceIn(0.0, 1.0) else 0.0
+}
+
+data class RatedContentEntry(
+    val key: String,
+    val itemId: String,
+    val type: String,
+    val name: String,
+    val genres: List<String>,
+    val rating: ContentRating,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class HeroSlide(
+    val item: MetaPreview,
+    val badge: String
+)
+
+data class HomeRow(
+    val id: String,
+    val title: String,
+    val type: String,
+    val items: List<MetaPreview>
+)
+
+data class QRLoginSession(
+    val provider: String, // "nuvio", "trakt", "simkl"
+    val deviceCode: String,
+    val userCode: String,
+    val verificationURI: String,
+    val qrURL: String,
+    val intervalSeconds: Int,
+    val anonToken: String = "",
+    val deviceNonce: String = "",
+    val expiresAtMs: Long = System.currentTimeMillis() + 600_000L
+)
+
+data class PlaybackRequest(
+    val preview: MetaPreview,
+    val streams: List<StremioStream>,
+    val startIndex: Int,
+    val subtitles: List<StremioSubtitle>,
+    val selectedSubtitle: StremioSubtitle?,
+    val title: String,
+    val episodeId: String?,
+    val episodeTitle: String?,
+    val allEpisodes: List<VideoEpisode>,
+    val startAtSeconds: Double
+)

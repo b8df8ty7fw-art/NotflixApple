@@ -1,0 +1,815 @@
+package com.pinceflix.app.store
+
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.pinceflix.app.data.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class AppState(application: Application) : AndroidViewModel(application) {
+    private val appCtx: Context = application.applicationContext
+    private val prefs = appCtx.getSharedPreferences("pinceflix_android_v1", Context.MODE_PRIVATE)
+    val nuvio = NuvioSyncService(appCtx)
+    val trackers = TrackerSyncService(appCtx)
+
+    val isTV: Boolean = run {
+        val uiMode = appCtx.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
+        uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            appCtx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
+
+    var profiles by mutableStateOf<List<AddonProfile>>(emptyList())
+    var activeProfileId by mutableStateOf<String?>(null)
+    var manifest by mutableStateOf<StremioManifest?>(null)
+    var heroSlides by mutableStateOf<List<HeroSlide>>(emptyList())
+    var homeRows by mutableStateOf<List<HomeRow>>(emptyList())
+    var isLoadingHome by mutableStateOf(false)
+    var errorMessage by mutableStateOf<String?>(null)
+    var favorites by mutableStateOf<List<MetaPreview>>(emptyList())
+    var watchHistory by mutableStateOf<List<WatchProgress>>(emptyList())
+    var contentRatings by mutableStateOf<Map<String, RatedContentEntry>>(emptyMap())
+    var recommendedForYou by mutableStateOf<List<MetaPreview>>(emptyList())
+
+    // Navigation & overlays
+    var showIntroNow by mutableStateOf(true)
+    var showProfilePicker by mutableStateOf(true)
+    var selectedTab by mutableIntStateOf(0) // 0=Accueil, 1=Recherche, 2=Au hasard, 3=Mon Pinceflix
+    var activeDetailPreview by mutableStateOf<MetaPreview?>(null)
+    var activeDetailResumeEpId by mutableStateOf<String?>(null)
+    var activePlayback by mutableStateOf<PlaybackRequest?>(null)
+
+    // Réglages (alignés à 100 % sur Pinceflix Apple v3.11.0)
+    var playIntroOnLaunch by mutableStateOf(true)
+    var introSoundMode by mutableStateOf(IntroSoundMode.CUSTOM)
+    var autoPlayFirstStream by mutableStateOf(true)
+    var autoPlayNextEpisode by mutableStateOf(false) // Désactivé par défaut !
+    var playbackLanguageMode by mutableStateOf(PlaybackLanguageMode.VF)
+    var headphoneAudioMode by mutableStateOf(HeadphoneAudioMode.AUTO)
+    var autoReadSubtitles by mutableStateOf(true)
+    var subtitleReadMode by mutableStateOf(SubtitleReadMode.TALKBACK)
+    var subtitleSpeechRate by mutableFloatStateOf(1.05f)
+    var subtitleFontScale by mutableFloatStateOf(1.15f)
+    var globalTmdbApiKey by mutableStateOf("")
+
+    // Sync Nuvio / Trakt / Simkl
+    var nuvioEmail by mutableStateOf<String?>(null)
+    var isSyncingNuvio by mutableStateOf(false)
+    var nuvioStatus by mutableStateOf("")
+    var nuvioQR by mutableStateOf<QRLoginSession?>(null)
+
+    var traktClientId by mutableStateOf("")
+    var traktClientSecret by mutableStateOf("")
+    var traktUsername by mutableStateOf<String?>(null)
+    var traktQR by mutableStateOf<QRLoginSession?>(null)
+    var traktStatus by mutableStateOf("")
+    var isSyncingTrakt by mutableStateOf(false)
+
+    var simklClientId by mutableStateOf("")
+    var simklUsername by mutableStateOf<String?>(null)
+    var simklQR by mutableStateOf<QRLoginSession?>(null)
+    var simklStatus by mutableStateOf("")
+    var isSyncingSimkl by mutableStateOf(false)
+
+    // Mises à jour APK in-app
+    var updateStatus by mutableStateOf("")
+    var updateDownloadUrl by mutableStateOf<String?>(null)
+    var isCheckingUpdate by mutableStateOf(false)
+
+    private var nuvioPollJob: Job? = null
+    private var traktPollJob: Job? = null
+    private var simklPollJob: Job? = null
+
+    val activeProfile: AddonProfile?
+        get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+
+    val activeBaseURL: String?
+        get() = activeProfile?.let { StremioClient.baseURL(it.manifestURL) }
+
+    val effectiveTmdbApiKey: String?
+        get() = activeProfile?.tmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
+            ?: globalTmdbApiKey.trim().takeIf { it.isNotEmpty() }
+
+    val continueWatchingItems: List<WatchProgress>
+        get() = watchHistory
+            .filter { it.positionSeconds >= 15.0 && it.progressFraction < 0.94 }
+            .sortedByDescending { it.updatedAtMs }
+
+    init {
+        loadSaved()
+        if (nuvioEmail != null) {
+            viewModelScope.launch { syncWithNuvio(pullProfiles = true) }
+        }
+    }
+
+    private fun loadSaved() {
+        profiles = decodeProfiles(prefs.getString("profiles", null))
+        activeProfileId = prefs.getString("active_profile_id", null) ?: profiles.firstOrNull()?.id
+        playIntroOnLaunch = prefs.getBoolean("play_intro", true)
+        showIntroNow = playIntroOnLaunch
+        introSoundMode = IntroSoundMode.fromId(prefs.getString("intro_sound", "custom"))
+        autoPlayFirstStream = prefs.getBoolean("auto_play_first", true)
+        autoPlayNextEpisode = prefs.getBoolean("auto_play_next_ep", false)
+        playbackLanguageMode = PlaybackLanguageMode.fromId(prefs.getString("lang_mode", "vf"))
+        headphoneAudioMode = HeadphoneAudioMode.fromId(prefs.getString("hp_mode", "auto"))
+        autoReadSubtitles = prefs.getBoolean("auto_read_subs", true)
+        subtitleReadMode = SubtitleReadMode.fromId(prefs.getString("sub_read_mode", "talkback"))
+        subtitleSpeechRate = prefs.getFloat("sub_speech_rate", 1.05f)
+        subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
+        globalTmdbApiKey = prefs.getString("global_tmdb", "") ?: ""
+        traktClientId = prefs.getString("trakt_cid", "") ?: ""
+        traktClientSecret = prefs.getString("trakt_csec", "") ?: ""
+        simklClientId = prefs.getString("simkl_cid", "") ?: ""
+        nuvioEmail = nuvio.loadSession()?.email
+        loadProfileScopedData(activeProfileId)
+    }
+
+    fun saveSettings() {
+        prefs.edit()
+            .putBoolean("play_intro", playIntroOnLaunch)
+            .putString("intro_sound", introSoundMode.id)
+            .putBoolean("auto_play_first", autoPlayFirstStream)
+            .putBoolean("auto_play_next_ep", autoPlayNextEpisode)
+            .putString("lang_mode", playbackLanguageMode.id)
+            .putString("hp_mode", headphoneAudioMode.id)
+            .putBoolean("auto_read_subs", autoReadSubtitles)
+            .putString("sub_read_mode", subtitleReadMode.id)
+            .putFloat("sub_speech_rate", subtitleSpeechRate)
+            .putFloat("sub_font_scale", subtitleFontScale)
+            .apply()
+    }
+
+    fun saveGlobalTmdbKey(key: String) {
+        globalTmdbApiKey = key.trim()
+        prefs.edit().putString("global_tmdb", globalTmdbApiKey).apply()
+    }
+
+    fun saveTrackerCredentials(traktId: String? = null, traktSecret: String? = null, simklId: String? = null, pushToNuvio: Boolean = true) {
+        val ed = prefs.edit()
+        if (traktId != null) { traktClientId = traktId.trim(); ed.putString("trakt_cid", traktClientId) }
+        if (traktSecret != null) { traktClientSecret = traktSecret.trim(); ed.putString("trakt_csec", traktClientSecret) }
+        if (simklId != null) { simklClientId = simklId.trim(); ed.putString("simkl_cid", simklClientId) }
+        ed.apply()
+        if (pushToNuvio && nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushTrackerCredentials(idx, traktClientId, traktClientSecret, simklClientId) }
+        }
+    }
+
+    private fun loadProfileScopedData(profileId: String?) {
+        val k = profileId ?: "default"
+        watchHistory = decodeHistory(prefs.getString("hist_$k", null))
+        favorites = decodeFavorites(prefs.getString("favs_$k", null))
+        contentRatings = decodeRatings(prefs.getString("ratings_$k", null))
+        traktUsername = trackers.loadTraktUsername(profileId)
+        simklUsername = trackers.loadSimklUsername(profileId)
+        recommendedForYou = emptyList()
+    }
+
+    private fun persistProfileScopedData() {
+        val k = activeProfileId ?: "default"
+        prefs.edit()
+            .putString("profiles", encodeProfiles(profiles))
+            .putString("active_profile_id", activeProfileId)
+            .putString("hist_$k", encodeHistory(watchHistory))
+            .putString("favs_$k", encodeFavorites(favorites))
+            .putString("ratings_$k", encodeRatings(contentRatings))
+            .apply()
+    }
+
+    // MARK: - Navigation
+
+    fun openDetail(preview: MetaPreview, resumeEpId: String? = null) {
+        activeDetailPreview = preview
+        activeDetailResumeEpId = resumeEpId
+    }
+
+    fun closeDetail() {
+        activeDetailPreview = null
+        activeDetailResumeEpId = null
+    }
+
+    fun returnToHome() {
+        activePlayback = null
+        activeDetailPreview = null
+        activeDetailResumeEpId = null
+        selectedTab = 0
+    }
+
+    // MARK: - Profils
+
+    fun addProfile(name: String, manifestUrl: String, colorHex: String = "#B91C1C") {
+        val cleanUrl = manifestUrl.trim()
+        if (cleanUrl.isEmpty()) return
+        val p = AddonProfile(
+            name = name.trim().ifEmpty { "Profil AIOStreams" },
+            manifestURL = cleanUrl,
+            colorHex = colorHex
+        )
+        profiles = profiles + p
+        activeProfileId = p.id
+        showProfilePicker = false
+        loadProfileScopedData(p.id)
+        persistProfileScopedData()
+        viewModelScope.launch { refreshHome() }
+    }
+
+    fun selectProfile(profile: AddonProfile) {
+        val switched = activeProfileId != profile.id
+        activeProfileId = profile.id
+        showProfilePicker = false
+        selectedTab = 0
+        if (switched) {
+            loadProfileScopedData(profile.id)
+            homeRows = emptyList()
+            heroSlides = emptyList()
+        }
+        persistProfileScopedData()
+        viewModelScope.launch { refreshHome() }
+    }
+
+    fun deleteProfile(profile: AddonProfile) {
+        profiles = profiles.filterNot { it.id == profile.id }
+        if (activeProfileId == profile.id) {
+            activeProfileId = profiles.firstOrNull()?.id
+            loadProfileScopedData(activeProfileId)
+        }
+        persistProfileScopedData()
+    }
+
+    // MARK: - Favoris, Historique & Votes J'aime / Je n'aime pas
+
+    fun isFavorite(item: MetaPreview): Boolean = favorites.any { it.uniqueKey == item.uniqueKey }
+
+    fun toggleFavorite(item: MetaPreview) {
+        favorites = if (isFavorite(item)) favorites.filterNot { it.uniqueKey == item.uniqueKey }
+        else listOf(item) + favorites
+        persistProfileScopedData()
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            val snap = favorites
+            viewModelScope.launch { nuvio.pushLibrary(idx, snap) }
+        }
+    }
+
+    fun isLiked(item: MetaPreview): Boolean = contentRatings[item.uniqueKey]?.rating == ContentRating.LIKED
+    fun isDisliked(item: MetaPreview): Boolean = contentRatings[item.uniqueKey]?.rating == ContentRating.DISLIKED
+
+    fun setRating(newRating: ContentRating, item: MetaPreview) {
+        val key = item.uniqueKey
+        val mutable = contentRatings.toMutableMap()
+        if (mutable[key]?.rating == newRating) {
+            mutable.remove(key)
+        } else {
+            val g = StremioClient.translateGenres(item.genres).map { it.lowercase() }
+            mutable[key] = RatedContentEntry(key, item.id, item.type, item.name, g, newRating)
+        }
+        contentRatings = mutable
+        persistProfileScopedData()
+        viewModelScope.launch { refreshRecommendations() }
+    }
+
+    fun genreAffinityWeights(): Map<String, Double> {
+        val w = mutableMapOf<String, Double>()
+        for (r in contentRatings.values) {
+            val d = if (r.rating == ContentRating.LIKED) 3.5 else -4.0
+            r.genres.forEach { w[it] = (w[it] ?: 0.0) + d }
+        }
+        favorites.forEach { f -> StremioClient.translateGenres(f.genres).forEach { g -> val k = g.lowercase(); w[k] = (w[k] ?: 0.0) + 1.5 } }
+        watchHistory.forEach { h -> StremioClient.translateGenres(h.item.genres).forEach { g -> val k = g.lowercase(); w[k] = (w[k] ?: 0.0) + 1.0 } }
+        return w
+    }
+
+    fun tasteScore(item: MetaPreview, weights: Map<String, Double> = genreAffinityWeights()): Double {
+        contentRatings[item.uniqueKey]?.let {
+            return if (it.rating == ContentRating.DISLIKED) -1000.0 else 20.0
+        }
+        var score = 0.0
+        for (g in StremioClient.translateGenres(item.genres)) score += weights[g.lowercase()] ?: 0.0
+        item.imdbRating?.toDoubleOrNull()?.let { score += (it - 6.0) * 0.7 }
+        return score
+    }
+
+    fun rankByUserTaste(items: List<MetaPreview>, excludeKeys: Set<String> = emptySet()): List<MetaPreview> {
+        val w = genreAffinityWeights()
+        val seen = HashSet<String>()
+        return items
+            .filter { !excludeKeys.contains(it.uniqueKey) && !isDisliked(it) && seen.add(it.uniqueKey) }
+            .sortedByDescending { tasteScore(it, w) }
+    }
+
+    suspend fun refreshRecommendations() {
+        val key = effectiveTmdbApiKey
+        val liked = contentRatings.values.filter { it.rating == ContentRating.LIKED }.sortedByDescending { it.updatedAtMs }
+        val seeds = if (liked.isNotEmpty()) {
+            liked.take(3).map { MetaPreview(it.itemId, it.type, it.name, genres = it.genres) }
+        } else {
+            (favorites.take(2) + watchHistory.take(2).map { it.item }).take(3)
+        }
+        val tmdbRecs = coroutineScope {
+            seeds.map { s -> async { StremioClient.fetchRecommendations(s, key) } }.awaitAll().flatten()
+        }
+        val excluded = (contentRatings.keys + watchHistory.map { it.item.uniqueKey }).toSet()
+        val combined = tmdbRecs + homeRows.flatMap { it.items }
+        val ranked = rankByUserTaste(combined, excluded)
+        if (ranked.isNotEmpty()) recommendedForYou = ranked.take(18)
+    }
+
+    fun saveProgress(item: MetaPreview, episodeId: String?, episodeTitle: String?, positionSec: Double, durationSec: Double) {
+        if (positionSec < 10.0 || durationSec < 30.0) return
+        val entry = WatchProgress(item, episodeId, episodeTitle, positionSec, durationSec, System.currentTimeMillis())
+        watchHistory = (listOf(entry) + watchHistory.filterNot { it.item.uniqueKey == item.uniqueKey }).take(25)
+        persistProfileScopedData()
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgress(idx, entry) }
+        }
+    }
+
+    fun savedPositionSeconds(itemKey: String, episodeId: String?): Double {
+        val targetSE = parseSE(episodeId)
+        if (episodeId != null) {
+            watchHistory.firstOrNull { it.episodeId == episodeId && it.progressFraction < 0.94 }?.let { return it.positionSeconds }
+            if (targetSE != null) {
+                watchHistory.firstOrNull {
+                    it.item.uniqueKey == itemKey && it.progressFraction < 0.94 && parseSE(it.episodeId) == targetSE
+                }?.let { return it.positionSeconds }
+            }
+        }
+        return watchHistory.firstOrNull { it.item.uniqueKey == itemKey && it.episodeId == episodeId && it.progressFraction < 0.94 }?.positionSeconds ?: 0.0
+    }
+
+    fun clearWatchHistory() {
+        watchHistory = emptyList()
+        persistProfileScopedData()
+    }
+
+    fun scrobble(action: String, item: MetaPreview, episodeId: String?, posSec: Double, durSec: Double) {
+        if (durSec < 30.0) return
+        val pct = (posSec / durSec) * 100.0
+        val pid = activeProfileId
+        viewModelScope.launch {
+            trackers.scrobble(action, item, episodeId, pct, traktClientId, simklClientId, pid)
+        }
+    }
+
+    // MARK: - Accueil & Catalogues
+
+    suspend fun refreshHome() {
+        val prof = activeProfile ?: return
+        isLoadingHome = true
+        errorMessage = null
+        try {
+            val loaded = StremioClient.fetchManifest(prof.manifestURL)
+            if (loaded == null) {
+                errorMessage = "Impossible de charger le manifeste AIOStreams."
+                return
+            }
+            manifest = loaded
+            val base = StremioClient.baseURL(prof.manifestURL)
+            val visibleCats = loaded.catalogs.filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }.take(16)
+            val rows = coroutineScope {
+                visibleCats.mapIndexed { idx, cat ->
+                    async {
+                        val metas = StremioClient.fetchCatalog(base, cat.type, cat.id).take(22)
+                        if (metas.isNotEmpty()) idx to HomeRow(cat.uniqueKey, StremioClient.translateCatalogTitle(cat.name, cat.type), cat.type, metas)
+                        else null
+                    }
+                }.awaitAll().filterNotNull().sortedBy { it.first }.map { it.second }
+            }
+            homeRows = rows
+            val slides = StremioClient.fetchHeroReleases(effectiveTmdbApiKey)
+            heroSlides = if (slides.size >= 4) slides else {
+                val seen = slides.map { it.item.uniqueKey }.toMutableSet()
+                val extra = rows.flatMap { it.items }.filter { seen.add(it.uniqueKey) }.take(8 - slides.size)
+                    .map { HeroSlide(it, if (it.type == "series") "Série à la une" else "Film à la une") }
+                slides + extra
+            }
+            if (nuvioEmail != null) syncWithNuvio(pullProfiles = false)
+            if (traktUsername != null) syncTraktNow()
+            if (simklUsername != null) syncSimklNow()
+            refreshRecommendations()
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Erreur réseau"
+        } finally {
+            isLoadingHome = false
+        }
+    }
+
+    // MARK: - Nuvio QR & Email Sync
+
+    fun signInNuvio(email: String, password: String) {
+        viewModelScope.launch {
+            isSyncingNuvio = true
+            nuvioStatus = "Connexion à Nuvio..."
+            val res = nuvio.signIn(email, password)
+            if (res.isSuccess) {
+                nuvioEmail = res.getOrNull()?.email
+                nuvioStatus = "Connecté ! Import des profils..."
+                syncWithNuvio(pullProfiles = true)
+                if (activeProfile != null) { showProfilePicker = false; refreshHome() }
+            } else {
+                nuvioStatus = "Erreur : ${res.exceptionOrNull()?.message}"
+            }
+            isSyncingNuvio = false
+        }
+    }
+
+    fun startNuvioQRLogin() {
+        nuvioPollJob?.cancel()
+        nuvioStatus = "Génération du QR Code Nuvio..."
+        nuvioPollJob = viewModelScope.launch {
+            val res = nuvio.startQRLogin(if (isTV) "Pinceflix Android TV" else "Pinceflix Android")
+            val qr = res.getOrNull()
+            if (qr == null) {
+                nuvioStatus = "Erreur QR : ${res.exceptionOrNull()?.message}"
+                return@launch
+            }
+            nuvioQR = qr
+            nuvioStatus = "Scannez le QR code ou ouvrez ${qr.verificationURI} (${qr.userCode})"
+            repeat(120) {
+                delay(maxOf(2, qr.intervalSeconds) * 1000L)
+                when (nuvio.pollQRLogin(qr)) {
+                    "approved" -> {
+                        nuvioStatus = "Autorisation reçue ! Connexion..."
+                        val ex = nuvio.exchangeQRLogin(qr)
+                        if (ex.isSuccess) {
+                            nuvioEmail = ex.getOrNull()?.email
+                            nuvioQR = null
+                            syncWithNuvio(pullProfiles = true)
+                            if (activeProfile != null) { showProfilePicker = false; refreshHome() }
+                        } else {
+                            nuvioStatus = "Échec échange : ${ex.exceptionOrNull()?.message}"
+                        }
+                        return@launch
+                    }
+                    "expired", "denied", "cancelled" -> {
+                        nuvioQR = null
+                        nuvioStatus = "Code Nuvio expiré ou refusé."
+                        return@launch
+                    }
+                }
+            }
+            nuvioQR = null
+            nuvioStatus = "Délai dépassé."
+        }
+    }
+
+    fun cancelNuvioQR() { nuvioPollJob?.cancel(); nuvioQR = null }
+    fun signOutNuvio() { cancelNuvioQR(); nuvio.saveSession(null); nuvioEmail = null; nuvioStatus = "Déconnecté de Nuvio." }
+
+    suspend fun syncWithNuvio(pullProfiles: Boolean) {
+        if (nuvioEmail == null) return
+        isSyncingNuvio = true
+        try {
+            if (pullProfiles) {
+                val remote = nuvio.pullProfilesWithAddons()
+                if (remote.isNotEmpty()) {
+                    val palette = listOf("#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155")
+                    val current = profiles.toMutableList()
+                    val wasMissingPrimary = current.none { it.nuvioProfileIndex == 1 }
+                    for (rp in remote) {
+                        val idxMatch = current.indexOfFirst { it.nuvioProfileIndex == rp.profileIndex }
+                        val color = rp.avatarColorHex ?: palette[(rp.profileIndex - 1).coerceAtLeast(0) % palette.size]
+                        if (idxMatch >= 0) {
+                            current[idxMatch] = current[idxMatch].copy(name = rp.name, manifestURL = rp.manifestURL, colorHex = color)
+                        } else {
+                            current.add(AddonProfile(name = rp.name, manifestURL = rp.manifestURL, colorHex = color, nuvioProfileIndex = rp.profileIndex))
+                        }
+                    }
+                    current.sortBy { it.nuvioProfileIndex ?: 999 }
+                    profiles = current
+                    if (activeProfileId == null || profiles.none { it.id == activeProfileId } || wasMissingPrimary) {
+                        activeProfileId = profiles.firstOrNull { it.nuvioProfileIndex == 1 }?.id ?: profiles.firstOrNull()?.id
+                        loadProfileScopedData(activeProfileId)
+                    }
+                    persistProfileScopedData()
+                }
+            }
+            val profIdx = activeProfile?.nuvioProfileIndex ?: 1
+            val creds = nuvio.pullProviderCredentials(profIdx)
+            if (globalTmdbApiKey.isEmpty() && !creds.tmdbKey.isNullOrBlank()) saveGlobalTmdbKey(creds.tmdbKey)
+            if (traktClientId.isEmpty() && !creds.traktClientId.isNullOrBlank()) saveTrackerCredentials(traktId = creds.traktClientId, pushToNuvio = false)
+            if (traktClientSecret.isEmpty() && !creds.traktClientSecret.isNullOrBlank()) saveTrackerCredentials(traktSecret = creds.traktClientSecret, pushToNuvio = false)
+            if (simklClientId.isEmpty() && !creds.simklClientId.isNullOrBlank()) saveTrackerCredentials(simklId = creds.simklClientId, pushToNuvio = false)
+
+            // Ma liste isolée par profil
+            val remoteLib = nuvio.pullLibrary(profIdx)
+            if (remoteLib.isNotEmpty()) favorites = remoteLib
+
+            // Historique isolé par profil avec résolution affiches/titres FR
+            val remoteProg = nuvio.pullWatchProgress(profIdx)
+            val latest = mutableMapOf<String, NuvioProgressRow>()
+            for (r in remoteProg) {
+                val pos = r.positionMs / 1000.0
+                val dur = r.durationMs / 1000.0
+                if (pos < 10.0 || dur < 30.0 || pos / dur >= 0.94) continue
+                val key = "${r.contentType}:${r.contentId}"
+                val prev = latest[key]
+                if (prev == null || r.lastWatchedMs > prev.lastWatchedMs) latest[key] = r
+            }
+            val localMap = watchHistory.associateBy { it.item.uniqueKey }
+            val catalogMap = (homeRows.flatMap { it.items } + favorites).associateBy { it.uniqueKey }
+            val base = activeBaseURL
+            val apiKey = effectiveTmdbApiKey
+            val resolvedHist = coroutineScope {
+                latest.values.map { r ->
+                    async {
+                        val key = "${r.contentType}:${r.contentId}"
+                        val cached = localMap[key]?.item?.takeIf { !it.needsMetadataRepair }
+                            ?: catalogMap[key]?.takeIf { !it.needsMetadataRepair }
+                            ?: StremioClient.resolveMetaPreview(base, r.contentType, r.contentId, apiKey)
+                            ?: MetaPreview(r.contentId, r.contentType, r.contentId)
+                        val epId = if (r.season != null && r.episode != null) {
+                            if (r.videoId.contains(":")) r.videoId else "${r.contentId}:${r.season}:${r.episode}"
+                        } else if (r.contentType == "series") r.videoId else null
+                        val epTitle = if (r.season != null && r.episode != null) "S%02dE%02d".format(r.season, r.episode) else null
+                        WatchProgress(cached, epId, epTitle, r.positionMs / 1000.0, r.durationMs / 1000.0, r.lastWatchedMs)
+                    }
+                }.awaitAll()
+            }
+            watchHistory = resolvedHist.sortedByDescending { it.updatedAtMs }.take(25)
+            persistProfileScopedData()
+            val timeStr = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date())
+            nuvioStatus = "Synchronisé avec Nuvio (${profiles.size} profils • $timeStr)"
+        } catch (e: Exception) {
+            nuvioStatus = "Synchro Nuvio : ${e.message}"
+        } finally {
+            isSyncingNuvio = false
+        }
+    }
+
+    // MARK: - Trakt & Simkl QR Code
+
+    fun startTraktQRLogin() {
+        traktPollJob?.cancel()
+        if (traktClientId.isBlank() || traktClientSecret.isBlank()) {
+            traktStatus = "Renseignez votre Client ID et Client Secret Trakt (ou synchronisez Nuvio)."
+            return
+        }
+        val pid = activeProfileId
+        traktStatus = "Génération du QR Code Trakt..."
+        traktPollJob = viewModelScope.launch {
+            val res = trackers.startTraktQR(traktClientId)
+            val qr = res.getOrNull()
+            if (qr == null) { traktStatus = res.exceptionOrNull()?.message ?: "Erreur Trakt"; return@launch }
+            traktQR = qr
+            traktStatus = "Scannez le QR code ou ouvrez ${qr.verificationURI} (${qr.userCode})"
+            repeat(120) {
+                delay(maxOf(4, qr.intervalSeconds) * 1000L)
+                val st = trackers.pollTraktQR(qr, traktClientId, traktClientSecret, pid)
+                when {
+                    st.startsWith("approved:") -> {
+                        traktUsername = st.removePrefix("approved:")
+                        traktQR = null
+                        traktStatus = "Connecté à Trakt (@$traktUsername) !"
+                        syncTraktNow()
+                        return@launch
+                    }
+                    st == "expired" || st == "denied" -> {
+                        traktQR = null
+                        traktStatus = "Code Trakt expiré ou refusé."
+                        return@launch
+                    }
+                }
+            }
+            traktQR = null
+        }
+    }
+
+    fun cancelTraktQR() { traktPollJob?.cancel(); traktQR = null }
+    fun signOutTrakt() { cancelTraktQR(); trackers.saveTraktSession(activeProfileId, null, null); traktUsername = null; traktStatus = "Trakt déconnecté." }
+
+    suspend fun syncTraktNow() {
+        if (traktUsername == null || traktClientId.isBlank()) return
+        isSyncingTrakt = true
+        val items = trackers.pullTraktPlayback(traktClientId, activeProfileId)
+        mergeTrackerPlayback(items)
+        val t = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date())
+        traktStatus = "Synchronisé avec Trakt (${items.size} en cours • $t)"
+        isSyncingTrakt = false
+    }
+
+    fun startSimklQRLogin() {
+        simklPollJob?.cancel()
+        if (simklClientId.isBlank()) {
+            simklStatus = "Renseignez votre Client ID Simkl (ou synchronisez Nuvio)."
+            return
+        }
+        val pid = activeProfileId
+        simklStatus = "Génération du QR Code Simkl..."
+        simklPollJob = viewModelScope.launch {
+            val res = trackers.startSimklQR(simklClientId)
+            val qr = res.getOrNull()
+            if (qr == null) { simklStatus = res.exceptionOrNull()?.message ?: "Erreur Simkl"; return@launch }
+            simklQR = qr
+            simklStatus = "Scannez le QR code ou ouvrez ${qr.verificationURI} (${qr.userCode})"
+            repeat(140) {
+                delay(maxOf(4, qr.intervalSeconds) * 1000L)
+                val st = trackers.pollSimklQR(qr, simklClientId, pid)
+                when {
+                    st.startsWith("approved:") -> {
+                        simklUsername = st.removePrefix("approved:")
+                        simklQR = null
+                        simklStatus = "Connecté à Simkl (@$simklUsername) !"
+                        syncSimklNow()
+                        return@launch
+                    }
+                    st == "expired" -> {
+                        simklQR = null
+                        simklStatus = "Code Simkl expiré."
+                        return@launch
+                    }
+                }
+            }
+            simklQR = null
+        }
+    }
+
+    fun cancelSimklQR() { simklPollJob?.cancel(); simklQR = null }
+    fun signOutSimkl() { cancelSimklQR(); trackers.saveSimklSession(activeProfileId, null, null); simklUsername = null; simklStatus = "Simkl déconnecté." }
+
+    suspend fun syncSimklNow() {
+        if (simklUsername == null || simklClientId.isBlank()) return
+        isSyncingSimkl = true
+        val items = trackers.pullSimklPlayback(simklClientId, activeProfileId)
+        mergeTrackerPlayback(items)
+        val t = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date())
+        simklStatus = "Synchronisé avec Simkl (${items.size} en cours • $t)"
+        isSyncingSimkl = false
+    }
+
+    private suspend fun mergeTrackerPlayback(items: List<TrackerPlaybackItem>) {
+        if (items.isEmpty()) return
+        val base = activeBaseURL
+        val key = effectiveTmdbApiKey
+        val updated = watchHistory.toMutableList()
+        var changed = false
+        for (p in items.take(20)) {
+            val k = "${p.contentType}:${p.contentId}"
+            val existing = updated.firstOrNull { it.item.uniqueKey == k }
+            if (existing != null && existing.updatedAtMs >= p.updatedAtMs) continue
+            val dur = existing?.durationSeconds ?: if (p.contentType == "movie") 6600.0 else 1800.0
+            val pos = maxOf(15.0, (p.progressPercent / 100.0) * dur)
+            val meta = existing?.item ?: StremioClient.resolveMetaPreview(base, p.contentType, p.contentId, key)
+                ?: MetaPreview(p.contentId, p.contentType, p.title)
+            val epId = if (p.contentType != "movie" && p.season != null && p.episode != null) "${p.contentId}:${p.season}:${p.episode}" else null
+            val epTitle = if (p.season != null && p.episode != null) "S%02dE%02d".format(p.season, p.episode) else null
+            updated.removeAll { it.item.uniqueKey == k }
+            updated.add(WatchProgress(meta, epId, epTitle, pos, dur, p.updatedAtMs))
+            changed = true
+        }
+        if (changed) {
+            watchHistory = updated.sortedByDescending { it.updatedAtMs }.take(25)
+            persistProfileScopedData()
+        }
+    }
+
+    fun checkForUpdate() {
+        viewModelScope.launch {
+            isCheckingUpdate = true
+            updateStatus = "Vérification des mises à jour..."
+            val txt = StremioClient.getString("https://b8df8ty7fw-art.github.io/NotflixApple/version.json?t=${System.currentTimeMillis()}")
+            if (txt != null) {
+                try {
+                    val o = JSONObject(txt)
+                    val remoteVer = o.optString("version", "3.11.0")
+                    val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
+                    updateDownloadUrl = apkUrl
+                    updateStatus = if (remoteVer != "3.11.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.11.0)."
+                } catch (_: Exception) {
+                    updateStatus = "Pinceflix v3.11.0 installé."
+                }
+            } else {
+                updateStatus = "Impossible de vérifier les mises à jour."
+            }
+            isCheckingUpdate = false
+        }
+    }
+
+    // MARK: - Helpers JSON
+
+    companion object {
+        fun parseSE(episodeId: String?): Pair<Int, Int>? {
+            val parts = episodeId?.split(":") ?: return null
+            if (parts.size < 3) return null
+            val s = parts[parts.size - 2].toIntOrNull() ?: return null
+            val e = parts[parts.size - 1].toIntOrNull() ?: return null
+            return s to e
+        }
+
+        private fun encodeProfiles(list: List<AddonProfile>): String {
+            val arr = JSONArray()
+            for (p in list) {
+                arr.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.manifestURL)
+                    .put("color", p.colorHex).put("tmdb", p.tmdbApiKey ?: "").put("nIdx", p.nuvioProfileIndex ?: -1))
+            }
+            return arr.toString()
+        }
+
+        private fun decodeProfiles(raw: String?): List<AddonProfile> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val nIdx = o.optInt("nIdx", -1)
+                    AddonProfile(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        manifestURL = o.getString("url"),
+                        colorHex = o.optString("color", "#B91C1C"),
+                        tmdbApiKey = o.optString("tmdb").takeIf { it.isNotBlank() },
+                        nuvioProfileIndex = if (nIdx > 0) nIdx else null
+                    )
+                }
+            } catch (_: Exception) { emptyList() }
+        }
+
+        private fun encodeMeta(m: MetaPreview): JSONObject = JSONObject()
+            .put("id", m.id).put("type", m.type).put("name", m.name)
+            .put("poster", m.poster ?: "").put("bg", m.background ?: "")
+            .put("desc", m.description ?: "").put("rel", m.releaseInfo ?: "")
+            .put("rate", m.imdbRating ?: "").put("genres", JSONArray(m.genres))
+
+        private fun decodeMeta(o: JSONObject): MetaPreview {
+            val g = mutableListOf<String>()
+            val ga = o.optJSONArray("genres") ?: JSONArray()
+            for (i in 0 until ga.length()) ga.optString(i).takeIf { it.isNotBlank() }?.let(g::add)
+            return MetaPreview(
+                id = o.getString("id"), type = o.getString("type"), name = o.getString("name"),
+                poster = o.optString("poster").takeIf { it.isNotBlank() },
+                background = o.optString("bg").takeIf { it.isNotBlank() },
+                description = o.optString("desc").takeIf { it.isNotBlank() },
+                releaseInfo = o.optString("rel").takeIf { it.isNotBlank() },
+                imdbRating = o.optString("rate").takeIf { it.isNotBlank() },
+                genres = g
+            )
+        }
+
+        private fun encodeFavorites(list: List<MetaPreview>): String = JSONArray().apply { list.forEach { put(encodeMeta(it)) } }.toString()
+        private fun decodeFavorites(raw: String?): List<MetaPreview> = try {
+            if (raw.isNullOrBlank()) emptyList() else JSONArray(raw).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::decodeMeta) } }
+        } catch (_: Exception) { emptyList() }
+
+        private fun encodeHistory(list: List<WatchProgress>): String = JSONArray().apply {
+            list.forEach { h ->
+                put(JSONObject().put("item", encodeMeta(h.item)).put("epId", h.episodeId ?: "")
+                    .put("epTitle", h.episodeTitle ?: "").put("pos", h.positionSeconds)
+                    .put("dur", h.durationSeconds).put("ts", h.updatedAtMs))
+            }
+        }.toString()
+
+        private fun decodeHistory(raw: String?): List<WatchProgress> = try {
+            if (raw.isNullOrBlank()) emptyList() else JSONArray(raw).let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val o = a.optJSONObject(i) ?: return@mapNotNull null
+                    val item = o.optJSONObject("item")?.let(::decodeMeta) ?: return@mapNotNull null
+                    WatchProgress(item, o.optString("epId").takeIf { it.isNotBlank() }, o.optString("epTitle").takeIf { it.isNotBlank() },
+                        o.optDouble("pos", 0.0), o.optDouble("dur", 0.0), o.optLong("ts", 0L))
+                }
+            }
+        } catch (_: Exception) { emptyList() }
+
+        private fun encodeRatings(map: Map<String, RatedContentEntry>): String = JSONArray().apply {
+            map.values.forEach { r ->
+                put(JSONObject().put("key", r.key).put("id", r.itemId).put("type", r.type)
+                    .put("name", r.name).put("genres", JSONArray(r.genres)).put("rating", r.rating.id).put("ts", r.updatedAtMs))
+            }
+        }.toString()
+
+        private fun decodeRatings(raw: String?): Map<String, RatedContentEntry> = try {
+            if (raw.isNullOrBlank()) emptyMap() else {
+                val out = mutableMapOf<String, RatedContentEntry>()
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val rt = ContentRating.fromId(o.optString("rating")) ?: continue
+                    val g = mutableListOf<String>()
+                    val ga = o.optJSONArray("genres") ?: JSONArray()
+                    for (j in 0 until ga.length()) ga.optString(j).takeIf { it.isNotBlank() }?.let(g::add)
+                    val entry = RatedContentEntry(o.getString("key"), o.getString("id"), o.getString("type"), o.getString("name"), g, rt, o.optLong("ts", 0L))
+                    out[entry.key] = entry
+                }
+                out
+            }
+        } catch (_: Exception) { emptyMap() }
+    }
+}

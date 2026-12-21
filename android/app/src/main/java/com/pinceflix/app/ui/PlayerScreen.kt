@@ -1,0 +1,871 @@
+package com.pinceflix.app.ui
+
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import com.pinceflix.app.data.*
+import com.pinceflix.app.store.AppState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(UnstableApi::class)
+@Composable
+fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val subEngine = remember {
+        TalkBackSubtitleEngine(context).apply {
+            isReadingEnabled = appState.autoReadSubtitles && appState.playbackLanguageMode == PlaybackLanguageMode.VOSTFR
+            readMode = appState.subtitleReadMode
+            speechRate = appState.subtitleSpeechRate
+        }
+    }
+
+    var activeStreams by remember { mutableStateOf(request.streams) }
+    var currentIdx by remember { mutableIntStateOf(request.startIndex) }
+    var activeSubtitles by remember { mutableStateOf(request.subtitles) }
+    var activeEpId by remember { mutableStateOf(request.episodeId) }
+    var activeEpTitle by remember { mutableStateOf(request.episodeTitle) }
+    var activeTitle by remember { mutableStateOf(request.title) }
+    var activeLangMode by remember { mutableStateOf(appState.playbackLanguageMode) }
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var currentPosMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var currentSubtitleText by remember { mutableStateOf("") }
+    var useExternalSubs by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var showSourcesModal by remember { mutableStateOf(false) }
+    var showSubOffsetBar by remember { mutableStateOf(false) }
+    var subOffsetSec by remember { mutableFloatStateOf(0f) }
+    var toastMsg by remember { mutableStateOf("") }
+    var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // Skip Intro/Outro (100 % cliquable, ZERO saut auto) + Fin d'épisode + Suggestions fin
+    var skipSegments by remember { mutableStateOf<List<SkipSegment>>(emptyList()) }
+    var dismissedSkipIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showNextEpOverlay by remember { mutableStateOf(false) }
+    var isEpisodeEndedFullScreen by remember { mutableStateOf(false) }
+    var dismissedEndCard by remember { mutableStateOf(false) }
+    var nextEpCountdown by remember { mutableIntStateOf(10) }
+    var showEndSuggestions by remember { mutableStateOf(false) }
+    var endSuggestions by remember { mutableStateOf<List<MetaPreview>>(emptyList()) }
+
+    val nextEpisode = remember(activeEpId, request.allEpisodes) {
+        val id = activeEpId ?: return@remember null
+        val i = request.allEpisodes.indexOfFirst { it.id == id }
+        if (i >= 0 && i + 1 < request.allEpisodes.size) request.allEpisodes[i + 1] else null
+    }
+
+    val isHeadphones = remember { AudioOutputHelper.isHeadphoneConnected(context) }
+    val playFocus = remember { FocusRequester() }
+    val nextEpFocus = remember { FocusRequester() }
+
+    val exoPlayer = remember {
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
+            .setUserAgent("Pinceflix-Android/3.11.0")
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build().apply {
+                playWhenReady = true
+            }
+    }
+
+    fun showToast(msg: String) {
+        toastMsg = msg
+        scope.launch {
+            delay(1800)
+            if (toastMsg == msg) toastMsg = ""
+        }
+    }
+
+    fun persistProgressNow() {
+        val pos = exoPlayer.currentPosition / 1000.0
+        val dur = exoPlayer.duration / 1000.0
+        if (pos >= 10.0 && dur > 30.0) {
+            appState.saveProgress(request.preview, activeEpId, activeEpTitle, pos, dur)
+        }
+    }
+
+    fun applyLanguageMode(mode: PlaybackLanguageMode, announceToast: Boolean = false) {
+        val tracks = exoPlayer.currentTracks
+        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+
+        fun isFrLang(lang: String?, label: String?): Boolean {
+            val l = (lang ?: "").lowercase()
+            val n = (label ?: "").lowercase()
+            return l == "fr" || l == "fre" || l == "fra" || l.startsWith("fr-")
+                || n.contains("french") || n.contains("français") || n.contains("francais")
+                || n.contains("vff") || n.contains("vfq") || n.contains("truefrench")
+        }
+
+        val pb = exoPlayer.trackSelectionParameters.buildUpon()
+        val effectiveMode: PlaybackLanguageMode
+
+        if (mode == PlaybackLanguageMode.VF) {
+            val frAudio = audioGroups.firstOrNull { g -> (0 until g.length).any { isFrLang(g.getTrackFormat(it).language, g.getTrackFormat(it).label) } }
+            if (frAudio != null) {
+                pb.setPreferredAudioLanguage("fr")
+                pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                effectiveMode = PlaybackLanguageMode.VF
+            } else {
+                // Pas de piste VF sur cette source -> reste en VOSTFR
+                effectiveMode = PlaybackLanguageMode.VOSTFR
+            }
+        } else {
+            effectiveMode = PlaybackLanguageMode.VOSTFR
+        }
+
+        if (effectiveMode == PlaybackLanguageMode.VF) {
+            subEngine.isReadingEnabled = false
+            subEngine.stopSpeaking()
+            currentSubtitleText = ""
+            pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            // Sélectionner la piste audio VO (première non-FR)
+            val voLang = audioGroups.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
+                .firstOrNull { !isFrLang(it.language, it.label) }?.language
+            if (!voLang.isNullOrBlank()) pb.setPreferredAudioLanguage(voLang)
+            // Activer les sous-titres FR intégrés MKV s'il y en a (sauf forcés)
+            val hasFrEmbedded = textGroups.any { g ->
+                (0 until g.length).any { idx ->
+                    val fmt = g.getTrackFormat(idx)
+                    isFrLang(fmt.language, fmt.label) && !(fmt.label ?: "").lowercase().contains("forc")
+                }
+            }
+            if (hasFrEmbedded) {
+                useExternalSubs = false
+                pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                pb.setPreferredTextLanguage("fr")
+            } else {
+                useExternalSubs = subEngine.externalCuesCount > 0
+                pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            }
+            subEngine.isReadingEnabled = appState.autoReadSubtitles
+        }
+
+        // Optimisation casque : force max 2 canaux si mode casque actif
+        val applyHp = when (appState.headphoneAudioMode) {
+            HeadphoneAudioMode.AUTO -> isHeadphones
+            HeadphoneAudioMode.ALWAYS -> true
+            HeadphoneAudioMode.OFF -> false
+        }
+        if (applyHp) pb.setMaxAudioChannelCount(2) else pb.setMaxAudioChannelCount(Int.MAX_VALUE)
+
+        exoPlayer.trackSelectionParameters = pb.build()
+        activeLangMode = effectiveMode
+
+        if (announceToast) {
+            showToast(
+                when {
+                    mode == PlaybackLanguageMode.VF && effectiveMode == PlaybackLanguageMode.VOSTFR -> "VOSTFR (aucune piste VF sur cette source)"
+                    effectiveMode == PlaybackLanguageMode.VF -> "VF — Français (sous-titres coupés)"
+                    else -> "VOSTFR — VO + Sous-titres FR TalkBack"
+                }
+            )
+        }
+    }
+
+    fun playSourceAt(idx: Int, startSec: Double = 0.0) {
+        val stream = activeStreams.getOrNull(idx) ?: return
+        val url = stream.url ?: return
+        currentIdx = idx
+        isBuffering = true
+        currentSubtitleText = ""
+        exoPlayer.setMediaItem(MediaItem.fromUri(url), (startSec * 1000.0).toLong().coerceAtLeast(0L))
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    fun loadSkipSegmentsNow() {
+        scope.launch {
+            skipSegments = SkipSegmentService.fetchSegments(
+                contentId = request.preview.id,
+                contentType = request.preview.type,
+                episodeId = activeEpId,
+                durationSeconds = (durationMs / 1000.0).coerceAtLeast(0.0)
+            )
+        }
+    }
+
+    fun loadNextEpisodeNow(ep: VideoEpisode) {
+        val base = appState.activeBaseURL ?: return
+        persistProgressNow()
+        showNextEpOverlay = false
+        isEpisodeEndedFullScreen = false
+        dismissedEndCard = false
+        dismissedSkipIds = emptySet()
+        skipSegments = emptyList()
+        subEngine.clearExternalSubtitles()
+        currentSubtitleText = ""
+        isBuffering = true
+        scope.launch {
+            val newStreams = StremioClient.fetchStreams(base, request.preview.type, ep.id)
+            val newSubs = StremioClient.fetchSubtitles(base, request.preview.type, ep.id)
+            if (newStreams.isEmpty()) {
+                showToast("Aucun flux disponible pour ${ep.displayTitle}")
+                isBuffering = false
+                return@launch
+            }
+            activeEpId = ep.id
+            activeEpTitle = ep.displayTitle
+            activeTitle = "${request.preview.name} — ${ep.displayTitle}"
+            activeStreams = newStreams
+            activeSubtitles = newSubs
+            newSubs.firstOrNull { it.isFrench }?.let { subEngine.loadExternalSubtitles(it.url) }
+            playSourceAt(0, 0.0)
+            loadSkipSegmentsNow()
+        }
+    }
+
+    // Listener ExoPlayer (cues MKV temps réel pour TalkBack + bascule source auto + fin d'épisode)
+    DisposableEffect(exoPlayer) {
+        var appliedInitialTracks = false
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing) subEngine.stopSpeaking()
+                val pos = exoPlayer.currentPosition / 1000.0
+                val dur = exoPlayer.duration / 1000.0
+                if (dur > 30.0) appState.scrobble(if (playing) "start" else "pause", request.preview, activeEpId, pos, dur)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_ENDED) {
+                    persistProgressNow()
+                    if (nextEpisode != null) {
+                        showControls = false
+                        isEpisodeEndedFullScreen = true
+                        showNextEpOverlay = true
+                    } else {
+                        showControls = false
+                        showEndSuggestions = true
+                    }
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                if (!appliedInitialTracks && tracks.groups.isNotEmpty()) {
+                    appliedInitialTracks = true
+                    applyLanguageMode(activeLangMode, announceToast = false)
+                }
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                // Sous-titres intégrés MKV : lecture TalkBack FR instantanée (latence 0 ms) !
+                if (activeLangMode == PlaybackLanguageMode.VF || useExternalSubs) return
+                val joined = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString(" ").trim()
+                currentSubtitleText = if (joined.isNotEmpty()) {
+                    subEngine.onEmbeddedCueText(joined, exoPlayer.isPlaying)
+                } else ""
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (currentIdx + 1 < activeStreams.size) {
+                    showToast("Flux #${currentIdx + 1} en échec → essai #${currentIdx + 2}...")
+                    appliedInitialTracks = false
+                    playSourceAt(currentIdx + 1, 0.0)
+                } else {
+                    showToast("Erreur lecture : ${error.errorCodeName}")
+                    isBuffering = false
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            persistProgressNow()
+            val pos = exoPlayer.currentPosition / 1000.0
+            val dur = exoPlayer.duration / 1000.0
+            if (dur > 30.0) appState.scrobble("stop", request.preview, activeEpId, pos, dur)
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+            subEngine.release()
+        }
+    }
+
+    // Démarrage initial + pré-chargement sous-titres FR + segments skip + suggestions fin
+    LaunchedEffect(Unit) {
+        request.selectedSubtitle?.takeIf { it.isFrench }?.let { sub ->
+            val count = subEngine.loadExternalSubtitles(sub.url)
+            if (count > 0) useExternalSubs = true
+        }
+        playSourceAt(request.startIndex, request.startAtSeconds)
+        loadSkipSegmentsNow()
+        val rawRecs = StremioClient.fetchRecommendations(request.preview, appState.effectiveTmdbApiKey)
+        val ranked = appState.rankByUserTaste(rawRecs, setOf(request.preview.uniqueKey))
+        endSuggestions = if (ranked.isNotEmpty()) ranked.take(8)
+        else appState.rankByUserTaste(appState.homeRows.flatMap { it.items }, setOf(request.preview.uniqueKey)).take(8)
+    }
+
+    // Boucle haute réactivité 80 ms : synchro sous-titres externes TalkBack + auto-hide HUD 4,5s + détection fin générique
+    LaunchedEffect(exoPlayer) {
+        var lastSaveAt = System.currentTimeMillis()
+        while (true) {
+            delay(80)
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            currentPosMs = pos
+            if (dur > 0L) durationMs = dur
+
+            if (activeLangMode == PlaybackLanguageMode.VOSTFR && useExternalSubs) {
+                currentSubtitleText = subEngine.resolveExternalSubtitleAt(pos, exoPlayer.isPlaying)
+            }
+
+            val now = System.currentTimeMillis()
+            if (exoPlayer.isPlaying && now - lastSaveAt >= 10_000L) {
+                lastSaveAt = now
+                persistProgressNow()
+            }
+
+            // Masquage automatique HUD après 4,5 s (même avec TalkBack actif)
+            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 4500L) {
+                showControls = false
+            }
+
+            // Détection fin d'épisode / fin de film pendant le générique
+            if (!dismissedEndCard && !showNextEpOverlay && !showEndSuggestions && dur > 120_000L) {
+                val sec = pos / 1000.0
+                val durSec = dur / 1000.0
+                val rem = durSec - sec
+                val outro = skipSegments.firstOrNull { it.kind == SkipSegmentKind.OUTRO }
+                val trigger = when {
+                    outro != null -> if (outro.endSeconds < durSec - 12.0) (sec >= outro.endSeconds || rem <= 20.0) else (sec >= outro.startSeconds)
+                    nextEpisode != null -> rem <= 45.0 && sec > 60.0
+                    else -> rem <= (if (request.preview.type == "movie") 75.0 else 40.0) && sec > 60.0
+                }
+                if (trigger) {
+                    showControls = false
+                    if (nextEpisode != null) {
+                        isEpisodeEndedFullScreen = false
+                        showNextEpOverlay = true
+                    } else {
+                        showEndSuggestions = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Compte à rebours UNIQUEMENT si l'utilisateur a activé autoPlayNextEpisode dans les réglages !
+    LaunchedEffect(showNextEpOverlay, appState.autoPlayNextEpisode, nextEpisode?.id) {
+        if (showNextEpOverlay && appState.autoPlayNextEpisode && nextEpisode != null) {
+            nextEpCountdown = 10
+            for (s in 9 downTo 0) {
+                delay(1000)
+                if (!showNextEpOverlay || !appState.autoPlayNextEpisode) return@LaunchedEffect
+                nextEpCountdown = s
+                if (s == 0) {
+                    loadNextEpisodeNow(nextEpisode)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(showNextEpOverlay) {
+        if (showNextEpOverlay) {
+            delay(80)
+            try { nextEpFocus.requestFocus() } catch (_: Exception) {}
+        }
+    }
+
+    val activeSkipSegment = remember(currentPosMs, skipSegments, dismissedSkipIds, showNextEpOverlay, showEndSuggestions) {
+        if (showNextEpOverlay || showEndSuggestions) return@remember null
+        val sec = currentPosMs / 1000.0
+        if (sec < 0.5) return@remember null
+        skipSegments.firstOrNull { seg ->
+            !dismissedSkipIds.contains(seg.id) && sec >= seg.startSeconds && sec < maxOf(seg.startSeconds + 2.0, seg.endSeconds - 1.5)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                    lastInteractionMs = System.currentTimeMillis()
+                    when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            showControls = true
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions) {
+                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            showToast("-10 s")
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions) {
+                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                            showToast("+10 s")
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (!showControls && !showNextEpOverlay && !showEndSuggestions && activeSkipSegment == null) {
+                                showControls = true
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        KeyEvent.KEYCODE_BACK -> {
+                            if (showSourcesModal) { showSourcesModal = false; return@onPreviewKeyEvent true }
+                            if (showNextEpOverlay && !isEpisodeEndedFullScreen) { dismissedEndCard = true; showNextEpOverlay = false; return@onPreviewKeyEvent true }
+                            if (showEndSuggestions) { dismissedEndCard = true; showEndSuggestions = false; return@onPreviewKeyEvent true }
+                            if (showControls) { showControls = false; return@onPreviewKeyEvent true }
+                            onExit()
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+                false
+            }
+            .clickable {
+                lastInteractionMs = System.currentTimeMillis()
+                if (!showNextEpOverlay && !showEndSuggestions) showControls = !showControls
+            }
+    ) {
+        // Surface ExoPlayer plein écran
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    player = exoPlayer
+                    keepScreenOn = true
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Vue invisible dédiée à l'annonce TalkBack FR instantanée (ACCESSIBILITY_LIVE_REGION_ASSERTIVE)
+        AndroidView(
+            factory = { ctx ->
+                TextView(ctx).apply {
+                    alpha = 0.01f
+                    layoutParams = FrameLayout.LayoutParams(1, 1)
+                    subEngine.attachAnnounceView(this)
+                }
+            },
+            modifier = Modifier.size(1.dp)
+        )
+
+        if (isBuffering) {
+            CircularProgressIndicator(
+                color = Color(0xFFE50914),
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        if (toastMsg.isNotEmpty()) {
+            Text(
+                toastMsg,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.85f))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+        }
+
+        // Sous-titres visuels haute lisibilité (toujours masqués pour TalkBack car subEngine annonce déjà proprement !)
+        if (currentSubtitleText.isNotEmpty() && activeLangMode == PlaybackLanguageMode.VOSTFR) {
+            Text(
+                text = currentSubtitleText,
+                color = Color.White,
+                fontSize = ((if (appState.isTV) 28f else 18f) * appState.subtitleFontScale).sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 28.dp, vertical = if (showControls) 136.dp else 44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.84f))
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            )
+        }
+
+        // BOUTON STRICTEMENT CLIQUABLE « PASSER L'INTRO / LE RÉCAP / L'OUTRO » (ZÉRO SAUT AUTO !)
+        if (activeSkipSegment != null) {
+            Button(
+                onClick = {
+                    dismissedSkipIds = dismissedSkipIds + activeSkipSegment.id
+                    val targetMs = (activeSkipSegment.endSeconds * 1000.0).toLong().coerceAtMost((durationMs - 2000L).coerceAtLeast(0L))
+                    exoPlayer.seekTo(targetMs)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = if (appState.isTV) 48.dp else 18.dp, bottom = if (showControls) 150.dp else 56.dp)
+            ) {
+                Text(activeSkipSegment.kind.buttonTitle, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.FastForward, contentDescription = null)
+            }
+        }
+
+        // HUD NETFLIX ÉPURÉ (Unique bouton VF ↔ VOSTFR + auto-hide 4,5 s)
+        if (showControls && !showNextEpOverlay && !showEndSuggestions) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent, Color.Black.copy(alpha = 0.88f))))
+            ) {
+                // Barre haute
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    IconButton(onClick = { onExit() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quitter le lecteur", tint = Color.White)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(activeTitle, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val subInfo = buildString {
+                            append(activeLangMode.shortLabel)
+                            append(if (activeLangMode == PlaybackLanguageMode.VF) " • Français (ST coupés)" else " • VO + ST FR TalkBack")
+                            if (isHeadphones) append(" • Casque optimisé")
+                        }
+                        Text(subInfo, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                    }
+                }
+
+                // Contrôles centraux
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    IconButton(
+                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
+                    ) { Icon(Icons.Default.Replay10, contentDescription = "Reculer de 10 secondes", tint = Color.White) }
+
+                    IconButton(
+                        onClick = {
+                            lastInteractionMs = System.currentTimeMillis()
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        },
+                        modifier = Modifier
+                            .size(74.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .focusRequester(playFocus)
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Lecture",
+                            tint = Color.Black,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
+                    ) { Icon(Icons.Default.Forward10, contentDescription = "Avancer de 10 secondes", tint = Color.White) }
+                }
+
+                // Barre basse : timeline + Unique bouton VF ↔ VOSTFR + Suivant + Sources + Décalage ST
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (durationMs > 1000L) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(formatMs(currentPosMs), color = Color.White, fontSize = 12.sp)
+                            Slider(
+                                value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                                onValueChange = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(it.toLong()) },
+                                valueRange = 0f..durationMs.toFloat(),
+                                colors = SliderDefaults.colors(thumbColor = Color(0xFFE50914), activeTrackColor = Color(0xFFE50914)),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(formatMs(durationMs), color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+
+                    if (showSubOffsetBar) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Décalage ST : %+.1fs".format(subOffsetSec), color = Color.White, fontSize = 12.sp)
+                            listOf(-1.0f, -0.5f, 0f, 0.5f, 1.0f).forEach { d ->
+                                OutlinedButton(onClick = {
+                                    subOffsetSec = if (d == 0f) 0f else (subOffsetSec + d)
+                                    subEngine.offsetMs = (subOffsetSec * 1000f).toLong()
+                                    lastInteractionMs = System.currentTimeMillis()
+                                }) { Text(if (d == 0f) "0" else "%+.1f".format(d), color = Color.White, fontSize = 12.sp) }
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                lastInteractionMs = System.currentTimeMillis()
+                                val next = if (activeLangMode == PlaybackLanguageMode.VF) PlaybackLanguageMode.VOSTFR else PlaybackLanguageMode.VF
+                                applyLanguageMode(next, announceToast = true)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                        ) {
+                            Text(
+                                if (activeLangMode == PlaybackLanguageMode.VF) "VF → VOSTFR" else "VOSTFR → VF",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (nextEpisode != null) {
+                            OutlinedButton(onClick = { loadNextEpisodeNow(nextEpisode) }) {
+                                Text("Suivant", color = Color.White)
+                            }
+                        }
+
+                        if (activeStreams.size > 1) {
+                            OutlinedButton(onClick = { showSourcesModal = true }) {
+                                Text("Sources (${activeStreams.size})", color = Color.White)
+                            }
+                        }
+
+                        OutlinedButton(onClick = { showSubOffsetBar = !showSubOffsetBar; lastInteractionMs = System.currentTimeMillis() }) {
+                            Text("Synchro ST", color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ÉCRAN / CARTE « ÉPISODE SUIVANT » (sans enchaînement automatique par défaut + retour Accueil direct)
+        if (showNextEpOverlay && nextEpisode != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (isEpisodeEndedFullScreen) Color.Black.copy(alpha = 0.88f) else Color.Transparent),
+                contentAlignment = if (isEpisodeEndedFullScreen) Alignment.Center else Alignment.BottomEnd
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(if (isEpisodeEndedFullScreen) 24.dp else 28.dp)
+                        .widthIn(max = if (isEpisodeEndedFullScreen) 580.dp else 440.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF14141E))
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (isEpisodeEndedFullScreen) "ÉPISODE TERMINÉ" else "ÉPISODE SUIVANT",
+                            color = Color(0xFFE50914),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.2.sp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            if (appState.autoPlayNextEpisode) "dans ${nextEpCountdown}s" else "Enchaînement manuel",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(nextEpisode.displayTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { loadNextEpisodeNow(nextEpisode) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                            modifier = Modifier.focusRequester(nextEpFocus)
+                        ) {
+                            Text(
+                                if (appState.autoPlayNextEpisode) "▶ Épisode suivant (${nextEpCountdown}s)" else "▶ Lancer l'épisode suivant",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(onClick = { persistProgressNow(); appState.returnToHome() }) {
+                            Text("🏠 Revenir à l'accueil", color = Color.White)
+                        }
+                    }
+                    if (!isEpisodeEndedFullScreen) {
+                        TextButton(onClick = { dismissedEndCard = true; showNextEpOverlay = false }) {
+                            Text("Regarder le générique", color = Color.White.copy(alpha = 0.8f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // ÉCRAN FIN DE FILM / FIN DE SÉRIE : « À REGARDER ENSUITE » + J'AIME / J'AIME PAS + RETOUR ACCUEIL
+        if (showEndSuggestions) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .padding(if (appState.isTV) 42.dp else 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("À regarder ensuite", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                            Text("Sélectionné selon vos goûts après « ${request.preview.name} »", color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
+                        }
+                        IconButton(
+                            onClick = { appState.setRating(ContentRating.LIKED, request.preview) },
+                            modifier = Modifier.clip(CircleShape).background(if (appState.isLiked(request.preview)) Color(0xFF16A34A) else Color.White.copy(alpha = 0.14f))
+                        ) { Icon(Icons.Default.ThumbUp, contentDescription = "J'aime", tint = Color.White) }
+                        IconButton(
+                            onClick = { appState.setRating(ContentRating.DISLIKED, request.preview) },
+                            modifier = Modifier.clip(CircleShape).background(if (appState.isDisliked(request.preview)) Color(0xFFDC2626) else Color.White.copy(alpha = 0.14f))
+                        ) { Icon(Icons.Default.ThumbDown, contentDescription = "Je n'aime pas", tint = Color.White) }
+                        OutlinedButton(onClick = { dismissedEndCard = true; showEndSuggestions = false }) {
+                            Text("Générique", color = Color.White)
+                        }
+                        Button(
+                            onClick = { persistProgressNow(); appState.returnToHome() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                        ) { Text("🏠 Accueil") }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        items(endSuggestions, key = { it.uniqueKey }) { sug ->
+                            PosterCard(item = sug, isTV = appState.isTV, onClick = {
+                                persistProgressNow()
+                                appState.activePlayback = null
+                                appState.openDetail(sug)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Modale choix manuel de source
+        if (showSourcesModal) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.85f))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF151520))
+                        .padding(18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Choisir une source (${activeStreams.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { showSourcesModal = false }) { Text("Fermer", color = Color.White) }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(activeStreams) { idx, st ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (idx == currentIdx) Color(0xFF2B141A) else Color(0xFF1E1E2B))
+                                    .clickable {
+                                        showSourcesModal = false
+                                        playSourceAt(idx, currentPosMs / 1000.0)
+                                    }
+                                    .padding(12.dp)
+                            ) {
+                                Column {
+                                    Text("#${idx + 1} • ${st.displayName}", color = if (idx == currentIdx) Color(0xFFE50914) else Color.White, fontWeight = FontWeight.Bold)
+                                    if (st.displayDetails.isNotBlank()) {
+                                        Text(st.displayDetails, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatMs(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
