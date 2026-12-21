@@ -631,6 +631,100 @@ final class NuvioSyncService {
         return nil
     }
 
+    /// Récupère automatiquement les identifiants OAuth Trakt & Simkl enregistrés dans le compte Nuvio (si configurés).
+    func pullTrackerCredentials(profileIndex: Int) async -> (traktClientId: String?, traktClientSecret: String?, simklClientId: String?) {
+        guard let token = try? await validAccessToken(),
+              let url = URL(string: "\(baseURL)/rest/v1/rpc/sync_pull_provider_credentials") else {
+            return (nil, nil, nil)
+        }
+        var traktId: String? = nil
+        var traktSecret: String? = nil
+        var simklId: String? = nil
+        let candidates = profileIndex == 1 ? [1] : [profileIndex, 1]
+        for pid in candidates {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue(apiKey, forHTTPHeaderField: "apikey")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_profile_id": pid])
+            guard let (data, resp) = try? await urlSession.data(for: req),
+                  let status = (resp as? HTTPURLResponse)?.statusCode,
+                  (200...299).contains(status),
+                  let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                continue
+            }
+            for row in rows {
+                let provider = (row["provider"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let cred: [String: Any]?
+                if let dict = row["credential_json"] as? [String: Any] {
+                    cred = dict
+                } else if let rawStr = row["credential_json"] as? String,
+                          let strData = rawStr.data(using: .utf8),
+                          let dict = (try? JSONSerialization.jsonObject(with: strData)) as? [String: Any] {
+                    cred = dict
+                } else {
+                    cred = nil
+                }
+                guard let cred else { continue }
+                if provider == "trakt" {
+                    let cid = (cred["client_id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let csec = (cred["client_secret"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if traktId == nil, !cid.isEmpty { traktId = cid }
+                    if traktSecret == nil, !csec.isEmpty { traktSecret = csec }
+                } else if provider == "simkl" {
+                    let cid = (cred["client_id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if simklId == nil, !cid.isEmpty { simklId = cid }
+                }
+            }
+            if traktId != nil && traktSecret != nil && simklId != nil { break }
+        }
+        return (traktId, traktSecret, simklId)
+    }
+
+    /// Sauvegarde les clés OAuth Trakt / Simkl dans Nuvio afin qu'elles soient disponibles automatiquement sur Apple TV / iPhone / iPad / Web.
+    func pushTrackerCredentials(
+        profileIndex: Int,
+        traktClientId: String?,
+        traktClientSecret: String?,
+        simklClientId: String?
+    ) async {
+        guard let token = try? await validAccessToken(),
+              let url = URL(string: "\(baseURL)/rest/v1/rpc/sync_push_provider_credentials") else {
+            return
+        }
+        var rows: [[String: Any]] = []
+        if let cid = traktClientId?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty,
+           let csec = traktClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !csec.isEmpty {
+            rows.append([
+                "provider": "trakt",
+                "credential_json": [
+                    "client_id": cid,
+                    "client_secret": csec
+                ]
+            ])
+        }
+        if let sid = simklClientId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
+            rows.append([
+                "provider": "simkl",
+                "credential_json": [
+                    "client_id": sid
+                ]
+            ])
+        }
+        guard !rows.isEmpty else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "p_profile_id": profileIndex,
+            "p_rows": rows
+        ])
+        _ = try? await urlSession.data(for: req)
+    }
+
     func pullWatchProgress(profileIndex: Int) async throws -> [NuvioWatchProgressRecord] {
         return try await callRPC("sync_pull_watch_progress", params: [
             "p_profile_id": profileIndex

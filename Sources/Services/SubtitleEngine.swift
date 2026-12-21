@@ -120,6 +120,40 @@ enum SubtitleParser {
     }
 }
 
+/// Détecte la sortie audio active (Casque filaire, AirPods, Bluetooth A2DP/LE, USB, ou TV/HDMI)
+/// pour adapter automatiquement la session audio et le downmix stéréo VLCKit.
+enum AudioOutputRouteHelper {
+    static func isHeadphoneRoute() -> Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        for out in outputs {
+            switch out.portType {
+            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio:
+                return true
+            default:
+                let n = out.portName.lowercased()
+                if n.contains("airpods") || n.contains("beats") || n.contains("headphone")
+                    || n.contains("casque") || n.contains("écouteur") || n.contains("ecouteur")
+                    || n.contains("buds") || n.contains("bose") || n.contains("sony")
+                    || n.contains("wh-") || n.contains("wf-") || n.contains("jbl")
+                    || n.contains("sennheiser") || n.contains("marshall") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func activeOutputSummary() -> String {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        let names = outputs.map(\.portName).filter { !$0.isEmpty }
+        let nameStr = names.isEmpty ? "Sortie système" : names.joined(separator: ", ")
+        if isHeadphoneRoute() {
+            return "\(nameStr) (Casque détecté — downmix stéréo & voix claires)"
+        }
+        return "\(nameStr) (TV / Haut-parleurs)"
+    }
+}
+
 @MainActor
 final class SubtitleVoiceController: ObservableObject {
     @Published var currentText: String = ""
@@ -127,7 +161,13 @@ final class SubtitleVoiceController: ObservableObject {
     @Published var isLoadingSubtitles: Bool = false
     @Published var statusMessage: String = ""
     @Published var isReadingEnabled: Bool = true
-    @Published var readMode: SubtitleReadMode = .voiceOver
+    @Published var readMode: SubtitleReadMode = .voiceOver {
+        didSet {
+            if oldValue != readMode {
+                configureAudioSession()
+            }
+        }
+    }
     @Published var speechRate: Float = 0.54
     @Published var timeOffset: Double = 0.0
     @Published var nativeMKVTracks: [MKVSubtitleTrackInfo] = []
@@ -141,6 +181,25 @@ final class SubtitleVoiceController: ObservableObject {
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
     private var growingRefreshTask: Task<Void, Never>?
+    private var routeObserver: NSObjectProtocol?
+
+    init() {
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.configureAudioSession()
+            }
+        }
+    }
+
+    deinit {
+        if let obs = routeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
 
     func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float, offset: Double = 0.0) {
         self.isReadingEnabled = enabled
@@ -328,11 +387,37 @@ final class SubtitleVoiceController: ObservableObject {
     private func configureAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            // Jamais .duckOthers : ne baisse et ne coupe jamais la piste audio de la vidéo/anime
-            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+            let isHeadphones = AudioOutputRouteHelper.isHeadphoneRoute()
+
+            // CRITIQUE QUALITÉ CASQUE / AIRPODS :
+            // - En mode VoiceOver (par défaut) : VoiceOver passe sur le canal système Accessibilité et
+            //   n'a PAS besoin de `.mixWithOthers`. Retirer `.mixWithOthers` + utiliser `.longFormVideo`
+            //   rend la pleine qualité stéréo / Audio Spatial Apple sur AirPods & casques Bluetooth
+            //   (sans jamais rétrograder en profil mains-libres HFP 8 kHz ni brider la dynamique).
+            // - En mode Synthèse FR (AVSpeechSynthesizer) : `.mixWithOthers` (jamais `.duckOthers`).
+            if readMode == .frenchSpeech {
+                try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+            } else {
+                #if os(iOS)
+                try session.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
+                #else
+                try session.setCategory(.playback, mode: .moviePlayback, options: [])
+                #endif
+            }
+
+            // Force 2 canaux propres sur casque/Bluetooth (évite la perte du canal central 5.1)
+            // tout en préservant le multicanal HDMI sur TV / Home Cinéma.
+            let maxCh = session.maximumOutputNumberOfChannels
+            if maxCh > 0 {
+                let targetCh = isHeadphones ? min(2, maxCh) : maxCh
+                try? session.setPreferredOutputNumberOfChannels(targetCh)
+            }
+
             try session.setActive(true)
         } catch {
-            // Non-fatal
+            // Repli sûr sans bloquer la lecture
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+            try? AVAudioSession.sharedInstance().setActive(true)
         }
     }
 

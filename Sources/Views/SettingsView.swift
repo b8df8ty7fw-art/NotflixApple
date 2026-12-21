@@ -52,6 +52,9 @@ struct SettingsView: View {
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
     @State private var tmdbKeyInput = ""
+    @State private var traktIdInput = ""
+    @State private var traktSecretInput = ""
+    @State private var simklIdInput = ""
 
     var body: some View {
         #if os(tvOS)
@@ -167,6 +170,212 @@ struct SettingsView: View {
                             Task { await appState.signInNuvio(email: e, password: p) }
                         }
                         .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+                    }
+                }
+
+                Section("Liaison Trakt par QR Code (Multi-appareils)") {
+                    if let user = appState.traktUsername {
+                        HStack {
+                            Label("Connecté : @\(user)", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            if appState.isSyncingTrakt {
+                                ProgressView()
+                            }
+                        }
+                        if !appState.traktStatus.isEmpty {
+                            Text(appState.traktStatus)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Synchroniser Trakt maintenant") {
+                            Task { await appState.syncWithTrakt() }
+                        }
+                        .disabled(appState.isSyncingTrakt)
+
+                        Button("Déconnecter Trakt", role: .destructive) {
+                            appState.signOutTrakt()
+                        }
+                    } else {
+                        Text("Suivez automatiquement films et séries sur tous vos appareils (Apple TV, iPhone, iPad, Mac, Web) via Trakt.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if let qr = appState.traktQRSession {
+                            VStack(spacing: 12) {
+                                if let uiImg = NuvioQRCodeGenerator.image(for: qr.qrURL) {
+                                    Image(uiImage: uiImg)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 200, height: 200)
+                                        .padding(12)
+                                        .background(Color.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                                        .accessibilityLabel("QR code Trakt. Ouvrez \(qr.verificationURI) avec le code \(qr.userCode)")
+                                }
+                                Text(qr.userCode)
+                                    .font(.system(size: 30, weight: .black, design: .monospaced))
+                                    .kerning(4)
+                                Text("Scannez avec votre téléphone ou ouvrez \(qr.verificationURI)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("En attente de validation sur Trakt...")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+
+                            Button("Générer un nouveau QR Code Trakt") {
+                                appState.startTraktQRLogin()
+                            }
+                            Button("Annuler la liaison Trakt", role: .destructive) {
+                                appState.cancelTraktQRLogin()
+                            }
+                        } else {
+                            if !appState.traktStatus.isEmpty {
+                                Text(appState.traktStatus)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            if !appState.traktClientId.isEmpty && !appState.traktClientSecret.isEmpty {
+                                Button {
+                                    appState.startTraktQRLogin()
+                                } label: {
+                                    Label("Lier Trakt par QR Code (téléphone)", systemImage: "qrcode")
+                                }
+                            } else {
+                                Text("Créez ou collez vos clés Trakt (trakt.tv/oauth/applications) sur iPhone/Web ou via Nuvio : elles se synchronisent automatiquement sur l'Apple TV.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        TextField("Trakt Client ID", text: $traktIdInput)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                        SecureField("Trakt Client Secret", text: $traktSecretInput)
+
+                        Button("Enregistrer les clés Trakt et générer le QR Code") {
+                            appState.saveTrackerCredentials(
+                                traktId: traktIdInput,
+                                traktSecret: traktSecretInput,
+                                pushToNuvio: true
+                            )
+                            if !appState.traktClientId.isEmpty && !appState.traktClientSecret.isEmpty {
+                                appState.startTraktQRLogin()
+                            }
+                        }
+                        .disabled(traktIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || traktSecretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                Section("Liaison Simkl par QR Code (Films, Séries & Animés)") {
+                    if let user = appState.simklUsername {
+                        HStack {
+                            Label("Connecté : @\(user)", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            if appState.isSyncingSimkl {
+                                ProgressView()
+                            }
+                        }
+                        if !appState.simklStatus.isEmpty {
+                            Text(appState.simklStatus)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Synchroniser Simkl maintenant") {
+                            Task { await appState.syncWithSimkl() }
+                        }
+                        .disabled(appState.isSyncingSimkl)
+
+                        Button("Déconnecter Simkl", role: .destructive) {
+                            appState.signOutSimkl()
+                        }
+                    } else {
+                        Text("Suivi universel films, séries et animés (IMDb, TMDB, MAL, Kitsu) synchronisé sur tous vos appareils via Simkl.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if let qr = appState.simklQRSession {
+                            VStack(spacing: 12) {
+                                if let uiImg = NuvioQRCodeGenerator.image(for: qr.qrURL) {
+                                    Image(uiImage: uiImg)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 200, height: 200)
+                                        .padding(12)
+                                        .background(Color.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                                        .accessibilityLabel("QR code Simkl. Ouvrez \(qr.verificationURI) avec le code \(qr.userCode)")
+                                }
+                                Text(qr.userCode)
+                                    .font(.system(size: 30, weight: .black, design: .monospaced))
+                                    .kerning(4)
+                                Text("Scannez avec votre téléphone ou ouvrez \(qr.verificationURI)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("En attente de validation sur Simkl...")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+
+                            Button("Générer un nouveau QR Code Simkl") {
+                                appState.startSimklQRLogin()
+                            }
+                            Button("Annuler la liaison Simkl", role: .destructive) {
+                                appState.cancelSimklQRLogin()
+                            }
+                        } else {
+                            if !appState.simklStatus.isEmpty {
+                                Text(appState.simklStatus)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            if !appState.simklClientId.isEmpty {
+                                Button {
+                                    appState.startSimklQRLogin()
+                                } label: {
+                                    Label("Lier Simkl par QR Code (téléphone)", systemImage: "qrcode")
+                                }
+                            } else {
+                                Text("Collez votre Client ID Simkl (simkl.com/settings/developer) sur iPhone/Web ou via Nuvio : il se synchronise automatiquement sur l'Apple TV.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        TextField("Simkl Client ID", text: $simklIdInput)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+
+                        Button("Enregistrer la clé Simkl et générer le QR Code") {
+                            appState.saveTrackerCredentials(
+                                simklId: simklIdInput,
+                                pushToNuvio: true
+                            )
+                            if !appState.simklClientId.isEmpty {
+                                appState.startSimklQRLogin()
+                            }
+                        }
+                        .disabled(simklIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
 
@@ -304,6 +513,19 @@ struct SettingsView: View {
                         appState.saveAccessibilitySettings()
                     }
 
+                    Picker("Audio Casque / AirPods", selection: $appState.headphoneAudioMode) {
+                        ForEach(HeadphoneAudioMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .onChange(of: appState.headphoneAudioMode) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
+
+                    Text("Sortie audio active : \(AudioOutputRouteHelper.activeOutputSummary())")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
                     Picker("Calibration synchro audio/vidéo", selection: $appState.audioDelayMs) {
                         Text("-200 ms").tag(-200)
                         Text("-150 ms").tag(-150)
@@ -389,6 +611,15 @@ struct SettingsView: View {
             .onAppear {
                 if tmdbKeyInput.isEmpty {
                     tmdbKeyInput = appState.globalTmdbApiKey
+                }
+                if traktIdInput.isEmpty {
+                    traktIdInput = appState.traktClientId
+                }
+                if traktSecretInput.isEmpty {
+                    traktSecretInput = appState.traktClientSecret
+                }
+                if simklIdInput.isEmpty {
+                    simklIdInput = appState.simklClientId
                 }
             }
             .task {

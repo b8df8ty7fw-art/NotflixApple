@@ -4,6 +4,22 @@ import SwiftUI
 import TVServices
 #endif
 
+enum HeadphoneAudioMode: String, Codable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case always = "always"
+    case off = "off"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "Auto (Casque / AirPods détecté — recommandé)"
+        case .always: return "Toujours actif (Stéréo + voix claires)"
+        case .off: return "Désactivé (Multicanal brut 5.1 / Home Cinéma)"
+        }
+    }
+}
+
 enum PlaybackLanguageMode: String, Codable, CaseIterable, Identifiable {
     case vf = "vf"
     case vostfr = "vostfr"
@@ -62,6 +78,7 @@ final class AppState: ObservableObject {
     @Published var subtitleSpeechRate: Float = 0.54
     @Published var subtitleFontScale: Double = 1.15
     @Published var audioDelayMs: Int = 0
+    @Published var headphoneAudioMode: HeadphoneAudioMode = .auto
     @Published var showProfilePicker: Bool = true
     @Published var showIntroNow: Bool = true
     @Published var pendingDeepLink: DeepLinkTarget?
@@ -70,10 +87,23 @@ final class AppState: ObservableObject {
     @Published var nuvioSyncStatus: String = ""
     @Published var nuvioQRSession: NuvioQRLoginSession? = nil
     @Published var nuvioQRStatus: String = ""
+    @Published var traktClientId: String = ""
+    @Published var traktClientSecret: String = ""
+    @Published var traktUsername: String? = nil
+    @Published var traktQRSession: TrackerQRSession? = nil
+    @Published var traktStatus: String = ""
+    @Published var isSyncingTrakt: Bool = false
+    @Published var simklClientId: String = ""
+    @Published var simklUsername: String? = nil
+    @Published var simklQRSession: TrackerQRSession? = nil
+    @Published var simklStatus: String = ""
+    @Published var isSyncingSimkl: Bool = false
     @Published var globalTmdbApiKey: String = ""
     @Published var isRepairingMetadata: Bool = false
     @Published var metadataRepairStatus: String = ""
     private var nuvioQRPollTask: Task<Void, Never>?
+    private var traktQRPollTask: Task<Void, Never>?
+    private var simklQRPollTask: Task<Void, Never>?
     private var refreshHomeGeneration: Int = 0
 
     private let profilesKey = "notflix_apple_profiles_v1"
@@ -81,6 +111,9 @@ final class AppState: ObservableObject {
     private let favsKey = "notflix_apple_favorites_v1"
     private let historyKey = "notflix_apple_history_v1"
     private let globalTmdbKey = "notflix_apple_global_tmdb_v1"
+    private let traktClientIdKey = "pinceflix_trakt_client_id_v1"
+    private let traktClientSecretKey = "pinceflix_trakt_client_secret_v1"
+    private let simklClientIdKey = "pinceflix_simkl_client_id_v1"
     private let searchesKey = "notflix_apple_recent_searches_v1"
     private let introKey = "notflix_apple_play_intro_v1"
     private let introSoundKey = "notflix_apple_intro_sound_v1"
@@ -93,6 +126,7 @@ final class AppState: ObservableObject {
     private let speechRateKey = "notflix_apple_speech_rate_v1"
     private let subScaleKey = "notflix_apple_sub_scale_v1"
     private let audioDelayKey = "notflix_apple_audio_delay_ms_v1"
+    private let headphoneAudioModeKey = "notflix_apple_headphone_audio_mode_v1"
 
     init() {
         loadSaved()
@@ -151,6 +185,9 @@ final class AppState: ObservableObject {
         } else {
             favorites = []
         }
+
+        traktUsername = TrackerSyncService.shared.loadTraktSession(profileId: profileId)?.username
+        simklUsername = TrackerSyncService.shared.loadSimklSession(profileId: profileId)?.username
     }
 
     var continueWatchingItems: [WatchProgress] {
@@ -171,6 +208,9 @@ final class AppState: ObservableObject {
             activeProfileId = profiles.first?.id
         }
         globalTmdbApiKey = UserDefaults.standard.string(forKey: globalTmdbKey) ?? ""
+        traktClientId = UserDefaults.standard.string(forKey: traktClientIdKey) ?? ""
+        traktClientSecret = UserDefaults.standard.string(forKey: traktClientSecretKey) ?? ""
+        simklClientId = UserDefaults.standard.string(forKey: simklClientIdKey) ?? ""
         nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
         loadProfileScopedData(for: activeProfileId)
         if let arr = UserDefaults.standard.stringArray(forKey: searchesKey) {
@@ -215,6 +255,10 @@ final class AppState: ObservableObject {
         if UserDefaults.standard.object(forKey: audioDelayKey) != nil {
             audioDelayMs = UserDefaults.standard.integer(forKey: audioDelayKey)
         }
+        if let rawHP = UserDefaults.standard.string(forKey: headphoneAudioModeKey),
+           let hp = HeadphoneAudioMode(rawValue: rawHP) {
+            headphoneAudioMode = hp
+        }
         nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
     }
 
@@ -229,6 +273,36 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
         UserDefaults.standard.set(audioDelayMs, forKey: audioDelayKey)
+        UserDefaults.standard.set(headphoneAudioMode.rawValue, forKey: headphoneAudioModeKey)
+    }
+
+    func saveTrackerCredentials(traktId: String? = nil, traktSecret: String? = nil, simklId: String? = nil, pushToNuvio: Bool = true) {
+        if let tid = traktId {
+            traktClientId = tid.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(traktClientId, forKey: traktClientIdKey)
+        }
+        if let tsec = traktSecret {
+            traktClientSecret = tsec.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(traktClientSecret, forKey: traktClientSecretKey)
+        }
+        if let sid = simklId {
+            simklClientId = sid.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(simklClientId, forKey: simklClientIdKey)
+        }
+        if pushToNuvio, nuvioEmail != nil {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let tid = traktClientId
+            let tsec = traktClientSecret
+            let sid = simklClientId
+            Task {
+                await NuvioSyncService.shared.pushTrackerCredentials(
+                    profileIndex: profIdx,
+                    traktClientId: tid,
+                    traktClientSecret: tsec,
+                    simklClientId: sid
+                )
+            }
+        }
     }
 
     func saveGlobalTmdbApiKey(_ key: String) {
@@ -587,18 +661,348 @@ final class AppState: ObservableObject {
     }
 
     func toggleFavorite(_ item: MetaPreview) {
+        let removed: Bool
         if let idx = favorites.firstIndex(where: { $0.uniqueKey == item.uniqueKey }) {
             favorites.remove(at: idx)
+            removed = true
         } else {
             favorites.insert(item, at: 0)
+            removed = false
         }
         persist()
+        let profId = activeProfileId
         if nuvioEmail != nil {
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
             let favSnapshot = favorites
             Task {
                 try? await NuvioSyncService.shared.pushLibrary(profileIndex: profIdx, items: favSnapshot)
             }
+        }
+        if traktUsername != nil, !traktClientId.isEmpty, !traktClientSecret.isEmpty {
+            let cid = traktClientId
+            let csec = traktClientSecret
+            Task {
+                await TrackerSyncService.shared.pushTraktWatchlist(
+                    item: item,
+                    remove: removed,
+                    clientId: cid,
+                    clientSecret: csec,
+                    profileId: profId
+                )
+            }
+        }
+        if !removed, simklUsername != nil, !simklClientId.isEmpty {
+            let sid = simklClientId
+            Task {
+                await TrackerSyncService.shared.pushSimklWatchlist(
+                    item: item,
+                    clientId: sid,
+                    profileId: profId
+                )
+            }
+        }
+    }
+
+    /// Scrobble officiel Play / Pause / Stop vers Trakt & Simkl (uniquement sur changements d'état réels).
+    func scrobblePlayback(action: String, item: MetaPreview, episodeId: String?, position: Double, duration: Double) {
+        guard duration > 30 else { return }
+        let pct = max(0.0, min(100.0, (position / duration) * 100.0))
+        let profId = activeProfileId
+        if traktUsername != nil, !traktClientId.isEmpty, !traktClientSecret.isEmpty {
+            let cid = traktClientId
+            let csec = traktClientSecret
+            Task {
+                await TrackerSyncService.shared.scrobbleTrakt(
+                    action: action,
+                    item: item,
+                    episodeId: episodeId,
+                    progressPercent: pct,
+                    clientId: cid,
+                    clientSecret: csec,
+                    profileId: profId
+                )
+            }
+        }
+        if simklUsername != nil, !simklClientId.isEmpty {
+            let sid = simklClientId
+            Task {
+                await TrackerSyncService.shared.scrobbleSimkl(
+                    action: action,
+                    item: item,
+                    episodeId: episodeId,
+                    progressPercent: pct,
+                    clientId: sid,
+                    profileId: profId
+                )
+            }
+        }
+    }
+
+    // MARK: - Liaison QR Code & Synchronisation Trakt + Simkl
+
+    func cancelTraktQRLogin() {
+        traktQRPollTask?.cancel()
+        traktQRPollTask = nil
+        traktQRSession = nil
+    }
+
+    func signOutTrakt() {
+        cancelTraktQRLogin()
+        TrackerSyncService.shared.saveTraktSession(nil, profileId: activeProfileId)
+        traktUsername = nil
+        traktStatus = "Compte Trakt déconnecté."
+    }
+
+    func startTraktQRLogin() {
+        cancelTraktQRLogin()
+        let cid = traktClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let csec = traktClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty, !csec.isEmpty else {
+            traktStatus = "Renseignez d'abord votre Client ID et Client Secret Trakt (ou synchronisez Nuvio)."
+            return
+        }
+        let profId = activeProfileId
+        traktStatus = "Génération du QR code Trakt..."
+
+        traktQRPollTask = Task {
+            do {
+                let qr = try await TrackerSyncService.shared.startTraktDeviceAuth(clientId: cid)
+                guard !Task.isCancelled else { return }
+                traktQRSession = qr
+                traktStatus = "Scannez le QR code ou ouvrez \(qr.verificationURI) et validez le code \(qr.userCode)."
+
+                var intervalSec = max(3, qr.intervalSeconds)
+                for _ in 0..<120 {
+                    try? await Task.sleep(nanoseconds: UInt64(intervalSec) * 1_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    let outcome = await TrackerSyncService.shared.pollTraktDeviceToken(
+                        qr: qr,
+                        clientId: cid,
+                        clientSecret: csec,
+                        profileId: profId
+                    )
+                    switch outcome {
+                    case .approvedTrakt(let sess):
+                        traktUsername = sess.username
+                        traktQRSession = nil
+                        traktStatus = "Connecté à Trakt (@\(sess.username)) ! Synchronisation..."
+                        await syncWithTrakt()
+                        return
+                    case .slowDown:
+                        intervalSec = min(15, intervalSec + 2)
+                    case .expired:
+                        traktQRSession = nil
+                        traktStatus = "Code Trakt expiré. Générez un nouveau QR code."
+                        return
+                    case .denied:
+                        traktQRSession = nil
+                        traktStatus = "Autorisation Trakt refusée."
+                        return
+                    case .failed(let msg):
+                        traktQRSession = nil
+                        traktStatus = "Trakt : \(msg)"
+                        return
+                    case .pending, .approvedSimkl:
+                        continue
+                    }
+                }
+                traktQRSession = nil
+                traktStatus = "Délai Trakt dépassé. Réessayez."
+            } catch {
+                if !Task.isCancelled {
+                    traktQRSession = nil
+                    traktStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func syncWithTrakt() async {
+        guard traktUsername != nil, !traktClientId.isEmpty, !traktClientSecret.isEmpty else { return }
+        isSyncingTrakt = true
+        defer { isSyncingTrakt = false }
+        let profId = activeProfileId
+        let cid = traktClientId
+        let csec = traktClientSecret
+
+        async let playbackTask = TrackerSyncService.shared.pullTraktPlayback(clientId: cid, clientSecret: csec, profileId: profId)
+        async let watchlistTask = TrackerSyncService.shared.pullTraktWatchlist(clientId: cid, clientSecret: csec, profileId: profId)
+        let playback = await playbackTask
+        let watchlist = await watchlistTask
+
+        await mergeExternalTrackerData(playback: playback, watchlist: watchlist)
+        let fmt = DateFormatter()
+        fmt.timeStyle = .short
+        traktStatus = "Synchronisé avec Trakt (\(playback.count) en cours • \(watchlist.count) liste • \(fmt.string(from: Date())))"
+    }
+
+    func cancelSimklQRLogin() {
+        simklQRPollTask?.cancel()
+        simklQRPollTask = nil
+        simklQRSession = nil
+    }
+
+    func signOutSimkl() {
+        cancelSimklQRLogin()
+        TrackerSyncService.shared.saveSimklSession(nil, profileId: activeProfileId)
+        simklUsername = nil
+        simklStatus = "Compte Simkl déconnecté."
+    }
+
+    func startSimklQRLogin() {
+        cancelSimklQRLogin()
+        let sid = simklClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty else {
+            simklStatus = "Renseignez d'abord votre Client ID Simkl (ou synchronisez Nuvio)."
+            return
+        }
+        let profId = activeProfileId
+        simklStatus = "Génération du QR code Simkl..."
+
+        simklQRPollTask = Task {
+            do {
+                let qr = try await TrackerSyncService.shared.startSimklPinAuth(clientId: sid)
+                guard !Task.isCancelled else { return }
+                simklQRSession = qr
+                simklStatus = "Scannez le QR code ou ouvrez \(qr.verificationURI) et entrez le code \(qr.userCode)."
+
+                var intervalSec = max(3, qr.intervalSeconds)
+                for _ in 0..<150 {
+                    try? await Task.sleep(nanoseconds: UInt64(intervalSec) * 1_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    let outcome = await TrackerSyncService.shared.pollSimklPinToken(
+                        qr: qr,
+                        clientId: sid,
+                        profileId: profId
+                    )
+                    switch outcome {
+                    case .approvedSimkl(let sess):
+                        simklUsername = sess.username
+                        simklQRSession = nil
+                        simklStatus = "Connecté à Simkl (@\(sess.username)) ! Synchronisation..."
+                        await syncWithSimkl()
+                        return
+                    case .slowDown:
+                        intervalSec = min(15, intervalSec + 2)
+                    case .expired:
+                        simklQRSession = nil
+                        simklStatus = "Code Simkl expiré. Générez un nouveau QR code."
+                        return
+                    case .denied:
+                        simklQRSession = nil
+                        simklStatus = "Autorisation Simkl refusée."
+                        return
+                    case .failed(let msg):
+                        simklQRSession = nil
+                        simklStatus = "Simkl : \(msg)"
+                        return
+                    case .pending, .approvedTrakt:
+                        continue
+                    }
+                }
+                simklQRSession = nil
+                simklStatus = "Délai Simkl dépassé. Réessayez."
+            } catch {
+                if !Task.isCancelled {
+                    simklQRSession = nil
+                    simklStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func syncWithSimkl() async {
+        guard simklUsername != nil, !simklClientId.isEmpty else { return }
+        isSyncingSimkl = true
+        defer { isSyncingSimkl = false }
+        let profId = activeProfileId
+        let sid = simklClientId
+
+        async let playbackTask = TrackerSyncService.shared.pullSimklPlayback(clientId: sid, profileId: profId)
+        async let watchlistTask = TrackerSyncService.shared.pullSimklWatchlist(clientId: sid, profileId: profId)
+        let playback = await playbackTask
+        let watchlist = await watchlistTask
+
+        await mergeExternalTrackerData(playback: playback, watchlist: watchlist)
+        let fmt = DateFormatter()
+        fmt.timeStyle = .short
+        simklStatus = "Synchronisé avec Simkl (\(playback.count) en cours • \(watchlist.count) liste • \(fmt.string(from: Date())))"
+    }
+
+    private func mergeExternalTrackerData(playback: [TrackerPlaybackEntry], watchlist: [TrackerWatchlistEntry]) async {
+        guard !playback.isEmpty || !watchlist.isEmpty else { return }
+        var changed = false
+        let existingFavKeys = Set(favorites.map(\.uniqueKey))
+        var favKeys = existingFavKeys
+
+        for w in watchlist.prefix(60) {
+            let key = "\(w.contentType):\(w.contentId)"
+            guard !favKeys.contains(key) else { continue }
+            favKeys.insert(key)
+            favorites.append(MetaPreview(
+                id: w.contentId,
+                type: w.contentType,
+                name: w.title,
+                poster: nil,
+                background: nil,
+                description: nil,
+                releaseInfo: w.year,
+                imdbRating: nil,
+                genres: nil
+            ))
+            changed = true
+        }
+
+        for p in playback.prefix(25) {
+            let key = "\(p.contentType):\(p.contentId)"
+            let epId: String?
+            let epTitle: String?
+            if p.contentType != "movie", let s = p.season, let e = p.episode {
+                epId = "\(p.contentId):\(s):\(e)"
+                epTitle = String(format: "S%02dE%02d", s, e)
+            } else {
+                epId = nil
+                epTitle = nil
+            }
+            // Durée estimée standard si aucune durée locale (permet de reprendre au bon % dès le chargement)
+            let existing = watchHistory.first(where: { $0.item.uniqueKey == key })
+            if let existing, existing.updatedAt >= p.updatedAt {
+                continue
+            }
+            let estDuration: Double = existing?.durationSeconds ?? (p.contentType == "movie" ? 6600 : 1800)
+            let estPos = max(15, (p.progressPercent / 100.0) * estDuration)
+            let preview = existing?.item ?? MetaPreview(
+                id: p.contentId,
+                type: p.contentType,
+                name: p.title,
+                poster: nil,
+                background: nil,
+                description: nil,
+                releaseInfo: nil,
+                imdbRating: nil,
+                genres: nil
+            )
+            let entry = WatchProgress(
+                item: preview,
+                episodeId: epId,
+                episodeTitle: epTitle,
+                positionSeconds: estPos,
+                durationSeconds: estDuration,
+                updatedAt: p.updatedAt
+            )
+            watchHistory.removeAll { $0.item.uniqueKey == key }
+            watchHistory.append(entry)
+            changed = true
+        }
+
+        if changed {
+            watchHistory.sort { $0.updatedAt > $1.updatedAt }
+            if watchHistory.count > 25 {
+                watchHistory = Array(watchHistory.prefix(25))
+            }
+            persist()
+            await repairWatchHistoryMetadata(force: false)
+            syncTopShelfCache()
         }
     }
 
@@ -758,11 +1162,21 @@ final class AppState: ObservableObject {
             let targetProfileId = activeProfile?.id
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
 
-            // 0) Récupérer automatiquement la clé API TMDB depuis Nuvio si elle n'est pas encore renseignée localement
+            // 0) Récupérer automatiquement la clé API TMDB + clés Trakt/Simkl depuis Nuvio si non renseignées localement
             if effectiveTmdbApiKey == nil,
                let remoteKey = await NuvioSyncService.shared.pullTMDBApiKey(profileIndex: profIdx),
                !remoteKey.isEmpty {
                 saveGlobalTmdbApiKey(remoteKey)
+            }
+            let remoteCreds = await NuvioSyncService.shared.pullTrackerCredentials(profileIndex: profIdx)
+            if traktClientId.isEmpty, let tid = remoteCreds.traktClientId, !tid.isEmpty {
+                saveTrackerCredentials(traktId: tid, pushToNuvio: false)
+            }
+            if traktClientSecret.isEmpty, let tsec = remoteCreds.traktClientSecret, !tsec.isEmpty {
+                saveTrackerCredentials(traktSecret: tsec, pushToNuvio: false)
+            }
+            if simklClientId.isEmpty, let sid = remoteCreds.simklClientId, !sid.isEmpty {
+                saveTrackerCredentials(simklId: sid, pushToNuvio: false)
             }
 
             // 1) Synchronisation stricte « Ma liste » (Library) — autoritaire pour CE profil uniquement (p_profile_id = profIdx)
@@ -1026,6 +1440,12 @@ final class AppState: ObservableObject {
                 await syncWithNuvio(pullProfiles: false)
             } else {
                 await repairWatchHistoryMetadata(force: false)
+            }
+            if traktUsername != nil {
+                await syncWithTrakt()
+            }
+            if simklUsername != nil {
+                await syncWithSimkl()
             }
         } catch {
             if gen == refreshHomeGeneration {

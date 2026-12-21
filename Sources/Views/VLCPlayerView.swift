@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 import VLCKit
 
 struct MediaTrackOption: Identifiable, Equatable {
@@ -22,6 +23,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var embeddedSubtitleTracks: [MediaTrackOption] = []
     @Published var currentEmbeddedSubId: Int32 = -1
     @Published var currentEmbeddedSubName: String = ""
+    @Published var isHeadphoneOutputActive: Bool = AudioOutputRouteHelper.isHeadphoneRoute()
 
     var onTimeUpdate: ((Double, Double, Bool) -> Void)?
     /// Appelé dès que les pistes audio du fichier sont découvertes : indique le mode effectivement appliqué (`vf` si piste FR trouvée, sinon `vostfr`).
@@ -35,10 +37,36 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     private var lastPublishedTime: Double = -10
     private var lastUserToggleAt: Date = .distantPast
     private var lastPlayPauseCallAt: Date = .distantPast
+    private var routeObserver: NSObjectProtocol?
 
     override init() {
         super.init()
         mediaPlayer.delegate = self
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isShutDown else { return }
+                let hp = AudioOutputRouteHelper.isHeadphoneRoute()
+                self.isHeadphoneOutputActive = hp
+                // Réassure un volume propre et un nombre de canaux cohérent lors d'un branchement casque en pleine lecture
+                let session = AVAudioSession.sharedInstance()
+                let maxCh = session.maximumOutputNumberOfChannels
+                if maxCh > 0 {
+                    try? session.setPreferredOutputNumberOfChannels(hp ? min(2, maxCh) : maxCh)
+                }
+                self.mediaPlayer.audio?.isMuted = false
+                self.mediaPlayer.audio?.volume = 100
+            }
+        }
+    }
+
+    deinit {
+        if let obs = routeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     func play(
@@ -46,7 +74,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         startAtSeconds: Double = 0,
         languageMode: PlaybackLanguageMode = .vf,
         hasExternalSubtitles: Bool = true,
-        audioDelayMs: Int = 0
+        audioDelayMs: Int = 0,
+        headphoneMode: HeadphoneAudioMode = .auto
     ) {
         isShutDown = false
         mediaPlayer.delegate = self
@@ -66,15 +95,37 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         self.desiredLanguageMode = languageMode
         self.disableEmbeddedSubsByDefault = hasExternalSubtitles || (languageMode == .vf)
 
+        let detectedHeadphones = AudioOutputRouteHelper.isHeadphoneRoute()
+        self.isHeadphoneOutputActive = detectedHeadphones
+        let applyHeadphoneOptimization: Bool
+        switch headphoneMode {
+        case .auto: applyHeadphoneOptimization = detectedHeadphones
+        case .always: applyHeadphoneOptimization = true
+        case .off: applyHeadphoneOptimization = false
+        }
+
         let media = VLCMedia(url: url)
         // Calibration audio/vidéo optimale (sans clock-jitter=0 qui désactivait la compensation de dérive A/V) + VideoToolbox 4K HDR
-        media.addOptions([
+        var mediaOptions: [String: Any] = [
             "network-caching": 1200,
             "http-reconnect": true,
             "avcodec-hw": "any",
             "videotoolbox": true
-        ])
+        ]
+        if applyHeadphoneOptimization {
+            // Optimisation Casque / AirPods :
+            // - Pas de passthrough S/PDIF brut sur casque
+            // - Downmix stéréo pur (stereo-mode = 1) : mixe proprement le canal central (voix) dans G+D au lieu de le perdre
+            // - Compression dynamique Dolby AC3 / DTS activée : dialogues nets et équilibrés dans le casque
+            mediaOptions["spdif"] = false
+            mediaOptions["stereo-mode"] = 1
+            mediaOptions["a52-dynrng"] = true
+            mediaOptions["dts-dynrng"] = true
+        }
+        media.addOptions(mediaOptions)
         mediaPlayer.media = media
+        mediaPlayer.audio?.isMuted = false
+        mediaPlayer.audio?.volume = 100
         mediaPlayer.currentAudioPlaybackDelay = audioDelayMs * 1000
         mediaPlayer.play()
     }

@@ -18,11 +18,11 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.8.1",
-          "date": "2026-12-21T01:08:00+01:00",
-          "localizedDescription": "v3.8.1 : Unique bouton VF/VOSTFR dans le lecteur, disparition automatique de l'interface après 4,5s (même avec VoiceOver) et synchro audio/vidéo parfaitement calibrée.",
+          "version": "3.9.0",
+          "date": "2026-12-21T01:40:00+01:00",
+          "localizedDescription": "v3.9.0 : Son optimisé au casque & AirPods (downmix stéréo + voix claires, fin du son creux/étouffé) + liaison par QR Code et synchronisation multi-appareils Trakt et Simkl.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
-          "size": 47027910,
+          "size": 47120000,
           "minOSVersion": "17.0"
         }
       ],

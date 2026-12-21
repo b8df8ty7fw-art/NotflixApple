@@ -1190,8 +1190,9 @@ struct PlayerScreen: View {
                                     activeLanguageMode.shortLabel,
                                     activeLanguageMode == .vf
                                         ? "Français • ST coupés"
-                                        : (subtitleController.cuesCount > 0 ? "VO + ST FR (\(subtitleController.cuesCount))" : "VO + ST FR")
-                                ].joined(separator: " • ")
+                                        : (subtitleController.cuesCount > 0 ? "VO + ST FR (\(subtitleController.cuesCount))" : "VO + ST FR"),
+                                    vlc.isHeadphoneOutputActive ? "Casque optimisé" : nil
+                                ].compactMap { $0 }.joined(separator: " • ")
                                 if !hudSub.isEmpty {
                                     Text(hudSub)
                                         .font(.caption2)
@@ -1637,6 +1638,15 @@ struct PlayerScreen: View {
             } else if !playing {
                 hideControlsTask?.cancel()
             }
+            if vlc.durationSeconds > 30 {
+                appState.scrobblePlayback(
+                    action: playing ? "start" : "pause",
+                    item: request.preview,
+                    episodeId: activeEpisodeId,
+                    position: vlc.currentTimeSeconds,
+                    duration: vlc.durationSeconds
+                )
+            }
         }
         .onChange(of: subtitleController.nativeMKVTracks.count) { _, count in
             if count > 0, activeLanguageMode == .vostfr,
@@ -1647,6 +1657,15 @@ struct PlayerScreen: View {
         }
         .onDisappear {
             persistProgressNow()
+            if vlc.durationSeconds > 30 {
+                appState.scrobblePlayback(
+                    action: "stop",
+                    item: request.preview,
+                    episodeId: activeEpisodeId,
+                    position: vlc.currentTimeSeconds,
+                    duration: vlc.durationSeconds
+                )
+            }
             failoverTask?.cancel()
             hideControlsTask?.cancel()
             subExtractTask?.cancel()
@@ -1861,7 +1880,8 @@ struct PlayerScreen: View {
             startAtSeconds: startAt,
             languageMode: activeLanguageMode,
             hasExternalSubtitles: true,
-            audioDelayMs: appState.audioDelayMs
+            audioDelayMs: appState.audioDelayMs,
+            headphoneMode: appState.headphoneAudioMode
         )
 
         // Toujours pré-indexer les pistes ST du MKV en arrière-plan (pour bascule VF -> VOSTFR instantanée !),

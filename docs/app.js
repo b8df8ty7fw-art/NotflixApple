@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.8.1";
+  const APP_VERSION = "3.9.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -1054,9 +1054,11 @@
   // ==================== MA LISTE ====================
   function isFav(item) { return state.favs.some(f => f.id === item.id && f.type === item.type); }
   function toggleFav(item) {
-    if (isFav(item)) state.favs = state.favs.filter(f => !(f.id === item.id && f.type === item.type));
+    const removed = isFav(item);
+    if (removed) state.favs = state.favs.filter(f => !(f.id === item.id && f.type === item.type));
     else state.favs.unshift(item);
     saveState();
+    trackerPushWatchlist(item, removed).catch(() => {});
   }
   function renderMyList() {
     const grid = document.getElementById("mylist-grid");
@@ -2470,7 +2472,12 @@
     btnPlayPause.innerHTML = ICON_PLAY_SVG;
     stopSpeech();
     saveWatchProgress(realCurrentTime(), realDuration());
+    trackerScrobble("pause", realCurrentTime(), realDuration()).catch(() => {});
     showHud(false);
+  });
+
+  videoEl.addEventListener("play", () => {
+    trackerScrobble("start", realCurrentTime(), realDuration()).catch(() => {});
   });
 
   videoEl.addEventListener("timeupdate", () => {
@@ -3336,11 +3343,416 @@
     document.getElementById("nuvio-sync-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
   });
 
+  // ==================== LIAISON QR CODE & SYNCHRO TRAKT + SIMKL ====================
+  const TRAKT_AUTH_BASE = "https://auth.trakt.tv";
+  const TRAKT_API_BASE = "https://api.trakt.tv";
+  const SIMKL_API_BASE = "https://api.simkl.com";
+  const TRACKER_CREDS_KEY = "pinceflix_tracker_creds_web_v1";
+  const TRAKT_SESSION_KEY = "pinceflix_trakt_session_web_v1";
+  const SIMKL_SESSION_KEY = "pinceflix_simkl_session_web_v1";
+
+  function loadTrackerCreds() {
+    try { return Object.assign({ traktId: "", traktSecret: "", simklId: "" }, JSON.parse(localStorage.getItem(TRACKER_CREDS_KEY) || "{}")); }
+    catch { return { traktId: "", traktSecret: "", simklId: "" }; }
+  }
+  function saveTrackerCreds(c) {
+    localStorage.setItem(TRACKER_CREDS_KEY, JSON.stringify(c));
+    if (loadNuvioSession()) {
+      const rows = [];
+      if (c.traktId && c.traktSecret) rows.push({ provider: "trakt", credential_json: { client_id: c.traktId, client_secret: c.traktSecret } });
+      if (c.simklId) rows.push({ provider: "simkl", credential_json: { client_id: c.simklId } });
+      if (rows.length) {
+        const profIdx = activeProfile()?.nuvioProfileIndex || 1;
+        nuvioRpc("sync_push_provider_credentials", { p_profile_id: profIdx, p_rows: rows }).catch(() => {});
+      }
+    }
+  }
+  function loadTraktSession() { try { return JSON.parse(localStorage.getItem(TRAKT_SESSION_KEY) || "null"); } catch { return null; } }
+  function saveTraktSession(s) { if (s) localStorage.setItem(TRAKT_SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(TRAKT_SESSION_KEY); }
+  function loadSimklSession() { try { return JSON.parse(localStorage.getItem(SIMKL_SESSION_KEY) || "null"); } catch { return null; } }
+  function saveSimklSession(s) { if (s) localStorage.setItem(SIMKL_SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SIMKL_SESSION_KEY); }
+
+  function buildTrackerIds(rawId) {
+    const clean = String(rawId || "").trim();
+    if (clean.startsWith("tt")) return { imdb: clean.split(":")[0] };
+    if (clean.toLowerCase().startsWith("tmdb:")) { const n = parseInt(clean.slice(5).split(":")[0], 10); if (n > 0) return { tmdb: n }; }
+    if (clean.toLowerCase().startsWith("kitsu:")) { const n = parseInt(clean.slice(6).split(":")[0], 10); if (n > 0) return { kitsu: n }; }
+    if (clean.toLowerCase().startsWith("mal:")) { const n = parseInt(clean.slice(4).split(":")[0], 10); if (n > 0) return { mal: n }; }
+    return null;
+  }
+  function extractTrackerContentId(ids) {
+    if (!ids) return null;
+    if (ids.imdb && String(ids.imdb).startsWith("tt")) return String(ids.imdb);
+    if (ids.tmdb) return `tmdb:${ids.tmdb}`;
+    if (ids.kitsu) return `kitsu:${ids.kitsu}`;
+    if (ids.mal) return `mal:${ids.mal}`;
+    return null;
+  }
+  function parseEpSE(epId) {
+    const parts = String(epId || "").split(":");
+    if (parts.length >= 3) {
+      const s = parseInt(parts[parts.length - 2], 10), e = parseInt(parts[parts.length - 1], 10);
+      if (Number.isFinite(s) && Number.isFinite(e)) return { season: s, episode: e };
+    }
+    return null;
+  }
+
+  function updateTrackersUi(traktMsg, simklMsg) {
+    const creds = loadTrackerCreds();
+    const inTid = document.getElementById("input-trakt-id");
+    const inTsec = document.getElementById("input-trakt-secret");
+    const inSid = document.getElementById("input-simkl-id");
+    if (inTid && !inTid.value && creds.traktId) inTid.value = creds.traktId;
+    if (inTsec && !inTsec.value && creds.traktSecret) inTsec.value = creds.traktSecret;
+    if (inSid && !inSid.value && creds.simklId) inSid.value = creds.simklId;
+
+    const ts = loadTraktSession();
+    const tSt = document.getElementById("trakt-sync-status");
+    const tCred = document.getElementById("trakt-cred-fields");
+    const tQr = document.getElementById("trakt-qr-box");
+    const tBtnQr = document.getElementById("btn-trakt-qr");
+    const tBtnSync = document.getElementById("btn-trakt-sync");
+    const tBtnOut = document.getElementById("btn-trakt-logout");
+    if (ts) {
+      if (tCred) tCred.classList.add("hidden");
+      if (tQr) tQr.classList.add("hidden");
+      if (tBtnQr) tBtnQr.classList.add("hidden");
+      if (tBtnSync) tBtnSync.classList.remove("hidden");
+      if (tBtnOut) tBtnOut.classList.remove("hidden");
+      if (tSt) tSt.textContent = traktMsg || `✅ Connecté à Trakt (@${ts.username}) — suivi multi-appareils actif.`;
+    } else {
+      if (tCred) tCred.classList.remove("hidden");
+      if (tBtnQr) tBtnQr.classList.remove("hidden");
+      if (tBtnSync) tBtnSync.classList.add("hidden");
+      if (tBtnOut) tBtnOut.classList.add("hidden");
+      if (tSt && traktMsg) tSt.textContent = traktMsg;
+    }
+
+    const ss = loadSimklSession();
+    const sSt = document.getElementById("simkl-sync-status");
+    const sCred = document.getElementById("simkl-cred-fields");
+    const sQr = document.getElementById("simkl-qr-box");
+    const sBtnQr = document.getElementById("btn-simkl-qr");
+    const sBtnSync = document.getElementById("btn-simkl-sync");
+    const sBtnOut = document.getElementById("btn-simkl-logout");
+    if (ss) {
+      if (sCred) sCred.classList.add("hidden");
+      if (sQr) sQr.classList.add("hidden");
+      if (sBtnQr) sBtnQr.classList.add("hidden");
+      if (sBtnSync) sBtnSync.classList.remove("hidden");
+      if (sBtnOut) sBtnOut.classList.remove("hidden");
+      if (sSt) sSt.textContent = simklMsg || `✅ Connecté à Simkl (@${ss.username}) — films, séries & animés synchronisés.`;
+    } else {
+      if (sCred) sCred.classList.remove("hidden");
+      if (sBtnQr) sBtnQr.classList.remove("hidden");
+      if (sBtnSync) sBtnSync.classList.add("hidden");
+      if (sBtnOut) sBtnOut.classList.add("hidden");
+      if (sSt && simklMsg) sSt.textContent = simklMsg;
+    }
+  }
+
+  async function pullTrackerCredsFromNuvio() {
+    if (!loadNuvioSession()) return;
+    try {
+      const profIdx = activeProfile()?.nuvioProfileIndex || 1;
+      const rows = (await nuvioRpc("sync_pull_provider_credentials", { p_profile_id: profIdx })) || [];
+      const creds = loadTrackerCreds();
+      let changed = false;
+      for (const r of rows) {
+        const prov = String(r.provider || "").toLowerCase();
+        const cj = typeof r.credential_json === "string" ? JSON.parse(r.credential_json) : (r.credential_json || {});
+        if (prov === "trakt") {
+          if (!creds.traktId && cj.client_id) { creds.traktId = cj.client_id; changed = true; }
+          if (!creds.traktSecret && cj.client_secret) { creds.traktSecret = cj.client_secret; changed = true; }
+        } else if (prov === "simkl") {
+          if (!creds.simklId && cj.client_id) { creds.simklId = cj.client_id; changed = true; }
+        }
+      }
+      if (changed) {
+        localStorage.setItem(TRACKER_CREDS_KEY, JSON.stringify(creds));
+        updateTrackersUi();
+      }
+    } catch {}
+  }
+
+  async function trackerScrobble(action, pos, dur) {
+    if (!state.currentPreview || !Number.isFinite(dur) || dur < 30) return;
+    const ids = buildTrackerIds(state.currentPreview.id);
+    if (!ids) return;
+    const pct = Math.max(0, Math.min(100, Math.round(((pos || 0) / dur) * 1000) / 10));
+    const se = parseEpSE(state.currentEpisodeId);
+    const creds = loadTrackerCreds();
+
+    const ts = loadTraktSession();
+    if (ts?.accessToken && creds.traktId) {
+      const body = { progress: pct, app_version: APP_VERSION };
+      if (se && state.currentPreview.type !== "movie") {
+        body.show = { title: state.currentPreview.name, ids };
+        body.episode = { season: se.season, number: se.episode };
+      } else {
+        body.movie = { title: state.currentPreview.name, ids };
+      }
+      fetch(`${TRAKT_API_BASE}/scrobble/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": creds.traktId, "Authorization": `Bearer ${ts.accessToken}` },
+        body: JSON.stringify(body)
+      }).catch(() => {});
+    }
+
+    const ss = loadSimklSession();
+    if (ss?.accessToken && creds.simklId) {
+      const body = { progress: pct };
+      if (se && state.currentPreview.type !== "movie") {
+        body.show = { title: state.currentPreview.name, ids };
+        body.episode = { season: se.season, episode: se.episode };
+      } else {
+        body.movie = { title: state.currentPreview.name, ids };
+      }
+      fetch(`${SIMKL_API_BASE}/scrobble/${action}?client_id=${encodeURIComponent(creds.simklId)}&app-name=pinceflix&app-version=${APP_VERSION}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "simkl-api-key": creds.simklId, "Authorization": `Bearer ${ss.accessToken}` },
+        body: JSON.stringify(body)
+      }).catch(() => {});
+    }
+  }
+
+  async function trackerPushWatchlist(item, removed) {
+    const ids = buildTrackerIds(item?.id);
+    if (!ids) return;
+    const creds = loadTrackerCreds();
+    const key = item.type === "movie" ? "movies" : "shows";
+    const ts = loadTraktSession();
+    if (ts?.accessToken && creds.traktId) {
+      fetch(`${TRAKT_API_BASE}/sync/watchlist${removed ? "/remove" : ""}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": creds.traktId, "Authorization": `Bearer ${ts.accessToken}` },
+        body: JSON.stringify({ [key]: [{ title: item.name, ids }] })
+      }).catch(() => {});
+    }
+    const ss = loadSimklSession();
+    if (!removed && ss?.accessToken && creds.simklId) {
+      fetch(`${SIMKL_API_BASE}/sync/add-to-list?client_id=${encodeURIComponent(creds.simklId)}&app-name=pinceflix&app-version=${APP_VERSION}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "simkl-api-key": creds.simklId, "Authorization": `Bearer ${ss.accessToken}` },
+        body: JSON.stringify({ [key]: [{ to: "plantowatch", title: item.name, ids }] })
+      }).catch(() => {});
+    }
+  }
+
+  async function mergeTrackerPlayback(items) {
+    if (!items.length) return;
+    let changed = false;
+    const base = activeProfile() ? baseUrl(activeProfile().manifestUrl) : "";
+    for (const p of items.slice(0, 20)) {
+      const key = `${p.type}:${p.id}`;
+      const existing = state.history.find(h => h.key === key);
+      if (existing && (existing.updatedAt || 0) >= p.updatedAt) continue;
+      const dur = existing?.duration || (p.type === "movie" ? 6600 : 1800);
+      const pos = Math.max(15, (p.progress / 100) * dur);
+      let meta = existing?.item || await resolveHistoryMeta(p.type, p.id, base);
+      meta = meta || { id: p.id, type: p.type, name: p.title || p.id };
+      const epId = (p.type !== "movie" && p.season != null && p.episode != null) ? `${p.id}:${p.season}:${p.episode}` : null;
+      const epTitle = (p.season != null && p.episode != null) ? `S${String(p.season).padStart(2, "0")}E${String(p.episode).padStart(2, "0")}` : null;
+      state.history = [{ key, item: meta, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: p.updatedAt }, ...state.history.filter(h => h.key !== key)].slice(0, 20);
+      changed = true;
+    }
+    if (changed) {
+      state.history.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      saveState();
+      const oldCw = document.getElementById("continue-watching-row");
+      const newCw = renderContinueWatchingRow();
+      if (oldCw && newCw) oldCw.replaceWith(newCw);
+    }
+  }
+
+  async function syncTraktNow() {
+    const ts = loadTraktSession();
+    const creds = loadTrackerCreds();
+    if (!ts?.accessToken || !creds.traktId) return;
+    try {
+      const r = await fetch(`${TRAKT_API_BASE}/sync/playback?limit=30`, {
+        headers: { "trakt-api-version": "2", "trakt-api-key": creds.traktId, "Authorization": `Bearer ${ts.accessToken}` }
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const arr = await r.json();
+      const items = [];
+      for (const row of (arr || [])) {
+        const pct = Number(row.progress || 0);
+        if (pct < 1 || pct >= 94) continue;
+        const tsMs = Date.parse(row.paused_at || "") || Date.now();
+        if (row.type === "movie" && row.movie) {
+          const cid = extractTrackerContentId(row.movie.ids);
+          if (cid) items.push({ id: cid, type: "movie", title: row.movie.title, progress: pct, updatedAt: tsMs });
+        } else if (row.type === "episode" && row.show && row.episode) {
+          const cid = extractTrackerContentId(row.show.ids);
+          if (cid) items.push({ id: cid, type: "series", title: row.show.title, season: row.episode.season, episode: row.episode.number, progress: pct, updatedAt: tsMs });
+        }
+      }
+      await mergeTrackerPlayback(items);
+      const nowTxt = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      updateTrackersUi(`✅ Synchronisé avec Trakt (@${ts.username} • ${items.length} en cours • ${nowTxt})`, null);
+    } catch (e) {
+      updateTrackersUi(`⚠️ Synchro Trakt : ${e.message || e}`, null);
+    }
+  }
+
+  async function syncSimklNow() {
+    const ss = loadSimklSession();
+    const creds = loadTrackerCreds();
+    if (!ss?.accessToken || !creds.simklId) return;
+    try {
+      const r = await fetch(`${SIMKL_API_BASE}/sync/playback?client_id=${encodeURIComponent(creds.simklId)}&app-name=pinceflix&app-version=${APP_VERSION}`, {
+        headers: { "simkl-api-key": creds.simklId, "Authorization": `Bearer ${ss.accessToken}` }
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const arr = await r.json();
+      const items = [];
+      for (const row of (arr || [])) {
+        const pct = Number(row.progress || 0);
+        if (pct < 1 || pct >= 94) continue;
+        const tsMs = Date.parse(row.paused_at || "") || Date.now();
+        if (row.type === "movie" && row.movie) {
+          const cid = extractTrackerContentId(row.movie.ids);
+          if (cid) items.push({ id: cid, type: "movie", title: row.movie.title, progress: pct, updatedAt: tsMs });
+        } else if ((row.show || row.anime) && row.episode) {
+          const sh = row.show || row.anime;
+          const cid = extractTrackerContentId(sh.ids);
+          if (cid) items.push({ id: cid, type: "series", title: sh.title, season: row.episode.season || 1, episode: row.episode.episode || row.episode.number, progress: pct, updatedAt: tsMs });
+        }
+      }
+      await mergeTrackerPlayback(items);
+      const nowTxt = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      updateTrackersUi(null, `✅ Synchronisé avec Simkl (@${ss.username} • ${items.length} en cours • ${nowTxt})`);
+    } catch (e) {
+      updateTrackersUi(null, `⚠️ Synchro Simkl : ${e.message || e}`);
+    }
+  }
+
+  let traktQrTimer = null, simklQrTimer = null;
+  function stopTraktQr() { if (traktQrTimer) { clearInterval(traktQrTimer); traktQrTimer = null; } }
+  function stopSimklQr() { if (simklQrTimer) { clearInterval(simklQrTimer); simklQrTimer = null; } }
+
+  document.getElementById("btn-trakt-qr")?.addEventListener("click", async () => {
+    stopTraktQr();
+    const cid = (document.getElementById("input-trakt-id")?.value || "").trim();
+    const csec = (document.getElementById("input-trakt-secret")?.value || "").trim();
+    if (!cid || !csec) { updateTrackersUi("Renseignez votre Trakt Client ID et Client Secret (trakt.tv/oauth/applications).", null); return; }
+    const creds = loadTrackerCreds();
+    creds.traktId = cid; creds.traktSecret = csec;
+    saveTrackerCreds(creds);
+    updateTrackersUi("Génération du QR Code Trakt...", null);
+    try {
+      const r = await fetch(`${TRAKT_AUTH_BASE}/oauth/device/code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": cid },
+        body: JSON.stringify({ client_id: cid })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.device_code || !d.user_code) throw new Error(`HTTP ${r.status}`);
+      const verUrl = d.verification_url || "https://trakt.tv/activate";
+      const qrUrl = `${verUrl}${verUrl.includes("?") ? "&" : "?"}code=${encodeURIComponent(d.user_code)}`;
+      document.getElementById("trakt-qr-img").src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(qrUrl)}`;
+      document.getElementById("trakt-qr-code").textContent = d.user_code;
+      document.getElementById("trakt-qr-link").href = qrUrl;
+      document.getElementById("trakt-qr-box").classList.remove("hidden");
+      updateTrackersUi(`QR Code Trakt prêt (${d.user_code}) — en attente d'autorisation...`, null);
+
+      let ticks = 0;
+      const everyMs = Math.max(4000, (d.interval || 5) * 1000);
+      traktQrTimer = setInterval(async () => {
+        ticks += 1;
+        if (ticks > 120) { stopTraktQr(); updateTrackersUi("QR Code Trakt expiré.", null); return; }
+        try {
+          const pr = await fetch(`${TRAKT_AUTH_BASE}/oauth/device/token`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": cid },
+            body: JSON.stringify({ code: d.device_code, client_id: cid, client_secret: csec })
+          });
+          if (pr.ok) {
+            stopTraktQr();
+            const td = await pr.json();
+            let username = "Compte Trakt";
+            try {
+              const ur = await fetch(`${TRAKT_API_BASE}/users/settings`, {
+                headers: { "trakt-api-version": "2", "trakt-api-key": cid, "Authorization": `Bearer ${td.access_token}` }
+              });
+              if (ur.ok) { const u = await ur.json(); username = u?.user?.username || u?.user?.name || username; }
+            } catch {}
+            saveTraktSession({ accessToken: td.access_token, refreshToken: td.refresh_token || "", username });
+            updateTrackersUi(`✅ Connecté à Trakt (@${username}) !`, null);
+            syncTraktNow();
+          } else if (pr.status === 410 || pr.status === 418) {
+            stopTraktQr();
+            updateTrackersUi("Code Trakt expiré ou refusé.", null);
+          }
+        } catch {}
+      }, everyMs);
+    } catch (e) {
+      updateTrackersUi(`❌ Erreur Trakt : ${e.message || e}`, null);
+    }
+  });
+  document.getElementById("btn-trakt-sync")?.addEventListener("click", () => syncTraktNow());
+  document.getElementById("btn-trakt-logout")?.addEventListener("click", () => { stopTraktQr(); saveTraktSession(null); updateTrackersUi("Déconnecté de Trakt.", null); });
+
+  document.getElementById("btn-simkl-qr")?.addEventListener("click", async () => {
+    stopSimklQr();
+    const sid = (document.getElementById("input-simkl-id")?.value || "").trim();
+    if (!sid) { updateTrackersUi(null, "Renseignez votre Simkl Client ID (simkl.com/settings/developer)."); return; }
+    const creds = loadTrackerCreds();
+    creds.simklId = sid;
+    saveTrackerCreds(creds);
+    updateTrackersUi(null, "Génération du QR Code Simkl...");
+    try {
+      const r = await fetch(`${SIMKL_API_BASE}/oauth/pin?client_id=${encodeURIComponent(sid)}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=${APP_VERSION}`);
+      const d = await r.json();
+      if (!r.ok || !d.user_code) throw new Error(`HTTP ${r.status}`);
+      const verUrl = d.verification_url || d.verification_uri || "https://simkl.com/pin";
+      const qrUrl = `${verUrl}${verUrl.includes("?") ? "&" : "?"}code=${encodeURIComponent(d.user_code)}`;
+      document.getElementById("simkl-qr-img").src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(qrUrl)}`;
+      document.getElementById("simkl-qr-code").textContent = d.user_code;
+      document.getElementById("simkl-qr-link").href = qrUrl;
+      document.getElementById("simkl-qr-box").classList.remove("hidden");
+      updateTrackersUi(null, `QR Code Simkl prêt (${d.user_code}) — en attente d'autorisation...`);
+
+      let ticks = 0;
+      const everyMs = Math.max(4000, (d.interval || 5) * 1000);
+      simklQrTimer = setInterval(async () => {
+        ticks += 1;
+        if (ticks > 150) { stopSimklQr(); updateTrackersUi(null, "QR Code Simkl expiré."); return; }
+        try {
+          const pr = await fetch(`${SIMKL_API_BASE}/oauth/pin/${encodeURIComponent(d.user_code)}?client_id=${encodeURIComponent(sid)}&app-name=pinceflix&app-version=${APP_VERSION}`);
+          const pd = await pr.json();
+          if (String(pd.result || "").toUpperCase() === "OK" && pd.access_token) {
+            stopSimklQr();
+            let username = "Compte Simkl";
+            try {
+              const ur = await fetch(`${SIMKL_API_BASE}/users/settings?client_id=${encodeURIComponent(sid)}&app-name=pinceflix&app-version=${APP_VERSION}`, {
+                method: "POST",
+                headers: { "simkl-api-key": sid, "Authorization": `Bearer ${pd.access_token}` }
+              });
+              if (ur.ok) { const u = await ur.json(); username = u?.user?.name || username; }
+            } catch {}
+            saveSimklSession({ accessToken: pd.access_token, username });
+            updateTrackersUi(null, `✅ Connecté à Simkl (@${username}) !`);
+            syncSimklNow();
+          }
+        } catch {}
+      }, everyMs);
+    } catch (e) {
+      updateTrackersUi(null, `❌ Erreur Simkl : ${e.message || e}`);
+    }
+  });
+  document.getElementById("btn-simkl-sync")?.addEventListener("click", () => syncSimklNow());
+  document.getElementById("btn-simkl-logout")?.addEventListener("click", () => { stopSimklQr(); saveSimklSession(null); updateTrackersUi(null, "Déconnecté de Simkl."); });
+
   applySubtitleBannerSize();
   updateVoiceOverSeekButtons();
   updateNuvioUi();
+  updateTrackersUi();
   initGatewayAutoConfig();
   showProfileScreen(false);
   checkForAppUpdate(false);
-  if (loadNuvioSession()) nuvioSyncAll(true).catch(() => {});
+  if (loadNuvioSession()) nuvioSyncAll(true).then(() => pullTrackerCredsFromNuvio()).catch(() => {});
+  if (loadTraktSession()) syncTraktNow().catch(() => {});
+  if (loadSimklSession()) syncSimklNow().catch(() => {});
 })();

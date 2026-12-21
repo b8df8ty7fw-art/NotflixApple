@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.8.1" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.8.1" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.8.1" />
-  <link rel="stylesheet" href="styles.css?v=3.8.1" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.9.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.9.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.9.0" />
+  <link rel="stylesheet" href="styles.css?v=3.9.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
   <div id="vo-live" lang="fr" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.8.1" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.9.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -240,6 +240,48 @@
           </div>
         </div>
 
+        <h2 class="section-heading">Liaison Trakt par QR Code (Multi-appareils)</h2>
+        <div class="settings-card">
+          <div id="trakt-sync-status" class="status-text">Non connecté — liez Trakt par QR Code pour synchroniser votre progression et Ma liste sur iPhone, iPad, Apple TV, Mac et Web.</div>
+          <div id="trakt-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+            <img id="trakt-qr-img" src="" alt="QR Code connexion Trakt" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
+            <div id="trakt-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
+            <a id="trakt-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir trakt.tv/activate</a>
+            <div id="trakt-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis autorisez Pinceflix…</div>
+          </div>
+          <div id="trakt-cred-fields">
+            <label class="field-label" for="input-trakt-id">Trakt Client ID (trakt.tv/oauth/applications)</label>
+            <input id="input-trakt-id" class="input" type="text" placeholder="Collez votre Trakt Client ID" autocomplete="off" />
+            <label class="field-label" for="input-trakt-secret">Trakt Client Secret</label>
+            <input id="input-trakt-secret" class="input" type="password" placeholder="Collez votre Trakt Client Secret" autocomplete="off" />
+          </div>
+          <div class="modal-actions">
+            <button id="btn-trakt-qr" class="btn-primary" type="button">Lier Trakt par QR Code</button>
+            <button id="btn-trakt-sync" class="btn-secondary hidden" type="button">Synchroniser Trakt</button>
+            <button id="btn-trakt-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+          </div>
+        </div>
+
+        <h2 class="section-heading">Liaison Simkl par QR Code (Films, Séries &amp; Animés)</h2>
+        <div class="settings-card">
+          <div id="simkl-sync-status" class="status-text">Non connecté — liez Simkl par QR Code pour un suivi universel films, séries et animés sur tous vos appareils.</div>
+          <div id="simkl-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+            <img id="simkl-qr-img" src="" alt="QR Code connexion Simkl" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
+            <div id="simkl-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
+            <a id="simkl-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir simkl.com/pin</a>
+            <div id="simkl-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis entrez le code sur Simkl…</div>
+          </div>
+          <div id="simkl-cred-fields">
+            <label class="field-label" for="input-simkl-id">Simkl Client ID (simkl.com/settings/developer)</label>
+            <input id="input-simkl-id" class="input" type="text" placeholder="Collez votre Simkl Client ID" autocomplete="off" />
+          </div>
+          <div class="modal-actions">
+            <button id="btn-simkl-qr" class="btn-primary" type="button">Lier Simkl par QR Code</button>
+            <button id="btn-simkl-sync" class="btn-secondary hidden" type="button">Synchroniser Simkl</button>
+            <button id="btn-simkl-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+          </div>
+        </div>
+
         <h2 class="section-heading">Profil actif</h2>
         <div class="settings-card">
           <div id="settings-profile-info" class="status-text"></div>
@@ -252,7 +294,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v3.8.1</div>
+          <div id="update-status" class="status-text">Version installée : v3.9.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -434,6 +476,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.8.1"></script>
+  <script src="app.js?v=3.9.0"></script>
 </body>
 </html>
