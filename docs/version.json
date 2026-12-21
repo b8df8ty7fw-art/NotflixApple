@@ -1,8 +1,8 @@
 {
-  "version": "3.16.0",
-  "build": 49,
+  "version": "3.17.0",
+  "build": 50,
   "releaseDate": "2026-12-21",
-  "notes": "v3.16.0 : Correction définitive de l'écran noir du carrousel Top Shelf sur Apple TV 4K (stockage tvOS dans Library/Caches/TopShelf, suppression de UserDefaults(suiteName:) qui bloquait cfprefsd, pré-cache local des bannières JPEG pour affichage instantané et bascule sur loadTopShelfContent(completionHandler:) strictement lié au profil principal Yanis).",
+  "notes": "v3.17.0 : Correctif critique VoiceOver Apple TV (suppression de setPreferredOutputNumberOfChannels et des reconfigurations AVAudioSession sur routeChangeNotification qui bloquaient audiomxd/VoiceOver dans tout tvOS au lancement d'un épisode, plus protection anti-flood des annonces VoiceOver).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

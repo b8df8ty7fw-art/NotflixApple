@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.16.0",
-          "date": "2026-12-21T15:15:00+01:00",
-          "localizedDescription": "v3.16.0 : Correction définitive de l'écran noir du carrousel Top Shelf Apple TV 4K (Library/Caches/TopShelf + bannières pré-cachées + profil principal Yanis).",
+          "version": "3.17.0",
+          "date": "2026-12-21T15:50:00+01:00",
+          "localizedDescription": "v3.17.0 : Correctif critique stabilité VoiceOver Apple TV / iOS (suppression des conflits AVAudioSession CoreAudio avec VLCKit au lancement des épisodes).",
           "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
           "size": 49930000,
           "minOSVersion": "17.0"

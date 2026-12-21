@@ -161,13 +161,7 @@ final class SubtitleVoiceController: ObservableObject {
     @Published var isLoadingSubtitles: Bool = false
     @Published var statusMessage: String = ""
     @Published var isReadingEnabled: Bool = true
-    @Published var readMode: SubtitleReadMode = .voiceOver {
-        didSet {
-            if oldValue != readMode {
-                configureAudioSession()
-            }
-        }
-    }
+    @Published var readMode: SubtitleReadMode = .voiceOver
     @Published var speechRate: Float = 0.54
     @Published var timeOffset: Double = 0.0
     @Published var nativeMKVTracks: [MKVSubtitleTrackInfo] = []
@@ -177,29 +171,17 @@ final class SubtitleVoiceController: ObservableObject {
     private var nativeMKVCuesByTrack: [Int: [SubtitleCue]] = [:]
     private let mkvStreamer = MKVSubtitleStreamer()
     private var lastSpokenCueId: Int?
+    private var lastSpokenAt: Date = .distantPast
+    private var lastSpokenText: String = ""
+    private var hasConfiguredAudioSession: Bool = false
     private let synthesizer = AVSpeechSynthesizer()
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
     private var growingRefreshTask: Task<Void, Never>?
-    private var routeObserver: NSObjectProtocol?
 
-    init() {
-        routeObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.routeChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.configureAudioSession()
-            }
-        }
-    }
+    init() {}
 
-    deinit {
-        if let obs = routeObserver {
-            NotificationCenter.default.removeObserver(obs)
-        }
-    }
+    deinit {}
 
     func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float, offset: Double = 0.0) {
         self.isReadingEnabled = enabled
@@ -377,11 +359,14 @@ final class SubtitleVoiceController: ObservableObject {
     }
 
     func prepareAudioSession() {
+        guard !hasConfiguredAudioSession else { return }
+        hasConfiguredAudioSession = true
         configureAudioSession()
     }
 
     func resetSpokenTracking() {
         lastSpokenCueId = nil
+        lastSpokenText = ""
     }
 
     func updateExternalTime(seconds: Double, isPlaying: Bool) {
@@ -400,40 +385,18 @@ final class SubtitleVoiceController: ObservableObject {
     }
 
     private func configureAudioSession() {
+        // CRITIQUE STABILITÉ VOICEOVER APPLE TV (tvOS + HomePod / HDMI / AirPods) :
+        // 1) Ne JAMAIS appeler `setPreferredOutputNumberOfChannels(...)` : forcer le nombre de canaux CoreAudio
+        //    pendant l'ouverture de VLCKit corrompt le bus audio `audiomxd` et coupe VoiceOver dans TOUT tvOS jusqu'au redémarrage !
+        // 2) Ne JAMAIS rappeler `setCategory`/`setActive` depuis `routeChangeNotification` ni en cours de lecture VLCKit.
+        // 3) Toujours utiliser `.playback` + `.moviePlayback` + `[.mixWithOthers]` (jamais `.duckOthers`, jamais de reconfiguration concurrente) :
+        //    exactement la configuration saine et stable de v3.4–v3.8 où VoiceOver lisait parfaitement sans jamais se couper !
         do {
             let session = AVAudioSession.sharedInstance()
-            let isHeadphones = AudioOutputRouteHelper.isHeadphoneRoute()
-
-            // CRITIQUE QUALITÉ CASQUE / AIRPODS :
-            // - En mode VoiceOver (par défaut) : VoiceOver passe sur le canal système Accessibilité et
-            //   n'a PAS besoin de `.mixWithOthers`. Retirer `.mixWithOthers` + utiliser `.longFormVideo`
-            //   rend la pleine qualité stéréo / Audio Spatial Apple sur AirPods & casques Bluetooth
-            //   (sans jamais rétrograder en profil mains-libres HFP 8 kHz ni brider la dynamique).
-            // - En mode Synthèse FR (AVSpeechSynthesizer) : `.mixWithOthers` (jamais `.duckOthers`).
-            if readMode == .frenchSpeech {
-                try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-            } else {
-                #if os(iOS)
-                try session.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
-                #else
-                // Sur Apple TV (tvOS), `.mixWithOthers` garantit que les annonces VoiceOver FR ne sont JAMAIS bloquées par VLCKit
-                try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-                #endif
-            }
-
-            // Force 2 canaux propres sur casque/Bluetooth (évite la perte du canal central 5.1)
-            // tout en préservant le multicanal HDMI sur TV / Home Cinéma.
-            let maxCh = session.maximumOutputNumberOfChannels
-            if maxCh > 0 {
-                let targetCh = isHeadphones ? min(2, maxCh) : maxCh
-                try? session.setPreferredOutputNumberOfChannels(targetCh)
-            }
-
+            try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
-            // Repli sûr sans bloquer la lecture
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
-            try? AVAudioSession.sharedInstance().setActive(true)
+            // Non-fatal
         }
     }
 
@@ -487,12 +450,25 @@ final class SubtitleVoiceController: ObservableObject {
     }
 
     private func speak(_ text: String) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        let now = Date()
+        if cleaned == lastSpokenText && now.timeIntervalSince(lastSpokenAt) < 3.0 {
+            return
+        }
+        // Protection anti-flood IPC VoiceOver (évite tout engorgement sur pistes ASS animés à effets rapides)
+        if readMode == .voiceOver && now.timeIntervalSince(lastSpokenAt) < 0.25 {
+            return
+        }
+        lastSpokenAt = now
+        lastSpokenText = cleaned
+
         switch readMode {
         case .voiceOver:
             // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans file bloquante ni latence
             if UIAccessibility.isVoiceOverRunning {
                 let attributed = NSAttributedString(
-                    string: text,
+                    string: cleaned,
                     attributes: [
                         .accessibilitySpeechLanguage: "fr-FR",
                         .accessibilitySpeechQueueAnnouncement: false
@@ -501,7 +477,7 @@ final class SubtitleVoiceController: ObservableObject {
                 UIAccessibility.post(notification: .announcement, argument: attributed)
             }
         case .frenchSpeech:
-            speakWithSynthesizer(text)
+            speakWithSynthesizer(cleaned)
         }
     }
 

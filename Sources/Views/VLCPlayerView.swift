@@ -65,16 +65,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.isShutDown else { return }
-                let hp = AudioOutputRouteHelper.isHeadphoneRoute()
-                self.isHeadphoneOutputActive = hp
-                // Réassure un volume propre et un nombre de canaux cohérent lors d'un branchement casque en pleine lecture
-                let session = AVAudioSession.sharedInstance()
-                let maxCh = session.maximumOutputNumberOfChannels
-                if maxCh > 0 {
-                    try? session.setPreferredOutputNumberOfChannels(hp ? min(2, maxCh) : maxCh)
-                }
-                self.mediaPlayer.audio?.isMuted = false
-                self.mediaPlayer.audio?.volume = 100
+                // Lecture seule du statut casque (NE JAMAIS modifier AVAudioSession ni setPreferredOutputNumberOfChannels ici :
+                // modifier CoreAudio en pleine initialisation VLCKit coupe VoiceOver sur tout tvOS jusqu'au redémarrage !)
+                self.isHeadphoneOutputActive = AudioOutputRouteHelper.isHeadphoneRoute()
             }
         }
     }

@@ -2151,7 +2151,6 @@ struct PlayerScreen: View {
                                 userManuallyPickedSubtitle = true
                                 activeSelectedSub = nil
                                 vlc.disableEmbeddedSubtitles()
-                                subtitleController.prepareAudioSession()
                                 subtitleController.isReadingEnabled = appState.autoReadSubtitles
                                 subtitleController.selectNativeMKVTrack(mkvSub.trackNumber)
                                 avSheetFallbackNotice = nil
@@ -2174,7 +2173,6 @@ struct PlayerScreen: View {
                                 userManuallyPickedSubtitle = true
                                 activeSelectedSub = extSub
                                 vlc.disableEmbeddedSubtitles()
-                                subtitleController.prepareAudioSession()
                                 subtitleController.isReadingEnabled = appState.autoReadSubtitles
                                 Task { await subtitleController.load(from: extSub.url, isGrowingVTT: extSub.id.hasPrefix("mkv_")) }
                                 avSheetFallbackNotice = nil
@@ -2380,7 +2378,6 @@ struct PlayerScreen: View {
                     ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
                     activeSelectedSub = nil
                     vlc.disableEmbeddedSubtitles()
-                    subtitleController.prepareAudioSession()
                     subtitleController.isReadingEnabled = appState.autoReadSubtitles
                     subtitleController.selectNativeMKVTrack(frMkv.trackNumber)
                 }
@@ -2811,7 +2808,6 @@ struct PlayerScreen: View {
             subtitleController.clearSubtitles()
         } else {
             vlc.disableEmbeddedSubtitles()
-            subtitleController.prepareAudioSession()
             subtitleController.resetSpokenTracking()
             subtitleController.isReadingEnabled = appState.autoReadSubtitles
             // 1) Priorité absolue aux sous-titres français COMPLETS extraits du MKV (synchro 100 % exacte pour VoiceOver)
