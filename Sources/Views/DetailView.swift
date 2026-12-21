@@ -974,6 +974,8 @@ struct PlayerScreen: View {
     @State private var currentIndex: Int = 0
     @State private var triedCount: Int = 0
     @State private var statusMessage: String = ""
+    @State private var langToastText: String = ""
+    @State private var langToastTask: Task<Void, Never>?
     @State private var showSourcesSheet = false
     @State private var showAvSheet = false
     @State private var showControls = true
@@ -1109,6 +1111,24 @@ struct PlayerScreen: View {
                     .padding(20)
                     .background(Color.black.opacity(0.65))
                     .clipShape(Circle())
+            }
+
+            // Toast discret lors du changement VF ↔ VOSTFR (disparaît seul après 1,8s)
+            if !langToastText.isEmpty {
+                VStack {
+                    Text(langToastText)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color.black.opacity(0.84))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                        .padding(.top, 28)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
 
             // Sous-titres haute lisibilité (toujours propres et dégagés en plein écran)
@@ -1282,20 +1302,20 @@ struct PlayerScreen: View {
                             #endif
 
                             HStack(spacing: 28) {
-                                // Bascule directe 1 clic VF ↔ VOSTFR (coupe automatiquement les ST en VF, active VO + ST FR en VOSTFR)
+                                // Unique bouton VF / VOSTFR (1 clic pour basculer instantanément, coupe automatiquement les ST en VF)
                                 Button {
                                     let nextMode: PlaybackLanguageMode = (activeLanguageMode == .vf) ? .vostfr : .vf
-                                    applyPlayerLanguageMode(nextMode)
+                                    applyPlayerLanguageMode(nextMode, showToast: true)
                                     scheduleAutoHideControls()
                                 } label: {
                                     VStack(spacing: 4) {
                                         Image(systemName: activeLanguageMode == .vf ? "speaker.wave.2.fill" : "captions.bubble.fill")
                                             .font(.title3)
-                                        Text(activeLanguageMode.shortLabel)
+                                        Text(activeLanguageMode == .vf ? "VF → VOSTFR" : "VOSTFR → VF")
                                             .font(.caption2.weight(.bold))
                                     }
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 14)
                                     .padding(.vertical, 6)
                                 }
                                 #if os(tvOS)
@@ -1305,26 +1325,6 @@ struct PlayerScreen: View {
                                 .buttonStyle(.plain)
                                 #endif
                                 .accessibilityLabel("Mode actuel \(activeLanguageMode.shortLabel). Appuyez pour passer en \(activeLanguageMode == .vf ? "VOSTFR" : "VF")")
-
-                                Button {
-                                    showAvSheet = true
-                                } label: {
-                                    VStack(spacing: 4) {
-                                        Image(systemName: "captions.bubble")
-                                            .font(.title3)
-                                        Text("VF / VOSTFR")
-                                            .font(.caption2.weight(.semibold))
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                }
-                                #if os(tvOS)
-                                .buttonStyle(.bordered)
-                                #else
-                                .buttonStyle(.plain)
-                                #endif
-                                .accessibilityLabel("Choisir entre VF et VOSTFR et régler VoiceOver")
 
                                 if let nextEp = nextEpisode {
                                     Button {
@@ -1631,6 +1631,13 @@ struct PlayerScreen: View {
                 }
             }
         }
+        .onChange(of: vlc.isPlaying) { _, playing in
+            if playing && showControls {
+                scheduleAutoHideControls()
+            } else if !playing {
+                hideControlsTask?.cancel()
+            }
+        }
         .onChange(of: subtitleController.nativeMKVTracks.count) { _, count in
             if count > 0, activeLanguageMode == .vostfr,
                subtitleController.selectedNativeMKVTrackNumber == nil,
@@ -1644,6 +1651,7 @@ struct PlayerScreen: View {
             hideControlsTask?.cancel()
             subExtractTask?.cancel()
             seekFlashHideTask?.cancel()
+            langToastTask?.cancel()
             vlc.shutdown()
             subtitleController.detach()
         }
@@ -1701,13 +1709,13 @@ struct PlayerScreen: View {
         .clipShape(Circle())
     }
 
+    /// Masque automatiquement l'interface du lecteur après 4,5 secondes d'inactivité (même avec VoiceOver actif !)
     private func scheduleAutoHideControls() {
         hideControlsTask?.cancel()
-        guard !UIAccessibility.isVoiceOverRunning else { return }
         #if os(tvOS)
         let delayNs: UInt64 = 4_500_000_000
         #else
-        let delayNs: UInt64 = 3_500_000_000
+        let delayNs: UInt64 = 4_000_000_000
         #endif
         hideControlsTask = Task {
             try? await Task.sleep(nanoseconds: delayNs)
@@ -1786,9 +1794,28 @@ struct PlayerScreen: View {
     /// Applique immédiatement le choix VF ou VOSTFR (toutes langues VO) :
     /// - En VF : audio français + coupure automatique de TOUS les sous-titres (visuels + VoiceOver)
     /// - En VOSTFR : audio VO (japonais, coréen, anglais...) + activation automatique des sous-titres FR VoiceOver
-    private func applyPlayerLanguageMode(_ mode: PlaybackLanguageMode) {
+    private func applyPlayerLanguageMode(_ mode: PlaybackLanguageMode, showToast: Bool = false) {
         let applied = vlc.applyLanguageMode(mode)
         applySubtitleStateForMode(applied)
+        if showToast {
+            let msg: String
+            if mode == .vf && applied == .vostfr {
+                msg = "VOSTFR (aucune piste VF sur cette source)"
+            } else if applied == .vf {
+                msg = "VF — Français (sous-titres coupés)"
+            } else {
+                msg = "VOSTFR — VO + Sous-titres FR"
+            }
+            withAnimation(.easeOut(duration: 0.15)) { langToastText = msg }
+            langToastTask?.cancel()
+            langToastTask = Task {
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    withAnimation(.easeOut(duration: 0.25)) { langToastText = "" }
+                }
+            }
+        }
     }
 
     private func applySubtitleStateForMode(_ mode: PlaybackLanguageMode) {
@@ -1833,7 +1860,8 @@ struct PlayerScreen: View {
             url: url,
             startAtSeconds: startAt,
             languageMode: activeLanguageMode,
-            hasExternalSubtitles: true
+            hasExternalSubtitles: true,
+            audioDelayMs: appState.audioDelayMs
         )
 
         // Toujours pré-indexer les pistes ST du MKV en arrière-plan (pour bascule VF -> VOSTFR instantanée !),

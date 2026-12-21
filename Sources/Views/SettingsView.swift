@@ -303,6 +303,21 @@ struct SettingsView: View {
                     .onChange(of: appState.playbackLanguageMode) { _, _ in
                         appState.saveAccessibilitySettings()
                     }
+
+                    Picker("Calibration synchro audio/vidéo", selection: $appState.audioDelayMs) {
+                        Text("-200 ms").tag(-200)
+                        Text("-150 ms").tag(-150)
+                        Text("-100 ms").tag(-100)
+                        Text("-50 ms").tag(-50)
+                        Text("0 ms (Calibré — recommandé)").tag(0)
+                        Text("+50 ms").tag(50)
+                        Text("+100 ms").tag(100)
+                        Text("+150 ms").tag(150)
+                        Text("+200 ms").tag(200)
+                    }
+                    .onChange(of: appState.audioDelayMs) { _, _ in
+                        appState.saveAccessibilitySettings()
+                    }
                 }
 
                 Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {

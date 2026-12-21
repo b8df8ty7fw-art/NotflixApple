@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.8.0",
-          "date": "2026-12-21T00:45:00+01:00",
-          "localizedDescription": "v3.8.0 : Mode 2 choix VF / VOSTFR universel (coupure auto des ST en VF), Lecture/Pause instantané, focus direct sur Lecture/Reprendre et nom Pinceflix unifié sur tous les appareils Apple.",
+          "version": "3.8.1",
+          "date": "2026-12-21T01:08:00+01:00",
+          "localizedDescription": "v3.8.1 : Unique bouton VF/VOSTFR dans le lecteur, disparition automatique de l'interface après 4,5s (même avec VoiceOver) et synchro audio/vidéo parfaitement calibrée.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
           "size": 47027910,
           "minOSVersion": "17.0"

@@ -45,7 +45,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         url: URL,
         startAtSeconds: Double = 0,
         languageMode: PlaybackLanguageMode = .vf,
-        hasExternalSubtitles: Bool = true
+        hasExternalSubtitles: Bool = true,
+        audioDelayMs: Int = 0
     ) {
         isShutDown = false
         mediaPlayer.delegate = self
@@ -66,15 +67,15 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         self.disableEmbeddedSubsByDefault = hasExternalSubtitles || (languageMode == .vf)
 
         let media = VLCMedia(url: url)
-        // Décodage matériel VideoToolbox 4K HDR + tampon réactif (900 ms) pour Lecture/Pause instantané
+        // Calibration audio/vidéo optimale (sans clock-jitter=0 qui désactivait la compensation de dérive A/V) + VideoToolbox 4K HDR
         media.addOptions([
-            "network-caching": 900,
+            "network-caching": 1200,
             "http-reconnect": true,
             "avcodec-hw": "any",
-            "videotoolbox": true,
-            "clock-jitter": 0
+            "videotoolbox": true
         ])
         mediaPlayer.media = media
+        mediaPlayer.currentAudioPlaybackDelay = audioDelayMs * 1000
         mediaPlayer.play()
     }
 

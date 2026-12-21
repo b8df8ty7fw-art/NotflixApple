@@ -1,8 +1,8 @@
 {
-  "version": "3.8.0",
-  "build": 40,
+  "version": "3.8.1",
+  "build": 41,
   "releaseDate": "2026-12-21",
-  "notes": "v3.8.0 : Mode 2 choix universels VF (sous-titres coupés auto) / VOSTFR (toute VO : japonais, coréen, anglais... + ST FR VoiceOver), bouton Lecture/Pause instantané sans double-déclenchement, focus immédiat sur Lecture/Reprendre (jamais sur Ma liste) et renommage complet Pinceflix sur iOS, iPadOS, macOS et tvOS.",
+  "notes": "v3.8.1 : Interface lecteur épurée avec un seul bouton direct VF/VOSTFR, masquage automatique du HUD après 4,5 secondes (même avec VoiceOver actif) et calibration précise de la synchronisation audio/vidéo (suppression de clock-jitter=0 + réglage de délai A/V dans Mon Pinceflix).",
   "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",

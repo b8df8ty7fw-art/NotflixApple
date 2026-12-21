@@ -61,6 +61,7 @@ final class AppState: ObservableObject {
     @Published var subtitleReadMode: SubtitleReadMode = .voiceOver
     @Published var subtitleSpeechRate: Float = 0.54
     @Published var subtitleFontScale: Double = 1.15
+    @Published var audioDelayMs: Int = 0
     @Published var showProfilePicker: Bool = true
     @Published var showIntroNow: Bool = true
     @Published var pendingDeepLink: DeepLinkTarget?
@@ -91,6 +92,7 @@ final class AppState: ObservableObject {
     private let voMigratedV31Key = "notflix_apple_vo_migrated_v31"
     private let speechRateKey = "notflix_apple_speech_rate_v1"
     private let subScaleKey = "notflix_apple_sub_scale_v1"
+    private let audioDelayKey = "notflix_apple_audio_delay_ms_v1"
 
     init() {
         loadSaved()
@@ -210,6 +212,9 @@ final class AppState: ObservableObject {
         if savedScale > 0 {
             subtitleFontScale = savedScale
         }
+        if UserDefaults.standard.object(forKey: audioDelayKey) != nil {
+            audioDelayMs = UserDefaults.standard.integer(forKey: audioDelayKey)
+        }
         nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
     }
 
@@ -223,6 +228,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
+        UserDefaults.standard.set(audioDelayMs, forKey: audioDelayKey)
     }
 
     func saveGlobalTmdbApiKey(_ key: String) {
