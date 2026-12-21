@@ -241,5 +241,6 @@ data class PlaybackRequest(
     val episodeId: String?,
     val episodeTitle: String?,
     val allEpisodes: List<VideoEpisode>,
-    val startAtSeconds: Double
+    val startAtSeconds: Double,
+    val canonicalContentId: String? = null
 )

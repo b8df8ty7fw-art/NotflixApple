@@ -608,17 +608,54 @@ final class AppState: ObservableObject {
         }
     }
 
-    func saveProgress(item: MetaPreview, episodeId: String?, episodeTitle: String?, position: Double, duration: Double) {
-        guard position >= 10, duration > 30 else { return }
+    func saveProgress(
+        item: MetaPreview,
+        episodeId: String?,
+        episodeTitle: String?,
+        position: Double,
+        duration: Double,
+        canonicalContentId: String? = nil
+    ) {
+        guard position >= 5, duration > 30 else { return }
+        let canonId: String = {
+            if let c = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines), c.hasPrefix("tt") {
+                return c
+            }
+            return item.id
+        }()
+        let normalizedEpId: String? = {
+            guard let ep = episodeId, !ep.isEmpty else { return nil }
+            if canonId.hasPrefix("tt"), !ep.hasPrefix("tt"), let (s, e) = Self.extractSeasonEpisode(from: ep) {
+                return "\(canonId):\(s):\(e)"
+            }
+            return ep
+        }()
+        let canonicalItem = (canonId != item.id) ? MetaPreview(
+            id: canonId,
+            type: item.type,
+            name: item.name,
+            poster: item.poster,
+            background: item.background,
+            description: item.description,
+            releaseInfo: item.releaseInfo,
+            imdbRating: item.imdbRating,
+            genres: item.genres
+        ) : item
+
         let entry = WatchProgress(
-            item: item,
-            episodeId: episodeId,
+            item: canonicalItem,
+            episodeId: normalizedEpId,
             episodeTitle: episodeTitle,
             positionSeconds: position,
             durationSeconds: duration,
             updatedAt: Date()
         )
-        watchHistory.removeAll { $0.item.uniqueKey == item.uniqueKey }
+        let normTitle = Self.normalizeTitleKey(item.name)
+        watchHistory.removeAll { existing in
+            existing.item.uniqueKey == item.uniqueKey
+                || existing.item.uniqueKey == canonicalItem.uniqueKey
+                || (!normTitle.isEmpty && existing.item.type == item.type && Self.normalizeTitleKey(existing.item.name) == normTitle)
+        }
         watchHistory.insert(entry, at: 0)
         if watchHistory.count > 25 {
             watchHistory = Array(watchHistory.prefix(25))
@@ -628,32 +665,127 @@ final class AppState: ObservableObject {
 
         if nuvioEmail != nil {
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
-            Task {
+            Task.detached(priority: .utility) {
                 try? await NuvioSyncService.shared.pushWatchProgress(profileIndex: profIdx, progress: entry)
             }
         }
     }
 
-    func savedPosition(for itemKey: String, episodeId: String?) -> Double {
+    static func normalizeTitleKey(_ raw: String) -> String {
+        let folded = raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        return String(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+    }
+
+    func savedPosition(
+        for itemKey: String,
+        episodeId: String?,
+        alternateIds: [String] = [],
+        titleHint: String? = nil
+    ) -> Double {
+        let itemType = itemKey.split(separator: ":").first.map(String.init) ?? ""
+        var candidateKeys = Set([itemKey])
+        for alt in alternateIds where !alt.isEmpty {
+            candidateKeys.insert(alt.contains(":") && (alt.hasPrefix("movie:") || alt.hasPrefix("series:")) ? alt : "\(itemType):\(alt)")
+        }
+        let normHint = titleHint.map(Self.normalizeTitleKey) ?? ""
+        func matchesItem(_ prog: WatchProgress) -> Bool {
+            if candidateKeys.contains(prog.item.uniqueKey) { return true }
+            if !normHint.isEmpty, prog.item.type == itemType, Self.normalizeTitleKey(prog.item.name) == normHint {
+                return true
+            }
+            return false
+        }
+
         let targetSE = Self.extractSeasonEpisode(from: episodeId)
-        if let ep = episodeId {
-            if let match = watchHistory.first(where: { $0.episodeId == ep && $0.progressFraction < 0.94 }) {
+        if let ep = episodeId, !ep.isEmpty {
+            if let match = watchHistory.first(where: { $0.episodeId == ep && $0.progressFraction < 0.95 }) {
                 return match.positionSeconds
             }
-            // Correspondance par (saison, épisode) même si l'ID diffère entre tmdb:12971:4:13 et tt0214341:4:13 !
+            // Correspondance calibrée par (saison, épisode) même si l'ID diffère entre tmdb:..., tt..., Notflix ou Nuvio !
             if let (s, e) = targetSE,
                let match = watchHistory.first(where: {
-                   guard $0.item.uniqueKey == itemKey, $0.progressFraction < 0.94,
+                   guard matchesItem($0), $0.progressFraction < 0.95,
                          let se = Self.extractSeasonEpisode(from: $0.episodeId) else { return false }
                    return se.0 == s && se.1 == e
                }) {
                 return match.positionSeconds
             }
         }
-        if let match = watchHistory.first(where: { $0.item.uniqueKey == itemKey && $0.episodeId == episodeId && $0.progressFraction < 0.94 }) {
+        if let match = watchHistory.first(where: { matchesItem($0) && $0.episodeId == episodeId && $0.progressFraction < 0.95 }) {
+            return match.positionSeconds
+        }
+        if episodeId == nil, let match = watchHistory.first(where: { matchesItem($0) && $0.episodeId == nil && $0.progressFraction < 0.95 }) {
             return match.positionSeconds
         }
         return 0
+    }
+
+    /// Synchronisation ultra-rapide (<300 ms) de la progression Notflix / Nuvio sans recharger les catalogues.
+    /// Appelée au retour au premier plan et à l'ouverture d'une fiche pour reprendre à la seconde près depuis n'importe quel appareil !
+    func refreshWatchProgressQuick() async {
+        guard nuvioEmail != nil else { return }
+        let targetProfileId = activeProfile?.id
+        let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+        guard let remoteProgress = try? await NuvioSyncService.shared.pullWatchProgress(profileIndex: profIdx) else { return }
+        guard activeProfile?.id == targetProfileId else { return }
+
+        var latestByKey: [String: NuvioWatchProgressRecord] = [:]
+        for rec in remoteProgress {
+            let posSec = Double(rec.position) / 1000.0
+            let durSec = Double(rec.duration) / 1000.0
+            guard posSec >= 5, durSec > 30, (posSec / durSec) < 0.95 else { continue }
+            let k = "\(rec.contentType):\(rec.contentId)"
+            if let prev = latestByKey[k], prev.lastWatched >= rec.lastWatched { continue }
+            latestByKey[k] = rec
+        }
+
+        var merged = watchHistory
+        var changed = false
+        for (key, rec) in latestByKey {
+            let posSec = Double(rec.position) / 1000.0
+            let durSec = Double(rec.duration) / 1000.0
+            let remoteDate = Date(timeIntervalSince1970: Double(rec.lastWatched) / 1000.0)
+            let epId: String?
+            let epTitle: String?
+            if rec.contentType == "series" || rec.season != nil || rec.episode != nil {
+                if let s = rec.season, let e = rec.episode {
+                    epId = rec.videoId.contains(":") ? rec.videoId : "\(rec.contentId):\(s):\(e)"
+                    epTitle = String(format: "S%02dE%02d", s, e)
+                } else {
+                    epId = rec.videoId
+                    epTitle = nil
+                }
+            } else {
+                epId = nil
+                epTitle = nil
+            }
+
+            if let idx = merged.firstIndex(where: { $0.item.uniqueKey == key }) {
+                if remoteDate > merged[idx].updatedAt.addingTimeInterval(2.0) {
+                    let old = merged[idx]
+                    merged[idx] = WatchProgress(
+                        item: old.item,
+                        episodeId: epId ?? old.episodeId,
+                        episodeTitle: epTitle ?? old.episodeTitle,
+                        positionSeconds: posSec,
+                        durationSeconds: durSec,
+                        updatedAt: remoteDate
+                    )
+                    changed = true
+                }
+            } else {
+                let preview = (homeRows.flatMap(\.items) + heroSlides.map(\.item) + favorites)
+                    .first(where: { $0.uniqueKey == key })
+                    ?? MetaPreview(id: rec.contentId, type: rec.contentType, name: rec.contentId, poster: nil, background: nil, description: nil, releaseInfo: nil, imdbRating: nil, genres: nil)
+                merged.append(WatchProgress(item: preview, episodeId: epId, episodeTitle: epTitle, positionSeconds: posSec, durationSeconds: durSec, updatedAt: remoteDate))
+                changed = true
+            }
+        }
+        if changed {
+            watchHistory = Array(merged.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
+            persist()
+            syncTopShelfCache()
+        }
     }
 
     static func extractSeasonEpisode(from episodeId: String?) -> (Int, Int)? {
@@ -1000,17 +1132,30 @@ final class AppState: ObservableObject {
     }
 
     /// Scrobble officiel Play / Pause / Stop vers Trakt & Simkl (uniquement sur changements d'état réels).
-    func scrobblePlayback(action: String, item: MetaPreview, episodeId: String?, position: Double, duration: Double) {
+    func scrobblePlayback(
+        action: String,
+        item: MetaPreview,
+        episodeId: String?,
+        position: Double,
+        duration: Double,
+        canonicalContentId: String? = nil
+    ) {
         guard duration > 30 else { return }
         let pct = max(0.0, min(100.0, (position / duration) * 100.0))
         let profId = activeProfileId
+        let effectiveItem: MetaPreview = {
+            if let c = canonicalContentId, c.hasPrefix("tt"), c != item.id {
+                return MetaPreview(id: c, type: item.type, name: item.name, poster: item.poster, background: item.background, description: item.description, releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres)
+            }
+            return item
+        }()
         if traktUsername != nil, !traktClientId.isEmpty, !traktClientSecret.isEmpty {
             let cid = traktClientId
             let csec = traktClientSecret
-            Task {
+            Task.detached(priority: .utility) {
                 await TrackerSyncService.shared.scrobbleTrakt(
                     action: action,
-                    item: item,
+                    item: effectiveItem,
                     episodeId: episodeId,
                     progressPercent: pct,
                     clientId: cid,
@@ -1021,10 +1166,10 @@ final class AppState: ObservableObject {
         }
         if simklUsername != nil, !simklClientId.isEmpty {
             let sid = simklClientId
-            Task {
+            Task.detached(priority: .utility) {
                 await TrackerSyncService.shared.scrobbleSimkl(
                     action: action,
-                    item: item,
+                    item: effectiveItem,
                     episodeId: episodeId,
                     progressPercent: pct,
                     clientId: sid,
@@ -1517,9 +1662,9 @@ final class AppState: ObservableObject {
                 for rec in remoteProgress {
                     let posSec = Double(rec.position) / 1000.0
                     let durSec = Double(rec.duration) / 1000.0
-                    guard posSec >= 10, durSec > 30 else { continue }
+                    guard posSec >= 5, durSec > 30 else { continue }
                     let frac = posSec / durSec
-                    guard frac < 0.94 else { continue }
+                    guard frac < 0.95 else { continue }
 
                     let key = "\(rec.contentType):\(rec.contentId)"
                     if let prev = latestByContentKey[key], prev.lastWatched >= rec.lastWatched {

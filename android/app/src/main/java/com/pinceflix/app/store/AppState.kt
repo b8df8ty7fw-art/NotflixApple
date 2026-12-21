@@ -332,10 +332,33 @@ class AppState(application: Application) : AndroidViewModel(application) {
         if (ranked.isNotEmpty()) recommendedForYou = ranked.take(18)
     }
 
-    fun saveProgress(item: MetaPreview, episodeId: String?, episodeTitle: String?, positionSec: Double, durationSec: Double) {
-        if (positionSec < 10.0 || durationSec < 30.0) return
-        val entry = WatchProgress(item, episodeId, episodeTitle, positionSec, durationSec, System.currentTimeMillis())
-        watchHistory = (listOf(entry) + watchHistory.filterNot { it.item.uniqueKey == item.uniqueKey }).take(25)
+    private fun normalizeTitle(raw: String): String =
+        java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase()
+            .filter { it.isLetterOrDigit() }
+
+    fun saveProgress(
+        item: MetaPreview,
+        episodeId: String?,
+        episodeTitle: String?,
+        positionSec: Double,
+        durationSec: Double,
+        canonicalContentId: String? = null
+    ) {
+        if (positionSec < 5.0 || durationSec < 30.0) return
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val se = parseSE(episodeId)
+        val normEpId = if (episodeId != null && canonId.startsWith("tt") && !episodeId.startsWith("tt") && se != null) {
+            "$canonId:${se.first}:${se.second}"
+        } else episodeId
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val entry = WatchProgress(canonItem, normEpId, episodeTitle, positionSec, durationSec, System.currentTimeMillis())
+        val normTitle = normalizeTitle(item.name)
+        watchHistory = (listOf(entry) + watchHistory.filterNot {
+            it.item.uniqueKey == item.uniqueKey || it.item.uniqueKey == canonItem.uniqueKey ||
+                (normTitle.isNotBlank() && it.item.type == item.type && normalizeTitle(it.item.name) == normTitle)
+        }).take(25)
         persistProfileScopedData()
         if (nuvioEmail != null) {
             val idx = activeProfile?.nuvioProfileIndex ?: 1
@@ -343,17 +366,80 @@ class AppState(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun savedPositionSeconds(itemKey: String, episodeId: String?): Double {
+    fun savedPositionSeconds(
+        itemKey: String,
+        episodeId: String?,
+        alternateIds: List<String> = emptyList(),
+        titleHint: String? = null
+    ): Double {
+        val itemType = itemKey.substringBefore(":")
+        val candidateKeys = buildSet {
+            add(itemKey)
+            alternateIds.filter { it.isNotBlank() }.forEach { alt ->
+                add(if (alt.startsWith("movie:") || alt.startsWith("series:")) alt else "$itemType:$alt")
+            }
+        }
+        val normHint = titleHint?.let(::normalizeTitle).orEmpty()
+        fun matchesItem(w: WatchProgress): Boolean =
+            candidateKeys.contains(w.item.uniqueKey) ||
+                (normHint.isNotBlank() && w.item.type == itemType && normalizeTitle(w.item.name) == normHint)
+
         val targetSE = parseSE(episodeId)
         if (episodeId != null) {
-            watchHistory.firstOrNull { it.episodeId == episodeId && it.progressFraction < 0.94 }?.let { return it.positionSeconds }
+            watchHistory.firstOrNull { it.episodeId == episodeId && it.progressFraction < 0.95 }?.let { return it.positionSeconds }
             if (targetSE != null) {
                 watchHistory.firstOrNull {
-                    it.item.uniqueKey == itemKey && it.progressFraction < 0.94 && parseSE(it.episodeId) == targetSE
+                    matchesItem(it) && it.progressFraction < 0.95 && parseSE(it.episodeId) == targetSE
                 }?.let { return it.positionSeconds }
             }
         }
-        return watchHistory.firstOrNull { it.item.uniqueKey == itemKey && it.episodeId == episodeId && it.progressFraction < 0.94 }?.positionSeconds ?: 0.0
+        return watchHistory.firstOrNull { matchesItem(it) && it.episodeId == episodeId && it.progressFraction < 0.95 }?.positionSeconds ?: 0.0
+    }
+
+    suspend fun refreshWatchProgressQuick() {
+        if (nuvioEmail == null) return
+        val profIdx = activeProfile?.nuvioProfileIndex ?: 1
+        val remote = nuvio.pullWatchProgress(profIdx)
+        if (remote.isEmpty()) return
+        val latest = mutableMapOf<String, NuvioProgressRow>()
+        for (r in remote) {
+            val pos = r.positionMs / 1000.0
+            val dur = r.durationMs / 1000.0
+            if (pos < 5.0 || dur < 30.0 || pos / dur >= 0.95) continue
+            val k = "${r.contentType}:${r.contentId}"
+            val prev = latest[k]
+            if (prev == null || r.lastWatchedMs > prev.lastWatchedMs) latest[k] = r
+        }
+        val merged = watchHistory.toMutableList()
+        var changed = false
+        for ((key, r) in latest) {
+            val pos = r.positionMs / 1000.0
+            val dur = r.durationMs / 1000.0
+            val epId = if (r.contentType == "series" || r.season != null || r.episode != null) {
+                if (r.season != null && r.episode != null) {
+                    if (r.videoId.contains(":")) r.videoId else "${r.contentId}:${r.season}:${r.episode}"
+                } else r.videoId
+            } else null
+            val epTitle = if (r.season != null && r.episode != null) "S%02dE%02d".format(r.season, r.episode) else null
+            val idx = merged.indexOfFirst { it.item.uniqueKey == key }
+            if (idx >= 0) {
+                if (r.lastWatchedMs > merged[idx].updatedAtMs + 2000L) {
+                    val old = merged[idx]
+                    merged[idx] = WatchProgress(old.item, epId ?: old.episodeId, epTitle ?: old.episodeTitle, pos, dur, r.lastWatchedMs)
+                    changed = true
+                }
+            } else {
+                val preview = homeRows.flatMap { it.items }.firstOrNull { it.uniqueKey == key }
+                    ?: favorites.firstOrNull { it.uniqueKey == key }
+                    ?: MetaPreview(id = r.contentId, type = r.contentType, name = r.contentId)
+                merged.add(WatchProgress(preview, epId, epTitle, pos, dur, r.lastWatchedMs))
+                changed = true
+            }
+        }
+        if (changed) {
+            watchHistory = merged.sortedByDescending { it.updatedAtMs }.take(25)
+            persistProfileScopedData()
+        }
     }
 
     fun clearWatchHistory() {
@@ -522,7 +608,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             for (r in remoteProg) {
                 val pos = r.positionMs / 1000.0
                 val dur = r.durationMs / 1000.0
-                if (pos < 10.0 || dur < 30.0 || pos / dur >= 0.94) continue
+                if (pos < 5.0 || dur < 30.0 || pos / dur >= 0.95) continue
                 val key = "${r.contentType}:${r.contentId}"
                 val prev = latest[key]
                 if (prev == null || r.lastWatchedMs > prev.lastWatchedMs) latest[key] = r
@@ -692,12 +778,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.14.0")
+                    val remoteVer = o.optString("version", "3.15.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.14.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.14.0)."
+                    updateStatus = if (remoteVer != "3.15.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.15.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.14.0 installé."
+                    updateStatus = "Pinceflix v3.15.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."

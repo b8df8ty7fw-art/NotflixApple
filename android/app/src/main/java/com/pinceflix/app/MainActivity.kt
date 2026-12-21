@@ -6,7 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import coil.Coil
+import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
@@ -70,6 +72,11 @@ class MainActivity : ComponentActivity() {
                 PinceflixRoot(appState)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { appState.refreshWatchProgressQuick() }
     }
 }
 

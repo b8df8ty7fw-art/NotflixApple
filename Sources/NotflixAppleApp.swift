@@ -89,6 +89,7 @@ private struct TVRootShell: View {
 
 @main
 struct NotflixAppleApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var appState = AppState()
     @State private var didRunInitialNuvioSync = false
     @State private var iosSelectedTab: Int = 0
@@ -171,6 +172,11 @@ struct NotflixAppleApp: App {
             .onChange(of: appState.showIntroNow) { _, showingIntro in
                 if !showingIntro {
                     Task { await runInitialSyncIfNeeded() }
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && !appState.showIntroNow {
+                    Task { await appState.refreshWatchProgressQuick() }
                 }
             }
             .onOpenURL { url in

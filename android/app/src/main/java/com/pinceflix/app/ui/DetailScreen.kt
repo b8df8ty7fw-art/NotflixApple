@@ -59,8 +59,9 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
     val currentEpObj = remember(allEpisodes, selectedEpisodeId) {
         allEpisodes.firstOrNull { it.id == selectedEpisodeId }
     }
-    val resumeSeconds = remember(appState.watchHistory, preview.uniqueKey, selectedEpisodeId) {
-        appState.savedPositionSeconds(preview.uniqueKey, selectedEpisodeId)
+    val resumeSeconds = remember(appState.watchHistory, preview.uniqueKey, selectedEpisodeId, detail?.streamId) {
+        val altIds = listOfNotNull(detail?.streamId?.takeIf { it.isNotBlank() && it != preview.id })
+        appState.savedPositionSeconds(preview.uniqueKey, selectedEpisodeId, altIds, detail?.name ?: preview.name)
     }
 
     fun launchPlayer(startIdx: Int, resume: Boolean) {
@@ -78,7 +79,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
             episodeId = selectedEpisodeId,
             episodeTitle = currentEpObj?.displayTitle,
             allEpisodes = allEpisodes,
-            startAtSeconds = if (resume) resumeSeconds else 0.0
+            startAtSeconds = if (resume) resumeSeconds else 0.0,
+            canonicalContentId = detail?.streamId?.takeIf { it.startsWith("tt") }
         )
     }
 
@@ -110,12 +112,13 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
         if ((autoPlayNow || pendingAutoLaunch) && foundStreams.isNotEmpty()) {
             pendingAutoLaunch = false
             val bestIdx = StremioClient.pickPreferredStreamIndex(foundStreams, appState.playbackLanguageMode)
-            launchPlayer(bestIdx, resume = resumeSeconds > 15.0)
+            launchPlayer(bestIdx, resume = resumeSeconds >= 5.0)
         }
     }
 
     LaunchedEffect(preview.uniqueKey) {
         try { playFocusRequester.requestFocus() } catch (_: Exception) {}
+        launch { appState.refreshWatchProgressQuick() }
         val base = appState.activeBaseURL
         isLoading = true
         val raw = StremioClient.fetchMeta(base, preview.type, preview.id)
@@ -143,7 +146,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
     val displayMeta = detail?.toPreview() ?: preview
     val playLabel = when {
         pendingAutoLaunch && streams.isEmpty() -> "Lancement..."
-        resumeSeconds > 15.0 -> "Reprendre (${formatShortMinSec(resumeSeconds)})"
+        resumeSeconds >= 5.0 -> "Reprendre (${formatShortMinSec(resumeSeconds)})"
         currentEpObj != null -> "Lecture ${currentEpObj.displayTitle.substringBefore(" •")}"
         else -> "Lecture"
     }
@@ -230,7 +233,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         onClick = {
                             if (streams.isNotEmpty()) {
                                 val bestIdx = StremioClient.pickPreferredStreamIndex(streams, appState.playbackLanguageMode)
-                                launchPlayer(bestIdx, resume = resumeSeconds > 15.0)
+                                launchPlayer(bestIdx, resume = resumeSeconds >= 5.0)
                             } else {
                                 pendingAutoLaunch = true
                                 scope.launch {
@@ -306,7 +309,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFF171722))
-                                .clickable { launchPlayer(idx, resume = resumeSeconds > 15.0) }
+                                .clickable { launchPlayer(idx, resume = resumeSeconds >= 5.0) }
                                 .focusable()
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically

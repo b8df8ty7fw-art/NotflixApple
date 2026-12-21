@@ -133,10 +133,44 @@ class TrackerSyncService(context: Context) {
         try {
             val cid = clientId.trim()
             if (cid.isEmpty()) throw Exception("Client ID Simkl manquant.")
-            val u = "$simklApi/oauth/pin?client_id=${URLEncoder.encode(cid, "UTF-8")}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=3.11.0"
-            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.11.0").build()
+            val formType = "application/x-www-form-urlencoded".toMediaType()
+            // 1) Simkl OAuth 2.0 Device Flow (RFC 8628 — apps Simkl 2025/2026)
+            val v2Body = "client_id=${URLEncoder.encode(cid, "UTF-8")}&scope=${URLEncoder.encode("media:read media:write", "UTF-8")}"
+            val v2Req = Request.Builder()
+                .url("$simklApi/oauth2/device")
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache, no-store")
+                .header("User-Agent", "Pinceflix/3.15.0")
+                .post(v2Body.toRequestBody(formType))
+                .build()
+            StremioClient.http.newCall(v2Req).execute().use { v2Resp ->
+                if (v2Resp.isSuccessful) {
+                    val o = JSONObject(v2Resp.body?.string().orEmpty())
+                    val uc = o.optString("user_code")
+                    if (uc.isNotBlank()) {
+                        val dc = o.optString("device_code", uc)
+                        val vu = o.optString("verification_uri").ifBlank { o.optString("verification_url", "https://simkl.com/pin") }
+                        val complete = o.optString("verification_uri_complete")
+                        val sep = if (vu.contains("?")) "&" else "?"
+                        return@withContext Result.success(
+                            QRLoginSession(
+                                provider = "simkl_v2",
+                                deviceCode = dc,
+                                userCode = uc,
+                                verificationURI = vu,
+                                qrURL = complete.ifBlank { "$vu${sep}code=${URLEncoder.encode(uc, "UTF-8")}" },
+                                intervalSeconds = maxOf(5, o.optInt("interval", 5)),
+                                expiresAtMs = System.currentTimeMillis() + o.optLong("expires_in", 900L) * 1000L
+                            )
+                        )
+                    }
+                }
+            }
+            // 2) Repli automatique vers Simkl PIN V1 pour anciens Client ID
+            val u = "$simklApi/oauth/pin?client_id=${URLEncoder.encode(cid, "UTF-8")}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=3.15.0"
+            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.15.0").build()
             StremioClient.http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw Exception("Simkl refusé (HTTP ${resp.code})")
+                if (!resp.isSuccessful) throw Exception("Simkl refusé (HTTP ${resp.code}) — vérifiez votre Client ID sur simkl.com/settings/developer")
                 val o = JSONObject(resp.body?.string().orEmpty())
                 val uc = o.getString("user_code")
                 val vu = o.optString("verification_url").ifBlank { o.optString("verification_uri", "https://simkl.com/pin") }
@@ -159,8 +193,46 @@ class TrackerSyncService(context: Context) {
     suspend fun pollSimklQR(qr: QRLoginSession, clientId: String, profileId: String?): String = withContext(Dispatchers.IO) {
         try {
             val cid = clientId.trim()
-            val u = "$simklApi/oauth/pin/${URLEncoder.encode(qr.userCode, "UTF-8")}?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.11.0"
-            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.11.0").build()
+            if (qr.provider == "simkl_v2") {
+                val formType = "application/x-www-form-urlencoded".toMediaType()
+                val body = "grant_type=${URLEncoder.encode("urn:ietf:params:oauth:grant-type:device_code", "UTF-8")}&client_id=${URLEncoder.encode(cid, "UTF-8")}&device_code=${URLEncoder.encode(qr.deviceCode, "UTF-8")}"
+                val req = Request.Builder()
+                    .url("$simklApi/oauth2/token")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Pinceflix/3.15.0")
+                    .post(body.toRequestBody(formType))
+                    .build()
+                StremioClient.http.newCall(req).execute().use { resp ->
+                    val txt = resp.body?.string().orEmpty()
+                    val o = try { JSONObject(txt) } catch (_: Exception) { JSONObject() }
+                    if (resp.isSuccessful && o.optString("access_token").isNotBlank()) {
+                        val tok = o.getString("access_token")
+                        var uname = "Compte Simkl"
+                        try {
+                            val uReq = Request.Builder()
+                                .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.15.0")
+                                .header("simkl-api-key", cid).header("Authorization", "Bearer $tok")
+                                .header("Accept", "application/json")
+                                .post("{}".toRequestBody(jsonType)).build()
+                            StremioClient.http.newCall(uReq).execute().use { ur ->
+                                if (ur.isSuccessful) {
+                                    uname = JSONObject(ur.body?.string().orEmpty()).optJSONObject("user")?.optString("name")?.takeIf { it.isNotBlank() } ?: uname
+                                }
+                            }
+                        } catch (_: Exception) {}
+                        saveSimklSession(profileId, tok, uname)
+                        return@withContext "approved:$uname"
+                    }
+                    val err = o.optString("error").lowercase()
+                    return@withContext when (err) {
+                        "expired_token" -> "expired"
+                        "access_denied" -> "denied"
+                        else -> "pending"
+                    }
+                }
+            }
+            val u = "$simklApi/oauth/pin/${URLEncoder.encode(qr.userCode, "UTF-8")}?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.15.0"
+            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.15.0").build()
             StremioClient.http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext "pending"
                 val o = JSONObject(resp.body?.string().orEmpty())
@@ -169,9 +241,9 @@ class TrackerSyncService(context: Context) {
                     var uname = "Compte Simkl"
                     try {
                         val uReq = Request.Builder()
-                            .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.11.0")
+                            .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.15.0")
                             .header("simkl-api-key", cid).header("Authorization", "Bearer $tok")
-                            .post("".toRequestBody(jsonType)).build()
+                            .post("{}".toRequestBody(jsonType)).build()
                         StremioClient.http.newCall(uReq).execute().use { ur ->
                             if (ur.isSuccessful) {
                                 uname = JSONObject(ur.body?.string().orEmpty()).optJSONObject("user")?.optString("name")?.takeIf { it.isNotBlank() } ?: uname

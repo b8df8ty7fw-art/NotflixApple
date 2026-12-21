@@ -15,6 +15,7 @@ struct PlaybackRequest: Identifiable {
     let startAtSeconds: Double
     var originalLanguage: String? = nil
     var isAnimation: Bool = false
+    var canonicalContentId: String? = nil
 }
 
 struct DetailView: View {
@@ -92,14 +93,20 @@ struct DetailView: View {
 
     private var playButtonTitle: String {
         let epPart = selectedEpisodeBadge.map { " \($0)" } ?? ""
-        if savedResumeSeconds > 15 {
+        if savedResumeSeconds >= 5 {
             return "Reprendre\(epPart) (\(formatShortTime(savedResumeSeconds)))"
         }
         return "Lecture\(epPart)"
     }
 
     private var savedResumeSeconds: Double {
-        appState.savedPosition(for: preview.uniqueKey, episodeId: selectedEpisodeId ?? autoResumeEpisodeId)
+        let altIds = [detail?.imdb_id, resolvedStreamBaseId].compactMap { $0 }.filter { !$0.isEmpty }
+        return appState.savedPosition(
+            for: preview.uniqueKey,
+            episodeId: selectedEpisodeId ?? autoResumeEpisodeId,
+            alternateIds: altIds,
+            titleHint: detail?.name ?? preview.name
+        )
     }
 
     var body: some View {
@@ -168,7 +175,7 @@ struct DetailView: View {
                                     // Bouton Lecture / Reprendre TOUJOURS affiché et focalisé en 1er dès l'ouverture (jamais sur Ma liste !)
                                     Button {
                                         if !playableStreams.isEmpty {
-                                            launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
+                                            launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
                                         } else if isLoading {
                                             pendingLaunchAfterLoad = true
                                         } else {
@@ -300,7 +307,7 @@ struct DetailView: View {
                         VStack(spacing: 10) {
                             Button {
                                 if !playableStreams.isEmpty {
-                                    launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
+                                    launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
                                 } else if isLoading {
                                     pendingLaunchAfterLoad = true
                                 } else {
@@ -472,7 +479,7 @@ struct DetailView: View {
                             } else {
                                 ForEach(Array(playableStreams.enumerated()), id: \.element.id) { idx, stream in
                                     Button {
-                                        launchPlayer(startIndex: idx, resume: savedResumeSeconds > 15, autoPickLanguageStream: false)
+                                        launchPlayer(startIndex: idx, resume: savedResumeSeconds >= 5, autoPickLanguageStream: false)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text("#\(idx + 1) • \(stream.displayName)")
@@ -842,7 +849,8 @@ struct DetailView: View {
             allEpisodes: sortedAllEpisodes,
             startAtSeconds: resume ? savedResumeSeconds : 0,
             originalLanguage: resolvedOrig,
-            isAnimation: isAnim
+            isAnimation: isAnim,
+            canonicalContentId: (resolvedStreamBaseId?.hasPrefix("tt") == true ? resolvedStreamBaseId : detail?.imdb_id)
         )
     }
 
@@ -850,6 +858,8 @@ struct DetailView: View {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
+        // Tirer immédiatement la dernière position Notflix / Nuvio en arrière-plan pour reprendre à la seconde près
+        Task { await appState.refreshWatchProgressQuick() }
         var streamLookupId = preview.id
 
         let baseMeta = (try? await StremioClient.shared.fetchMeta(base: base, type: preview.type, id: preview.id))
@@ -1034,7 +1044,7 @@ struct DetailView: View {
 
         if (autoPlay || pendingLaunchAfterLoad), !playableStreams.isEmpty {
             pendingLaunchAfterLoad = false
-            launchPlayer(startIndex: 0, resume: savedResumeSeconds > 15)
+            launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
         } else {
             pendingLaunchAfterLoad = false
         }
@@ -1072,6 +1082,7 @@ struct PlayerScreen: View {
     @State private var showSourcesSheet = false
     @State private var showAvSheet = false
     @State private var avSheetFallbackNotice: String? = nil
+    @State private var userManuallyPickedSubtitle = false
     @State private var triedAutoStreamSwitchModes: Set<PlaybackLanguageMode> = []
     @State private var showControls = true
     @State private var failoverTask: Task<Void, Never>?
@@ -2116,6 +2127,7 @@ struct PlayerScreen: View {
                     // Section 3 : Sélecteur manuel SOUS-TITRES style Netflix (Désactivés + MKV intégrés + OpenSubtitles)
                     Section("Sous-titres (VoiceOver FR & affichage)") {
                         Button {
+                            userManuallyPickedSubtitle = true
                             activeSelectedSub = nil
                             vlc.disableEmbeddedSubtitles()
                             subtitleController.isReadingEnabled = false
@@ -2136,8 +2148,10 @@ struct PlayerScreen: View {
 
                         ForEach(subtitleController.nativeMKVTracks) { mkvSub in
                             Button {
+                                userManuallyPickedSubtitle = true
                                 activeSelectedSub = nil
                                 vlc.disableEmbeddedSubtitles()
+                                subtitleController.prepareAudioSession()
                                 subtitleController.isReadingEnabled = appState.autoReadSubtitles
                                 subtitleController.selectNativeMKVTrack(mkvSub.trackNumber)
                                 avSheetFallbackNotice = nil
@@ -2157,8 +2171,10 @@ struct PlayerScreen: View {
 
                         ForEach(Array(activeSubtitles.filter(\.isFrench).prefix(6).enumerated()), id: \.offset) { idx, extSub in
                             Button {
+                                userManuallyPickedSubtitle = true
                                 activeSelectedSub = extSub
                                 vlc.disableEmbeddedSubtitles()
+                                subtitleController.prepareAudioSession()
                                 subtitleController.isReadingEnabled = appState.autoReadSubtitles
                                 Task { await subtitleController.load(from: extSub.url, isGrowingVTT: extSub.id.hasPrefix("mkv_")) }
                                 avSheetFallbackNotice = nil
@@ -2341,32 +2357,45 @@ struct PlayerScreen: View {
             } else if !playing {
                 hideControlsTask?.cancel()
             }
-            if vlc.durationSeconds > 30 {
+            if !playing {
+                persistProgressNow()
+            }
+            if vlc.bestKnownDurationSeconds > 30 {
                 appState.scrobblePlayback(
                     action: playing ? "start" : "pause",
                     item: request.preview,
                     episodeId: activeEpisodeId,
-                    position: vlc.currentTimeSeconds,
-                    duration: vlc.durationSeconds
+                    position: vlc.bestKnownTimeSeconds,
+                    duration: vlc.bestKnownDurationSeconds,
+                    canonicalContentId: request.canonicalContentId
                 )
             }
         }
         .onChange(of: subtitleController.nativeMKVTracks.count) { _, count in
             if count > 0, activeLanguageMode == .vostfr,
-               subtitleController.selectedNativeMKVTrackNumber == nil,
-               subtitleController.cuesCount == 0 {
-                applySubtitleStateForMode(.vostfr)
+               !userManuallyPickedSubtitle,
+               subtitleController.selectedNativeMKVTrackNumber == nil {
+                // Dès que les sous-titres FR complets du MKV sont découverts, les privilégier (synchro parfaite 100 % pour VoiceOver)
+                if let frMkv = subtitleController.nativeMKVTracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
+                    ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
+                    activeSelectedSub = nil
+                    vlc.disableEmbeddedSubtitles()
+                    subtitleController.prepareAudioSession()
+                    subtitleController.isReadingEnabled = appState.autoReadSubtitles
+                    subtitleController.selectNativeMKVTrack(frMkv.trackNumber)
+                }
             }
         }
         .onDisappear {
             persistProgressNow()
-            if vlc.durationSeconds > 30 {
+            if vlc.bestKnownDurationSeconds > 30 {
                 appState.scrobblePlayback(
                     action: "stop",
                     item: request.preview,
                     episodeId: activeEpisodeId,
-                    position: vlc.currentTimeSeconds,
-                    duration: vlc.durationSeconds
+                    position: vlc.bestKnownTimeSeconds,
+                    duration: vlc.bestKnownDurationSeconds,
+                    canonicalContentId: request.canonicalContentId
                 )
             }
             failoverTask?.cancel()
@@ -2382,12 +2411,15 @@ struct PlayerScreen: View {
     }
 
     private func persistProgressNow() {
+        let pos = vlc.bestKnownTimeSeconds
+        let dur = vlc.bestKnownDurationSeconds
         appState.saveProgress(
             item: request.preview,
             episodeId: activeEpisodeId,
             episodeTitle: activeEpisodeTitle,
-            position: vlc.currentTimeSeconds,
-            duration: vlc.durationSeconds
+            position: pos,
+            duration: dur,
+            canonicalContentId: request.canonicalContentId
         )
     }
 
@@ -2771,6 +2803,7 @@ struct PlayerScreen: View {
 
     private func applySubtitleStateForMode(_ mode: PlaybackLanguageMode) {
         activeLanguageMode = mode
+        userManuallyPickedSubtitle = false
         if mode == .vf {
             activeSelectedSub = nil
             vlc.disableEmbeddedSubtitles()
@@ -2778,15 +2811,17 @@ struct PlayerScreen: View {
             subtitleController.clearSubtitles()
         } else {
             vlc.disableEmbeddedSubtitles()
+            subtitleController.prepareAudioSession()
+            subtitleController.resetSpokenTracking()
             subtitleController.isReadingEnabled = appState.autoReadSubtitles
-            // 1) Priorité aux sous-titres français complets extraits du MKV
+            // 1) Priorité absolue aux sous-titres français COMPLETS extraits du MKV (synchro 100 % exacte pour VoiceOver)
             if let frMkv = subtitleController.nativeMKVTracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
                 ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
                 activeSelectedSub = nil
                 subtitleController.selectNativeMKVTrack(frMkv.trackNumber)
                 return
             }
-            // 2) Sinon sous-titre français externe AIOStreams / OpenSubtitles
+            // 2) En attendant la fin du scan MKV (ou si MKV sans piste texte FR) : sous-titre FR externe AIOStreams / OpenSubtitles
             if let frExt = activeSubtitles.first(where: \.isFrench) {
                 activeSelectedSub = frExt
                 Task { await subtitleController.load(from: frExt.url, isGrowingVTT: frExt.id.hasPrefix("mkv_")) }
@@ -2802,11 +2837,11 @@ struct PlayerScreen: View {
 
         currentIndex = idx
         triedCount = resetAttempts ? 1 : (triedCount + 1)
+        userManuallyPickedSubtitle = false
         let stream = activeStreams[idx]
         statusMessage = "Source \(idx + 1)/\(activeStreams.count) • \(stream.displayName)"
 
         let wantVOSTFR = (activeLanguageMode == .vostfr)
-        let hasExtFR = wantVOSTFR && (activeSelectedSub?.isFrench == true)
         vlc.play(
             url: url,
             startAtSeconds: startAt,
@@ -2819,10 +2854,10 @@ struct PlayerScreen: View {
         )
 
         // Toujours pré-indexer les pistes ST du MKV en arrière-plan (pour bascule VF -> VOSTFR instantanée !),
-        // mais n'activer la lecture des ST automatiquement QUE si on est en VOSTFR !
+        // et en VOSTFR toujours auto-sélectionner la piste FR complète du MKV dès qu'elle est découverte (prioritaire sur OpenSubtitles) !
         subtitleController.startNativeMKVStream(
             url: url,
-            autoSelectIfNoExternalFR: wantVOSTFR && !hasExtFR,
+            autoSelectIfNoExternalFR: wantVOSTFR,
             onAutoSelected: { [weak vlc] in
                 vlc?.disableEmbeddedSubtitles()
             }

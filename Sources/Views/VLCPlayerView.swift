@@ -33,7 +33,18 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var lastLanguageMatchSucceeded: Bool = true
 
     private var pendingSeekSeconds: Double = 0
+    private var pendingSeekAttempts: Int = 0
+    private var lastValidTimeSeconds: Double = 0
+    private var lastValidDurationSeconds: Double = 0
     private var hasAppliedInitialTrackPrefs = false
+
+    var bestKnownTimeSeconds: Double {
+        currentTimeSeconds >= 1 ? currentTimeSeconds : lastValidTimeSeconds
+    }
+
+    var bestKnownDurationSeconds: Double {
+        durationSeconds > 30 ? durationSeconds : lastValidDurationSeconds
+    }
     private var desiredLanguageMode: PlaybackLanguageMode = .vf
     private var preferredOriginalLanguage: String? = nil
     private var isAnimationContent: Bool = false
@@ -93,13 +104,16 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         isPlaying = false
         currentTimeSeconds = 0
         durationSeconds = 0
+        lastValidTimeSeconds = 0
+        lastValidDurationSeconds = 0
         lastPublishedTime = -10
         audioTracks = []
         currentAudioTrackName = ""
         embeddedSubtitleTracks = []
         currentEmbeddedSubName = ""
         chapterSkipSegments = []
-        pendingSeekSeconds = startAtSeconds
+        pendingSeekSeconds = startAtSeconds >= 5 ? startAtSeconds : 0
+        pendingSeekAttempts = 0
         hasAppliedInitialTrackPrefs = false
         self.desiredLanguageMode = languageMode
         self.preferredOriginalLanguage = originalLanguage?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -123,6 +137,10 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             "avcodec-hw": "any",
             "videotoolbox": true
         ]
+        if startAtSeconds >= 5 {
+            // Reprise native dès l'ouverture HTTP (en plus du seek vérifié ci-dessous)
+            mediaOptions["start-time"] = Int(startAtSeconds)
+        }
         if applyHeadphoneOptimization {
             // Optimisation Casque / AirPods :
             // - Pas de passthrough S/PDIF brut sur casque
@@ -468,11 +486,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
                 if self.isBuffering { self.isBuffering = false }
                 if self.didFail { self.didFail = false }
                 self.refreshTracksAndApplyPrefs()
-                if self.pendingSeekSeconds > 15 {
-                    let target = self.pendingSeekSeconds
-                    self.pendingSeekSeconds = 0
-                    self.mediaPlayer.time = VLCTime(int: Int32(target * 1000))
-                }
+                self.attemptPendingResumeSeekIfNeeded(currentSecs: self.currentTimeSeconds, durationSecs: self.durationSeconds)
             case .buffering, .opening:
                 if self.currentTimeSeconds < 0.5 && !self.isBuffering {
                     self.isBuffering = true
@@ -508,6 +522,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             let withinUserGrace = Date().timeIntervalSince(self.lastUserToggleAt) < 0.42
             let playing = withinUserGrace ? self.isPlaying : self.mediaPlayer.isPlaying
 
+            if secs >= 1.0 {
+                self.lastValidTimeSeconds = secs
+            }
+            if dur > 30.0 {
+                self.lastValidDurationSeconds = dur
+            }
             if abs(secs - self.lastPublishedTime) >= 0.5 || secs < 1.0 {
                 self.lastPublishedTime = secs
                 self.currentTimeSeconds = secs
@@ -521,9 +541,29 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
                 if !self.hasAppliedInitialTrackPrefs {
                     self.refreshTracksAndApplyPrefs()
                 }
+                self.attemptPendingResumeSeekIfNeeded(currentSecs: secs, durationSecs: dur)
             }
             self.onTimeUpdate?(secs, dur, playing)
         }
+    }
+
+    private func attemptPendingResumeSeekIfNeeded(currentSecs: Double, durationSecs: Double) {
+        guard pendingSeekSeconds >= 5 else { return }
+        let target = pendingSeekSeconds
+        if abs(currentSecs - target) <= 8.0 {
+            pendingSeekSeconds = 0
+            pendingSeekAttempts = 0
+            return
+        }
+        guard mediaPlayer.isSeekable || durationSecs > 30 else { return }
+        guard pendingSeekAttempts < 5 else {
+            pendingSeekSeconds = 0
+            return
+        }
+        pendingSeekAttempts += 1
+        mediaPlayer.time = VLCTime(int: Int32(target * 1000))
+        currentTimeSeconds = target
+        lastValidTimeSeconds = target
     }
 }
 

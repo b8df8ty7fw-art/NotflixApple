@@ -242,9 +242,20 @@ final class SubtitleVoiceController: ObservableObject {
             onTracks: { [weak self] tracks in
                 guard let self else { return }
                 self.nativeMKVTracks = tracks
-                if autoSelectIfNoExternalFR, self.cues.isEmpty, let best = tracks.first {
+                let bestFrenchFull = tracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
+                    ?? tracks.first(where: \.isFrench)
+                if autoSelectIfNoExternalFR, let best = bestFrenchFull ?? (self.cues.isEmpty ? tracks.first : nil) {
                     self.selectedNativeMKVTrackNumber = best.trackNumber
-                    self.statusMessage = "\(best.displayLabel) (chargement...)"
+                    self.lastSpokenCueId = nil
+                    self.currentText = ""
+                    let existing = self.nativeMKVCuesByTrack[best.trackNumber] ?? []
+                    if !existing.isEmpty {
+                        self.cues = existing
+                        self.cuesCount = existing.count
+                        self.statusMessage = "\(best.displayLabel) • \(existing.count) lignes"
+                    } else {
+                        self.statusMessage = "\(best.displayLabel) (chargement...)"
+                    }
                     onAutoSelected()
                 }
             },
@@ -369,6 +380,10 @@ final class SubtitleVoiceController: ObservableObject {
         configureAudioSession()
     }
 
+    func resetSpokenTracking() {
+        lastSpokenCueId = nil
+    }
+
     func updateExternalTime(seconds: Double, isPlaying: Bool) {
         handleTimeUpdate(seconds: seconds, isPlaying: isPlaying)
     }
@@ -401,7 +416,8 @@ final class SubtitleVoiceController: ObservableObject {
                 #if os(iOS)
                 try session.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
                 #else
-                try session.setCategory(.playback, mode: .moviePlayback, options: [])
+                // Sur Apple TV (tvOS), `.mixWithOthers` garantit que les annonces VoiceOver FR ne sont JAMAIS bloquées par VLCKit
+                try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
                 #endif
             }
 
@@ -473,15 +489,16 @@ final class SubtitleVoiceController: ObservableObject {
     private func speak(_ text: String) {
         switch readMode {
         case .voiceOver:
-            // Utilise le vrai VoiceOver Apple forcé en français (fr-FR), posté proprement sur la boucle principale
+            // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans file bloquante ni latence
             if UIAccessibility.isVoiceOverRunning {
                 let attributed = NSAttributedString(
                     string: text,
-                    attributes: [.accessibilitySpeechLanguage: "fr-FR"]
+                    attributes: [
+                        .accessibilitySpeechLanguage: "fr-FR",
+                        .accessibilitySpeechQueueAnnouncement: false
+                    ]
                 )
-                DispatchQueue.main.async {
-                    UIAccessibility.post(notification: .announcement, argument: attributed)
-                }
+                UIAccessibility.post(notification: .announcement, argument: attributed)
             }
         case .frenchSpeech:
             speakWithSynthesizer(text)

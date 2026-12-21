@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.14.0";
+  const APP_VERSION = "3.15.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -192,30 +192,70 @@
     return (genres || []).map(g => GENRE_FR[g] || g);
   }
 
+  function normalizeTitleKey(raw) {
+    return String(raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+  function parseWebSE(epId) {
+    const parts = String(epId || "").split(":");
+    if (parts.length >= 3) {
+      const s = parseInt(parts[parts.length - 2], 10);
+      const e = parseInt(parts[parts.length - 1], 10);
+      if (Number.isFinite(s) && Number.isFinite(e)) return `${s}:${e}`;
+    }
+    return null;
+  }
+
   function saveWatchProgress(position, duration) {
     if (!state.currentPreview || !Number.isFinite(position) || !Number.isFinite(duration)) return;
-    if (position < 10 || duration < 30) return;
-    const itemKey = `${state.currentPreview.type}:${state.currentPreview.id}`;
+    if (position < 5 || duration < 30) return;
+    const rawStreamId = state.currentDetail?.streamLookupId || state.currentPreview.streamLookupId || state.currentPreview.imdb_id || "";
+    const canonId = String(rawStreamId).startsWith("tt") ? rawStreamId : state.currentPreview.id;
+    let epId = state.currentEpisodeId || null;
+    if (epId && canonId.startsWith("tt") && !String(epId).startsWith("tt")) {
+      const se = parseWebSE(epId);
+      if (se) epId = `${canonId}:${se}`;
+    }
+    const canonItem = (canonId !== state.currentPreview.id) ? Object.assign({}, state.currentPreview, { id: canonId }) : state.currentPreview;
+    const itemKey = `${canonItem.type}:${canonItem.id}`;
+    const normTitle = normalizeTitleKey(canonItem.name);
     const entry = {
       key: itemKey,
-      item: state.currentPreview,
-      episodeId: state.currentEpisodeId || null,
+      item: canonItem,
+      episodeId: epId,
       episodeTitle: state.currentEpisodeTitle || null,
       position,
       duration,
       updatedAt: Date.now()
     };
-    state.history = [entry, ...state.history.filter(h => h.key !== itemKey)].slice(0, 20);
+    state.history = [
+      entry,
+      ...state.history.filter(h =>
+        h.key !== itemKey
+        && h.key !== `${state.currentPreview.type}:${state.currentPreview.id}`
+        && !(normTitle && h.item?.type === canonItem.type && normalizeTitleKey(h.item?.name) === normTitle)
+      )
+    ].slice(0, 25);
     saveState();
     nuvioPushProgress(entry).catch(() => {});
   }
 
   function getSavedResume(item, episodeId) {
-    const key = `${item.type}:${item.id}`;
-    const hit = state.history.find(h => (episodeId ? h.episodeId === episodeId : h.key === key));
+    const altId = state.currentDetail?.streamLookupId || item.streamLookupId || item.imdb_id || "";
+    const keys = new Set([`${item.type}:${item.id}`]);
+    if (altId) keys.add(`${item.type}:${altId}`);
+    const normTitle = normalizeTitleKey(item.name);
+    const targetSE = parseWebSE(episodeId);
+    const matchesItem = (h) => keys.has(h.key) || (normTitle && h.item?.type === item.type && normalizeTitleKey(h.item?.name) === normTitle);
+    let hit = null;
+    if (episodeId) {
+      hit = state.history.find(h => h.episodeId === episodeId)
+        || (targetSE ? state.history.find(h => matchesItem(h) && parseWebSE(h.episodeId) === targetSE) : null);
+    } else {
+      hit = state.history.find(h => matchesItem(h) && !h.episodeId);
+    }
     if (!hit || !hit.duration) return 0;
     const frac = hit.position / hit.duration;
-    return (hit.position >= 15 && frac < 0.94) ? hit.position : 0;
+    return (hit.position >= 5 && frac < 0.95) ? hit.position : 0;
   }
 
   function formatShortTime(secs) {
@@ -4640,13 +4680,32 @@
     const creds = loadTrackerCreds();
     creds.simklId = sid;
     saveTrackerCreds(creds);
-    updateTrackersUi(null, "Génération du QR Code Simkl...");
+    updateTrackersUi(null, "Génération du QR Code Simkl (OAuth 2.0)...");
     try {
-      const r = await fetch(`${SIMKL_API_BASE}/oauth/pin?client_id=${encodeURIComponent(sid)}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=${APP_VERSION}`);
-      const d = await r.json();
-      if (!r.ok || !d.user_code) throw new Error(`HTTP ${r.status}`);
-      const verUrl = d.verification_url || d.verification_uri || "https://simkl.com/pin";
-      const qrUrl = `${verUrl}${verUrl.includes("?") ? "&" : "?"}code=${encodeURIComponent(d.user_code)}`;
+      let isV2 = false;
+      let d = null;
+      // 1) Flux officiel Simkl OAuth 2.0 Device Flow (RFC 8628 — apps Simkl 2025/2026)
+      try {
+        const v2Body = new URLSearchParams({ client_id: sid, scope: "media:read media:write" }).toString();
+        const r2 = await fetch(`${SIMKL_API_BASE}/oauth2/device`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" },
+          body: v2Body
+        });
+        if (r2.ok) {
+          const j2 = await r2.json();
+          if (j2 && j2.user_code) { d = j2; isV2 = true; }
+        }
+      } catch {}
+      // 2) Repli automatique vers Simkl PIN V1 si ancien Client ID
+      if (!d) {
+        const r = await fetch(`${SIMKL_API_BASE}/oauth/pin?client_id=${encodeURIComponent(sid)}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=${APP_VERSION}`);
+        const j1 = await r.json();
+        if (!r.ok || !j1.user_code) throw new Error(`HTTP ${r.status} (vérifiez votre Client ID sur simkl.com/settings/developer)`);
+        d = j1;
+      }
+      const verUrl = d.verification_uri || d.verification_url || "https://simkl.com/pin";
+      const qrUrl = d.verification_uri_complete || `${verUrl}${verUrl.includes("?") ? "&" : "?"}code=${encodeURIComponent(d.user_code)}`;
       document.getElementById("simkl-qr-img").src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(qrUrl)}`;
       document.getElementById("simkl-qr-code").textContent = d.user_code;
       document.getElementById("simkl-qr-link").href = qrUrl;
@@ -4654,24 +4713,52 @@
       updateTrackersUi(null, `QR Code Simkl prêt (${d.user_code}) — en attente d'autorisation...`);
 
       let ticks = 0;
-      const everyMs = Math.max(4000, (d.interval || 5) * 1000);
+      const everyMs = Math.max(5000, (d.interval || 5) * 1000);
       simklQrTimer = setInterval(async () => {
         ticks += 1;
         if (ticks > 150) { stopSimklQr(); updateTrackersUi(null, "QR Code Simkl expiré."); return; }
         try {
-          const pr = await fetch(`${SIMKL_API_BASE}/oauth/pin/${encodeURIComponent(d.user_code)}?client_id=${encodeURIComponent(sid)}&app-name=pinceflix&app-version=${APP_VERSION}`);
-          const pd = await pr.json();
-          if (String(pd.result || "").toUpperCase() === "OK" && pd.access_token) {
+          let accessToken = null;
+          let refreshToken = null;
+          if (isV2) {
+            const pBody = new URLSearchParams({
+              grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+              client_id: sid,
+              device_code: d.device_code || d.user_code
+            }).toString();
+            const pr = await fetch(`${SIMKL_API_BASE}/oauth2/token`, {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" },
+              body: pBody
+            });
+            const pd = await pr.json().catch(() => ({}));
+            if (pr.ok && pd.access_token) {
+              accessToken = pd.access_token;
+              refreshToken = pd.refresh_token || null;
+            } else if (pd.error === "expired_token" || pd.error === "access_denied") {
+              stopSimklQr();
+              updateTrackersUi(null, "Autorisation Simkl expirée ou refusée.");
+              return;
+            }
+          } else {
+            const pr = await fetch(`${SIMKL_API_BASE}/oauth/pin/${encodeURIComponent(d.user_code)}?client_id=${encodeURIComponent(sid)}&app-name=pinceflix&app-version=${APP_VERSION}`);
+            const pd = await pr.json().catch(() => ({}));
+            if (String(pd.result || "").toUpperCase() === "OK" && pd.access_token) {
+              accessToken = pd.access_token;
+            }
+          }
+          if (accessToken) {
             stopSimklQr();
             let username = "Compte Simkl";
             try {
               const ur = await fetch(`${SIMKL_API_BASE}/users/settings?client_id=${encodeURIComponent(sid)}&app-name=pinceflix&app-version=${APP_VERSION}`, {
                 method: "POST",
-                headers: { "simkl-api-key": sid, "Authorization": `Bearer ${pd.access_token}` }
+                headers: { "simkl-api-key": sid, "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json", "Accept": "application/json" },
+                body: "{}"
               });
               if (ur.ok) { const u = await ur.json(); username = u?.user?.name || username; }
             } catch {}
-            saveSimklSession({ accessToken: pd.access_token, username });
+            saveSimklSession({ accessToken, refreshToken, username });
             updateTrackersUi(null, `✅ Connecté à Simkl (@${username}) !`);
             syncSimklNow();
           }
@@ -5028,4 +5115,9 @@
   if (loadNuvioSession()) nuvioSyncAll(true).then(() => pullTrackerCredsFromNuvio()).catch(() => {});
   if (loadTraktSession()) syncTraktNow().catch(() => {});
   if (loadSimklSession()) syncSimklNow().catch(() => {});
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && loadNuvioSession()) {
+      nuvioSyncAll(false).catch(() => {});
+    }
+  });
 })();

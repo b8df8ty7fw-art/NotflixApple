@@ -21,6 +21,7 @@ struct TrackerQRSession: Equatable {
     let qrURL: String
     let intervalSeconds: Int
     let expiresAt: Date
+    var isV2Flow: Bool = false
 }
 
 struct TraktSession: Codable, Equatable {
@@ -33,6 +34,8 @@ struct TraktSession: Codable, Equatable {
 struct SimklSession: Codable, Equatable {
     var accessToken: String
     var username: String
+    var refreshToken: String? = nil
+    var expiresAt: Date? = nil
 }
 
 struct TrackerPlaybackEntry: Sendable {
@@ -523,11 +526,66 @@ final class TrackerSyncService {
         return comps?.url
     }
 
+    private func formEncodedBody(_ params: [String: String]) -> Data? {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let s = params.sorted(by: { $0.key < $1.key }).map { k, v in
+            let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
+            let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+            return "\(ek)=\(ev)"
+        }.joined(separator: "&")
+        return s.data(using: .utf8)
+    }
+
     func startSimklPinAuth(clientId: String) async throws -> TrackerQRSession {
         let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cid.isEmpty else {
             throw TrackerSyncError.missingCredentials("Renseignez votre Client ID Simkl (simkl.com/settings/developer) ou importez-le via Nuvio.")
         }
+
+        // 1) Flux officiel Simkl OAuth 2.0 Device Flow (RFC 8628 — obligatoire pour toutes les apps Simkl 2025/2026)
+        if let v2URL = URL(string: "\(simklApiBase)/oauth2/device") {
+            var v2Req = URLRequest(url: v2URL)
+            v2Req.httpMethod = "POST"
+            v2Req.cachePolicy = .reloadIgnoringLocalCacheData
+            v2Req.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+            v2Req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            v2Req.setValue("application/json", forHTTPHeaderField: "Accept")
+            v2Req.setValue("Pinceflix/\(appVersion)", forHTTPHeaderField: "User-Agent")
+            v2Req.httpBody = formEncodedBody([
+                "client_id": cid,
+                "scope": "media:read media:write"
+            ])
+
+            if let (v2Data, v2Resp) = try? await urlSession.data(for: v2Req) {
+                let v2Status = (v2Resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (200...299).contains(v2Status),
+                   let json = (try? JSONSerialization.jsonObject(with: v2Data)) as? [String: Any],
+                   let userCode = json["user_code"] as? String, !userCode.isEmpty {
+                    let deviceCode = (json["device_code"] as? String) ?? userCode
+                    let verURL = (json["verification_uri"] as? String ?? json["verification_url"] as? String ?? "https://simkl.com/pin")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let completeURI = (json["verification_uri_complete"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let expiresIn = json["expires_in"] as? Int ?? 900
+                    let interval = max(5, json["interval"] as? Int ?? 5)
+                    let encodedCode = userCode.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? userCode
+                    let sep = verURL.contains("?") ? "&" : "?"
+                    let qrURL = (completeURI?.isEmpty == false) ? completeURI! : "\(verURL)\(sep)code=\(encodedCode)"
+                    return TrackerQRSession(
+                        provider: .simkl,
+                        deviceCode: deviceCode,
+                        userCode: userCode,
+                        verificationURI: verURL,
+                        qrURL: qrURL,
+                        intervalSeconds: interval,
+                        expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn)),
+                        isV2Flow: true
+                    )
+                }
+            }
+        }
+
+        // 2) Repli automatique vers le flux Simkl PIN V1 pour les anciens Client ID Simkl
         guard let url = simklURL(
             path: "oauth/pin",
             clientId: cid,
@@ -546,8 +604,8 @@ final class TrackerSyncService {
         guard (200...299).contains(status),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let userCode = json["user_code"] as? String, !userCode.isEmpty else {
-            if status == 403 || status == 412 {
-                throw TrackerSyncError.apiError("Client ID Simkl refusé (HTTP \(status)). Vérifiez votre clé sur simkl.com/settings/developer.")
+            if status == 401 || status == 403 || status == 412 {
+                throw TrackerSyncError.apiError("Client ID Simkl refusé (HTTP \(status)). Vérifiez votre clé sur simkl.com/settings/developer (activez Device/PIN OAuth).")
             }
             throw TrackerSyncError.apiError("Impossible de générer le QR Code Simkl (HTTP \(status)).")
         }
@@ -556,7 +614,7 @@ final class TrackerSyncService {
         let verURL = (json["verification_url"] as? String ?? json["verification_uri"] as? String ?? "https://simkl.com/pin")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let expiresIn = json["expires_in"] as? Int ?? 900
-        let interval = max(3, json["interval"] as? Int ?? 5)
+        let interval = max(4, json["interval"] as? Int ?? 5)
         let encodedCode = userCode.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? userCode
         let sep = verURL.contains("?") ? "&" : "?"
         let qrURL = "\(verURL)\(sep)code=\(encodedCode)"
@@ -568,7 +626,8 @@ final class TrackerSyncService {
             verificationURI: verURL,
             qrURL: qrURL,
             intervalSeconds: interval,
-            expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn))
+            expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn)),
+            isV2Flow: false
         )
     }
 
@@ -576,6 +635,50 @@ final class TrackerSyncService {
         let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cid.isEmpty else { return .failed("Client ID Simkl requis.") }
         guard Date() < qr.expiresAt else { return .expired }
+
+        if qr.isV2Flow {
+            guard let url = URL(string: "\(simklApiBase)/oauth2/token") else {
+                return .failed("URL Simkl OAuth2 invalide")
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("Pinceflix/\(appVersion)", forHTTPHeaderField: "User-Agent")
+            req.httpBody = formEncodedBody([
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "client_id": cid,
+                "device_code": qr.deviceCode
+            ])
+
+            guard let (data, resp) = try? await urlSession.data(for: req),
+                  let status = (resp as? HTTPURLResponse)?.statusCode else {
+                return .pending
+            }
+            if (200...299).contains(status),
+               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let accessToken = json["access_token"] as? String, !accessToken.isEmpty {
+                let refreshToken = json["refresh_token"] as? String
+                let expiresIn = json["expires_in"] as? Int
+                let expDate = expiresIn.map { Date().addingTimeInterval(TimeInterval(max(300, $0 - 300))) }
+                let username = await fetchSimklUsername(accessToken: accessToken, clientId: cid) ?? "Compte Simkl"
+                let session = SimklSession(accessToken: accessToken, username: username, refreshToken: refreshToken, expiresAt: expDate)
+                saveSimklSession(session, profileId: profileId)
+                return .approvedSimkl(session)
+            }
+            if let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let err = (json["error"] as? String)?.lowercased() {
+                if err == "authorization_pending" { return .pending }
+                if err == "slow_down" { return .slowDown }
+                if err == "expired_token" { return .expired }
+                if err == "access_denied" { return .denied }
+            }
+            if status == 429 { return .slowDown }
+            return .pending
+        }
+
         let encodedCode = qr.userCode.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? qr.userCode
         guard let url = simklURL(path: "oauth/pin/\(encodedCode)", clientId: cid) else {
             return .failed("URL Simkl invalide")
@@ -611,14 +714,47 @@ final class TrackerSyncService {
         return .pending
     }
 
+    private func validSimklToken(clientId: String, profileId: UUID?) async -> String? {
+        guard var sess = loadSimklSession(profileId: profileId) else { return nil }
+        if let exp = sess.expiresAt, exp <= Date().addingTimeInterval(120),
+           let refresh = sess.refreshToken, !refresh.isEmpty,
+           let url = URL(string: "\(simklApiBase)/oauth2/token") {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("Pinceflix/\(appVersion)", forHTTPHeaderField: "User-Agent")
+            req.httpBody = formEncodedBody([
+                "grant_type": "refresh_token",
+                "client_id": clientId,
+                "refresh_token": refresh
+            ])
+            if let (data, resp) = try? await urlSession.data(for: req),
+               let st = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(st),
+               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let newTok = json["access_token"] as? String, !newTok.isEmpty {
+                sess.accessToken = newTok
+                if let newRef = json["refresh_token"] as? String, !newRef.isEmpty { sess.refreshToken = newRef }
+                if let expIn = json["expires_in"] as? Int {
+                    sess.expiresAt = Date().addingTimeInterval(TimeInterval(max(300, expIn - 300)))
+                }
+                saveSimklSession(sess, profileId: profileId)
+            }
+        }
+        return sess.accessToken
+    }
+
     private func fetchSimklUsername(accessToken: String, clientId: String) async -> String? {
         guard let url = simklURL(path: "users/settings", clientId: clientId) else { return nil }
         var req = URLRequest(url: url)
-        // Simkl exige POST (corps vide) sur /users/settings
+        // Simkl exige POST avec corps JSON `{}` sur /users/settings
         req.httpMethod = "POST"
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue(clientId, forHTTPHeaderField: "simkl-api-key")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Pinceflix/\(appVersion)", forHTTPHeaderField: "User-Agent")
+        req.httpBody = Data("{}".utf8)
         guard let (data, resp) = try? await urlSession.data(for: req),
               let status = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(status),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -632,13 +768,13 @@ final class TrackerSyncService {
     func pullSimklPlayback(clientId: String, profileId: UUID?) async -> [TrackerPlaybackEntry] {
         let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cid.isEmpty,
-              let sess = loadSimklSession(profileId: profileId),
+              let token = await validSimklToken(clientId: cid, profileId: profileId),
               let url = simklURL(path: "sync/playback", clientId: cid) else {
             return []
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.setValue("Bearer \(sess.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(cid, forHTTPHeaderField: "simkl-api-key")
         req.setValue("Pinceflix/\(appVersion)", forHTTPHeaderField: "User-Agent")
 

@@ -162,8 +162,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     fun persistProgressNow() {
         val pos = exoPlayer.currentPosition / 1000.0
         val dur = exoPlayer.duration / 1000.0
-        if (pos >= 10.0 && dur > 30.0) {
-            appState.saveProgress(request.preview, activeEpId, activeEpTitle, pos, dur)
+        if (pos >= 5.0 && dur > 30.0) {
+            appState.saveProgress(request.preview, activeEpId, activeEpTitle, pos, dur, request.canonicalContentId)
         }
     }
 
@@ -545,7 +545,10 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (!playing) subEngine.stopSpeaking()
+                if (!playing) {
+                    subEngine.stopSpeaking()
+                    persistProgressNow()
+                }
                 val pos = exoPlayer.currentPosition / 1000.0
                 val dur = exoPlayer.duration / 1000.0
                 if (dur > 30.0) appState.scrobble(if (playing) "start" else "pause", request.preview, activeEpId, pos, dur)

@@ -1,8 +1,8 @@
 {
-  "version": "3.14.0",
-  "build": 47,
+  "version": "3.15.0",
+  "build": 48,
   "releaseDate": "2026-12-21",
-  "notes": "v3.14.0 : Activation complète du Top Shelf interactif Apple TV 4K (carrousel plein écran « Reprendre » + « À l'affiche en ce moment » avec lancement direct au clic, strictement verrouillé sur le profil principal Yanis uniquement, résolution dynamique de l'App Group signé par atvloadly/plumesign).",
+  "notes": "v3.15.0 : Rétablissement lecture vocale VoiceOver FR sur Apple TV en VOSTFR (mixWithOthers tvOS + priorité absolue ST FR complets MKV + annonces immédiates), reprise exacte à la seconde près après avoir quitté un épisode (seek VLCKit vérifié + start-time), calibration complète de la synchronisation multi-appareils Notflix/Nuvio ↔ Pinceflix (ID IMDb canonique tt..., pull auto au premier plan sur Apple TV/Chromecast/iPhone/iPad/Mac/Web) et support Simkl OAuth 2.0 Device Flow (RFC 8628) + repli V1.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
