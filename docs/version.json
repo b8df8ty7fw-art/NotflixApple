@@ -8,5 +8,7 @@
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
   "iosIpaUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
   "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-tvOS.ipa",
-  "androidApkUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
+  "androidApkUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk",
+  "downloaderCode": "4584195",
+  "downloaderUrl": "https://aftv.news/4584195"
 }
