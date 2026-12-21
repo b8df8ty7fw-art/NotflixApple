@@ -80,6 +80,9 @@ private struct TVRootShell: View {
         .onChange(of: appState.activeProfileId) { _, _ in
             selectedTab = .home
         }
+        .onChange(of: appState.returnToHomeTrigger) { _, _ in
+            selectedTab = .home
+        }
     }
 }
 #endif
@@ -88,6 +91,7 @@ private struct TVRootShell: View {
 struct NotflixAppleApp: App {
     @StateObject private var appState = AppState()
     @State private var didRunInitialNuvioSync = false
+    @State private var iosSelectedTab: Int = 0
 
     init() {
         // Cache HTTP généreux (100 Mo RAM / 300 Mo disque) pour un chargement instantané des affiches 4K
@@ -110,18 +114,25 @@ struct NotflixAppleApp: App {
                         #if os(tvOS)
                         TVRootShell()
                         #else
-                        TabView {
+                        TabView(selection: $iosSelectedTab) {
                             HomeView()
                                 .tabItem { Label("Accueil", systemImage: "house.fill") }
+                                .tag(0)
 
                             SearchView()
                                 .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
+                                .tag(1)
 
                             RandomPickerView()
                                 .tabItem { Label("Au hasard", systemImage: "shuffle") }
+                                .tag(2)
 
                             SettingsView()
                                 .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
+                                .tag(3)
+                        }
+                        .onChange(of: appState.returnToHomeTrigger) { _, _ in
+                            iosSelectedTab = 0
                         }
                         #endif
                     }

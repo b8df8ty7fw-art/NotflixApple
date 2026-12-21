@@ -90,6 +90,7 @@ final class AppState: ObservableObject {
     @Published var playIntroOnLaunch: Bool = true
     @Published var introSoundMode: IntroSoundMode = .custom
     @Published var autoPlayFirstStream: Bool = true
+    @Published var autoPlayNextEpisode: Bool = false
     @Published var playbackLanguageMode: PlaybackLanguageMode = .vf
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .voiceOver
@@ -100,6 +101,7 @@ final class AppState: ObservableObject {
     @Published var showProfilePicker: Bool = true
     @Published var showIntroNow: Bool = true
     @Published var pendingDeepLink: DeepLinkTarget?
+    @Published var returnToHomeTrigger: Int = 0
     @Published var nuvioEmail: String? = nil
     @Published var isSyncingNuvio: Bool = false
     @Published var nuvioSyncStatus: String = ""
@@ -137,6 +139,7 @@ final class AppState: ObservableObject {
     private let introKey = "notflix_apple_play_intro_v1"
     private let introSoundKey = "notflix_apple_intro_sound_v1"
     private let autoPlayKey = "notflix_apple_auto_play_v1"
+    private let autoPlayNextEpKey = "notflix_apple_auto_play_next_ep_v1"
     private let langModeKey = "notflix_apple_lang_mode_v1"
     private let preferFrAudioKey = "notflix_apple_prefer_fr_audio_v1"
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
@@ -260,6 +263,9 @@ final class AppState: ObservableObject {
         if UserDefaults.standard.object(forKey: autoPlayKey) != nil {
             autoPlayFirstStream = UserDefaults.standard.bool(forKey: autoPlayKey)
         }
+        if UserDefaults.standard.object(forKey: autoPlayNextEpKey) != nil {
+            autoPlayNextEpisode = UserDefaults.standard.bool(forKey: autoPlayNextEpKey)
+        }
         if let rawLang = UserDefaults.standard.string(forKey: langModeKey),
            let mode = PlaybackLanguageMode(rawValue: rawLang) {
             playbackLanguageMode = mode
@@ -299,6 +305,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(playIntroOnLaunch, forKey: introKey)
         UserDefaults.standard.set(introSoundMode.rawValue, forKey: introSoundKey)
         UserDefaults.standard.set(autoPlayFirstStream, forKey: autoPlayKey)
+        UserDefaults.standard.set(autoPlayNextEpisode, forKey: autoPlayNextEpKey)
         UserDefaults.standard.set(playbackLanguageMode.rawValue, forKey: langModeKey)
         UserDefaults.standard.set(playbackLanguageMode == .vf, forKey: preferFrAudioKey)
         UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
@@ -661,6 +668,12 @@ final class AppState: ObservableObject {
         watchHistory = []
         persist()
         syncTopShelfCache()
+    }
+
+    /// Ferme le lecteur et la fiche en cours pour revenir directement sur l'écran d'Accueil.
+    func requestReturnToHome() {
+        pendingDeepLink = nil
+        returnToHomeTrigger &+= 1
     }
 
     func handleDeepLink(_ url: URL) {

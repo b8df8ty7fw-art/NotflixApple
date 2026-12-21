@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.10.0";
+  const APP_VERSION = "3.11.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -106,6 +106,7 @@
         playIntro: true,
         introSound: "custom",
         autoPlayFirst: true,
+        autoPlayNextEpisode: false,
         langMode: "vf",
         defaultPlayer: "auto",
         remuxUrl: "",
@@ -1716,8 +1717,14 @@
     webDismissedSkipIds = new Set();
     webEndDismissed = false;
     btnSkipSeg?.classList.add("hidden");
+    nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
     endSugOverlay?.classList.add("hidden");
+  }
+  function returnToHomeWeb() {
+    closePlayer();
+    detailOverlay?.classList.add("hidden");
+    switchTab("home");
   }
   async function loadWebSkipSegments() {
     if (!state.currentPreview) return;
@@ -1816,36 +1823,72 @@
       btnSkipSeg.classList.add("hidden");
     }
 
-    // 2. Carte Épisode suivant OU Suggestions fin de film/série
-    if (webEndDismissed || cardOpen || (!forceEnd && !(dur > 120))) return;
+    // 2. Écran fin d'épisode (sans enchaînement auto par défaut !) OU Suggestions fin de film/série
+    const autoNext = !!state.settings.autoPlayNextEpisode;
+    const badgeEl = document.getElementById("nf-next-ep-badge");
+    const btnPlayNext = document.getElementById("btn-play-next-now");
+
+    if (forceEnd) {
+      if (nextEp && nextEpCard) {
+        btnSkipSeg?.classList.add("hidden");
+        nextEpCard.classList.add("is-ended");
+        if (badgeEl) badgeEl.textContent = "ÉPISODE TERMINÉ";
+        if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
+        nextEpCard.classList.remove("hidden");
+        if (autoNext) {
+          startWebNextEpCountdown(btnPlayNext);
+        } else {
+          cancelWebNextEpCountdown();
+          if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement automatique désactivé";
+          if (btnPlayNext) btnPlayNext.textContent = "▶ Lancer l'épisode suivant";
+        }
+      } else {
+        showWebEndSuggestions();
+      }
+      return;
+    }
+
+    if (webEndDismissed || cardOpen || !(dur > 120)) return;
     const remaining = Math.max(0, dur - cur);
     const outro = webSkipSegments.find(s => s.kind === "outro");
     let trigger = false;
-    if (forceEnd) trigger = true;
-    else if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
     else if (nextEp) trigger = (remaining <= 45 && cur > 60);
     else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
     if (!trigger) return;
 
     if (nextEp && nextEpCard) {
       btnSkipSeg?.classList.add("hidden");
+      nextEpCard.classList.remove("is-ended");
+      if (badgeEl) badgeEl.textContent = "ÉPISODE SUIVANT";
       if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
-      webNextEpSec = 10;
-      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
       nextEpCard.classList.remove("hidden");
-      cancelWebNextEpCountdown();
-      webNextEpTimer = setInterval(() => {
-        webNextEpSec -= 1;
-        if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
-        if (webNextEpSec <= 0) {
-          cancelWebNextEpCountdown();
-          nextEpCard.classList.add("hidden");
-          btnNextEpisode.click();
-        }
-      }, 1000);
+      if (autoNext) {
+        startWebNextEpCountdown(btnPlayNext);
+      } else {
+        cancelWebNextEpCountdown();
+        if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement manuel";
+        if (btnPlayNext) btnPlayNext.textContent = "▶ Lancer l'épisode suivant";
+      }
     } else {
       showWebEndSuggestions();
     }
+  }
+  function startWebNextEpCountdown(btnPlayNext) {
+    webNextEpSec = 10;
+    if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+    if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${webNextEpSec}s)`;
+    cancelWebNextEpCountdown();
+    webNextEpTimer = setInterval(() => {
+      webNextEpSec -= 1;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+      if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${Math.max(0, webNextEpSec)}s)`;
+      if (webNextEpSec <= 0) {
+        cancelWebNextEpCountdown();
+        nextEpCard?.classList.add("hidden");
+        btnNextEpisode.click();
+      }
+    }, 1000);
   }
   btnSkipSeg?.addEventListener("click", () => {
     const id = btnSkipSeg.dataset.segId;
@@ -1859,9 +1902,11 @@
   });
   document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
+    nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
     btnNextEpisode.click();
   });
+  document.getElementById("btn-next-ep-home")?.addEventListener("click", () => returnToHomeWeb());
   document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
     webEndDismissed = true;
@@ -1871,7 +1916,7 @@
     webEndDismissed = true;
     endSugOverlay?.classList.add("hidden");
   });
-  document.getElementById("btn-end-close")?.addEventListener("click", () => closePlayer());
+  document.getElementById("btn-end-close")?.addEventListener("click", () => returnToHomeWeb());
   document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
   document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
   videoEl.addEventListener("ended", () => {
@@ -2415,8 +2460,14 @@
     webDismissedSkipIds = new Set();
     webEndDismissed = false;
     btnSkipSeg?.classList.add("hidden");
+    nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
     endSugOverlay?.classList.add("hidden");
+  }
+  function returnToHomeWeb() {
+    closePlayer();
+    detailOverlay?.classList.add("hidden");
+    switchTab("home");
   }
   async function loadWebSkipSegments() {
     if (!state.currentPreview) return;
@@ -2515,36 +2566,72 @@
       btnSkipSeg.classList.add("hidden");
     }
 
-    // 2. Carte Épisode suivant OU Suggestions fin de film/série
-    if (webEndDismissed || cardOpen || (!forceEnd && !(dur > 120))) return;
+    // 2. Écran fin d'épisode (sans enchaînement auto par défaut !) OU Suggestions fin de film/série
+    const autoNext = !!state.settings.autoPlayNextEpisode;
+    const badgeEl = document.getElementById("nf-next-ep-badge");
+    const btnPlayNext = document.getElementById("btn-play-next-now");
+
+    if (forceEnd) {
+      if (nextEp && nextEpCard) {
+        btnSkipSeg?.classList.add("hidden");
+        nextEpCard.classList.add("is-ended");
+        if (badgeEl) badgeEl.textContent = "ÉPISODE TERMINÉ";
+        if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
+        nextEpCard.classList.remove("hidden");
+        if (autoNext) {
+          startWebNextEpCountdown(btnPlayNext);
+        } else {
+          cancelWebNextEpCountdown();
+          if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement automatique désactivé";
+          if (btnPlayNext) btnPlayNext.textContent = "▶ Lancer l'épisode suivant";
+        }
+      } else {
+        showWebEndSuggestions();
+      }
+      return;
+    }
+
+    if (webEndDismissed || cardOpen || !(dur > 120)) return;
     const remaining = Math.max(0, dur - cur);
     const outro = webSkipSegments.find(s => s.kind === "outro");
     let trigger = false;
-    if (forceEnd) trigger = true;
-    else if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
     else if (nextEp) trigger = (remaining <= 45 && cur > 60);
     else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
     if (!trigger) return;
 
     if (nextEp && nextEpCard) {
       btnSkipSeg?.classList.add("hidden");
+      nextEpCard.classList.remove("is-ended");
+      if (badgeEl) badgeEl.textContent = "ÉPISODE SUIVANT";
       if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
-      webNextEpSec = 10;
-      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
       nextEpCard.classList.remove("hidden");
-      cancelWebNextEpCountdown();
-      webNextEpTimer = setInterval(() => {
-        webNextEpSec -= 1;
-        if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
-        if (webNextEpSec <= 0) {
-          cancelWebNextEpCountdown();
-          nextEpCard.classList.add("hidden");
-          btnNextEpisode.click();
-        }
-      }, 1000);
+      if (autoNext) {
+        startWebNextEpCountdown(btnPlayNext);
+      } else {
+        cancelWebNextEpCountdown();
+        if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement manuel";
+        if (btnPlayNext) btnPlayNext.textContent = "▶ Lancer l'épisode suivant";
+      }
     } else {
       showWebEndSuggestions();
     }
+  }
+  function startWebNextEpCountdown(btnPlayNext) {
+    webNextEpSec = 10;
+    if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+    if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${webNextEpSec}s)`;
+    cancelWebNextEpCountdown();
+    webNextEpTimer = setInterval(() => {
+      webNextEpSec -= 1;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+      if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${Math.max(0, webNextEpSec)}s)`;
+      if (webNextEpSec <= 0) {
+        cancelWebNextEpCountdown();
+        nextEpCard?.classList.add("hidden");
+        btnNextEpisode.click();
+      }
+    }, 1000);
   }
   btnSkipSeg?.addEventListener("click", () => {
     const id = btnSkipSeg.dataset.segId;
@@ -2558,9 +2645,11 @@
   });
   document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
+    nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
     btnNextEpisode.click();
   });
+  document.getElementById("btn-next-ep-home")?.addEventListener("click", () => returnToHomeWeb());
   document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
     webEndDismissed = true;
@@ -2570,7 +2659,7 @@
     webEndDismissed = true;
     endSugOverlay?.classList.add("hidden");
   });
-  document.getElementById("btn-end-close")?.addEventListener("click", () => closePlayer());
+  document.getElementById("btn-end-close")?.addEventListener("click", () => returnToHomeWeb());
   document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
   document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
   videoEl.addEventListener("ended", () => {
@@ -3331,6 +3420,7 @@
   const setIntro = document.getElementById("set-intro");
   const setIntroSound = document.getElementById("set-intro-sound");
   const setAutoPlay = document.getElementById("set-autoplay");
+  const setAutoNextEp = document.getElementById("set-auto-next-ep");
   const setLangMode = document.getElementById("set-lang-mode");
   const setPlayer = document.getElementById("set-player");
   const setRemux = document.getElementById("set-remux");
@@ -3343,6 +3433,7 @@
   setIntro.checked = state.settings.playIntro;
   setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
   setAutoPlay.checked = state.settings.autoPlayFirst;
+  if (setAutoNextEp) setAutoNextEp.checked = !!state.settings.autoPlayNextEpisode;
   if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
   setPlayer.value = state.settings.defaultPlayer || "auto";
   if (setRemux) setRemux.value = state.settings.remuxUrl || "";
@@ -3354,6 +3445,25 @@
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
+  if (setAutoNextEp) setAutoNextEp.addEventListener("change", () => { state.settings.autoPlayNextEpisode = setAutoNextEp.checked; saveState(); });
+
+  // Navigation par catégories dans Mon Pinceflix
+  function openSettingsCategory(cat) {
+    document.querySelectorAll(".settings-cat-btn").forEach(b => b.classList.toggle("active", b.dataset.scat === cat));
+    document.querySelectorAll(".settings-cat-panel").forEach(p => p.classList.toggle("hidden", p.dataset.spanel !== cat));
+  }
+  document.querySelectorAll(".settings-cat-btn").forEach(btn => {
+    btn.addEventListener("click", () => openSettingsCategory(btn.dataset.scat || "playback"));
+  });
+  function refreshSettingsStatusPills() {
+    const nPill = document.getElementById("pill-st-nuvio");
+    const tPill = document.getElementById("pill-st-trakt");
+    const sPill = document.getElementById("pill-st-simkl");
+    const ns = loadNuvioSession(), ts = loadTraktSession(), ss = loadSimklSession();
+    if (nPill) { nPill.textContent = ns ? `Nuvio : ${ns.email}` : "Nuvio : non lié"; nPill.classList.toggle("is-on", !!ns); }
+    if (tPill) { tPill.textContent = ts ? `Trakt : @${ts.username}` : "Trakt : non lié"; tPill.classList.toggle("is-on", !!ts); }
+    if (sPill) { sPill.textContent = ss ? `Simkl : @${ss.username}` : "Simkl : non lié"; sPill.classList.toggle("is-on", !!ss); }
+  }
   if (setLangMode) setLangMode.addEventListener("change", () => { state.settings.langMode = setLangMode.value; saveState(); });
   setPlayer.addEventListener("change", () => { state.settings.defaultPlayer = setPlayer.value; saveState(); });
   if (setRemux) setRemux.addEventListener("change", () => { state.settings.remuxUrl = setRemux.value.trim(); saveState(); });
@@ -3963,6 +4073,7 @@
   document.getElementById("btn-profile-nuvio")?.addEventListener("click", () => {
     enterApp(false);
     switchTab("settings");
+    openSettingsCategory("accounts");
     document.getElementById("nuvio-sync-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
   });
 
@@ -4072,6 +4183,7 @@
       if (sBtnOut) sBtnOut.classList.add("hidden");
       if (sSt && simklMsg) sSt.textContent = simklMsg;
     }
+    if (typeof refreshSettingsStatusPills === "function") refreshSettingsStatusPills();
   }
 
   async function pullTrackerCredsFromNuvio() {
@@ -4495,8 +4607,14 @@
     webDismissedSkipIds = new Set();
     webEndDismissed = false;
     btnSkipSeg?.classList.add("hidden");
+    nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
     endSugOverlay?.classList.add("hidden");
+  }
+  function returnToHomeWeb() {
+    closePlayer();
+    detailOverlay?.classList.add("hidden");
+    switchTab("home");
   }
   async function loadWebSkipSegments() {
     if (!state.currentPreview) return;
@@ -4595,36 +4713,72 @@
       btnSkipSeg.classList.add("hidden");
     }
 
-    // 2. Carte Épisode suivant OU Suggestions fin de film/série
-    if (webEndDismissed || cardOpen || (!forceEnd && !(dur > 120))) return;
+    // 2. Écran fin d'épisode (sans enchaînement auto par défaut !) OU Suggestions fin de film/série
+    const autoNext = !!state.settings.autoPlayNextEpisode;
+    const badgeEl = document.getElementById("nf-next-ep-badge");
+    const btnPlayNext = document.getElementById("btn-play-next-now");
+
+    if (forceEnd) {
+      if (nextEp && nextEpCard) {
+        btnSkipSeg?.classList.add("hidden");
+        nextEpCard.classList.add("is-ended");
+        if (badgeEl) badgeEl.textContent = "ÉPISODE TERMINÉ";
+        if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
+        nextEpCard.classList.remove("hidden");
+        if (autoNext) {
+          startWebNextEpCountdown(btnPlayNext);
+        } else {
+          cancelWebNextEpCountdown();
+          if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement automatique désactivé";
+          if (btnPlayNext) btnPlayNext.textContent = "▶ Lancer l'épisode suivant";
+        }
+      } else {
+        showWebEndSuggestions();
+      }
+      return;
+    }
+
+    if (webEndDismissed || cardOpen || !(dur > 120)) return;
     const remaining = Math.max(0, dur - cur);
     const outro = webSkipSegments.find(s => s.kind === "outro");
     let trigger = false;
-    if (forceEnd) trigger = true;
-    else if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
     else if (nextEp) trigger = (remaining <= 45 && cur > 60);
     else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
     if (!trigger) return;
 
     if (nextEp && nextEpCard) {
       btnSkipSeg?.classList.add("hidden");
+      nextEpCard.classList.remove("is-ended");
+      if (badgeEl) badgeEl.textContent = "ÉPISODE SUIVANT";
       if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
-      webNextEpSec = 10;
-      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
       nextEpCard.classList.remove("hidden");
-      cancelWebNextEpCountdown();
-      webNextEpTimer = setInterval(() => {
-        webNextEpSec -= 1;
-        if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
-        if (webNextEpSec <= 0) {
-          cancelWebNextEpCountdown();
-          nextEpCard.classList.add("hidden");
-          btnNextEpisode.click();
-        }
-      }, 1000);
+      if (autoNext) {
+        startWebNextEpCountdown(btnPlayNext);
+      } else {
+        cancelWebNextEpCountdown();
+        if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement manuel";
+        if (btnPlayNext) btnPlayNext.textContent = "▶ Lancer l'épisode suivant";
+      }
     } else {
       showWebEndSuggestions();
     }
+  }
+  function startWebNextEpCountdown(btnPlayNext) {
+    webNextEpSec = 10;
+    if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+    if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${webNextEpSec}s)`;
+    cancelWebNextEpCountdown();
+    webNextEpTimer = setInterval(() => {
+      webNextEpSec -= 1;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+      if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${Math.max(0, webNextEpSec)}s)`;
+      if (webNextEpSec <= 0) {
+        cancelWebNextEpCountdown();
+        nextEpCard?.classList.add("hidden");
+        btnNextEpisode.click();
+      }
+    }, 1000);
   }
   btnSkipSeg?.addEventListener("click", () => {
     const id = btnSkipSeg.dataset.segId;
@@ -4638,9 +4792,11 @@
   });
   document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
+    nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
     btnNextEpisode.click();
   });
+  document.getElementById("btn-next-ep-home")?.addEventListener("click", () => returnToHomeWeb());
   document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
     webEndDismissed = true;
@@ -4650,7 +4806,7 @@
     webEndDismissed = true;
     endSugOverlay?.classList.add("hidden");
   });
-  document.getElementById("btn-end-close")?.addEventListener("click", () => closePlayer());
+  document.getElementById("btn-end-close")?.addEventListener("click", () => returnToHomeWeb());
   document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
   document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
   videoEl.addEventListener("ended", () => {
@@ -4661,6 +4817,7 @@
   updateVoiceOverSeekButtons();
   updateNuvioUi();
   updateTrackersUi();
+  refreshSettingsStatusPills();
   initGatewayAutoConfig();
   showProfileScreen(false);
   checkForAppUpdate(false);

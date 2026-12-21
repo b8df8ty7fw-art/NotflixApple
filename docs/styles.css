@@ -861,3 +861,50 @@ button, a.btn-secondary {
 .nf-end-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .btn-rate-like { background: rgba(22, 163, 74, 0.88) !important; color: #fff !important; border-color: rgba(74, 222, 128, 0.6) !important; }
 .btn-rate-dislike { background: rgba(220, 38, 38, 0.88) !important; color: #fff !important; border-color: rgba(248, 113, 113, 0.6) !important; }
+
+/* ===== v3.11.0 : Refonte Réglages par catégories + Écran fin d'épisode centré ===== */
+.settings-summary-card {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin: 8px 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-summary-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.settings-ver-badge {
+  font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px;
+  background: rgba(229,9,20,0.22); color: #fff; border: 1px solid rgba(229,9,20,0.5);
+}
+.settings-pills-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.settings-pill {
+  font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+  background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.72);
+}
+.settings-pill.is-on { background: rgba(22,163,74,0.25); color: #86efac; border: 1px solid rgba(74,222,128,0.4); }
+
+.settings-cat-nav {
+  display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 12px; margin-bottom: 6px;
+  scrollbar-width: none;
+}
+.settings-cat-nav::-webkit-scrollbar { display: none; }
+.settings-cat-btn {
+  flex: 0 0 auto; padding: 10px 15px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.07);
+  color: #fff; font-weight: 700; font-size: 13px; cursor: pointer;
+}
+.settings-cat-btn.active { background: #fff; color: #0b0b0f; border-color: #fff; }
+.settings-guide-item { font-size: 13px; line-height: 1.5; color: rgba(255,255,255,0.82); padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.settings-guide-item:last-child { border-bottom: none; }
+
+.nf-next-ep-card.is-ended {
+  left: 50%; right: auto; top: 50%; bottom: auto;
+  transform: translate(-50%, -50%);
+  width: min(480px, calc(100vw - 32px));
+  padding: 24px;
+  text-align: center;
+}
+.nf-next-ep-card.is-ended .nf-next-ep-head { justify-content: center; gap: 12px; }
+.nf-next-ep-card.is-ended #btn-watch-credits { display: none; }

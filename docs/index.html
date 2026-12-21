@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.10.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.10.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.10.0" />
-  <link rel="stylesheet" href="styles.css?v=3.10.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.11.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.11.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.11.0" />
+  <link rel="stylesheet" href="styles.css?v=3.11.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
   <div id="vo-live" lang="fr" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.10.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.11.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -140,164 +140,223 @@
         </div>
       </section>
 
-      <!-- ONGLET MON PINCEFLIX (MA LISTE + RÉGLAGES) -->
+      <!-- ONGLET MON PINCEFLIX (RÉGLAGES REFONDUS PAR CATÉGORIES CLAIRES) -->
       <section id="tab-settings" class="tab-panel hidden">
-        <h2 class="section-heading">Ma liste</h2>
-        <div id="mylist-empty" class="status-text">Votre liste est vide.</div>
-        <div id="mylist-grid" class="row-scroll mylist-row"></div>
-
-        <h2 class="section-heading">Accessibilité & Sous-titres vocaux</h2>
-        <div class="settings-card">
-          <label class="toggle-row">
-            <span>Jouer l'intro PINCEFLIX au démarrage</span>
-            <input id="set-intro" type="checkbox" />
-          </label>
-
-          <label class="field-label" for="set-intro-sound">Son de l'intro</label>
-          <select id="set-intro-sound" class="input">
-            <option value="custom">Audio PINCEFLIX (« J'aime l'argent »)</option>
-            <option value="tudum">Tu-dum Cinéma</option>
-            <option value="mute">Muet</option>
-          </select>
-
-          <label class="toggle-row">
-            <span>Lancer automatiquement la 1re source</span>
-            <input id="set-autoplay" type="checkbox" />
-          </label>
-
-          <label class="field-label" for="set-lang-mode">Mode langue par défaut</label>
-          <select id="set-lang-mode" class="input">
-            <option value="vf">VF (Français — sous-titres coupés automatiquement)</option>
-            <option value="vostfr">VOSTFR (Version Originale + sous-titres FR)</option>
-          </select>
-
-          <label class="field-label" for="set-player">Lecteur vidéo par défaut (iPhone / iPad)</label>
-          <select id="set-player" class="input">
-            <option value="auto">Automatique (Safari pour MP4, bouton VLC/Infuse pour MKV)</option>
-            <option value="vlc">Ouvrir directement dans VLC (recommandé pour MKV)</option>
-            <option value="outplayer">Ouvrir directement dans Outplayer</option>
-            <option value="infuse">Ouvrir directement dans Infuse</option>
-            <option value="web">Toujours dans Safari (avec sous-titres vocaux)</option>
-          </select>
-
-          <label class="field-label" for="set-remux">Passerelle MKV → Safari (optionnel, ex. http://IP_PC:8787)</label>
-          <input id="set-remux" class="input" type="url" placeholder="http://192.168.x.x:8787" />
-          <div class="modal-actions">
-            <button id="btn-test-remux" class="btn-secondary" type="button">Tester la passerelle MKV</button>
-            <span id="remux-status" class="status-text" style="padding:0"></span>
+        <div class="settings-summary-card">
+          <div class="settings-summary-top">
+            <strong id="settings-profile-info">Pinceflix</strong>
+            <span class="settings-ver-badge">v3.11.0</span>
           </div>
-
-          <label class="toggle-row">
-            <span>Lire automatiquement les sous-titres FR à voix haute</span>
-            <input id="set-autoread" type="checkbox" />
-          </label>
-
-          <label class="field-label" for="set-mode">Moteur de lecture vocale</label>
-          <select id="set-mode" class="input">
-            <option value="voiceover">VoiceOver Apple (votre voix, ne coupe pas le son — recommandé)</option>
-            <option value="speech">Synthèse vocale Safari (secours, coupe le son sur iOS)</option>
-          </select>
-
-          <label class="field-label" for="set-rate">Vitesse de lecture vocale</label>
-          <select id="set-rate" class="input">
-            <option value="0.85">Lente (0,85x)</option>
-            <option value="1.0">Normale (1,0x)</option>
-            <option value="1.15">Rapide (1,15x)</option>
-            <option value="1.3">Très rapide (1,3x)</option>
-          </select>
-
-          <label class="field-label" for="set-sub-size">Taille des sous-titres adaptés</label>
-          <select id="set-sub-size" class="input">
-            <option value="normal">Normal</option>
-            <option value="large">Grand (recommandé)</option>
-            <option value="xlarge">Très grand</option>
-            <option value="giant">Géant (malvoyant)</option>
-          </select>
-
-          <button id="btn-test-voice" class="btn-secondary" type="button">Tester la voix française</button>
-        </div>
-
-        <h2 class="section-heading">Synchronisation Compte Nuvio (Apple TV / iPhone / iPad / Mac / PC)</h2>
-        <div class="settings-card">
-          <div id="nuvio-sync-status" class="status-text">Non connecté — connectez votre compte Nuvio par QR Code ou e-mail pour synchroniser vos profils, addons AIOStreams, votre liste et « Reprendre la lecture » sur tous vos appareils.</div>
-          <div id="nuvio-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
-            <img id="nuvio-qr-img" src="" alt="QR Code connexion Nuvio" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
-            <div id="nuvio-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
-            <a id="nuvio-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir nuvio.tv/link sur cet appareil</a>
-            <div id="nuvio-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis autorisez l'appareil…</div>
-          </div>
-          <div id="nuvio-login-fields">
-            <label class="field-label" for="input-nuvio-email">Ou e-mail du compte Nuvio</label>
-            <input id="input-nuvio-email" class="input" type="email" placeholder="votre-email@exemple.com" autocomplete="email" />
-            <label class="field-label" for="input-nuvio-pass">Mot de passe Nuvio</label>
-            <input id="input-nuvio-pass" class="input" type="password" placeholder="Mot de passe Nuvio" autocomplete="current-password" />
-          </div>
-          <div class="modal-actions">
-            <button id="btn-nuvio-qr" class="btn-primary" type="button">Connexion par QR Code Nuvio</button>
-            <button id="btn-nuvio-login" class="btn-secondary" type="button">Se connecter par e-mail</button>
-            <button id="btn-nuvio-sync" class="btn-secondary hidden" type="button">Synchroniser maintenant</button>
-            <button id="btn-nuvio-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+          <div class="settings-pills-row">
+            <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
+            <span id="pill-st-trakt" class="settings-pill">Trakt : non lié</span>
+            <span id="pill-st-simkl" class="settings-pill">Simkl : non lié</span>
           </div>
         </div>
 
-        <h2 class="section-heading">Liaison Trakt par QR Code (Multi-appareils)</h2>
-        <div class="settings-card">
-          <div id="trakt-sync-status" class="status-text">Non connecté — liez Trakt par QR Code pour synchroniser votre progression et Ma liste sur iPhone, iPad, Apple TV, Mac et Web.</div>
-          <div id="trakt-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
-            <img id="trakt-qr-img" src="" alt="QR Code connexion Trakt" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
-            <div id="trakt-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
-            <a id="trakt-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir trakt.tv/activate</a>
-            <div id="trakt-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis autorisez Pinceflix…</div>
-          </div>
-          <div id="trakt-cred-fields">
-            <label class="field-label" for="input-trakt-id">Trakt Client ID (trakt.tv/oauth/applications)</label>
-            <input id="input-trakt-id" class="input" type="text" placeholder="Collez votre Trakt Client ID" autocomplete="off" />
-            <label class="field-label" for="input-trakt-secret">Trakt Client Secret</label>
-            <input id="input-trakt-secret" class="input" type="password" placeholder="Collez votre Trakt Client Secret" autocomplete="off" />
-          </div>
-          <div class="modal-actions">
-            <button id="btn-trakt-qr" class="btn-primary" type="button">Lier Trakt par QR Code</button>
-            <button id="btn-trakt-sync" class="btn-secondary hidden" type="button">Synchroniser Trakt</button>
-            <button id="btn-trakt-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+        <nav class="settings-cat-nav" aria-label="Catégories des réglages">
+          <button class="settings-cat-btn active" data-scat="playback" type="button">🎬 Lecture &amp; Audio</button>
+          <button class="settings-cat-btn" data-scat="accounts" type="button">🔄 Comptes &amp; Synchro</button>
+          <button class="settings-cat-btn" data-scat="voiceover" type="button">🔊 VoiceOver &amp; ST</button>
+          <button class="settings-cat-btn" data-scat="profiles" type="button">👤 Profils &amp; Ma liste</button>
+          <button class="settings-cat-btn" data-scat="server" type="button">⚙️ Passerelle MKV</button>
+          <button class="settings-cat-btn" data-scat="guide" type="button">ℹ️ Guide &amp; MàJ</button>
+        </nav>
+
+        <!-- CATÉGORIE 1 : LECTURE & AUDIO -->
+        <div class="settings-cat-panel" data-spanel="playback">
+          <h2 class="section-heading">Fin d'épisode &amp; Lecture vidéo</h2>
+          <div class="settings-card">
+            <label class="toggle-row">
+              <span>Enchaîner automatiquement l'épisode suivant (10 s)</span>
+              <input id="set-auto-next-ep" type="checkbox" />
+            </label>
+            <div class="status-text" style="padding:0 0 8px">Désactivé par défaut : affiche un écran clair « Lancer l'épisode suivant » ou « Revenir à l'accueil » pour ne jamais perdre le fil d'une série.</div>
+
+            <label class="field-label" for="set-lang-mode">Mode langue par défaut</label>
+            <select id="set-lang-mode" class="input">
+              <option value="vf">VF (Français — sous-titres coupés automatiquement)</option>
+              <option value="vostfr">VOSTFR (Version Originale + sous-titres FR)</option>
+            </select>
+
+            <label class="toggle-row">
+              <span>Lancer automatiquement la 1re source</span>
+              <input id="set-autoplay" type="checkbox" />
+            </label>
+
+            <label class="field-label" for="set-player">Lecteur vidéo par défaut (iPhone / iPad)</label>
+            <select id="set-player" class="input">
+              <option value="auto">Automatique (Safari pour MP4, bouton VLC/Infuse pour MKV)</option>
+              <option value="vlc">Ouvrir directement dans VLC (recommandé pour MKV)</option>
+              <option value="outplayer">Ouvrir directement dans Outplayer</option>
+              <option value="infuse">Ouvrir directement dans Infuse</option>
+              <option value="web">Toujours dans Safari (avec sous-titres vocaux)</option>
+            </select>
+
+            <label class="toggle-row">
+              <span>Jouer l'intro PINCEFLIX au démarrage</span>
+              <input id="set-intro" type="checkbox" />
+            </label>
+
+            <label class="field-label" for="set-intro-sound">Son de l'intro</label>
+            <select id="set-intro-sound" class="input">
+              <option value="custom">Audio PINCEFLIX (« J'aime l'argent »)</option>
+              <option value="tudum">Tu-dum Cinéma</option>
+              <option value="mute">Muet</option>
+            </select>
           </div>
         </div>
 
-        <h2 class="section-heading">Liaison Simkl par QR Code (Films, Séries &amp; Animés)</h2>
-        <div class="settings-card">
-          <div id="simkl-sync-status" class="status-text">Non connecté — liez Simkl par QR Code pour un suivi universel films, séries et animés sur tous vos appareils.</div>
-          <div id="simkl-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
-            <img id="simkl-qr-img" src="" alt="QR Code connexion Simkl" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
-            <div id="simkl-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
-            <a id="simkl-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir simkl.com/pin</a>
-            <div id="simkl-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis entrez le code sur Simkl…</div>
+        <!-- CATÉGORIE 2 : COMPTES & SYNCHRO -->
+        <div class="settings-cat-panel hidden" data-spanel="accounts">
+          <h2 class="section-heading">Compte Nuvio (Profils, AIOStreams &amp; Historique)</h2>
+          <div class="settings-card">
+            <div id="nuvio-sync-status" class="status-text">Non connecté — connectez votre compte Nuvio par QR Code ou e-mail pour synchroniser vos profils, addons AIOStreams, votre liste et « Reprendre la lecture » sur tous vos appareils.</div>
+            <div id="nuvio-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+              <img id="nuvio-qr-img" src="" alt="QR Code connexion Nuvio" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
+              <div id="nuvio-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
+              <a id="nuvio-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir nuvio.tv/link sur cet appareil</a>
+              <div id="nuvio-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis autorisez l'appareil…</div>
+            </div>
+            <div id="nuvio-login-fields">
+              <label class="field-label" for="input-nuvio-email">Ou e-mail du compte Nuvio</label>
+              <input id="input-nuvio-email" class="input" type="email" placeholder="votre-email@exemple.com" autocomplete="email" />
+              <label class="field-label" for="input-nuvio-pass">Mot de passe Nuvio</label>
+              <input id="input-nuvio-pass" class="input" type="password" placeholder="Mot de passe Nuvio" autocomplete="current-password" />
+            </div>
+            <div class="modal-actions">
+              <button id="btn-nuvio-qr" class="btn-primary" type="button">Connexion par QR Code Nuvio</button>
+              <button id="btn-nuvio-login" class="btn-secondary" type="button">Se connecter par e-mail</button>
+              <button id="btn-nuvio-sync" class="btn-secondary hidden" type="button">Synchroniser maintenant</button>
+              <button id="btn-nuvio-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+            </div>
           </div>
-          <div id="simkl-cred-fields">
-            <label class="field-label" for="input-simkl-id">Simkl Client ID (simkl.com/settings/developer)</label>
-            <input id="input-simkl-id" class="input" type="text" placeholder="Collez votre Simkl Client ID" autocomplete="off" />
+
+          <h2 class="section-heading">Liaison Trakt par QR Code (Films &amp; Séries)</h2>
+          <div class="settings-card">
+            <div id="trakt-sync-status" class="status-text">Non connecté — liez Trakt par QR Code pour synchroniser votre progression et Ma liste sur iPhone, iPad, Apple TV, Mac et Web.</div>
+            <div id="trakt-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+              <img id="trakt-qr-img" src="" alt="QR Code connexion Trakt" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
+              <div id="trakt-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
+              <a id="trakt-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir trakt.tv/activate</a>
+              <div id="trakt-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis autorisez Pinceflix…</div>
+            </div>
+            <div id="trakt-cred-fields">
+              <label class="field-label" for="input-trakt-id">Trakt Client ID (trakt.tv/oauth/applications)</label>
+              <input id="input-trakt-id" class="input" type="text" placeholder="Collez votre Trakt Client ID" autocomplete="off" />
+              <label class="field-label" for="input-trakt-secret">Trakt Client Secret</label>
+              <input id="input-trakt-secret" class="input" type="password" placeholder="Collez votre Trakt Client Secret" autocomplete="off" />
+            </div>
+            <div class="modal-actions">
+              <button id="btn-trakt-qr" class="btn-primary" type="button">Lier Trakt par QR Code</button>
+              <button id="btn-trakt-sync" class="btn-secondary hidden" type="button">Synchroniser Trakt</button>
+              <button id="btn-trakt-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+            </div>
           </div>
-          <div class="modal-actions">
-            <button id="btn-simkl-qr" class="btn-primary" type="button">Lier Simkl par QR Code</button>
-            <button id="btn-simkl-sync" class="btn-secondary hidden" type="button">Synchroniser Simkl</button>
-            <button id="btn-simkl-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+
+          <h2 class="section-heading">Liaison Simkl par QR Code (Films, Séries &amp; Animés)</h2>
+          <div class="settings-card">
+            <div id="simkl-sync-status" class="status-text">Non connecté — liez Simkl par QR Code pour un suivi universel films, séries et animés sur tous vos appareils.</div>
+            <div id="simkl-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+              <img id="simkl-qr-img" src="" alt="QR Code connexion Simkl" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
+              <div id="simkl-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
+              <a id="simkl-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir simkl.com/pin</a>
+              <div id="simkl-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis entrez le code sur Simkl…</div>
+            </div>
+            <div id="simkl-cred-fields">
+              <label class="field-label" for="input-simkl-id">Simkl Client ID (simkl.com/settings/developer)</label>
+              <input id="input-simkl-id" class="input" type="text" placeholder="Collez votre Simkl Client ID" autocomplete="off" />
+            </div>
+            <div class="modal-actions">
+              <button id="btn-simkl-qr" class="btn-primary" type="button">Lier Simkl par QR Code</button>
+              <button id="btn-simkl-sync" class="btn-secondary hidden" type="button">Synchroniser Simkl</button>
+              <button id="btn-simkl-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
+            </div>
           </div>
         </div>
 
-        <h2 class="section-heading">Profil actif</h2>
-        <div class="settings-card">
-          <div id="settings-profile-info" class="status-text"></div>
-          <div class="modal-actions">
-            <button id="btn-refresh-catalogs" class="btn-primary" type="button">Actualiser les catalogues</button>
-            <button id="btn-open-profiles" class="btn-secondary" type="button">Changer / Gérer les profils</button>
-            <button id="btn-clear-history" class="btn-ghost" type="button">Effacer l'historique</button>
+        <!-- CATÉGORIE 3 : VOICEOVER & SOUS-TITRES -->
+        <div class="settings-cat-panel hidden" data-spanel="voiceover">
+          <h2 class="section-heading">Accessibilité &amp; Sous-titres vocaux</h2>
+          <div class="settings-card">
+            <label class="toggle-row">
+              <span>Lire automatiquement les sous-titres FR à voix haute</span>
+              <input id="set-autoread" type="checkbox" />
+            </label>
+
+            <label class="field-label" for="set-mode">Moteur de lecture vocale</label>
+            <select id="set-mode" class="input">
+              <option value="voiceover">VoiceOver Apple (votre voix, ne coupe pas le son — recommandé)</option>
+              <option value="speech">Synthèse vocale Safari (secours, coupe le son sur iOS)</option>
+            </select>
+
+            <label class="field-label" for="set-rate">Vitesse de lecture vocale</label>
+            <select id="set-rate" class="input">
+              <option value="0.85">Lente (0,85x)</option>
+              <option value="1.0">Normale (1,0x)</option>
+              <option value="1.15">Rapide (1,15x)</option>
+              <option value="1.3">Très rapide (1,3x)</option>
+            </select>
+
+            <label class="field-label" for="set-sub-size">Taille des sous-titres adaptés</label>
+            <select id="set-sub-size" class="input">
+              <option value="normal">Normal</option>
+              <option value="large">Grand (recommandé)</option>
+              <option value="xlarge">Très grand</option>
+              <option value="giant">Géant (malvoyant)</option>
+            </select>
+
+            <button id="btn-test-voice" class="btn-secondary" type="button">Tester la voix française</button>
           </div>
         </div>
 
-        <h2 class="section-heading">Mises à jour de l'application</h2>
-        <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v3.10.0</div>
-          <div class="modal-actions">
-            <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
-            <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
+        <!-- CATÉGORIE 4 : PROFILS & MA LISTE -->
+        <div class="settings-cat-panel hidden" data-spanel="profiles">
+          <h2 class="section-heading">Ma liste</h2>
+          <div id="mylist-empty" class="status-text">Votre liste est vide.</div>
+          <div id="mylist-grid" class="row-scroll mylist-row"></div>
+
+          <h2 class="section-heading">Gestion du profil actif</h2>
+          <div class="settings-card">
+            <div class="modal-actions">
+              <button id="btn-refresh-catalogs" class="btn-primary" type="button">Actualiser les catalogues</button>
+              <button id="btn-open-profiles" class="btn-secondary" type="button">Changer / Gérer les profils</button>
+              <button id="btn-clear-history" class="btn-ghost" type="button">Effacer l'historique</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- CATÉGORIE 5 : PASSERELLE MKV -->
+        <div class="settings-cat-panel hidden" data-spanel="server">
+          <h2 class="section-heading">Passerelle MKV → Safari (Cloud 24/7 ou PC local)</h2>
+          <div class="settings-card">
+            <div class="status-text" style="padding:0 0 8px">Permet à Safari iOS/iPadOS/Mac de lire les fichiers MKV multi-pistes sans application externe. Le serveur Cloud Pinceflix est configuré automatiquement.</div>
+            <label class="field-label" for="set-remux">URL de la passerelle MKV</label>
+            <input id="set-remux" class="input" type="url" placeholder="https://pinceflix-hls.onrender.com" />
+            <div class="modal-actions">
+              <button id="btn-test-remux" class="btn-secondary" type="button">Tester la passerelle MKV</button>
+              <span id="remux-status" class="status-text" style="padding:0"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- CATÉGORIE 6 : GUIDE & MISES À JOUR -->
+        <div class="settings-cat-panel hidden" data-spanel="guide">
+          <h2 class="section-heading">Mises à jour de l'application</h2>
+          <div class="settings-card">
+            <div id="update-status" class="status-text">Version installée : v3.11.0</div>
+            <div class="modal-actions">
+              <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
+              <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Guide rapide de configuration Pinceflix</h2>
+          <div class="settings-card">
+            <div class="settings-guide-item"><strong>1. Comptes &amp; Synchro :</strong> Scannez le QR Code Nuvio pour importer vos profils AIOStreams. Liez Trakt et/ou Simkl par QR Code pour un suivi multi-appareils complet.</div>
+            <div class="settings-guide-item"><strong>2. VF / VOSTFR &amp; VoiceOver :</strong> Basculez en 1 clic entre VF (sous-titres coupés) et VOSTFR (VO + sous-titres FR lus par votre VoiceOver Apple).</div>
+            <div class="settings-guide-item"><strong>3. Intro / Outro &amp; Fin d'épisode :</strong> Les boutons « Passer l'intro / l'outro » sont 100 % cliquables. À la fin d'un épisode, choisissez librement « Lancer l'épisode suivant » ou « Revenir à l'accueil » (l'enchaînement auto reste activable dans « Lecture &amp; Audio »).</div>
+            <div class="settings-guide-item"><strong>4. Algorithme J'aime 👍 / Pas aimé 👎 :</strong> Notez vos films et séries pour enrichir « Sélectionné pour vous », les suggestions de fin et « Au hasard ».</div>
           </div>
         </div>
       </section>
@@ -417,15 +476,16 @@
       <!-- BOUTON CLIQUABLE NETFLIX « PASSER L'INTRO / LE RÉCAP / L'OUTRO » (ZÉRO SAUT AUTO) -->
       <button id="btn-skip-segment" class="nf-skip-btn hidden" type="button" aria-label="Passer l'introduction">Passer l'intro ⏭</button>
 
-      <!-- CARTE NETFLIX « ÉPISODE SUIVANT » + « REGARDER LE GÉNÉRIQUE » -->
+      <!-- ÉCRAN / CARTE « ÉPISODE SUIVANT » (SANS ENCHAÎNEMENT AUTO PAR DÉFAUT + RETOUR ACCUEIL) -->
       <div id="nf-next-ep-card" class="nf-next-ep-card hidden" role="dialog" aria-label="Épisode suivant">
         <div class="nf-next-ep-head">
-          <span class="nf-next-ep-badge">ÉPISODE SUIVANT</span>
-          <span id="nf-next-ep-timer" class="nf-next-ep-timer">dans 10s</span>
+          <span id="nf-next-ep-badge" class="nf-next-ep-badge">ÉPISODE SUIVANT</span>
+          <span id="nf-next-ep-timer" class="nf-next-ep-timer">Enchaînement manuel</span>
         </div>
         <div id="nf-next-ep-title" class="nf-next-ep-title"></div>
         <div class="nf-next-ep-actions">
-          <button id="btn-play-next-now" class="btn-nf-white" type="button">▶ Épisode suivant</button>
+          <button id="btn-play-next-now" class="btn-nf-white" type="button">▶ Lancer l'épisode suivant</button>
+          <button id="btn-next-ep-home" class="btn-nf-dark" type="button">🏠 Revenir à l'accueil</button>
           <button id="btn-watch-credits" class="btn-nf-dark" type="button">Regarder le générique</button>
         </div>
       </div>
@@ -442,7 +502,7 @@
               <button id="btn-end-like" class="btn-nf-dark" type="button" aria-label="J'aime">👍 J'aime</button>
               <button id="btn-end-dislike" class="btn-nf-dark" type="button" aria-label="Je n'aime pas">👎 Pas aimé</button>
               <button id="btn-end-credits" class="btn-nf-dark" type="button">Regarder le générique</button>
-              <button id="btn-end-close" class="btn-primary" type="button">Fermer</button>
+              <button id="btn-end-close" class="btn-primary" type="button">🏠 Revenir à l'accueil</button>
             </div>
           </div>
           <div id="nf-end-grid" class="row-scroll"></div>
@@ -511,6 +571,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.10.0"></script>
+  <script src="app.js?v=3.11.0"></script>
 </body>
 </html>

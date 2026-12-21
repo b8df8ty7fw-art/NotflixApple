@@ -17,6 +17,7 @@ struct PlaybackRequest: Identifiable {
 
 struct DetailView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismissDetail
     let preview: MetaPreview
     var autoResumeEpisodeId: String? = nil
     var autoPlayOnOpen: Bool = false
@@ -742,6 +743,10 @@ struct DetailView: View {
             PlayerScreen(request: req)
                 .environmentObject(appState)
         }
+        .onChange(of: appState.returnToHomeTrigger) { _, _ in
+            activePlayback = nil
+            dismissDetail()
+        }
     }
 
     private var backdropHeight: CGFloat {
@@ -1059,6 +1064,7 @@ struct PlayerScreen: View {
     @State private var dismissedSkipIds: Set<String> = []
     @State private var skipLoadTask: Task<Void, Never>?
     @State private var showNextEpisodeCard: Bool = false
+    @State private var isEpisodeEndedScreen: Bool = false
     @State private var nextEpisodeCountdown: Int = 10
     @State private var nextEpisodeCountdownTask: Task<Void, Never>?
     @State private var dismissedEndCard: Bool = false
@@ -1520,42 +1526,61 @@ struct PlayerScreen: View {
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
 
-            // CARTE NETFLIX « ÉPISODE SUIVANT » + « REGARDER LE GÉNÉRIQUE » À LA FIN D'UN ÉPISODE
+            // ÉCRAN / CARTE « ÉPISODE SUIVANT » (sans enchaînement automatique par défaut + retour Accueil direct)
             if showNextEpisodeCard, let nextEp = nextEpisode {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        VStack(alignment: .leading, spacing: isPlayerTV ? 14 : 10) {
-                            HStack(spacing: 8) {
-                                Text("ÉPISODE SUIVANT")
-                                    .font(.caption.weight(.black))
-                                    .tracking(1.2)
-                                    .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                Spacer()
-                                Text("dans \(nextEpisodeCountdown)s")
-                                    .font(.caption.monospacedDigit().bold())
-                                    .foregroundStyle(.white.opacity(0.75))
+                if isEpisodeEndedScreen {
+                    // Écran centré propre une fois l'épisode réellement terminé (évite tout écran noir)
+                    ZStack {
+                        Color.black.opacity(0.86).ignoresSafeArea()
+                        VStack(spacing: isPlayerTV ? 26 : 18) {
+                            Text("ÉPISODE TERMINÉ")
+                                .font(.caption.weight(.black))
+                                .tracking(1.6)
+                                .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+
+                            Text(request.preview.name)
+                                .font(isPlayerTV ? .title.bold() : .title2.bold())
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+
+                            VStack(spacing: 6) {
+                                Text("Épisode suivant prêt :")
+                                    .font(isPlayerTV ? .callout : .caption)
+                                    .foregroundStyle(.white.opacity(0.72))
+                                Text(nextEp.displayTitle)
+                                    .font(isPlayerTV ? .title3.bold() : .headline.bold())
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
+                                if appState.autoPlayNextEpisode {
+                                    Text("Lancement automatique dans \(nextEpisodeCountdown) s")
+                                        .font(.caption.monospacedDigit().bold())
+                                        .foregroundStyle(Color(red: 0.95, green: 0.72, blue: 0.20))
+                                } else {
+                                    Text("Enchaînement automatique désactivé (modifiable dans Réglages)")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.58))
+                                }
                             }
 
-                            Text(nextEp.displayTitle)
-                                .font(isPlayerTV ? .title3.bold() : .subheadline.bold())
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-
-                            HStack(spacing: isPlayerTV ? 14 : 10) {
+                            HStack(spacing: isPlayerTV ? 18 : 12) {
                                 Button {
                                     cancelNextEpisodeCountdown()
                                     showNextEpisodeCard = false
+                                    isEpisodeEndedScreen = false
                                     Task { await loadNextEpisode(nextEp) }
                                 } label: {
-                                    Label("Épisode suivant (\(nextEpisodeCountdown)s)", systemImage: "play.fill")
-                                        .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                        .padding(.horizontal, isPlayerTV ? 22 : 14)
-                                        .padding(.vertical, isPlayerTV ? 13 : 10)
-                                        .background(.white)
-                                        .foregroundStyle(.black)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    Label(
+                                        appState.autoPlayNextEpisode
+                                            ? "Lancer l'épisode suivant (\(nextEpisodeCountdown)s)"
+                                            : "Lancer l'épisode suivant",
+                                        systemImage: "play.fill"
+                                    )
+                                    .font(isPlayerTV ? .headline.bold() : .subheadline.bold())
+                                    .padding(.horizontal, isPlayerTV ? 30 : 18)
+                                    .padding(.vertical, isPlayerTV ? 16 : 13)
+                                    .background(.white)
+                                    .foregroundStyle(.black)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
                                 #if os(tvOS)
                                 .buttonStyle(.card)
@@ -1565,15 +1590,52 @@ struct PlayerScreen: View {
                                 #endif
 
                                 Button {
-                                    watchCreditsNow()
+                                    returnToHomeFromPlayer()
                                 } label: {
-                                    Text("Regarder le générique")
-                                        .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                        .padding(.horizontal, isPlayerTV ? 20 : 14)
-                                        .padding(.vertical, isPlayerTV ? 13 : 10)
+                                    Label("Revenir à l'accueil", systemImage: "house.fill")
+                                        .font(isPlayerTV ? .headline.bold() : .subheadline.bold())
+                                        .padding(.horizontal, isPlayerTV ? 28 : 18)
+                                        .padding(.vertical, isPlayerTV ? 16 : 13)
                                         .background(Color.white.opacity(0.18))
                                         .foregroundStyle(.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                #if os(tvOS)
+                                .buttonStyle(.card)
+                                #else
+                                .buttonStyle(.plain)
+                                #endif
+                            }
+
+                            // Votes rapides J'aime / Je n'aime pas
+                            HStack(spacing: 12) {
+                                Button {
+                                    appState.setRating(.liked, for: request.preview)
+                                } label: {
+                                    Label("J'aime", systemImage: appState.isLiked(request.preview) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                        .background(appState.isLiked(request.preview) ? Color.green.opacity(0.85) : Color.white.opacity(0.12))
+                                        .foregroundStyle(.white)
+                                        .clipShape(Capsule())
+                                }
+                                #if os(tvOS)
+                                .buttonStyle(.card)
+                                #else
+                                .buttonStyle(.plain)
+                                #endif
+
+                                Button {
+                                    appState.setRating(.disliked, for: request.preview)
+                                } label: {
+                                    Label("Je n'aime pas", systemImage: appState.isDisliked(request.preview) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                        .background(appState.isDisliked(request.preview) ? Color.red.opacity(0.85) : Color.white.opacity(0.12))
+                                        .foregroundStyle(.white)
+                                        .clipShape(Capsule())
                                 }
                                 #if os(tvOS)
                                 .buttonStyle(.card)
@@ -1582,20 +1644,121 @@ struct PlayerScreen: View {
                                 #endif
                             }
                         }
-                        .padding(isPlayerTV ? 24 : 16)
-                        .frame(maxWidth: isPlayerTV ? 620 : 350, alignment: .leading)
-                        .background(Color(red: 0.08, green: 0.08, blue: 0.11).opacity(0.94))
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .padding(isPlayerTV ? 48 : 24)
+                        .frame(maxWidth: isPlayerTV ? 840 : 460)
+                        .background(Color(red: 0.08, green: 0.08, blue: 0.11).opacity(0.96))
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 16)
-                                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 22)
+                                .stroke(Color.white.opacity(0.14), lineWidth: 1)
                         )
-                        .shadow(color: .black.opacity(0.7), radius: 18)
                     }
-                    .padding(.trailing, isPlayerTV ? 48 : 18)
-                    .padding(.bottom, isPlayerTV ? 56 : 32)
+                    .transition(.opacity)
+                } else {
+                    // Carte flottante pendant le générique (avec choix : Épisode suivant / Revenir à l'accueil / Regarder le générique)
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            VStack(alignment: .leading, spacing: isPlayerTV ? 14 : 10) {
+                                HStack(spacing: 8) {
+                                    Text("ÉPISODE SUIVANT")
+                                        .font(.caption.weight(.black))
+                                        .tracking(1.2)
+                                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    Spacer()
+                                    if appState.autoPlayNextEpisode {
+                                        Text("dans \(nextEpisodeCountdown)s")
+                                            .font(.caption.monospacedDigit().bold())
+                                            .foregroundStyle(.white.opacity(0.75))
+                                    } else {
+                                        Text("Enchaînement manuel")
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(.white.opacity(0.65))
+                                    }
+                                }
+
+                                Text(nextEp.displayTitle)
+                                    .font(isPlayerTV ? .title3.bold() : .subheadline.bold())
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+
+                                HStack(spacing: isPlayerTV ? 12 : 8) {
+                                    Button {
+                                        cancelNextEpisodeCountdown()
+                                        showNextEpisodeCard = false
+                                        isEpisodeEndedScreen = false
+                                        Task { await loadNextEpisode(nextEp) }
+                                    } label: {
+                                        Label(
+                                            appState.autoPlayNextEpisode ? "Épisode suivant (\(nextEpisodeCountdown)s)" : "Lancer l'épisode suivant",
+                                            systemImage: "play.fill"
+                                        )
+                                        .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                        .padding(.horizontal, isPlayerTV ? 20 : 12)
+                                        .padding(.vertical, isPlayerTV ? 13 : 10)
+                                        .background(.white)
+                                        .foregroundStyle(.black)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    .focused($nextEpButtonFocused)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+
+                                    Button {
+                                        returnToHomeFromPlayer()
+                                    } label: {
+                                        Label("Accueil", systemImage: "house.fill")
+                                            .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                            .padding(.horizontal, isPlayerTV ? 18 : 12)
+                                            .padding(.vertical, isPlayerTV ? 13 : 10)
+                                            .background(Color.white.opacity(0.18))
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+
+                                    Button {
+                                        watchCreditsNow()
+                                    } label: {
+                                        Text("Générique")
+                                            .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                            .padding(.horizontal, isPlayerTV ? 16 : 10)
+                                            .padding(.vertical, isPlayerTV ? 13 : 10)
+                                            .background(Color.white.opacity(0.12))
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    #if os(tvOS)
+                                    .buttonStyle(.card)
+                                    #else
+                                    .buttonStyle(.plain)
+                                    #endif
+                                    .accessibilityLabel("Regarder le générique")
+                                }
+                            }
+                            .padding(isPlayerTV ? 24 : 16)
+                            .frame(maxWidth: isPlayerTV ? 760 : 390, alignment: .leading)
+                            .background(Color(red: 0.08, green: 0.08, blue: 0.11).opacity(0.95))
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16)
+                                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.7), radius: 18)
+                        }
+                        .padding(.trailing, isPlayerTV ? 48 : 14)
+                        .padding(.bottom, isPlayerTV ? 56 : 30)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
             // ÉCRAN NETFLIX DE FIN DE FILM / FIN DE SÉRIE : « VOUS AIMEREZ AUSSI » + J'AIME / J'AIME PAS + REGARDER LE GÉNÉRIQUE
@@ -1672,10 +1835,9 @@ struct PlayerScreen: View {
                             #endif
 
                             Button {
-                                persistProgressNow()
-                                dismiss()
+                                returnToHomeFromPlayer()
                             } label: {
-                                Text("Fermer")
+                                Label("Accueil", systemImage: "house.fill")
                                     .font(isPlayerTV ? .callout.bold() : .caption.bold())
                                     .padding(.horizontal, isPlayerTV ? 20 : 12)
                                     .padding(.vertical, isPlayerTV ? 12 : 9)
@@ -2180,6 +2342,7 @@ struct PlayerScreen: View {
         apiSkipSegments = []
         dismissedEndCard = false
         showNextEpisodeCard = false
+        isEpisodeEndedScreen = false
         showEndSuggestions = false
         cancelNextEpisodeCountdown()
 
@@ -2242,7 +2405,18 @@ struct PlayerScreen: View {
         dismissedEndCard = true
         withAnimation(.easeOut(duration: 0.2)) {
             showNextEpisodeCard = false
+            isEpisodeEndedScreen = false
             showEndSuggestions = false
+        }
+    }
+
+    /// Ferme le lecteur et ramène directement sur l'écran d'Accueil (zéro enchaînement involontaire).
+    private func returnToHomeFromPlayer() {
+        persistProgressNow()
+        cancelNextEpisodeCountdown()
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            appState.requestReturnToHome()
         }
     }
 
@@ -2254,15 +2428,39 @@ struct PlayerScreen: View {
     }
 
     private func evaluateEndOfPlaybackOverlays(seconds: Double, duration: Double, forceEnd: Bool = false) {
+        // Si la vidéo arrive réellement à la fin (forceEnd), on affiche TOUJOURS l'écran de fin
+        // (même si l'utilisateur avait cliqué « Regarder le générique » pendant les crédits) pour éviter un écran noir !
+        if forceEnd {
+            if let nextEp = nextEpisode {
+                if showNextEpisodeCard && isEpisodeEndedScreen { return }
+                withAnimation(.easeOut(duration: 0.22)) {
+                    showControls = false
+                    showEndSuggestions = false
+                    isEpisodeEndedScreen = true
+                    showNextEpisodeCard = true
+                }
+                if appState.autoPlayNextEpisode {
+                    startNextEpisodeCountdownIfEnabled(for: nextEp)
+                } else {
+                    cancelNextEpisodeCountdown()
+                }
+            } else if !showEndSuggestions {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    showControls = false
+                    showNextEpisodeCard = false
+                    showEndSuggestions = true
+                }
+            }
+            return
+        }
+
         guard !dismissedEndCard, !showNextEpisodeCard, !showEndSuggestions else { return }
-        guard forceEnd || duration > 120 else { return }
+        guard duration > 120 else { return }
         let remaining = max(0, duration - seconds)
         let outroSeg = combinedSkipSegments.first(where: { $0.kind == .outro })
 
         let shouldTrigger: Bool
-        if forceEnd {
-            shouldTrigger = true
-        } else if let outro = outroSeg {
+        if let outro = outroSeg {
             // S'il y a une scène post-générique / aperçu après l'outro (>12s avant la fin),
             // laisser d'abord le bouton cliquable « Passer l'outro », puis afficher la carte de fin après l'outro !
             if outro.endSeconds < duration - 12 {
@@ -2281,28 +2479,42 @@ struct PlayerScreen: View {
         if let nextEp = nextEpisode {
             withAnimation(.easeOut(duration: 0.25)) {
                 showControls = false
+                isEpisodeEndedScreen = false
                 showNextEpisodeCard = true
             }
-            nextEpisodeCountdown = 10
-            cancelNextEpisodeCountdown()
-            nextEpisodeCountdownTask = Task {
-                for remainingSec in stride(from: 9, through: 0, by: -1) {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        guard showNextEpisodeCard && !dismissedEndCard else { return }
-                        nextEpisodeCountdown = remainingSec
-                        if remainingSec == 0 {
-                            showNextEpisodeCard = false
-                            Task { await loadNextEpisode(nextEp) }
-                        }
-                    }
-                }
+            if appState.autoPlayNextEpisode {
+                startNextEpisodeCountdownIfEnabled(for: nextEp)
+            } else {
+                cancelNextEpisodeCountdown()
             }
         } else {
             withAnimation(.easeOut(duration: 0.25)) {
                 showControls = false
                 showEndSuggestions = true
+            }
+        }
+    }
+
+    private func startNextEpisodeCountdownIfEnabled(for nextEp: VideoEpisode) {
+        guard appState.autoPlayNextEpisode else {
+            cancelNextEpisodeCountdown()
+            return
+        }
+        nextEpisodeCountdown = 10
+        cancelNextEpisodeCountdown()
+        nextEpisodeCountdownTask = Task {
+            for remainingSec in stride(from: 9, through: 0, by: -1) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard showNextEpisodeCard && appState.autoPlayNextEpisode else { return }
+                    nextEpisodeCountdown = remainingSec
+                    if remainingSec == 0 {
+                        showNextEpisodeCard = false
+                        isEpisodeEndedScreen = false
+                        Task { await loadNextEpisode(nextEp) }
+                    }
+                }
             }
         }
     }

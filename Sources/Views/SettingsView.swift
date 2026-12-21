@@ -42,11 +42,60 @@ struct FavoritesView: View {
     }
 }
 
+private enum SettingsCategory: String, CaseIterable, Identifiable {
+    case accounts
+    case playback
+    case accessibility
+    case profiles
+    case metadata
+    case system
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .accounts: return "Comptes & Synchro"
+        case .playback: return "Lecture & Audio"
+        case .accessibility: return "VoiceOver & Sous-titres"
+        case .profiles: return "Profils & Sources"
+        case .metadata: return "Affiches, Liste & Goûts"
+        case .system: return "Guide & Mises à jour"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .accounts: return "person.2.wave.2.fill"
+        case .playback: return "play.tv.fill"
+        case .accessibility: return "accessibility"
+        case .profiles: return "person.crop.rectangle.stack.fill"
+        case .metadata: return "sparkles.rectangle.stack.fill"
+        case .system: return "info.circle.fill"
+        }
+    }
+
+    var accentColor: Color {
+        switch self {
+        case .accounts: return .blue
+        case .playback: return Color(red: 0.90, green: 0.04, blue: 0.08)
+        case .accessibility: return .purple
+        case .profiles: return .orange
+        case .metadata: return .green
+        case .system: return .gray
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var updateService = UpdateService()
     @StateObject private var voiceTester = SubtitleVoiceController()
     @Environment(\.openURL) private var openURL
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    #endif
+
+    @State private var selectedCategory: SettingsCategory = .playback
     @State private var newName = ""
     @State private var newURL = ""
     @State private var nuvioEmailInput = ""
@@ -56,12 +105,71 @@ struct SettingsView: View {
     @State private var traktSecretInput = ""
     @State private var simklIdInput = ""
 
-    var body: some View {
+    private var useSplitLayout: Bool {
         #if os(tvOS)
-        settingsForm
+        return true
+        #else
+        return hSizeClass == .regular
+        #endif
+    }
+
+    var body: some View {
+        Group {
+            if useSplitLayout {
+                splitSettingsLayout
+            } else {
+                compactMobileHubLayout
+            }
+        }
+        .onAppear {
+            syncInputFieldsFromState()
+        }
+        .task {
+            if updateService.statusText.isEmpty {
+                await updateService.check()
+            }
+        }
+    }
+
+    private func syncInputFieldsFromState() {
+        if tmdbKeyInput.isEmpty { tmdbKeyInput = appState.globalTmdbApiKey }
+        if traktIdInput.isEmpty { traktIdInput = appState.traktClientId }
+        if traktSecretInput.isEmpty { traktSecretInput = appState.traktClientSecret }
+        if simklIdInput.isEmpty { simklIdInput = appState.simklClientId }
+    }
+
+    private func subtitle(for category: SettingsCategory) -> String {
+        switch category {
+        case .accounts:
+            var active: [String] = []
+            if appState.nuvioEmail != nil { active.append("Nuvio") }
+            if appState.traktUsername != nil { active.append("Trakt") }
+            if appState.simklUsername != nil { active.append("Simkl") }
+            return active.isEmpty ? "Nuvio, Trakt, Simkl (QR Code)" : "Lié : \(active.joined(separator: " • "))"
+        case .playback:
+            let nextStr = appState.autoPlayNextEpisode ? "Auto-suivant ON" : "Fin d'épisode manuelle"
+            return "\(appState.playbackLanguageMode.shortLabel) • \(nextStr)"
+        case .accessibility:
+            return appState.autoReadSubtitles ? "VoiceOver FR actif" : "Lecture vocale coupée"
+        case .profiles:
+            let name = appState.activeProfile?.name ?? "Aucun profil"
+            return "\(name) (\(appState.profiles.count) profil\(appState.profiles.count > 1 ? "s" : ""))"
+        case .metadata:
+            let likes = appState.contentRatings.values.filter { $0.rating == .liked }.count
+            return "\(appState.favorites.count) liste • \(likes) J'aime"
+        case .system:
+            return "v\(updateService.currentVersion) • Aide & raccourcis"
+        }
+    }
+
+    // MARK: - Mise en page 2 colonnes (Apple TV 4K, iPad & Mac) : impossible de s'y perdre !
+
+    private var splitSettingsLayout: some View {
+        #if os(tvOS)
+        splitColumnsBody
         #else
         NavigationStack {
-            settingsForm
+            splitColumnsBody
                 .navigationTitle("Mon Pinceflix")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -72,560 +180,760 @@ struct SettingsView: View {
         #endif
     }
 
-    private var settingsForm: some View {
-        Form {
-                Section("Synchronisation Compte Nuvio (Apple TV / iPhone / iPad / Mac / Web)") {
-                    if let email = appState.nuvioEmail {
-                        HStack {
-                            Label(email, systemImage: "checkmark.icloud.fill")
-                                .foregroundStyle(.green)
-                            Spacer()
-                            if appState.isSyncingNuvio {
-                                ProgressView()
-                            }
-                        }
-                        if !appState.nuvioSyncStatus.isEmpty {
-                            Text(appState.nuvioSyncStatus)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Button("Synchroniser profils, historique et liste maintenant") {
-                            Task { await appState.syncWithNuvio(pullProfiles: true) }
-                        }
-                        .disabled(appState.isSyncingNuvio)
+    private var splitColumnsBody: some View {
+        HStack(alignment: .top, spacing: 0) {
+            // Colonne gauche : 6 catégories nettes avec état en direct
+            ScrollView {
+                VStack(alignment: .leading, spacing: sidebarRowSpacing) {
+                    statusSummaryCard
+                        .padding(.bottom, 6)
 
-                        Button("Déconnecter le compte Nuvio", role: .destructive) {
-                            appState.signOutNuvio()
-                        }
-                    } else {
-                        Text("Scannez le QR code avec votre téléphone (recommandé) ou connectez-vous par e-mail Nuvio pour retrouver automatiquement tous vos profils, addons AIOStreams et « Reprendre la lecture » sur tous vos appareils.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    ForEach(SettingsCategory.allCases) { cat in
+                        let isSelected = (selectedCategory == cat)
+                        Button {
+                            selectedCategory = cat
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: cat.icon)
+                                    .font(.headline.bold())
+                                    .foregroundStyle(.white)
+                                    .frame(width: 40, height: 40)
+                                    .background(cat.accentColor.opacity(isSelected ? 1.0 : 0.72))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                        if let qr = appState.nuvioQRSession {
-                            VStack(spacing: 12) {
-                                if let uiImg = NuvioQRCodeGenerator.image(for: qr.verificationURIComplete) {
-                                    Image(uiImage: uiImg)
-                                        .interpolation(.none)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 200, height: 200)
-                                        .padding(12)
-                                        .background(Color.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                                        .accessibilityLabel("QR code Nuvio. Ouvrez \(qr.verificationURI) avec le code \(qr.userCode)")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(cat.title)
+                                        .font(.headline)
+                                        .foregroundStyle(isSelected ? .black : .white)
+                                        .lineLimit(1)
+                                    Text(subtitle(for: cat))
+                                        .font(.caption)
+                                        .foregroundStyle(isSelected ? .black.opacity(0.70) : .white.opacity(0.65))
+                                        .lineLimit(1)
                                 }
-                                Text(qr.userCode)
-                                    .font(.system(size: 30, weight: .black, design: .monospaced))
-                                    .kerning(4)
-                                Text("Scannez avec votre téléphone ou ouvrez \(qr.verificationURI)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("En attente de validation sur Nuvio...")
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(isSelected ? .black.opacity(0.6) : .white.opacity(0.35))
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .background(isSelected ? Color.white : Color.white.opacity(0.07))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(.card)
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
+                        .accessibilityLabel("\(cat.title), \(subtitle(for: cat))")
+                    }
+                }
+                .padding(sidebarPadding)
+            }
+            .frame(width: sidebarWidth)
+            #if os(tvOS)
+            .focusSection()
+            #endif
+
+            Divider().background(Color.white.opacity(0.10))
+
+            // Colonne droite : uniquement la catégorie choisie (courte, aérée, claire)
+            Form {
+                categoryContent(for: selectedCategory)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if os(tvOS)
+            .focusSection()
+            #endif
+        }
+        .background(Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea())
+    }
+
+    private var sidebarWidth: CGFloat {
+        #if os(tvOS)
+        return 490
+        #else
+        return 320
+        #endif
+    }
+
+    private var sidebarPadding: CGFloat {
+        #if os(tvOS)
+        return 32
+        #else
+        return 16
+        #endif
+    }
+
+    private var sidebarRowSpacing: CGFloat {
+        #if os(tvOS)
+        return 14
+        #else
+        return 10
+        #endif
+    }
+
+    // MARK: - Mise en page iPhone (Hub par catégories + sous-pages dédiées)
+
+    private var compactMobileHubLayout: some View {
+        NavigationStack {
+            List {
+                Section {
+                    statusSummaryCard
+                        .listRowBackground(Color.white.opacity(0.06))
+                }
+
+                Section("Catégories de réglages") {
+                    ForEach(SettingsCategory.allCases) { cat in
+                        NavigationLink {
+                            Form {
+                                categoryContent(for: cat)
+                            }
+                            .navigationTitle(cat.title)
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: cat.icon)
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(cat.accentColor)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(cat.title)
+                                        .font(.headline)
+                                    Text(subtitle(for: cat))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-
-                            Button("Générer un nouveau QR Code") {
-                                appState.startNuvioQRLogin()
-                            }
-                            Button("Annuler le QR Code", role: .destructive) {
-                                appState.cancelNuvioQRLogin()
-                            }
-                        } else {
-                            if !appState.nuvioQRStatus.isEmpty {
-                                Text(appState.nuvioQRStatus)
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                            }
-                            Button {
-                                appState.startNuvioQRLogin()
-                            } label: {
-                                Label("Se connecter par QR Code (téléphone)", systemImage: "qrcode")
-                            }
+                            .padding(.vertical, 3)
                         }
-
-                        TextField("Ou e-mail du compte Nuvio", text: $nuvioEmailInput)
-                            #if os(iOS)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            #endif
-                        SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
-                        if !appState.nuvioSyncStatus.isEmpty {
-                            Text(appState.nuvioSyncStatus)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                        Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter par e-mail") {
-                            let e = nuvioEmailInput
-                            let p = nuvioPasswordInput
-                            nuvioPasswordInput = ""
-                            Task { await appState.signInNuvio(email: e, password: p) }
-                        }
-                        .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
                     }
                 }
 
-                Section("Liaison Trakt par QR Code (Multi-appareils)") {
-                    if let user = appState.traktUsername {
-                        HStack {
-                            Label("Connecté : @\(user)", systemImage: "checkmark.seal.fill")
-                                .foregroundStyle(.green)
-                            Spacer()
-                            if appState.isSyncingTrakt {
-                                ProgressView()
-                            }
-                        }
-                        if !appState.traktStatus.isEmpty {
-                            Text(appState.traktStatus)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Button("Synchroniser Trakt maintenant") {
-                            Task { await appState.syncWithTrakt() }
-                        }
-                        .disabled(appState.isSyncingTrakt)
+                Section("Accès rapides") {
+                    NavigationLink(destination: FavoritesView()) {
+                        Label("Ma liste (\(appState.favorites.count))", systemImage: "bookmark.fill")
+                    }
+                    Button {
+                        appState.showProfilePicker = true
+                    } label: {
+                        Label("Changer / Gérer les profils", systemImage: "person.2.fill")
+                    }
+                }
+            }
+            .navigationTitle("Mon Pinceflix")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    TopBarProfileButton(compact: true)
+                }
+            }
+        }
+    }
 
-                        Button("Déconnecter Trakt", role: .destructive) {
-                            appState.signOutTrakt()
+    // MARK: - Carte d'état synthétique (vue d'ensemble en 1 coup d'œil)
+
+    private var statusSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(Color(red: 0.90, green: 0.04, blue: 0.08))
+                    .frame(width: 10, height: 10)
+                Text(appState.activeProfile?.name ?? "Pinceflix")
+                    .font(.headline.bold())
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("v\(updateService.currentVersion)")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.12))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .clipShape(Capsule())
+            }
+
+            HStack(spacing: 8) {
+                statusPill("Nuvio", connected: appState.nuvioEmail != nil)
+                statusPill("Trakt", connected: appState.traktUsername != nil)
+                statusPill("Simkl", connected: appState.simklUsername != nil)
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func statusPill(_ name: String, connected: Bool) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(connected ? Color.green : Color.white.opacity(0.28))
+                .frame(width: 7, height: 7)
+            Text(name)
+                .font(.caption2.bold())
+                .foregroundStyle(connected ? .white : .white.opacity(0.6))
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(connected ? Color.green.opacity(0.18) : Color.white.opacity(0.07))
+        .clipShape(Capsule())
+    }
+
+    // MARK: - Contenu détaillé de chaque catégorie
+
+    @ViewBuilder
+    private func categoryContent(for category: SettingsCategory) -> some View {
+        switch category {
+        case .accounts:
+            accountsSections
+        case .playback:
+            playbackSections
+        case .accessibility:
+            accessibilitySections
+        case .profiles:
+            profilesSections
+        case .metadata:
+            metadataSections
+        case .system:
+            systemAndGuideSections
+        }
+    }
+
+    // 1) COMPTES & SYNCHRO (Nuvio + Trakt QR + Simkl QR)
+    @ViewBuilder
+    private var accountsSections: some View {
+        Section("Compte Nuvio (Profils, Addons AIOStreams & Historique)") {
+            if let email = appState.nuvioEmail {
+                HStack {
+                    Label(email, systemImage: "checkmark.icloud.fill")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    if appState.isSyncingNuvio { ProgressView() }
+                }
+                if !appState.nuvioSyncStatus.isEmpty {
+                    Text(appState.nuvioSyncStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Synchroniser profils, historique et liste maintenant") {
+                    Task { await appState.syncWithNuvio(pullProfiles: true) }
+                }
+                .disabled(appState.isSyncingNuvio)
+
+                Button("Déconnecter le compte Nuvio", role: .destructive) {
+                    appState.signOutNuvio()
+                }
+            } else {
+                Text("Scannez le QR code avec votre téléphone (le plus simple sur Apple TV) ou connectez-vous par e-mail pour synchroniser automatiquement tous vos profils, AIOStreams et « Reprendre la lecture ».")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let qr = appState.nuvioQRSession {
+                    qrDisplayBlock(
+                        qrURL: qr.verificationURIComplete,
+                        userCode: qr.userCode,
+                        verifyURI: qr.verificationURI,
+                        waitingText: "En attente de validation sur Nuvio..."
+                    )
+                    Button("Générer un nouveau QR Code") { appState.startNuvioQRLogin() }
+                    Button("Annuler le QR Code", role: .destructive) { appState.cancelNuvioQRLogin() }
+                } else {
+                    if !appState.nuvioQRStatus.isEmpty {
+                        Text(appState.nuvioQRStatus).font(.caption).foregroundStyle(.orange)
+                    }
+                    Button {
+                        appState.startNuvioQRLogin()
+                    } label: {
+                        Label("Se connecter par QR Code Nuvio", systemImage: "qrcode")
+                    }
+                }
+
+                TextField("Ou e-mail du compte Nuvio", text: $nuvioEmailInput)
+                    #if os(iOS)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+                SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
+                if !appState.nuvioSyncStatus.isEmpty {
+                    Text(appState.nuvioSyncStatus).font(.caption).foregroundStyle(.orange)
+                }
+                Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter par e-mail") {
+                    let e = nuvioEmailInput
+                    let p = nuvioPasswordInput
+                    nuvioPasswordInput = ""
+                    Task { await appState.signInNuvio(email: e, password: p) }
+                }
+                .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+            }
+        }
+
+        Section("Liaison Trakt par QR Code (Films & Séries)") {
+            if let user = appState.traktUsername {
+                HStack {
+                    Label("Connecté : @\(user)", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    if appState.isSyncingTrakt { ProgressView() }
+                }
+                if !appState.traktStatus.isEmpty {
+                    Text(appState.traktStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Synchroniser Trakt maintenant") {
+                    Task { await appState.syncWithTrakt() }
+                }
+                .disabled(appState.isSyncingTrakt)
+                Button("Déconnecter Trakt", role: .destructive) { appState.signOutTrakt() }
+            } else {
+                Text("Synchronise votre progression et Ma liste sur iPhone, iPad, Apple TV, Mac et Web. Vos clés enregistrées sur iPhone/Web se synchronisent automatiquement sur Apple TV via Nuvio.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let qr = appState.traktQRSession {
+                    qrDisplayBlock(
+                        qrURL: qr.qrURL,
+                        userCode: qr.userCode,
+                        verifyURI: qr.verificationURI,
+                        waitingText: "En attente de validation sur Trakt..."
+                    )
+                    Button("Générer un nouveau QR Code Trakt") { appState.startTraktQRLogin() }
+                    Button("Annuler la liaison Trakt", role: .destructive) { appState.cancelTraktQRLogin() }
+                } else {
+                    if !appState.traktStatus.isEmpty {
+                        Text(appState.traktStatus).font(.caption).foregroundStyle(.orange)
+                    }
+                    if !appState.traktClientId.isEmpty && !appState.traktClientSecret.isEmpty {
+                        Button {
+                            appState.startTraktQRLogin()
+                        } label: {
+                            Label("Lier Trakt par QR Code", systemImage: "qrcode")
                         }
-                    } else {
-                        Text("Suivez automatiquement films et séries sur tous vos appareils (Apple TV, iPhone, iPad, Mac, Web) via Trakt.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    }
+                }
 
-                        if let qr = appState.traktQRSession {
-                            VStack(spacing: 12) {
-                                if let uiImg = NuvioQRCodeGenerator.image(for: qr.qrURL) {
-                                    Image(uiImage: uiImg)
-                                        .interpolation(.none)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 200, height: 200)
-                                        .padding(12)
-                                        .background(Color.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                                        .accessibilityLabel("QR code Trakt. Ouvrez \(qr.verificationURI) avec le code \(qr.userCode)")
-                                }
-                                Text(qr.userCode)
-                                    .font(.system(size: 30, weight: .black, design: .monospaced))
-                                    .kerning(4)
-                                Text("Scannez avec votre téléphone ou ouvrez \(qr.verificationURI)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("En attente de validation sur Trakt...")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                TextField("Trakt Client ID (trakt.tv/oauth/applications)", text: $traktIdInput)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+                SecureField("Trakt Client Secret", text: $traktSecretInput)
 
-                            Button("Générer un nouveau QR Code Trakt") {
-                                appState.startTraktQRLogin()
-                            }
-                            Button("Annuler la liaison Trakt", role: .destructive) {
-                                appState.cancelTraktQRLogin()
-                            }
-                        } else {
-                            if !appState.traktStatus.isEmpty {
-                                Text(appState.traktStatus)
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                            }
-                            if !appState.traktClientId.isEmpty && !appState.traktClientSecret.isEmpty {
-                                Button {
-                                    appState.startTraktQRLogin()
-                                } label: {
-                                    Label("Lier Trakt par QR Code (téléphone)", systemImage: "qrcode")
-                                }
-                            } else {
-                                Text("Créez ou collez vos clés Trakt (trakt.tv/oauth/applications) sur iPhone/Web ou via Nuvio : elles se synchronisent automatiquement sur l'Apple TV.")
+                Button("Enregistrer les clés Trakt et générer le QR Code") {
+                    appState.saveTrackerCredentials(traktId: traktIdInput, traktSecret: traktSecretInput, pushToNuvio: true)
+                    if !appState.traktClientId.isEmpty && !appState.traktClientSecret.isEmpty {
+                        appState.startTraktQRLogin()
+                    }
+                }
+                .disabled(traktIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || traktSecretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+
+        Section("Liaison Simkl par QR Code (Films, Séries & Animés)") {
+            if let user = appState.simklUsername {
+                HStack {
+                    Label("Connecté : @\(user)", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    if appState.isSyncingSimkl { ProgressView() }
+                }
+                if !appState.simklStatus.isEmpty {
+                    Text(appState.simklStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Synchroniser Simkl maintenant") {
+                    Task { await appState.syncWithSimkl() }
+                }
+                .disabled(appState.isSyncingSimkl)
+                Button("Déconnecter Simkl", role: .destructive) { appState.signOutSimkl() }
+            } else {
+                Text("Suivi universel films, séries et animés (IMDb, TMDB, MAL, Kitsu) sur tous vos appareils.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let qr = appState.simklQRSession {
+                    qrDisplayBlock(
+                        qrURL: qr.qrURL,
+                        userCode: qr.userCode,
+                        verifyURI: qr.verificationURI,
+                        waitingText: "En attente de validation sur Simkl..."
+                    )
+                    Button("Générer un nouveau QR Code Simkl") { appState.startSimklQRLogin() }
+                    Button("Annuler la liaison Simkl", role: .destructive) { appState.cancelSimklQRLogin() }
+                } else {
+                    if !appState.simklStatus.isEmpty {
+                        Text(appState.simklStatus).font(.caption).foregroundStyle(.orange)
+                    }
+                    if !appState.simklClientId.isEmpty {
+                        Button {
+                            appState.startSimklQRLogin()
+                        } label: {
+                            Label("Lier Simkl par QR Code", systemImage: "qrcode")
+                        }
+                    }
+                }
+
+                TextField("Simkl Client ID (simkl.com/settings/developer)", text: $simklIdInput)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+
+                Button("Enregistrer la clé Simkl et générer le QR Code") {
+                    appState.saveTrackerCredentials(simklId: simklIdInput, pushToNuvio: true)
+                    if !appState.simklClientId.isEmpty {
+                        appState.startSimklQRLogin()
+                    }
+                }
+                .disabled(simklIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    // 2) LECTURE & AUDIO
+    @ViewBuilder
+    private var playbackSections: some View {
+        Section("Fin d'épisode & Enchaînement") {
+            Toggle("Enchaîner automatiquement l'épisode suivant (10 s)", isOn: $appState.autoPlayNextEpisode)
+                .onChange(of: appState.autoPlayNextEpisode) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+            Text(appState.autoPlayNextEpisode
+                 ? "Activé : un compte à rebours de 10 secondes lance automatiquement l'épisode suivant (avec boutons « Revenir à l'accueil » et « Regarder le générique »)."
+                 : "Désactivé (recommandé) : à la fin d'un épisode, Pinceflix affiche un écran vous laissant choisir entre « Lancer l'épisode suivant » ou « Revenir à l'accueil » sans jamais enchaîner tout seul.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        Section("Langue & Sources vidéo") {
+            Picker("Mode langue par défaut", selection: $appState.playbackLanguageMode) {
+                ForEach(PlaybackLanguageMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .onChange(of: appState.playbackLanguageMode) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
+            Toggle("Lancer automatiquement la 1re source", isOn: $appState.autoPlayFirstStream)
+                .onChange(of: appState.autoPlayFirstStream) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+        }
+
+        Section("Audio Casque / AirPods & Synchro A/V") {
+            Picker("Mode Casque / AirPods", selection: $appState.headphoneAudioMode) {
+                ForEach(HeadphoneAudioMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .onChange(of: appState.headphoneAudioMode) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
+            Text("Sortie audio détectée : \(AudioOutputRouteHelper.activeOutputSummary())")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker("Calibration synchro audio/vidéo", selection: $appState.audioDelayMs) {
+                Text("-200 ms").tag(-200)
+                Text("-150 ms").tag(-150)
+                Text("-100 ms").tag(-100)
+                Text("-50 ms").tag(-50)
+                Text("0 ms (Calibré — recommandé)").tag(0)
+                Text("+50 ms").tag(50)
+                Text("+100 ms").tag(100)
+                Text("+150 ms").tag(150)
+                Text("+200 ms").tag(200)
+            }
+            .onChange(of: appState.audioDelayMs) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+        }
+
+        Section("Intro PINCEFLIX au démarrage") {
+            Toggle("Jouer l'intro PINCEFLIX au démarrage", isOn: $appState.playIntroOnLaunch)
+                .onChange(of: appState.playIntroOnLaunch) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+
+            Picker("Son de l'intro", selection: $appState.introSoundMode) {
+                ForEach(IntroSoundMode.allCases) { m in
+                    Text(m.label).tag(m)
+                }
+            }
+            .onChange(of: appState.introSoundMode) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+        }
+    }
+
+    // 3) ACCESSIBILITÉ & VOICEOVER
+    @ViewBuilder
+    private var accessibilitySections: some View {
+        Section("Lecture vocale des sous-titres FR") {
+            Toggle("Lire automatiquement les sous-titres FR en VOSTFR", isOn: $appState.autoReadSubtitles)
+                .onChange(of: appState.autoReadSubtitles) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+
+            Picker("Moteur de lecture vocale", selection: $appState.subtitleReadMode) {
+                ForEach(SubtitleReadMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .onChange(of: appState.subtitleReadMode) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
+            Picker("Vitesse de lecture vocale", selection: $appState.subtitleSpeechRate) {
+                Text("Lente").tag(Float(0.46))
+                Text("Normale").tag(Float(0.54))
+                Text("Rapide").tag(Float(0.60))
+                Text("Très rapide").tag(Float(0.66))
+            }
+            .onChange(of: appState.subtitleSpeechRate) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
+            Picker("Taille des sous-titres à l'écran", selection: $appState.subtitleFontScale) {
+                Text("Normal").tag(1.0)
+                Text("Grand").tag(1.15)
+                Text("Très grand").tag(1.35)
+                Text("Géant (malvoyant)").tag(1.6)
+            }
+            .onChange(of: appState.subtitleFontScale) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
+            Button("Tester la voix française maintenant") {
+                voiceTester.configure(
+                    enabled: true,
+                    mode: appState.subtitleReadMode,
+                    rate: appState.subtitleSpeechRate
+                )
+                voiceTester.testFrenchVoice()
+            }
+        }
+
+        Section("Fonctionnement dans le lecteur") {
+            Text("• En mode VOSTFR : VoiceOver lit automatiquement chaque sous-titre français sans couper le son du film ou de l'anime.\n• En mode VF : les sous-titres et la lecture vocale sont coupés automatiquement.\n• Les boutons -10 s / +10 s s'affichent automatiquement quand VoiceOver est activé.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // 4) PROFILS & SOURCES AIOSTREAMS
+    @ViewBuilder
+    private var profilesSections: some View {
+        Section("Profil actif & Actions") {
+            if let active = appState.activeProfile {
+                HStack {
+                    Label(active.name, systemImage: "person.crop.circle.fill")
+                        .font(.headline)
+                    Spacer()
+                    Text("Actif")
+                        .font(.caption.bold())
+                        .foregroundStyle(.green)
+                }
+            }
+            Button("Changer / Gérer les profils") {
+                appState.showProfilePicker = true
+            }
+            Button("Actualiser les catalogues") {
+                Task { await appState.refreshHome() }
+            }
+            if !appState.watchHistory.isEmpty {
+                Button("Effacer l'historique « Reprendre la lecture »", role: .destructive) {
+                    appState.clearWatchHistory()
+                }
+            }
+        }
+
+        if !appState.profiles.isEmpty {
+            Section("Profils enregistrés (\(appState.profiles.count))") {
+                ForEach(appState.profiles) { profile in
+                    HStack {
+                        Button {
+                            Task { await appState.selectProfile(profile) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(profile.name).font(.headline)
+                                Text(profile.manifestURL)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                         }
-
-                        TextField("Trakt Client ID", text: $traktIdInput)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            #endif
-                        SecureField("Trakt Client Secret", text: $traktSecretInput)
-
-                        Button("Enregistrer les clés Trakt et générer le QR Code") {
-                            appState.saveTrackerCredentials(
-                                traktId: traktIdInput,
-                                traktSecret: traktSecretInput,
-                                pushToNuvio: true
-                            )
-                            if !appState.traktClientId.isEmpty && !appState.traktClientSecret.isEmpty {
-                                appState.startTraktQRLogin()
-                            }
-                        }
-                        .disabled(traktIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || traktSecretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-
-                Section("Liaison Simkl par QR Code (Films, Séries & Animés)") {
-                    if let user = appState.simklUsername {
-                        HStack {
-                            Label("Connecté : @\(user)", systemImage: "checkmark.seal.fill")
-                                .foregroundStyle(.green)
-                            Spacer()
-                            if appState.isSyncingSimkl {
-                                ProgressView()
-                            }
-                        }
-                        if !appState.simklStatus.isEmpty {
-                            Text(appState.simklStatus)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Button("Synchroniser Simkl maintenant") {
-                            Task { await appState.syncWithSimkl() }
-                        }
-                        .disabled(appState.isSyncingSimkl)
-
-                        Button("Déconnecter Simkl", role: .destructive) {
-                            appState.signOutSimkl()
-                        }
-                    } else {
-                        Text("Suivi universel films, séries et animés (IMDb, TMDB, MAL, Kitsu) synchronisé sur tous vos appareils via Simkl.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        if let qr = appState.simklQRSession {
-                            VStack(spacing: 12) {
-                                if let uiImg = NuvioQRCodeGenerator.image(for: qr.qrURL) {
-                                    Image(uiImage: uiImg)
-                                        .interpolation(.none)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 200, height: 200)
-                                        .padding(12)
-                                        .background(Color.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                                        .accessibilityLabel("QR code Simkl. Ouvrez \(qr.verificationURI) avec le code \(qr.userCode)")
-                                }
-                                Text(qr.userCode)
-                                    .font(.system(size: 30, weight: .black, design: .monospaced))
-                                    .kerning(4)
-                                Text("Scannez avec votre téléphone ou ouvrez \(qr.verificationURI)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("En attente de validation sur Simkl...")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-
-                            Button("Générer un nouveau QR Code Simkl") {
-                                appState.startSimklQRLogin()
-                            }
-                            Button("Annuler la liaison Simkl", role: .destructive) {
-                                appState.cancelSimklQRLogin()
-                            }
-                        } else {
-                            if !appState.simklStatus.isEmpty {
-                                Text(appState.simklStatus)
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                            }
-                            if !appState.simklClientId.isEmpty {
-                                Button {
-                                    appState.startSimklQRLogin()
-                                } label: {
-                                    Label("Lier Simkl par QR Code (téléphone)", systemImage: "qrcode")
-                                }
-                            } else {
-                                Text("Collez votre Client ID Simkl (simkl.com/settings/developer) sur iPhone/Web ou via Nuvio : il se synchronise automatiquement sur l'Apple TV.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        TextField("Simkl Client ID", text: $simklIdInput)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            #endif
-
-                        Button("Enregistrer la clé Simkl et générer le QR Code") {
-                            appState.saveTrackerCredentials(
-                                simklId: simklIdInput,
-                                pushToNuvio: true
-                            )
-                            if !appState.simklClientId.isEmpty {
-                                appState.startSimklQRLogin()
-                            }
-                        }
-                        .disabled(simklIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-
-                Section("Affiches & Métadonnées (Reprendre la lecture / TMDB)") {
-                    Text(appState.effectiveTmdbApiKey != nil
-                         ? "Clé TMDB active : titres, synopsis et affiches HD en français."
-                         : "Résolution automatique des affiches et titres active (TMDB Public + Cinemeta). Ajoutez une clé TMDB optionnelle pour 100 % des titres et résumés en français.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    TextField("Clé API TMDB (optionnelle, partagée pour tous les profils)", text: $tmdbKeyInput)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-
-                    Button("Enregistrer la clé TMDB et réparer l'historique") {
-                        appState.saveGlobalTmdbApiKey(tmdbKeyInput)
-                        Task { await appState.repairWatchHistoryMetadata(force: true) }
-                    }
-
-                    Button(appState.isRepairingMetadata ? "Actualisation des affiches en cours..." : "Actualiser les affiches et titres (Reprendre la lecture)") {
-                        Task { await appState.repairWatchHistoryMetadata(force: true) }
-                    }
-                    .disabled(appState.isRepairingMetadata)
-
-                    if !appState.metadataRepairStatus.isEmpty {
-                        Text(appState.metadataRepairStatus)
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-                }
-
-                Section("Ma liste (\(appState.favorites.count))") {
-                    if appState.favorites.isEmpty {
-                        Text("Votre liste est vide.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        NavigationLink(destination: FavoritesView()) {
-                            Label("Voir mes \(appState.favorites.count) titres enregistrés", systemImage: "bookmark.fill")
+                        Spacer()
+                        if appState.activeProfileId == profile.id {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
                         }
                     }
                 }
-
-                Section("Ajouter un profil AIOStreams") {
-                    TextField("Nom du profil (ex. Salon, Famille, Invité...)", text: $newName)
-                    TextField("URL manifest.json (https://.../manifest.json)", text: $newURL)
-                        #if os(iOS)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-
-                    Button("Ajouter et activer") {
-                        let n = newName
-                        let u = newURL
-                        newName = ""
-                        newURL = ""
-                        Task { await appState.addProfile(name: n, manifestURL: u) }
-                    }
-                    .disabled(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                if !appState.profiles.isEmpty {
-                    Section("Profils enregistrés") {
-                        ForEach(appState.profiles) { profile in
-                            HStack {
-                                Button {
-                                    Task { await appState.selectProfile(profile) }
-                                } label: {
-                                    VStack(alignment: .leading) {
-                                        Text(profile.name)
-                                            .font(.headline)
-                                        Text(profile.manifestURL)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer()
-                                if appState.activeProfileId == profile.id {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.red)
-                                }
-                            }
-                        }
-                        .onDelete { offsets in
-                            for idx in offsets {
-                                appState.deleteProfile(appState.profiles[idx])
-                            }
-                        }
-                    }
-
-                    Section("Actions") {
-                        Button("Actualiser les catalogues") {
-                            Task { await appState.refreshHome() }
-                        }
-                        Button("Changer / Gérer les profils") {
-                            appState.showProfilePicker = true
-                        }
-                        if !appState.watchHistory.isEmpty {
-                            Button("Effacer l'historique « Reprendre la lecture »", role: .destructive) {
-                                appState.clearWatchHistory()
-                            }
-                        }
-                    }
-                }
-
-                Section("Lecture vidéo (VLCKit MKV) & Intro") {
-                    Toggle("Jouer l'intro PINCEFLIX au démarrage", isOn: $appState.playIntroOnLaunch)
-                        .onChange(of: appState.playIntroOnLaunch) { _, _ in
-                            appState.saveAccessibilitySettings()
-                        }
-
-                    Picker("Son de l'intro", selection: $appState.introSoundMode) {
-                        ForEach(IntroSoundMode.allCases) { m in
-                            Text(m.label).tag(m)
-                        }
-                    }
-                    .onChange(of: appState.introSoundMode) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-
-                    Toggle("Lancer automatiquement la 1re source", isOn: $appState.autoPlayFirstStream)
-                        .onChange(of: appState.autoPlayFirstStream) { _, _ in
-                            appState.saveAccessibilitySettings()
-                        }
-
-                    Picker("Mode langue par défaut", selection: $appState.playbackLanguageMode) {
-                        ForEach(PlaybackLanguageMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .onChange(of: appState.playbackLanguageMode) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-
-                    Picker("Audio Casque / AirPods", selection: $appState.headphoneAudioMode) {
-                        ForEach(HeadphoneAudioMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .onChange(of: appState.headphoneAudioMode) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-
-                    Text("Sortie audio active : \(AudioOutputRouteHelper.activeOutputSummary())")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    Picker("Calibration synchro audio/vidéo", selection: $appState.audioDelayMs) {
-                        Text("-200 ms").tag(-200)
-                        Text("-150 ms").tag(-150)
-                        Text("-100 ms").tag(-100)
-                        Text("-50 ms").tag(-50)
-                        Text("0 ms (Calibré — recommandé)").tag(0)
-                        Text("+50 ms").tag(50)
-                        Text("+100 ms").tag(100)
-                        Text("+150 ms").tag(150)
-                        Text("+200 ms").tag(200)
-                    }
-                    .onChange(of: appState.audioDelayMs) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-                }
-
-                Section("Accessibilité & Sous-titres vocaux (VoiceOver)") {
-                    Toggle("Lire automatiquement les sous-titres FR à voix haute", isOn: $appState.autoReadSubtitles)
-                        .onChange(of: appState.autoReadSubtitles) { _, _ in
-                            appState.saveAccessibilitySettings()
-                        }
-
-                    Picker("Moteur de lecture vocale", selection: $appState.subtitleReadMode) {
-                        ForEach(SubtitleReadMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .onChange(of: appState.subtitleReadMode) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-
-                    Picker("Vitesse de lecture vocale", selection: $appState.subtitleSpeechRate) {
-                        Text("Lente").tag(Float(0.46))
-                        Text("Normale").tag(Float(0.54))
-                        Text("Rapide").tag(Float(0.60))
-                        Text("Très rapide").tag(Float(0.66))
-                    }
-                    .onChange(of: appState.subtitleSpeechRate) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-
-                    Picker("Taille des sous-titres adaptés", selection: $appState.subtitleFontScale) {
-                        Text("Normal").tag(1.0)
-                        Text("Grand").tag(1.15)
-                        Text("Très grand").tag(1.35)
-                        Text("Géant (malvoyant)").tag(1.6)
-                    }
-                    .onChange(of: appState.subtitleFontScale) { _, _ in
-                        appState.saveAccessibilitySettings()
-                    }
-
-                    Button("Tester la voix française") {
-                        voiceTester.configure(
-                            enabled: true,
-                            mode: appState.subtitleReadMode,
-                            rate: appState.subtitleSpeechRate
-                        )
-                        voiceTester.testFrenchVoice()
-                    }
-                }
-
-                Section("Mises à jour de l'application") {
-                    Text(updateService.statusText.isEmpty ? "Version installée : v\(updateService.currentVersion)" : updateService.statusText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    Button(updateService.isChecking ? "Vérification..." : "Vérifier les mises à jour") {
-                        Task { await updateService.check() }
-                    }
-                    .disabled(updateService.isChecking)
-
-                    if updateService.isUpdateAvailable, let dlURL = updateService.downloadURL {
-                        Button("Télécharger la mise à jour (.ipa)") {
-                            openURL(dlURL)
-                        }
-                    }
-
-                    Button("Rejouer l'intro PINCEFLIX") {
-                        appState.showIntroNow = true
+                .onDelete { offsets in
+                    for idx in offsets {
+                        appState.deleteProfile(appState.profiles[idx])
                     }
                 }
             }
-            .onAppear {
-                if tmdbKeyInput.isEmpty {
-                    tmdbKeyInput = appState.globalTmdbApiKey
-                }
-                if traktIdInput.isEmpty {
-                    traktIdInput = appState.traktClientId
-                }
-                if traktSecretInput.isEmpty {
-                    traktSecretInput = appState.traktClientSecret
-                }
-                if simklIdInput.isEmpty {
-                    simklIdInput = appState.simklClientId
+        }
+
+        Section("Ajouter un profil AIOStreams manuellement") {
+            TextField("Nom du profil (ex. Salon, Famille, Invité...)", text: $newName)
+            TextField("URL manifest.json (https://.../manifest.json)", text: $newURL)
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+
+            Button("Ajouter et activer") {
+                let n = newName
+                let u = newURL
+                newName = ""
+                newURL = ""
+                Task { await appState.addProfile(name: n, manifestURL: u) }
+            }
+            .disabled(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    // 5) AFFICHES, MA LISTE & ALGORITHME DE GOÛTS
+    @ViewBuilder
+    private var metadataSections: some View {
+        Section("Ma liste & Recommandations personnalisées") {
+            NavigationLink(destination: FavoritesView()) {
+                Label("Ouvrir Ma liste (\(appState.favorites.count) titre\(appState.favorites.count > 1 ? "s" : ""))", systemImage: "bookmark.fill")
+            }
+
+            let likedCount = appState.contentRatings.values.filter { $0.rating == .liked }.count
+            let dislikedCount = appState.contentRatings.values.filter { $0.rating == .disliked }.count
+            Text("Vos votes : \(likedCount) J'aime 👍 • \(dislikedCount) Je n'aime pas 👎.\nChaque vote améliore automatiquement « Sélectionné pour vous », les suggestions de fin de film et « Au hasard ».")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        Section("Affiches & Métadonnées françaises (TMDB)") {
+            Text(appState.effectiveTmdbApiKey != nil
+                 ? "Clé TMDB active : titres, synopsis, saisons et recommandations HD en français."
+                 : "Résolution automatique en français active (TMDB Public + Cinemeta). Vous pouvez ajouter votre propre clé TMDB (optionnelle) pour encore plus de résultats FR.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            TextField("Clé API TMDB (optionnelle, partagée entre profils)", text: $tmdbKeyInput)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+
+            Button("Enregistrer la clé TMDB et réparer l'historique") {
+                appState.saveGlobalTmdbApiKey(tmdbKeyInput)
+                Task { await appState.repairWatchHistoryMetadata(force: true) }
+            }
+
+            Button(appState.isRepairingMetadata ? "Actualisation des affiches..." : "Actualiser les affiches et titres (Reprendre la lecture)") {
+                Task { await appState.repairWatchHistoryMetadata(force: true) }
+            }
+            .disabled(appState.isRepairingMetadata)
+
+            if !appState.metadataRepairStatus.isEmpty {
+                Text(appState.metadataRepairStatus)
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+        }
+    }
+
+    // 6) GUIDE RAPIDE & MISES À JOUR
+    @ViewBuilder
+    private var systemAndGuideSections: some View {
+        Section("Mises à jour de Pinceflix") {
+            Text(updateService.statusText.isEmpty ? "Version installée : v\(updateService.currentVersion)" : updateService.statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Button(updateService.isChecking ? "Vérification..." : "Vérifier les mises à jour") {
+                Task { await updateService.check() }
+            }
+            .disabled(updateService.isChecking)
+
+            if updateService.isUpdateAvailable, let dlURL = updateService.downloadURL {
+                Button("Télécharger la mise à jour (.ipa)") {
+                    openURL(dlURL)
                 }
             }
-            .task {
-                if updateService.statusText.isEmpty {
-                    await updateService.check()
-                }
+
+            Button("Rejouer l'intro PINCEFLIX") {
+                appState.showIntroNow = true
             }
+        }
+
+        Section("Guide rapide de configuration Pinceflix") {
+            guideRow(
+                title: "1. Synchronisation multi-appareils",
+                detail: "Ouvrez « Comptes & Synchro » : scannez le QR Code Nuvio pour importer vos profils AIOStreams et votre historique. Liez Trakt et/ou Simkl par QR Code pour retrouver votre suivi sur tous vos appareils."
+            )
+            guideRow(
+                title: "2. Lecture VF / VOSTFR & VoiceOver",
+                detail: "Dans le lecteur, un seul bouton bascule entre VF (audio français, sous-titres coupés) et VOSTFR (VO japonaise/coréenne/anglaise + sous-titres FR lus par votre VoiceOver Apple)."
+            )
+            guideRow(
+                title: "3. Son optimisé au casque / AirPods",
+                detail: "En mode Auto, Pinceflix détecte automatiquement vos AirPods ou votre casque Bluetooth et active le downmix stéréo voix claires (sans compression mains-libres)."
+            )
+            guideRow(
+                title: "4. Passer Intro/Outro & Fin d'épisode",
+                detail: "Les boutons « Passer l'intro » et « Passer l'outro » sont toujours cliquables (jamais automatiques). À la fin d'un épisode, choisissez librement « Lancer l'épisode suivant » ou « Revenir à l'accueil »."
+            )
+            guideRow(
+                title: "5. Contrôles rapides dans le lecteur",
+                detail: "Apple TV : Play/Pause instantané, Gauche/Droite (-10s/+10s), Clic/Haut/Bas pour afficher le HUD (qui disparaît seul après 4,5 s). iPhone/iPad : double-tap gauche/droite (-10s/+10s)."
+            )
+        }
+    }
+
+    private func guideRow(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.subheadline.bold())
+                .foregroundStyle(.primary)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func qrDisplayBlock(qrURL: String, userCode: String, verifyURI: String, waitingText: String) -> some View {
+        VStack(spacing: 12) {
+            if let uiImg = NuvioQRCodeGenerator.image(for: qrURL) {
+                Image(uiImage: uiImg)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 200, height: 200)
+                    .padding(12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel("QR code de connexion. Ouvrez \(verifyURI) avec le code \(userCode)")
+            }
+            Text(userCode)
+                .font(.system(size: 30, weight: .black, design: .monospaced))
+                .kerning(4)
+            Text("Scannez avec votre téléphone ou ouvrez \(verifyURI)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                ProgressView()
+                Text(waitingText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
     }
 }
