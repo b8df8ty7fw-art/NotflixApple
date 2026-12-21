@@ -359,7 +359,10 @@ final class StremioClient {
             genres: translatedGenres,
             runtime: meta.runtime,
             videos: meta.videos,
-            imdb_id: meta.imdb_id
+            imdb_id: meta.imdb_id,
+            original_language: Self.inferOriginalLanguage(raw: meta.original_language, country: meta.country, language: meta.language, id: meta.id),
+            country: meta.country,
+            language: meta.language
         )
 
         // 1) Si une clé TMDB personnelle est configurée, tenter l'API TMDB directe en fr-FR
@@ -396,7 +399,14 @@ final class StremioClient {
                         runtime: baseDetail.runtime,
                         videos: baseDetail.videos,
                         imdb_id: resolvedImdb,
-                        original_language: det.original_language ?? meta.original_language
+                        original_language: Self.inferOriginalLanguage(
+                            raw: det.original_language ?? meta.original_language,
+                            country: det.origin_country?.first ?? meta.country,
+                            language: meta.language,
+                            id: meta.id
+                        ),
+                        country: det.origin_country?.first ?? meta.country,
+                        language: meta.language
                     )
                     return (frDetail, resolvedImdb ?? meta.id, resolvedTmdbId)
                 }
@@ -423,7 +433,14 @@ final class StremioClient {
                     runtime: baseDetail.runtime ?? pub.runtime,
                     videos: mergedVideos,
                     imdb_id: pub.imdb_id ?? meta.imdb_id,
-                    original_language: pub.original_language ?? meta.original_language
+                    original_language: Self.inferOriginalLanguage(
+                        raw: pub.original_language ?? meta.original_language,
+                        country: pub.country ?? meta.country,
+                        language: pub.language ?? meta.language,
+                        id: meta.id
+                    ),
+                    country: pub.country ?? meta.country,
+                    language: pub.language ?? meta.language
                 )
                 let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
                 let tmdbNum = meta.id.hasPrefix("tmdb:") ? Int(meta.id.dropFirst(5)) : nil
@@ -684,6 +701,68 @@ final class StremioClient {
         ]
         return genres.map { map[$0] ?? $0 }
     }
+
+    static func inferOriginalLanguage(raw: String?, country: String?, language: String?, id: String) -> String? {
+        if let r = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           (2...3).contains(r.count), r != "und" {
+            return r
+        }
+        let lid = id.lowercased()
+        if lid.hasPrefix("kitsu:") || lid.hasPrefix("mal:") { return "ja" }
+        let c = (country ?? "").lowercased()
+        let l = (language ?? "").lowercased()
+        let combined = "\(l) \(c)"
+        if combined.contains("japan") || combined.contains("japon") || c == "jp" { return "ja" }
+        if combined.contains("korea") || combined.contains("corée") || combined.contains("coree") || c == "kr" { return "ko" }
+        if combined.contains("china") || combined.contains("chine") || combined.contains("mandarin") || combined.contains("cantonese") || combined.contains("taiwan") || combined.contains("hong kong") || ["cn", "tw", "hk"].contains(c) { return "zh" }
+        if combined.contains("spain") || combined.contains("espagne") || combined.contains("spanish") || combined.contains("mexico") || combined.contains("mexique") || ["es", "mx", "ar", "co"].contains(c) { return "es" }
+        if combined.contains("german") || combined.contains("allemagne") || ["de", "at"].contains(c) { return "de" }
+        if combined.contains("ital") || c == "it" { return "it" }
+        if combined.contains("turkey") || combined.contains("turquie") || combined.contains("turkish") || c == "tr" { return "tr" }
+        if combined.contains("india") || combined.contains("inde") || combined.contains("hindi") || c == "in" { return "hi" }
+        if combined.contains("brazil") || combined.contains("brésil") || combined.contains("portug") || ["br", "pt"].contains(c) { return "pt" }
+        if combined.contains("russia") || combined.contains("russie") || c == "ru" { return "ru" }
+        if combined.contains("thailand") || combined.contains("thaïland") || c == "th" { return "th" }
+        if combined.contains("sweden") || combined.contains("suède") || c == "se" { return "sv" }
+        if combined.contains("denmark") || combined.contains("danemark") || c == "dk" { return "da" }
+        if combined.contains("norway") || combined.contains("norvège") || c == "no" { return "no" }
+        if combined.contains("poland") || combined.contains("pologne") || c == "pl" { return "pl" }
+        if combined.contains("netherlands") || combined.contains("pays-bas") || combined.contains("dutch") || c == "nl" { return "nl" }
+        if combined.contains("france") || combined.contains("french") || combined.contains("français") || c == "fr" { return "fr" }
+        if combined.contains("united states") || combined.contains("usa") || combined.contains("united kingdom") || combined.contains("uk") || combined.contains("english") || ["us", "gb", "au", "nz", "ie"].contains(c) { return "en" }
+        return nil
+    }
+
+    static func pickPreferredStreamIndex(_ streams: [StremioStream], mode: PlaybackLanguageMode) -> Int {
+        guard streams.count > 1 else { return 0 }
+        func blob(_ s: StremioStream) -> String {
+            "\(s.name ?? "") \(s.title ?? "") \(s.description ?? "")".lowercased()
+        }
+        func isMulti(_ b: String) -> Bool {
+            b.contains("multi") || b.contains("dual")
+        }
+        func hasWord(_ b: String, _ words: [String]) -> Bool {
+            words.contains { w in b.range(of: "\\b\(w)\\b", options: .regularExpression) != nil }
+        }
+        func isVostfrOnly(_ b: String) -> Bool {
+            (b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench")) && !isMulti(b) && !hasWord(b, ["vff", "vfq", "truefrench", "vf"])
+        }
+        func isVfOnly(_ b: String) -> Bool {
+            (b.contains("truefrench") || b.contains("french") || hasWord(b, ["vff", "vfq", "vfi", "vf"]))
+                && !isMulti(b) && !b.contains("vostfr") && !hasWord(b, ["vo", "jap", "jpn"])
+        }
+
+        let first = blob(streams[0])
+        if isMulti(first) { return 0 }
+        switch mode {
+        case .vostfr:
+            if !isVfOnly(first) { return 0 }
+            return streams.firstIndex { let b = blob($0); return isMulti(b) || b.contains("vostfr") || b.contains("subfr") || !isVfOnly(b) } ?? 0
+        case .vf:
+            if !isVostfrOnly(first) { return 0 }
+            return streams.firstIndex { let b = blob($0); return isMulti(b) || isVfOnly(b) } ?? 0
+        }
+    }
 }
 
 private struct TMDBFindResponse: Codable {
@@ -705,6 +784,7 @@ private struct TMDBDetailResponse: Codable {
     let first_air_date: String?
     let imdb_id: String?
     let original_language: String?
+    let origin_country: [String]?
     let genres: [TMDBGenre]?
     let external_ids: TMDBExternalIds?
 }

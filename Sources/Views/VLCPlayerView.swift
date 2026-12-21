@@ -28,8 +28,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var chapterSkipSegments: [SkipSegment] = []
 
     var onTimeUpdate: ((Double, Double, Bool) -> Void)?
-    /// Appelé dès que les pistes audio du fichier sont découvertes : indique le mode effectivement appliqué (`vf` si piste FR trouvée, sinon `vostfr`).
-    var onInitialLanguageApplied: ((PlaybackLanguageMode) -> Void)?
+    /// Appelé dès que les pistes audio du fichier sont découvertes : (modeAppliqué, correspondanceExacteTrouvée).
+    var onInitialLanguageApplied: ((PlaybackLanguageMode, Bool) -> Void)?
+    @Published var lastLanguageMatchSucceeded: Bool = true
 
     private var pendingSeekSeconds: Double = 0
     private var hasAppliedInitialTrackPrefs = false
@@ -183,29 +184,47 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         currentAudioTrackName = audioTracks.first(where: { $0.id == trackId })?.name ?? ""
     }
 
-    /// Applique immédiatement le mode VF ou VOSTFR (toutes langues VO : japonais, coréen, anglais, espagnol...).
-    /// Retourne le mode effectivement appliqué (bascule en VOSTFR si aucune piste française n'existe dans le fichier).
+    /// Applique immédiatement le mode VF ou VOSTFR (toutes langues VO : japonais, coréen, anglais, espagnol, français...).
+    /// Retourne `(applied, matchedRequested, audioName)` pour permettre la bascule de flux auto ou l'ouverture du sélecteur Netflix si impossible.
     @discardableResult
-    func applyLanguageMode(_ mode: PlaybackLanguageMode) -> PlaybackLanguageMode {
+    func applyLanguageMode(_ mode: PlaybackLanguageMode) -> (applied: PlaybackLanguageMode, matchedRequested: Bool, audioName: String) {
         desiredLanguageMode = mode
         switch mode {
         case .vf:
             disableEmbeddedSubtitles()
             if let frTrack = findFrenchAudioTrack() {
                 selectAudioTrack(frTrack.id)
-                return .vf
+                lastLanguageMatchSucceeded = true
+                return (.vf, true, frTrack.name)
             }
-            // Aucune piste française dans ce fichier : on reste en VOSTFR pour ne pas laisser sans sous-titres
-            if let voTrack = findOriginalAudioTrack() {
+            // Aucune piste française dans ce fichier : on reste en VOSTFR et on signale matchedRequested = false
+            lastLanguageMatchSucceeded = false
+            if let voTrack = findOriginalAudioTrackStrict() ?? audioTracks.first {
                 selectAudioTrack(voTrack.id)
+                return (.vostfr, false, voTrack.name)
             }
-            return .vostfr
+            return (.vostfr, false, "VO")
 
         case .vostfr:
-            if let voTrack = findOriginalAudioTrack() {
+            if let voTrack = findOriginalAudioTrackStrict() {
+                // Si contenu japonais avéré (ex. DBZ, Hajime no Ippo) mais seule piste EN trouvée -> signaler matchedRequested = false
+                let exactOk: Bool
+                if preferredOriginalLanguage == "ja" && !matchesIsoLanguage("ja", trackName: voTrack.name) && isEnglishTrackName(voTrack.name) {
+                    exactOk = false
+                } else {
+                    exactOk = true
+                }
                 selectAudioTrack(voTrack.id)
+                lastLanguageMatchSucceeded = exactOk
+                return (.vostfr, exactOk, voTrack.name)
             }
-            return .vostfr
+            // Aucune vraie piste VO (fichier 100 % VF) -> fallback sur 1re piste et signaler matchedRequested = false
+            lastLanguageMatchSucceeded = audioTracks.isEmpty
+            if let fallback = audioTracks.first {
+                selectAudioTrack(fallback.id)
+                return (.vostfr, false, fallback.name)
+            }
+            return (.vostfr, false, "VO")
         }
     }
 
@@ -214,18 +233,30 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     }
 
     private func findFrenchAudioTrack() -> MediaTrackOption? {
-        audioTracks.first(where: { isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) })
-            ?? audioTracks.first(where: { isFrenchTrackName($0.name) })
+        let frClean = audioTracks.filter { isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) }
+        if let vff = frClean.first(where: { let l = $0.name.lowercased(); return l.contains("vff") || l.contains("truefrench") }) {
+            return vff
+        }
+        if let nonVfq = frClean.first(where: { !$0.name.lowercased().contains("vfq") }) {
+            return nonVfq
+        }
+        return frClean.first ?? audioTracks.first(where: { isFrenchTrackName($0.name) })
     }
 
-    /// Trouve la VRAIE piste Version Originale (VO) — ex. Japonais pour un animé comme Dragon Ball Z
-    /// (jamais le doublage anglais US si la piste japonaise / coréenne / originale existe dans le MKV !).
-    private func findOriginalAudioTrack() -> MediaTrackOption? {
+    /// Trouve la VRAIE piste Version Originale (VO) — ex. Japonais pour un animé comme Dragon Ball Z / Hajime no Ippo,
+    /// Français pour une œuvre française originale, jamais le doublage anglais US si la vraie VO existe !
+    /// Retourne `nil` si le fichier ne contient qu'une piste VF pour un contenu non français.
+    private func findOriginalAudioTrackStrict() -> MediaTrackOption? {
         let clean = audioTracks.filter { !isCommentaryTrack($0.name) }
         let pool = clean.isEmpty ? audioTracks : clean
 
-        // 1) Correspondance exacte avec la langue originale TMDB (ex. "ja", "ko", "es", "zh", "de", "it", "en")
-        if let orig = preferredOriginalLanguage, !orig.isEmpty, orig != "fr" {
+        // 0) Si le contenu est d'origine française (Lupin, Intouchables...), la vraie VO EST le français !
+        if let orig = preferredOriginalLanguage, orig == "fr" || orig == "fre" || orig == "fra" {
+            return findFrenchAudioTrack() ?? pool.first
+        }
+
+        // 1) Correspondance exacte avec la langue originale TMDB/Cinemeta (ex. "ja", "ko", "es", "zh", "de", "it", "en", "tr", "hi"...)
+        if let orig = preferredOriginalLanguage, !orig.isEmpty {
             if let exact = pool.first(where: { matchesIsoLanguage(orig, trackName: $0.name) }) {
                 return exact
             }
@@ -249,11 +280,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             return nonEnVO
         }
 
-        // 4) Piste anglaise (VO pour films/séries US/UK) puis toute piste non française
-        if let cleanVO = pool.first(where: { !isFrenchTrackName($0.name) }) {
-            return cleanVO
-        }
-        return audioTracks.first
+        // 4) Piste anglaise (VO pour films/séries US/UK) ou toute piste non française (retourne nil si 100 % VF !)
+        return pool.first(where: { !isFrenchTrackName($0.name) })
     }
 
     private func isEnglishTrackName(_ name: String) -> Bool {
@@ -281,6 +309,26 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             return l.contains("portug") || l.contains("por") || l == "pt"
         case "ru", "rus":
             return l.contains("russian") || l.contains("russe") || l.contains("rus") || l == "ru"
+        case "tr", "tur":
+            return l.contains("turk") || l.contains("turc") || l == "tr"
+        case "hi", "hin":
+            return l.contains("hindi") || l == "hi"
+        case "th", "tha":
+            return l.contains("thai") || l.contains("thaï") || l == "th"
+        case "sv", "swe":
+            return l.contains("swed") || l.contains("suédois") || l == "sv"
+        case "da", "dan":
+            return l.contains("danish") || l.contains("danois") || l == "da"
+        case "no", "nor", "nob":
+            return l.contains("norweg") || l.contains("norvégien") || l == "no"
+        case "pl", "pol":
+            return l.contains("polish") || l.contains("polonais") || l == "pl"
+        case "nl", "nld", "dut":
+            return l.contains("dutch") || l.contains("néerlandais") || l == "nl"
+        case "ar", "ara":
+            return l.contains("arab") || l == "ar"
+        case "fr", "fre", "fra":
+            return isFrenchTrackName(trackName)
         case "en", "eng":
             return isEnglishTrackName(trackName)
         default:
@@ -361,11 +409,11 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
 
         if !hasAppliedInitialTrackPrefs && (!audioTracks.isEmpty || !embeddedSubtitleTracks.isEmpty) {
             hasAppliedInitialTrackPrefs = true
-            let appliedMode = applyLanguageMode(desiredLanguageMode)
-            if appliedMode == .vf || disableEmbeddedSubsByDefault {
+            let result = applyLanguageMode(desiredLanguageMode)
+            if result.applied == .vf || disableEmbeddedSubsByDefault {
                 disableEmbeddedSubtitles()
             }
-            onInitialLanguageApplied?(appliedMode)
+            onInitialLanguageApplied?(result.applied, result.matchedRequested)
         }
 
         if chapterSkipSegments.isEmpty {

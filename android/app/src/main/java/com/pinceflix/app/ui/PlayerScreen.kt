@@ -88,6 +88,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     var useExternalSubs by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var showSourcesModal by remember { mutableStateOf(false) }
+    var showAudioSubModal by remember { mutableStateOf(false) }
+    var audioSubFallbackNotice by remember { mutableStateOf<String?>(null) }
+    var selectedAudioKey by remember { mutableStateOf<String?>(null) }
+    var selectedSubKey by remember { mutableStateOf<String?>("auto") }
+    var tracksRevision by remember { mutableIntStateOf(0) }
+    var triedAutoStreamSwitchModes by remember { mutableStateOf<Set<PlaybackLanguageMode>>(emptySet()) }
+    var appliedInitialTracks by remember { mutableStateOf(false) }
     var showSubOffsetBar by remember { mutableStateOf(false) }
     var subOffsetSec by remember { mutableFloatStateOf(0f) }
     var toastMsg by remember { mutableStateOf("") }
@@ -121,7 +128,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.12.0")
+            .setUserAgent("Pinceflix-Android/3.13.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -160,7 +167,56 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
-    fun applyLanguageMode(mode: PlaybackLanguageMode, announceToast: Boolean = false) {
+    fun friendlyLangLabel(lang: String?, label: String?, fallbackIdx: Int): String {
+        val cleanLbl = (label ?: "").trim()
+        val code = (lang ?: "").lowercase().substringBefore("-")
+        val base = when (code) {
+            "fr", "fre", "fra" -> "Français"
+            "ja", "jp", "jpn", "jap" -> "Japonais"
+            "en", "eng" -> "Anglais"
+            "ko", "kor" -> "Coréen"
+            "es", "spa" -> "Espagnol"
+            "de", "deu", "ger" -> "Allemand"
+            "it", "ita" -> "Italien"
+            "zh", "zho", "chi" -> "Chinois"
+            "pt", "por" -> "Portugais"
+            "ru", "rus" -> "Russe"
+            "tr", "tur" -> "Turc"
+            "hi", "hin" -> "Hindi"
+            "ar", "ara" -> "Arabe"
+            "th", "tha" -> "Thaï"
+            "pl", "pol" -> "Polonais"
+            "nl", "nld", "dut" -> "Néerlandais"
+            "sv", "swe" -> "Suédois"
+            "da", "dan" -> "Danois"
+            "no", "nor", "nob" -> "Norvégien"
+            "und", "" -> if (cleanLbl.isNotBlank()) cleanLbl else "Piste ${fallbackIdx + 1}"
+            else -> code.uppercase()
+        }
+        return if (cleanLbl.isNotBlank() && !cleanLbl.equals(base, ignoreCase = true) && !cleanLbl.equals(code, ignoreCase = true)) {
+            "$base ($cleanLbl)"
+        } else base
+    }
+
+    fun findAlternativeStreamForMode(mode: PlaybackLanguageMode): Int? {
+        if (activeStreams.size <= 1) return null
+        fun blob(s: StremioStream) = "${s.name.orEmpty()} ${s.title.orEmpty()} ${s.description.orEmpty()}".lowercase()
+        fun isMulti(b: String) = b.contains("multi") || b.contains("dual")
+        fun isVostfr(b: String) = b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") || Regex("\\b(vo|jap|jpn)\\b").containsMatchIn(b)
+        fun isVf(b: String) = b.contains("truefrench") || b.contains("french") || Regex("\\b(vff|vfq|vfi|vf)\\b").containsMatchIn(b)
+
+        val candidates = activeStreams.indices.filter { it != currentIdx }
+        return when (mode) {
+            PlaybackLanguageMode.VOSTFR ->
+                candidates.firstOrNull { isMulti(blob(activeStreams[it])) }
+                    ?: candidates.firstOrNull { isVostfr(blob(activeStreams[it])) }
+            PlaybackLanguageMode.VF ->
+                candidates.firstOrNull { isMulti(blob(activeStreams[it])) }
+                    ?: candidates.firstOrNull { val b = blob(activeStreams[it]); isVf(b) && !b.contains("vostfr") }
+        }
+    }
+
+    fun applyLanguageMode(mode: PlaybackLanguageMode, announceToast: Boolean = false, allowStreamFallback: Boolean = false) {
         val tracks = exoPlayer.currentTracks
         val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -170,8 +226,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             val n = (label ?: "").lowercase()
             return l == "fr" || l == "fre" || l == "fra" || l.startsWith("fr-")
                 || n.contains("french") || n.contains("français") || n.contains("francais")
-                || n.contains("vff") || n.contains("vfq") || n.contains("truefrench")
-                || n == "vf" || n.endsWith(" vf") || n.contains("[fr]") || n.contains("(fr)")
+                || n.contains("vff") || n.contains("vfq") || n.contains("vfi") || n.contains("truefrench")
+                || n == "vf" || n.endsWith(" vf") || n.startsWith("vf ") || n.contains("[fr]") || n.contains("(fr)")
         }
 
         fun isEnTrack(lang: String?, label: String?): Boolean {
@@ -191,73 +247,137 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             val l = (lang ?: "").lowercase()
             val n = (label ?: "").lowercase()
             return when (code) {
-                "ja", "jp", "jpn" -> l == "ja" || l == "jpn" || l == "jap" || l.startsWith("ja-") || n.contains("japan") || n.contains("japon") || n.contains("jpn")
+                "ja", "jp", "jpn" -> l == "ja" || l == "jpn" || l == "jap" || l.startsWith("ja-") || n.contains("japan") || n.contains("japon") || n.contains("jpn") || n.contains("[ja]") || n.contains("(ja)")
                 "ko", "kor" -> l == "ko" || l == "kor" || l.startsWith("ko-") || n.contains("korean") || n.contains("coréen") || n.contains("coreen")
                 "zh", "zho", "chi" -> l == "zh" || l == "zho" || l == "chi" || l.startsWith("zh-") || n.contains("chinese") || n.contains("chinois") || n.contains("mandarin") || n.contains("cantonese")
                 "es", "spa" -> l == "es" || l == "spa" || l.startsWith("es-") || n.contains("spanish") || n.contains("espagnol") || n.contains("castellano")
-                "de", "deu", "ger" -> l == "de" || l == "deu" || l == "ger" || l.startsWith("de-") || n.contains("german") || n.contains("allemand")
+                "de", "deu", "ger" -> l == "de" || l == "deu" || l == "ger" || l.startsWith("de-") || n.contains("german") || n.contains("allemand") || n.contains("deutsch")
                 "it", "ita" -> l == "it" || l == "ita" || l.startsWith("it-") || n.contains("italian") || n.contains("italien")
                 "pt", "por" -> l == "pt" || l == "por" || l.startsWith("pt-") || n.contains("portug")
                 "ru", "rus" -> l == "ru" || l == "rus" || l.startsWith("ru-") || n.contains("russian") || n.contains("russe")
+                "tr", "tur" -> l == "tr" || l == "tur" || l.startsWith("tr-") || n.contains("turk") || n.contains("turc")
+                "hi", "hin" -> l == "hi" || l == "hin" || l.startsWith("hi-") || n.contains("hindi")
+                "th", "tha" -> l == "th" || l == "tha" || l.startsWith("th-") || n.contains("thai") || n.contains("thaï")
+                "sv", "swe" -> l == "sv" || l == "swe" || l.startsWith("sv-") || n.contains("swed") || n.contains("suédois")
+                "da", "dan" -> l == "da" || l == "dan" || l.startsWith("da-") || n.contains("danish") || n.contains("danois")
+                "no", "nor", "nob" -> l == "no" || l == "nor" || l == "nob" || l.startsWith("no-") || n.contains("norweg") || n.contains("norvégien")
+                "pl", "pol" -> l == "pl" || l == "pol" || l.startsWith("pl-") || n.contains("polish") || n.contains("polonais")
+                "nl", "nld", "dut" -> l == "nl" || l == "nld" || l == "dut" || l.startsWith("nl-") || n.contains("dutch") || n.contains("néerlandais")
+                "ar", "ara" -> l == "ar" || l == "ara" || l.startsWith("ar-") || n.contains("arab")
+                "fr", "fre", "fra" -> isFrTrack(lang, label)
                 "en", "eng" -> isEnTrack(lang, label)
                 else -> l == code || l.startsWith("$code-") || n.contains(code)
             }
         }
 
-        data class AudioCandidate(val group: Tracks.Group, val idx: Int, val lang: String?, val label: String?)
-        val allAudio = audioGroups.flatMap { g ->
+        data class AudioCandidate(val group: Tracks.Group, val groupIdx: Int, val idx: Int, val lang: String?, val label: String?)
+        val allAudio = audioGroups.flatMapIndexed { gi, g ->
             (0 until g.length).map { i ->
                 val f = g.getTrackFormat(i)
-                AudioCandidate(g, i, f.language, f.label)
+                AudioCandidate(g, gi, i, f.language, f.label)
             }
         }
         val cleanAudio = allAudio.filterNot { isCommentaryTrack(it.label) }.ifEmpty { allAudio }
 
-        val origLang = request.preview.originalLanguage?.lowercase()?.takeIf { it.isNotBlank() && it != "fr" }
+        val rawOrigLang = request.preview.originalLanguage?.lowercase()?.takeIf { it.isNotBlank() }
+        val isFrenchOriginal = rawOrigLang == "fr" || rawOrigLang == "fre" || rawOrigLang == "fra"
         val isAnime = request.preview.type.equals("anime", ignoreCase = true) ||
+            request.preview.id.lowercase().startsWith("kitsu:") ||
+            request.preview.id.lowercase().startsWith("mal:") ||
             request.preview.genres.any { it.contains("anim", ignoreCase = true) }
 
-        fun pickTrueOriginalAudio(): AudioCandidate? {
-            // 1) Correspondance exacte avec la langue originale TMDB (ex. "ja" pour Dragon Ball Z, "ko" pour K-drama, "es", "en"...)
-            if (origLang != null) {
-                cleanAudio.firstOrNull { matchesIsoLang(origLang, it.lang, it.label) }?.let { return it }
+        fun pickBestFrenchAudio(): AudioCandidate? {
+            val frList = cleanAudio.filter { isFrTrack(it.lang, it.label) }
+            return frList.firstOrNull { (it.label ?: "").lowercase().let { n -> n.contains("vff") || n.contains("truefrench") } }
+                ?: frList.firstOrNull { !(it.label ?: "").lowercase().contains("vfq") }
+                ?: frList.firstOrNull()
+        }
+
+        // Retourne null si le fichier ne contient AUCUNE vraie piste VO (ex. fichier VF uniquement pour un contenu non-FR !)
+        fun pickTrueOriginalAudioStrict(): AudioCandidate? {
+            if (isFrenchOriginal) {
+                return pickBestFrenchAudio() ?: cleanAudio.firstOrNull()
             }
-            // 2) Pour les animés ou MKV multi-audio (FR + EN doublage US + JA original) : privilégier Japonais / Coréen / Chinois avant l'anglais !
+            // 1) Correspondance exacte avec la langue originale TMDB/Cinemeta (ex. "ja" DBZ/Ippo, "ko" K-drama, "es", "de", "en"...)
+            if (rawOrigLang != null) {
+                cleanAudio.firstOrNull { matchesIsoLang(rawOrigLang, it.lang, it.label) }?.let { return it }
+            }
+            // 2) Pour les animés ou MKV multi-audio : Japonais / Coréen / Chinois TOUJOURS prioritaire avant le doublage anglais !
             val asianVO = cleanAudio.firstOrNull {
                 matchesIsoLang("ja", it.lang, it.label) ||
                     matchesIsoLang("ko", it.lang, it.label) ||
                     matchesIsoLang("zh", it.lang, it.label)
             }
-            if (asianVO != null && (isAnime || origLang == null)) return asianVO
-            // 3) Si une autre piste originale non-FR / non-EN existe (ex. Espagnol, Italien, Allemand) et qu'on n'a pas origLang="en", la privilégier
-            if (origLang != "en") {
-                cleanAudio.firstOrNull { !isFrTrack(it.lang, it.label) && !isEnTrack(it.lang, it.label) }?.let { return it }
+            if (asianVO != null && (isAnime || rawOrigLang == null)) return asianVO
+            // 3) Si une piste non-FR / non-EN existe (ex. Espagnol, Italien, Allemand, ou "und" VO face à une piste FR)
+            if (rawOrigLang != "en") {
+                val taggedNonFrEn = cleanAudio.firstOrNull {
+                    !isFrTrack(it.lang, it.label) && !isEnTrack(it.lang, it.label) &&
+                        !it.lang.isNullOrBlank() && it.lang != "und"
+                }
+                if (taggedNonFrEn != null) return taggedNonFrEn
             }
-            // 4) Piste anglaise (VO pour films/séries US/UK) puis toute piste non-FR
-            return cleanAudio.firstOrNull { !isFrTrack(it.lang, it.label) } ?: cleanAudio.firstOrNull()
+            // 4) Toute piste non française (Anglais VO US/UK ou piste "und" accompagnant une VF)
+            return cleanAudio.firstOrNull { !isFrTrack(it.lang, it.label) }
+        }
+
+        val frAudio = pickBestFrenchAudio()
+        val voAudio = pickTrueOriginalAudioStrict()
+
+        // Vérifier si la langue demandée est réellement absente du fichier courant -> tenter un autre flux MULTI/VOSTFR/VF !
+        val missingRequestedAudio = when (mode) {
+            PlaybackLanguageMode.VF -> frAudio == null && cleanAudio.isNotEmpty()
+            PlaybackLanguageMode.VOSTFR -> (voAudio == null || (rawOrigLang == "ja" && !matchesIsoLang("ja", voAudio.lang, voAudio.label) && isEnTrack(voAudio.lang, voAudio.label))) && cleanAudio.isNotEmpty()
+        }
+
+        if (missingRequestedAudio && allowStreamFallback && !triedAutoStreamSwitchModes.contains(mode)) {
+            val altIdx = findAlternativeStreamForMode(mode)
+            if (altIdx != null) {
+                triedAutoStreamSwitchModes = triedAutoStreamSwitchModes + mode
+                activeLangMode = mode
+                showToast(
+                    if (mode == PlaybackLanguageMode.VOSTFR) "Piste VO absente → bascule auto sur flux MULTI/VOSTFR..."
+                    else "Piste VF absente → bascule auto sur flux MULTI/VF..."
+                )
+                val resumeSec = (exoPlayer.currentPosition / 1000.0).coerceAtLeast(0.0)
+                appliedInitialTracks = false
+                currentIdx = altIdx
+                isBuffering = true
+                currentSubtitleText = ""
+                activeStreams.getOrNull(altIdx)?.url?.let { u ->
+                    exoPlayer.setMediaItem(MediaItem.fromUri(u), (resumeSec * 1000.0).toLong())
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
+                }
+                return
+            }
         }
 
         val pb = exoPlayer.trackSelectionParameters.buildUpon()
         pb.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
         pb.clearOverridesOfType(C.TRACK_TYPE_TEXT)
 
-        val frAudio = cleanAudio.firstOrNull { isFrTrack(it.lang, it.label) }
         val effectiveMode = if (mode == PlaybackLanguageMode.VF && frAudio != null) PlaybackLanguageMode.VF else PlaybackLanguageMode.VOSTFR
+        var openManualFallback = false
 
         if (effectiveMode == PlaybackLanguageMode.VF && frAudio != null) {
             pb.setOverrideForType(TrackSelectionOverride(frAudio.group.mediaTrackGroup, frAudio.idx))
+            selectedAudioKey = "${frAudio.groupIdx}:${frAudio.idx}"
             pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            selectedSubKey = "off"
             subEngine.isReadingEnabled = false
             subEngine.stopSpeaking()
             currentSubtitleText = ""
         } else {
-            val vo = pickTrueOriginalAudio()
-            if (vo != null) {
-                pb.setOverrideForType(TrackSelectionOverride(vo.group.mediaTrackGroup, vo.idx))
+            val chosenVo = voAudio ?: cleanAudio.firstOrNull()
+            if (chosenVo != null) {
+                pb.setOverrideForType(TrackSelectionOverride(chosenVo.group.mediaTrackGroup, chosenVo.idx))
+                selectedAudioKey = "${chosenVo.groupIdx}:${chosenVo.idx}"
             }
-            // Choisir la piste sous-titre FR COMPLÈTE (non forcée, pas "signs/songs") via override explicite
-            data class SubCandidate(val group: Tracks.Group, val idx: Int, val lang: String?, val label: String?)
-            val allSubs = textGroups.flatMap { g -> (0 until g.length).map { i -> val f = g.getTrackFormat(i); SubCandidate(g, i, f.language, f.label) } }
+            data class SubCandidate(val group: Tracks.Group, val groupIdx: Int, val idx: Int, val lang: String?, val label: String?)
+            val allSubs = textGroups.flatMapIndexed { gi, g ->
+                (0 until g.length).map { i -> val f = g.getTrackFormat(i); SubCandidate(g, gi, i, f.language, f.label) }
+            }
             val frFullSub = allSubs.firstOrNull {
                 isFrTrack(it.lang, it.label) &&
                     !(it.label ?: "").lowercase().let { n -> n.contains("forc") || n.contains("sign") || n.contains("song") || n.contains("panneau") }
@@ -267,11 +387,20 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 useExternalSubs = false
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 pb.setOverrideForType(TrackSelectionOverride(frFullSub.group.mediaTrackGroup, frFullSub.idx))
-            } else {
-                useExternalSubs = subEngine.externalCuesCount > 0
+                selectedSubKey = "emb:${frFullSub.groupIdx}:${frFullSub.idx}"
+            } else if (subEngine.externalCuesCount > 0) {
+                useExternalSubs = true
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                selectedSubKey = "ext:0"
+            } else {
+                useExternalSubs = false
+                pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                selectedSubKey = "off"
             }
             subEngine.isReadingEnabled = appState.autoReadSubtitles
+            if (missingRequestedAudio && announceToast) {
+                openManualFallback = true
+            }
         }
 
         // Optimisation casque : force max 2 canaux si mode casque actif
@@ -285,11 +414,18 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         exoPlayer.trackSelectionParameters = pb.build()
         activeLangMode = effectiveMode
 
-        if (announceToast) {
-            val voName = pickTrueOriginalAudio()?.let { it.label?.takeIf { l -> l.isNotBlank() } ?: it.lang?.uppercase() } ?: "VO"
+        if (openManualFallback) {
+            audioSubFallbackNotice = if (mode == PlaybackLanguageMode.VF) {
+                "Aucune piste VF détectée automatiquement sur cette source. Sélectionnez votre audio et vos sous-titres manuellement (ou changez de source) :"
+            } else {
+                "La piste VO exacte (${rawOrigLang?.uppercase() ?: "VO"}) n'a pas été trouvée automatiquement sur cette source. Choisissez votre piste Audio & Sous-titres ci-dessous :"
+            }
+            showControls = true
+            showAudioSubModal = true
+        } else if (announceToast) {
+            val voName = (voAudio ?: cleanAudio.firstOrNull())?.let { friendlyLangLabel(it.lang, it.label, it.idx) } ?: "VO"
             showToast(
                 when {
-                    mode == PlaybackLanguageMode.VF && effectiveMode == PlaybackLanguageMode.VOSTFR -> "VOSTFR ($voName — aucune piste VF sur cette source)"
                     effectiveMode == PlaybackLanguageMode.VF -> "VF — Français (sous-titres coupés)"
                     else -> "VOSTFR — $voName + Sous-titres FR TalkBack"
                 }
@@ -297,10 +433,63 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
+    fun selectManualAudioTrack(groupIdx: Int, trackIdx: Int, label: String) {
+        val audioGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val g = audioGroups.getOrNull(groupIdx) ?: return
+        val pb = exoPlayer.trackSelectionParameters.buildUpon()
+        pb.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        pb.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, trackIdx))
+        exoPlayer.trackSelectionParameters = pb.build()
+        selectedAudioKey = "$groupIdx:$trackIdx"
+        showToast("Audio : $label")
+    }
+
+    fun selectManualSubtitleOff() {
+        val pb = exoPlayer.trackSelectionParameters.buildUpon()
+        pb.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        exoPlayer.trackSelectionParameters = pb.build()
+        useExternalSubs = false
+        selectedSubKey = "off"
+        subEngine.isReadingEnabled = false
+        subEngine.stopSpeaking()
+        currentSubtitleText = ""
+        showToast("Sous-titres désactivés")
+    }
+
+    fun selectManualEmbeddedSubtitle(groupIdx: Int, trackIdx: Int, label: String) {
+        val textGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val g = textGroups.getOrNull(groupIdx) ?: return
+        val pb = exoPlayer.trackSelectionParameters.buildUpon()
+        pb.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        pb.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, trackIdx))
+        exoPlayer.trackSelectionParameters = pb.build()
+        useExternalSubs = false
+        selectedSubKey = "emb:$groupIdx:$trackIdx"
+        subEngine.isReadingEnabled = appState.autoReadSubtitles
+        showToast("Sous-titres : $label")
+    }
+
+    fun selectManualExternalSubtitle(extIdx: Int, sub: StremioSubtitle) {
+        val pb = exoPlayer.trackSelectionParameters.buildUpon()
+        pb.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        exoPlayer.trackSelectionParameters = pb.build()
+        selectedSubKey = "ext:$extIdx"
+        subEngine.isReadingEnabled = appState.autoReadSubtitles
+        scope.launch {
+            val loaded = subEngine.loadExternalSubtitles(sub.url)
+            useExternalSubs = loaded > 0
+            showToast(if (loaded > 0) "Sous-titres externes chargés ($loaded lignes)" else "Sous-titres externes indisponibles")
+        }
+    }
+
     fun playSourceAt(idx: Int, startSec: Double = 0.0) {
         val stream = activeStreams.getOrNull(idx) ?: return
         val url = stream.url ?: return
         currentIdx = idx
+        appliedInitialTracks = false
         isBuffering = true
         currentSubtitleText = ""
         exoPlayer.setMediaItem(MediaItem.fromUri(url), (startSec * 1000.0).toLong().coerceAtLeast(0L))
@@ -343,15 +532,16 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             activeTitle = "${request.preview.name} — ${ep.displayTitle}"
             activeStreams = newStreams
             activeSubtitles = newSubs
+            triedAutoStreamSwitchModes = emptySet()
             newSubs.firstOrNull { it.isFrench }?.let { subEngine.loadExternalSubtitles(it.url) }
-            playSourceAt(0, 0.0)
+            val bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, activeLangMode)
+            playSourceAt(bestNextIdx, 0.0)
             loadSkipSegmentsNow()
         }
     }
 
     // Listener ExoPlayer (cues MKV temps réel pour TalkBack + bascule source auto + fin d'épisode)
     DisposableEffect(exoPlayer) {
-        var appliedInitialTracks = false
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -377,15 +567,16 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                tracksRevision++
                 if (!appliedInitialTracks && tracks.groups.isNotEmpty()) {
                     appliedInitialTracks = true
-                    applyLanguageMode(activeLangMode, announceToast = false)
+                    applyLanguageMode(activeLangMode, announceToast = false, allowStreamFallback = true)
                 }
             }
 
             override fun onCues(cueGroup: CueGroup) {
                 // Sous-titres intégrés MKV : lecture TalkBack FR instantanée (latence 0 ms) !
-                if (activeLangMode == PlaybackLanguageMode.VF || useExternalSubs) return
+                if (selectedSubKey == "off" || useExternalSubs) return
                 val joined = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString(" ").trim()
                 currentSubtitleText = if (joined.isNotEmpty()) {
                     subEngine.onEmbeddedCueText(joined, exoPlayer.isPlaying)
@@ -449,7 +640,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 durationMs = dur
             }
 
-            if (activeLangMode == PlaybackLanguageMode.VOSTFR && useExternalSubs) {
+            if (selectedSubKey != "off" && useExternalSubs) {
                 val nextSub = subEngine.resolveExternalSubtitleAt(pos, exoPlayer.isPlaying)
                 if (nextSub != currentSubtitleText) {
                     currentSubtitleText = nextSub
@@ -472,7 +663,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
 
             // Masquage automatique HUD après 4,5 s (même avec TalkBack actif)
-            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 4500L) {
+            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 4500L) {
                 showControls = false
             }
 
@@ -559,6 +750,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             }
                         }
                         KeyEvent.KEYCODE_BACK -> {
+                            if (showAudioSubModal) { showAudioSubModal = false; audioSubFallbackNotice = null; return@onPreviewKeyEvent true }
                             if (showSourcesModal) { showSourcesModal = false; return@onPreviewKeyEvent true }
                             if (showNextEpOverlay && !isEpisodeEndedFullScreen) { dismissedEndCard = true; showNextEpOverlay = false; return@onPreviewKeyEvent true }
                             if (showEndSuggestions) { dismissedEndCard = true; showEndSuggestions = false; return@onPreviewKeyEvent true }
@@ -774,7 +966,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             onClick = {
                                 lastInteractionMs = System.currentTimeMillis()
                                 val next = if (activeLangMode == PlaybackLanguageMode.VF) PlaybackLanguageMode.VOSTFR else PlaybackLanguageMode.VF
-                                applyLanguageMode(next, announceToast = true)
+                                applyLanguageMode(next, announceToast = true, allowStreamFallback = true)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
                         ) {
@@ -782,6 +974,14 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 if (activeLangMode == PlaybackLanguageMode.VF) "VF → VOSTFR" else "VOSTFR → VF",
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+
+                        OutlinedButton(onClick = {
+                            lastInteractionMs = System.currentTimeMillis()
+                            audioSubFallbackNotice = null
+                            showAudioSubModal = true
+                        }) {
+                            Text("Audio & ST", color = Color.White)
                         }
 
                         if (nextEpisode != null) {
@@ -900,6 +1100,212 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 appState.activePlayback = null
                                 appState.openDetail(sug)
                             })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Modale style Netflix : Audio & Sous-titres (2 colonnes : Audio à gauche, Sous-titres à droite)
+        if (showAudioSubModal) {
+            val _rev = tracksRevision
+            val curTracks = exoPlayer.currentTracks
+            val audioGroups = curTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            val textGroups = curTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            val audioEntries = audioGroups.flatMapIndexed { gi, g ->
+                (0 until g.length).map { i ->
+                    val f = g.getTrackFormat(i)
+                    val lbl = friendlyLangLabel(f.language, f.label, i)
+                    val ch = if (f.channelCount > 0) " • ${f.channelCount}.0" else ""
+                    Triple("$gi:$i", "$lbl$ch", gi to i)
+                }
+            }
+            val embSubEntries = textGroups.flatMapIndexed { gi, g ->
+                (0 until g.length).map { i ->
+                    val f = g.getTrackFormat(i)
+                    val lbl = friendlyLangLabel(f.language, f.label, i)
+                    Triple("emb:$gi:$i", lbl, gi to i)
+                }
+            }
+            val frExtSubs = activeSubtitles.filter { it.isFrench }.take(6)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .padding(if (appState.isTV) 36.dp else 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF14141F))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Audio et sous-titres", color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                        Spacer(Modifier.weight(1f))
+                        if (activeStreams.size > 1) {
+                            OutlinedButton(onClick = { showAudioSubModal = false; showSourcesModal = true }) {
+                                Text("Changer de source", color = Color.White, fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        TextButton(onClick = { showAudioSubModal = false; audioSubFallbackNotice = null }) {
+                            Text("Fermer", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    audioSubFallbackNotice?.let { notice ->
+                        Text(
+                            notice,
+                            color = Color(0xFFFBBF24),
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF2B2110))
+                                .padding(10.dp)
+                        )
+                    }
+
+                    // Raccourcis rapides VF / VOSTFR
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                showAudioSubModal = false
+                                audioSubFallbackNotice = null
+                                applyLanguageMode(PlaybackLanguageMode.VOSTFR, announceToast = true, allowStreamFallback = true)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeLangMode == PlaybackLanguageMode.VOSTFR) Color(0xFFE50914) else Color(0xFF252536)
+                            )
+                        ) { Text("Auto VOSTFR (VO + ST FR)", fontWeight = FontWeight.Bold) }
+
+                        Button(
+                            onClick = {
+                                showAudioSubModal = false
+                                audioSubFallbackNotice = null
+                                applyLanguageMode(PlaybackLanguageMode.VF, announceToast = true, allowStreamFallback = true)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeLangMode == PlaybackLanguageMode.VF) Color(0xFFE50914) else Color(0xFF252536)
+                            )
+                        ) { Text("Auto VF (Français)", fontWeight = FontWeight.Bold) }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Colonne gauche : AUDIO
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("AUDIO (${audioEntries.size})", color = Color(0xFFE50914), fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (audioEntries.isEmpty()) {
+                                    item { Text("Aucune piste audio détectée", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp) }
+                                }
+                                itemsIndexed(audioEntries) { _, entry ->
+                                    val isSel = selectedAudioKey == entry.first
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSel) Color(0xFF2B141A) else Color(0xFF1E1E2B))
+                                            .clickable {
+                                                selectManualAudioTrack(entry.third.first, entry.third.second, entry.second)
+                                                showAudioSubModal = false
+                                                audioSubFallbackNotice = null
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            (if (isSel) "✓ " else "") + entry.second,
+                                            color = if (isSel) Color(0xFFE50914) else Color.White,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Colonne droite : SOUS-TITRES
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("SOUS-TITRES", color = Color(0xFFE50914), fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item {
+                                    val isOff = selectedSubKey == "off"
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isOff) Color(0xFF2B141A) else Color(0xFF1E1E2B))
+                                            .clickable {
+                                                selectManualSubtitleOff()
+                                                showAudioSubModal = false
+                                                audioSubFallbackNotice = null
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            (if (isOff) "✓ " else "") + "Désactivés",
+                                            color = if (isOff) Color(0xFFE50914) else Color.White,
+                                            fontWeight = if (isOff) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                                itemsIndexed(embSubEntries) { _, entry ->
+                                    val isSel = selectedSubKey == entry.first
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSel) Color(0xFF2B141A) else Color(0xFF1E1E2B))
+                                            .clickable {
+                                                selectManualEmbeddedSubtitle(entry.third.first, entry.third.second, entry.second)
+                                                showAudioSubModal = false
+                                                audioSubFallbackNotice = null
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            (if (isSel) "✓ " else "") + "${entry.second} (intégré)",
+                                            color = if (isSel) Color(0xFFE50914) else Color.White,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                                itemsIndexed(frExtSubs) { idx, sub ->
+                                    val key = "ext:$idx"
+                                    val isSel = selectedSubKey == key
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSel) Color(0xFF2B141A) else Color(0xFF1E1E2B))
+                                            .clickable {
+                                                selectManualExternalSubtitle(idx, sub)
+                                                showAudioSubModal = false
+                                                audioSubFallbackNotice = null
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            (if (isSel) "✓ " else "") + "Français #${idx + 1} (externe)",
+                                            color = if (isSel) Color(0xFFE50914) else Color.White,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

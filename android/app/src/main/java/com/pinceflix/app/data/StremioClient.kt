@@ -217,6 +217,10 @@ object StremioClient {
                         ?: d.optString("imdb_id").takeIf { it.startsWith("tt") }
                     if (imdb != null) streamId = imdb
                     d.optString("original_language").takeIf { it.isNotBlank() }?.let { origLang = it.lowercase() }
+                    if (origLang.isNullOrBlank()) {
+                        val oc = d.optJSONArray("origin_country")?.optString(0)
+                        inferOriginalLanguage(null, oc, null, meta.id)?.let { origLang = it }
+                    }
                 }
             }
         }
@@ -248,6 +252,9 @@ object StremioClient {
                             thumbnail = ep.thumbnail ?: fr.thumbnail
                         ) else ep
                     }
+                }
+                if (origLang.isNullOrBlank() && !frMeta.originalLanguage.isNullOrBlank()) {
+                    origLang = frMeta.originalLanguage
                 }
                 if (streamId.lowercase().startsWith("tmdb:")) {
                     val imdbFromFr = try {
@@ -467,6 +474,12 @@ object StremioClient {
                 )
             )
         }
+        val inferredOrig = inferOriginalLanguage(
+            m.optString("original_language").takeIf { it.isNotBlank() },
+            m.optString("country").takeIf { it.isNotBlank() },
+            m.optString("language").takeIf { it.isNotBlank() },
+            id
+        )
         MetaDetail(
             id = id,
             type = type,
@@ -478,9 +491,67 @@ object StremioClient {
             imdbRating = m.optString("imdbRating").takeIf { it.isNotBlank() },
             genres = translateGenres(genres),
             runtime = m.optString("runtime").takeIf { it.isNotBlank() },
-            videos = videos
+            videos = videos,
+            originalLanguage = inferredOrig
         )
     } catch (_: Exception) { null }
+
+    fun inferOriginalLanguage(origLang: String?, country: String?, language: String?, id: String): String? {
+        origLang?.trim()?.lowercase()?.takeIf { it.length in 2..3 && it != "und" }?.let { return it }
+        val lid = id.lowercase()
+        if (lid.startsWith("kitsu:") || lid.startsWith("mal:")) return "ja"
+        val langStr = (language ?: "").lowercase()
+        val countryStr = (country ?: "").lowercase()
+        val combined = "$langStr $countryStr"
+        return when {
+            combined.contains("japan") || combined.contains("japon") || countryStr == "jp" -> "ja"
+            combined.contains("korea") || combined.contains("corée") || combined.contains("coree") || countryStr == "kr" -> "ko"
+            combined.contains("china") || combined.contains("chine") || combined.contains("mandarin") || combined.contains("cantonese") || combined.contains("taiwan") || combined.contains("hong kong") || countryStr in listOf("cn", "tw", "hk") -> "zh"
+            combined.contains("spain") || combined.contains("espagne") || combined.contains("spanish") || combined.contains("mexico") || combined.contains("mexique") || countryStr in listOf("es", "mx", "ar", "co") -> "es"
+            combined.contains("german") || combined.contains("allemagne") || countryStr in listOf("de", "at") -> "de"
+            combined.contains("ital") || countryStr == "it" -> "it"
+            combined.contains("turkey") || combined.contains("turquie") || combined.contains("turkish") || countryStr == "tr" -> "tr"
+            combined.contains("india") || combined.contains("inde") || combined.contains("hindi") || countryStr == "in" -> "hi"
+            combined.contains("brazil") || combined.contains("brésil") || combined.contains("portug") || countryStr in listOf("br", "pt") -> "pt"
+            combined.contains("russia") || combined.contains("russie") || countryStr == "ru" -> "ru"
+            combined.contains("thailand") || combined.contains("thaïland") || countryStr == "th" -> "th"
+            combined.contains("sweden") || combined.contains("suède") || countryStr == "se" -> "sv"
+            combined.contains("denmark") || combined.contains("danemark") || countryStr == "dk" -> "da"
+            combined.contains("norway") || combined.contains("norvège") || countryStr == "no" -> "no"
+            combined.contains("poland") || combined.contains("pologne") || countryStr == "pl" -> "pl"
+            combined.contains("netherlands") || combined.contains("pays-bas") || combined.contains("dutch") || countryStr == "nl" -> "nl"
+            combined.contains("france") || combined.contains("french") || combined.contains("français") || countryStr == "fr" -> "fr"
+            combined.contains("united states") || combined.contains("usa") || combined.contains("united kingdom") || combined.contains("uk") || combined.contains("english") || countryStr in listOf("us", "gb", "au", "nz", "ie") -> "en"
+            else -> null
+        }
+    }
+
+    fun pickPreferredStreamIndex(streams: List<StremioStream>, mode: PlaybackLanguageMode): Int {
+        if (streams.size <= 1) return 0
+        fun blob(s: StremioStream) = "${s.name.orEmpty()} ${s.title.orEmpty()} ${s.description.orEmpty()}".lowercase()
+        fun isMulti(b: String) = b.contains("multi") || b.contains("dual")
+        fun isVostfrOnly(b: String) = (b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench")) && !isMulti(b) && !Regex("\\b(vff|vfq|truefrench|vf)\\b").containsMatchIn(b)
+        fun isVfOnly(b: String) = (b.contains("truefrench") || b.contains("french") || Regex("\\b(vff|vfq|vfi|vf)\\b").containsMatchIn(b)) && !isMulti(b) && !b.contains("vostfr") && !b.contains("vo ") && !b.contains("jap") && !b.contains("jpn")
+
+        val firstBlob = blob(streams[0])
+        if (isMulti(firstBlob)) return 0
+        return when (mode) {
+            PlaybackLanguageMode.VOSTFR -> {
+                if (!isVfOnly(firstBlob)) 0
+                else {
+                    val idx = streams.indexOfFirst { val b = blob(it); isMulti(b) || b.contains("vostfr") || b.contains("subfr") || !isVfOnly(b) }
+                    if (idx >= 0) idx else 0
+                }
+            }
+            PlaybackLanguageMode.VF -> {
+                if (!isVostfrOnly(firstBlob)) 0
+                else {
+                    val idx = streams.indexOfFirst { val b = blob(it); isMulti(b) || isVfOnly(b) }
+                    if (idx >= 0) idx else 0
+                }
+            }
+        }
+    }
 
     private fun parseSubtitles(jsonText: String?): List<StremioSubtitle> {
         if (jsonText.isNullOrBlank()) return emptyList()

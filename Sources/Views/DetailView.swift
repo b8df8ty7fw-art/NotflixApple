@@ -472,7 +472,7 @@ struct DetailView: View {
                             } else {
                                 ForEach(Array(playableStreams.enumerated()), id: \.element.id) { idx, stream in
                                     Button {
-                                        launchPlayer(startIndex: idx, resume: savedResumeSeconds > 15)
+                                        launchPlayer(startIndex: idx, resume: savedResumeSeconds > 15, autoPickLanguageStream: false)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text("#\(idx + 1) • \(stream.displayName)")
@@ -806,10 +806,13 @@ struct DetailView: View {
         )
     }
 
-    private func launchPlayer(startIndex: Int, resume: Bool) {
+    private func launchPlayer(startIndex: Int, resume: Bool, autoPickLanguageStream: Bool = true) {
         let list = playableStreams
         guard !list.isEmpty else { return }
-        let safeIdx = max(0, min(startIndex, list.count - 1))
+        let chosen = (autoPickLanguageStream && startIndex == 0)
+            ? StremioClient.pickPreferredStreamIndex(list, mode: appState.playbackLanguageMode)
+            : startIndex
+        let safeIdx = max(0, min(chosen, list.count - 1))
         let displayTitle: String
         if let ep = currentEpisodeObj {
             displayTitle = "\(detail?.name ?? preview.name) — \(ep.displayTitle)"
@@ -817,7 +820,16 @@ struct DetailView: View {
             displayTitle = detail?.name ?? preview.name
         }
         let genresAll = (detail?.genres ?? preview.genres ?? []).map { $0.lowercased() }
-        let isAnim = preview.type.lowercased() == "anime" || genresAll.contains(where: { $0.contains("anim") })
+        let isAnim = preview.type.lowercased() == "anime"
+            || preview.id.lowercased().hasPrefix("kitsu:")
+            || preview.id.lowercased().hasPrefix("mal:")
+            || genresAll.contains(where: { $0.contains("anim") })
+        let resolvedOrig = StremioClient.inferOriginalLanguage(
+            raw: detail?.original_language,
+            country: detail?.country,
+            language: detail?.language,
+            id: preview.id
+        )
         activePlayback = PlaybackRequest(
             preview: enrichedPreview,
             streams: list,
@@ -829,7 +841,7 @@ struct DetailView: View {
             episodeTitle: currentEpisodeObj?.displayTitle,
             allEpisodes: sortedAllEpisodes,
             startAtSeconds: resume ? savedResumeSeconds : 0,
-            originalLanguage: detail?.original_language,
+            originalLanguage: resolvedOrig,
             isAnimation: isAnim
         )
     }
@@ -1059,6 +1071,8 @@ struct PlayerScreen: View {
     @State private var langToastTask: Task<Void, Never>?
     @State private var showSourcesSheet = false
     @State private var showAvSheet = false
+    @State private var avSheetFallbackNotice: String? = nil
+    @State private var triedAutoStreamSwitchModes: Set<PlaybackLanguageMode> = []
     @State private var showControls = true
     @State private var failoverTask: Task<Void, Never>?
     @State private var hideControlsTask: Task<Void, Never>?
@@ -1414,7 +1428,7 @@ struct PlayerScreen: View {
                                 // Unique bouton VF / VOSTFR (1 clic pour basculer instantanément, coupe automatiquement les ST en VF)
                                 Button {
                                     let nextMode: PlaybackLanguageMode = (activeLanguageMode == .vf) ? .vostfr : .vf
-                                    applyPlayerLanguageMode(nextMode, showToast: true)
+                                    applyPlayerLanguageMode(nextMode, showToast: true, allowStreamFallback: true)
                                     scheduleAutoHideControls()
                                 } label: {
                                     VStack(spacing: 4) {
@@ -1434,6 +1448,28 @@ struct PlayerScreen: View {
                                 .buttonStyle(.plain)
                                 #endif
                                 .accessibilityLabel("Mode actuel \(activeLanguageMode.shortLabel). Appuyez pour passer en \(activeLanguageMode == .vf ? "VOSTFR" : "VF")")
+
+                                // Bouton style Netflix : Audio & Sous-titres (choix manuel de toutes les pistes + fallback)
+                                Button {
+                                    avSheetFallbackNotice = nil
+                                    showAvSheet = true
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "text.bubble")
+                                            .font(.title3)
+                                        Text("Audio & ST")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                }
+                                #if os(tvOS)
+                                .buttonStyle(.bordered)
+                                #else
+                                .buttonStyle(.plain)
+                                #endif
+                                .accessibilityLabel("Audio et sous-titres manuels style Netflix")
 
                                 if let nextEp = nextEpisode {
                                     Button {
@@ -1987,10 +2023,41 @@ struct PlayerScreen: View {
         .sheet(isPresented: $showAvSheet) {
             NavigationStack {
                 Form {
-                    // Section 1 : Uniquement 2 choix clairs pour tous les contenus (VF vs VOSTFR universel)
-                    Section("Langue de lecture (VF ou VOSTFR)") {
+                    if let notice = avSheetFallbackNotice {
+                        Section {
+                            Text(notice)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+
+                    // Section 1 : Raccourcis rapides VF vs VOSTFR
+                    Section("Modes automatiques (VF ou VOSTFR)") {
                         Button {
-                            applyPlayerLanguageMode(.vf)
+                            avSheetFallbackNotice = nil
+                            showAvSheet = false
+                            applyPlayerLanguageMode(.vostfr, showToast: true, allowStreamFallback: true)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("VOSTFR — Version Originale + Sous-titres FR")
+                                        .font(.headline)
+                                        .foregroundStyle(activeLanguageMode == .vostfr ? .red : .primary)
+                                    Text("Vraie VO (japonais, coréen, anglais...) + sous-titres FR lus par VoiceOver")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if activeLanguageMode == .vostfr {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
+                                }
+                            }
+                        }
+
+                        Button {
+                            avSheetFallbackNotice = nil
+                            showAvSheet = false
+                            applyPlayerLanguageMode(.vf, showToast: true, allowStreamFallback: true)
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -2007,28 +2074,110 @@ struct PlayerScreen: View {
                                 }
                             }
                         }
+                    }
 
+                    // Section 2 : Sélecteur manuel AUDIO style Netflix (toutes les pistes réelles du fichier)
+                    Section("Audio du flux (\(vlc.audioTracks.count))") {
+                        if vlc.audioTracks.isEmpty {
+                            Text("Chargement des pistes audio...")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(vlc.audioTracks) { track in
+                                Button {
+                                    vlc.selectAudioTrack(track.id)
+                                    avSheetFallbackNotice = nil
+                                    showAvSheet = false
+                                    presentLangToast("Audio : \(track.name)")
+                                } label: {
+                                    HStack {
+                                        Text(track.name)
+                                            .foregroundStyle(vlc.currentAudioTrackId == track.id ? .red : .primary)
+                                        Spacer()
+                                        if vlc.currentAudioTrackId == track.id {
+                                            Image(systemName: "checkmark").foregroundStyle(.red)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if activeStreams.count > 1 {
+                            Button {
+                                showAvSheet = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                    showSourcesSheet = true
+                                }
+                            } label: {
+                                Label("Changer de source (\(activeStreams.count) disponibles)", systemImage: "slider.horizontal.3")
+                            }
+                        }
+                    }
+
+                    // Section 3 : Sélecteur manuel SOUS-TITRES style Netflix (Désactivés + MKV intégrés + OpenSubtitles)
+                    Section("Sous-titres (VoiceOver FR & affichage)") {
                         Button {
-                            applyPlayerLanguageMode(.vostfr)
+                            activeSelectedSub = nil
+                            vlc.disableEmbeddedSubtitles()
+                            subtitleController.isReadingEnabled = false
+                            subtitleController.clearSubtitles()
+                            avSheetFallbackNotice = nil
+                            showAvSheet = false
+                            presentLangToast("Sous-titres désactivés")
                         } label: {
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("VOSTFR — Version Originale + Sous-titres FR")
-                                        .font(.headline)
-                                        .foregroundStyle(activeLanguageMode == .vostfr ? .red : .primary)
-                                    Text("VO (japonais, coréen, anglais...) + sous-titres FR lus par VoiceOver")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text("Désactivés")
+                                    .foregroundStyle(subtitleController.cuesCount == 0 && vlc.currentEmbeddedSubId < 0 ? .red : .primary)
                                 Spacer()
-                                if activeLanguageMode == .vostfr {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
+                                if subtitleController.cuesCount == 0 && vlc.currentEmbeddedSubId < 0 {
+                                    Image(systemName: "checkmark").foregroundStyle(.red)
+                                }
+                            }
+                        }
+
+                        ForEach(subtitleController.nativeMKVTracks) { mkvSub in
+                            Button {
+                                activeSelectedSub = nil
+                                vlc.disableEmbeddedSubtitles()
+                                subtitleController.isReadingEnabled = appState.autoReadSubtitles
+                                subtitleController.selectNativeMKVTrack(mkvSub.trackNumber)
+                                avSheetFallbackNotice = nil
+                                showAvSheet = false
+                                presentLangToast("ST MKV : \(mkvSub.displayLabel)")
+                            } label: {
+                                HStack {
+                                    Text("\(mkvSub.displayLabel) (MKV intégré)")
+                                        .foregroundStyle(subtitleController.selectedNativeMKVTrackNumber == mkvSub.trackNumber ? .red : .primary)
+                                    Spacer()
+                                    if subtitleController.selectedNativeMKVTrackNumber == mkvSub.trackNumber {
+                                        Image(systemName: "checkmark").foregroundStyle(.red)
+                                    }
+                                }
+                            }
+                        }
+
+                        ForEach(Array(activeSubtitles.filter(\.isFrench).prefix(6).enumerated()), id: \.offset) { idx, extSub in
+                            Button {
+                                activeSelectedSub = extSub
+                                vlc.disableEmbeddedSubtitles()
+                                subtitleController.isReadingEnabled = appState.autoReadSubtitles
+                                Task { await subtitleController.load(from: extSub.url, isGrowingVTT: extSub.id.hasPrefix("mkv_")) }
+                                avSheetFallbackNotice = nil
+                                showAvSheet = false
+                                presentLangToast("ST externe : Français #\(idx + 1)")
+                            } label: {
+                                HStack {
+                                    Text("Français #\(idx + 1) (OpenSubtitles)")
+                                        .foregroundStyle(activeSelectedSub?.url == extSub.url ? .red : .primary)
+                                    Spacer()
+                                    if activeSelectedSub?.url == extSub.url {
+                                        Image(systemName: "checkmark").foregroundStyle(.red)
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Section 2 : Lecture vocale VoiceOver + décalage + taille
+                    // Section 4 : Lecture vocale VoiceOver + décalage + taille
                     Section("VoiceOver & Sous-titres adaptés") {
                         if !subtitleController.statusMessage.isEmpty {
                             Text(subtitleController.statusMessage)
@@ -2079,10 +2228,13 @@ struct PlayerScreen: View {
                         }
                     }
                 }
-                .navigationTitle("VF / VOSTFR")
+                .navigationTitle("Audio et sous-titres")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Fermer") { showAvSheet = false }
+                        Button("Fermer") {
+                            avSheetFallbackNotice = nil
+                            showAvSheet = false
+                        }
                     }
                 }
             }
@@ -2095,6 +2247,7 @@ struct PlayerScreen: View {
             activeEpisodeTitle = request.episodeTitle
             activeTitle = request.title
             activeLanguageMode = appState.playbackLanguageMode
+            triedAutoStreamSwitchModes = []
 
             subtitleController.configure(
                 enabled: appState.autoReadSubtitles && (activeLanguageMode == .vostfr),
@@ -2102,8 +2255,19 @@ struct PlayerScreen: View {
                 rate: appState.subtitleSpeechRate
             )
             subtitleController.prepareAudioSession()
-            vlc.onInitialLanguageApplied = { applied in
+            vlc.onInitialLanguageApplied = { applied, matched in
                 applySubtitleStateForMode(applied)
+                if !matched && !triedAutoStreamSwitchModes.contains(activeLanguageMode) {
+                    if let altIdx = findAlternativeStreamForMode(activeLanguageMode) {
+                        triedAutoStreamSwitchModes.insert(activeLanguageMode)
+                        presentLangToast(
+                            activeLanguageMode == .vostfr
+                                ? "Piste VO absente → bascule auto sur flux MULTI/VOSTFR..."
+                                : "Piste VF absente → bascule auto sur flux MULTI/VF..."
+                        )
+                        playSource(at: altIdx, resetAttempts: false, startAt: vlc.currentTimeSeconds)
+                    }
+                }
             }
             vlc.onTimeUpdate = { [weak subtitleController] secs, dur, playing in
                 subtitleController?.updateExternalTime(seconds: secs, isPlaying: playing)
@@ -2344,6 +2508,7 @@ struct PlayerScreen: View {
         activeStreams = newStreams
         activeSubtitles = newSubs
         activeSelectedSub = newSubs.first(where: \.isFrench) ?? newSubs.first
+        triedAutoStreamSwitchModes = []
         dismissedSkipIds = []
         apiSkipSegments = []
         dismissedEndCard = false
@@ -2352,7 +2517,8 @@ struct PlayerScreen: View {
         showEndSuggestions = false
         cancelNextEpisodeCountdown()
 
-        playSource(at: 0, resetAttempts: true, startAt: 0)
+        let bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, mode: activeLanguageMode)
+        playSource(at: bestNextIdx, resetAttempts: true, startAt: 0)
         loadSkipSegmentsForCurrentMedia()
         if let sub = activeSelectedSub, sub.isFrench {
             await subtitleController.load(from: sub.url)
@@ -2525,30 +2691,81 @@ struct PlayerScreen: View {
         }
     }
 
+    private func presentLangToast(_ msg: String) {
+        withAnimation(.easeOut(duration: 0.15)) { langToastText = msg }
+        langToastTask?.cancel()
+        langToastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeOut(duration: 0.25)) { langToastText = "" }
+            }
+        }
+    }
+
+    private func findAlternativeStreamForMode(_ mode: PlaybackLanguageMode) -> Int? {
+        guard activeStreams.count > 1 else { return nil }
+        func blob(_ s: StremioStream) -> String {
+            "\(s.name ?? "") \(s.title ?? "") \(s.description ?? "")".lowercased()
+        }
+        func isMulti(_ b: String) -> Bool { b.contains("multi") || b.contains("dual") }
+        func hasWord(_ b: String, _ words: [String]) -> Bool {
+            words.contains { w in b.range(of: "\\b\(w)\\b", options: .regularExpression) != nil }
+        }
+        func isVostfr(_ b: String) -> Bool {
+            b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") || hasWord(b, ["vo", "jap", "jpn"])
+        }
+        func isVf(_ b: String) -> Bool {
+            b.contains("truefrench") || b.contains("french") || hasWord(b, ["vff", "vfq", "vfi", "vf"])
+        }
+        let others = activeStreams.indices.filter { $0 != currentIndex }
+        switch mode {
+        case .vostfr:
+            return others.first(where: { isMulti(blob(activeStreams[$0])) })
+                ?? others.first(where: { isVostfr(blob(activeStreams[$0])) })
+        case .vf:
+            return others.first(where: { isMulti(blob(activeStreams[$0])) })
+                ?? others.first(where: { let b = blob(activeStreams[$0]); return isVf(b) && !b.contains("vostfr") })
+        }
+    }
+
     /// Applique immédiatement le choix VF ou VOSTFR (toutes langues VO) :
     /// - En VF : audio français + coupure automatique de TOUS les sous-titres (visuels + VoiceOver)
-    /// - En VOSTFR : audio VO (japonais, coréen, anglais...) + activation automatique des sous-titres FR VoiceOver
-    private func applyPlayerLanguageMode(_ mode: PlaybackLanguageMode, showToast: Bool = false) {
-        let applied = vlc.applyLanguageMode(mode)
-        applySubtitleStateForMode(applied)
+    /// - En VOSTFR : vraie VO (japonais, coréen, anglais, espagnol...) + sous-titres FR VoiceOver
+    /// - Si la piste manque sur ce flux : tente d'abord une bascule auto vers un flux MULTI/VOSTFR/VF,
+    ///   sinon ouvre automatiquement le sélecteur manuel Audio & Sous-titres style Netflix !
+    private func applyPlayerLanguageMode(_ mode: PlaybackLanguageMode, showToast: Bool = false, allowStreamFallback: Bool = false) {
+        let result = vlc.applyLanguageMode(mode)
+        if !result.matchedRequested && allowStreamFallback && !triedAutoStreamSwitchModes.contains(mode) {
+            if let altIdx = findAlternativeStreamForMode(mode) {
+                triedAutoStreamSwitchModes.insert(mode)
+                activeLanguageMode = mode
+                presentLangToast(
+                    mode == .vostfr
+                        ? "Piste VO absente → bascule auto sur flux MULTI/VOSTFR..."
+                        : "Piste VF absente → bascule auto sur flux MULTI/VF..."
+                )
+                playSource(at: altIdx, resetAttempts: false, startAt: vlc.currentTimeSeconds)
+                return
+            }
+        }
+
+        applySubtitleStateForMode(result.applied)
+        if !result.matchedRequested && showToast {
+            avSheetFallbackNotice = mode == .vf
+                ? "Aucune piste VF trouvée automatiquement sur cette source. Sélectionnez votre audio et vos sous-titres manuellement (ou changez de source) :"
+                : "La piste VO exacte (\(request.originalLanguage?.uppercased() ?? "VO")) n'a pas été trouvée automatiquement. Sélectionnez votre audio et vos sous-titres manuellement :"
+            showAvSheet = true
+            return
+        }
         if showToast {
             let msg: String
-            if mode == .vf && applied == .vostfr {
-                msg = "VOSTFR (aucune piste VF sur cette source)"
-            } else if applied == .vf {
-                msg = "VF — Français (sous-titres coupés)"
+            if result.applied == .vf {
+                msg = "VF — \(result.audioName.isEmpty ? "Français" : result.audioName) (sous-titres coupés)"
             } else {
-                msg = "VOSTFR — VO + Sous-titres FR"
+                msg = "VOSTFR — \(result.audioName.isEmpty ? "VO" : result.audioName) + Sous-titres FR"
             }
-            withAnimation(.easeOut(duration: 0.15)) { langToastText = msg }
-            langToastTask?.cancel()
-            langToastTask = Task {
-                try? await Task.sleep(nanoseconds: 1_800_000_000)
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    withAnimation(.easeOut(duration: 0.25)) { langToastText = "" }
-                }
-            }
+            presentLangToast(msg)
         }
     }
 

@@ -1,8 +1,8 @@
 {
-  "version": "3.12.0",
-  "build": 45,
+  "version": "3.13.0",
+  "build": 46,
   "releaseDate": "2026-12-21",
-  "notes": "v3.12.0 : Correction VOSTFR universelle sur toutes les plateformes (sélectionne la vraie langue originale — ex. Japonais pour Dragon Ball Z / animés, Coréen pour K-dramas — au lieu du doublage anglais), suppression définitive du double sous-titre & de la double lecture TalkBack sur Android TV / Chromecast, et optimisation poussée RAM + réactivité TalkBack pour Chromecast 4K.",
+  "notes": "v3.13.0 : Correspondance universelle VOSTFR (vraie langue originale — japonais pour DBZ/Ippo/animés, coréen, espagnol, français, anglais...) et VF sur toutes les plateformes avec bascule automatique sur un flux MULTI/VOSTFR/VF si la piste manque, plus sélecteur manuel Audio & Sous-titres style Netflix intégré (accessible à tout moment et ouvert automatiquement en secours si la correspondance auto est impossible).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
