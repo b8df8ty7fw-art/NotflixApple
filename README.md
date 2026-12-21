@@ -1,17 +1,9 @@
-# NotflixApple (iOS, iPadOS & tvOS)
+# Pinceflix (Apple TV, iPhone, iPad, Mac, Android, Android TV & Web App)
 
-Application SwiftUI native inspirée de Notflix, compatible avec vos manifestes **AIOStreams / Stremio** (`manifest.json`), sans dépendance externe.
+Application de streaming multi-plateformes **Pinceflix** compatible avec vos manifestes **AIOStreams / Stremio** (`manifest.json`), avec synchronisation multi-appareils **Nuvio, Trakt et Simkl par QR Code**, lecture MKV 4K HDR native et lecture vocale des sous-titres français (**VoiceOver** sur Apple / **TalkBack** sur Android & Android TV).
 
-## Fonctionnalités
-- **Multi-profils AIOStreams** (ajout/sélection de liens `manifest.json` dans *Paramètres*)
-- **Accueil** style Notflix avec lignes horizontales par catalogue
-- **Recherche unifiée** + recherche directe par identifiant IMDb (`tt...`)
-- **Séries & Films** : sélection des saisons/épisodes et liste des flux débridés (`[AD⚡]`)
-- **Lecteur natif `AVPlayer`** compatible iPhone, iPad et Apple TV (Siri Remote)
-
-## Compiler les `.ipa` gratuitement (sans Mac)
-1. Créez un dépôt GitHub (privé ou public) et poussez ce dossier (`git push`).
-2. Dans l'onglet **Actions** de GitHub, le workflow **Build iOS, iPadOS & tvOS IPA** (`macos-latest`) compile automatiquement :
-   - `NotflixApple-iOS-iPadOS.ipa` (pour iPhone / iPad)
-   - `NotflixApple-tvOS.ipa` (pour Apple TV, à installer via **ATV Loadly**)
-3. Téléchargez l'archive **NotflixApple-IPAs** dans les *Artifacts* du run.
+## Téléchargements (dernière version)
+- **Web App (iPhone / iPad / Mac / PC)** : https://b8df8ty7fw-art.github.io/Pinceflix/
+- **Android & Android TV / Google TV (.apk)** : `Pinceflix-Android-TV-Mobile.apk` (via [GitHub Releases](https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest))
+- **iPhone / iPad / Mac (.ipa)** : `Pinceflix-iOS-iPadOS-macOS.ipa` (AltStore / SideStore : `https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json`)
+- **Apple TV 4K (.ipa)** : `Pinceflix-tvOS.ipa` (avec extension TopShelf, installable via `atvloadly`)

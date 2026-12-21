@@ -686,12 +686,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             isCheckingUpdate = true
             updateStatus = "Vérification des mises à jour..."
-            val txt = StremioClient.getString("https://b8df8ty7fw-art.github.io/NotflixApple/version.json?t=${System.currentTimeMillis()}")
+            val txt = StremioClient.getString("https://b8df8ty7fw-art.github.io/Pinceflix/version.json?t=${System.currentTimeMillis()}")
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
                     val remoteVer = o.optString("version", "3.11.0")
-                    val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
+                    val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
                     updateStatus = if (remoteVer != "3.11.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.11.0)."
                 } catch (_: Exception) {

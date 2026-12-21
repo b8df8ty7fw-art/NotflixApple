@@ -267,7 +267,7 @@ final class StremioClient {
     func fetchGatewayURL() async -> String? {
         if let cachedGatewayURL { return cachedGatewayURL }
         let defaultCloud = "https://pinceflix-hls.onrender.com"
-        guard let url = URL(string: "https://b8df8ty7fw-art.github.io/NotflixApple/gateway.json?ts=\(Int(Date().timeIntervalSince1970))") else {
+        guard let url = URL(string: "https://b8df8ty7fw-art.github.io/Pinceflix/gateway.json?ts=\(Int(Date().timeIntervalSince1970))") else {
             cachedGatewayURL = defaultCloud
             return defaultCloud
         }

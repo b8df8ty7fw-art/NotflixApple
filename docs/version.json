@@ -3,10 +3,10 @@
   "build": 44,
   "releaseDate": "2026-12-21",
   "notes": "v3.11.0 : Écran de fin d'épisode avec choix clair « Lancer l'épisode suivant » ou « Revenir à l'accueil » sans enchaînement automatique par défaut (option activable dans Réglages → Lecture & Audio) + refonte complète des Réglages en 6 catégories claires avec tableau de bord d'état et guide intégré.",
-  "webUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/",
+  "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
-  "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/NotflixApple/altstore-source.json",
-  "iosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
-  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-tvOS.ipa",
-  "androidApkUrl": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
+  "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
+  "iosIpaUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+  "tvosIpaUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-tvOS.ipa",
+  "androidApkUrl": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
 }
