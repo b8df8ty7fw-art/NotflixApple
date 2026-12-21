@@ -569,6 +569,54 @@ final class StremioClient {
         return (resp.results ?? []).map { $0.toMetaPreview(type: type) }
     }
 
+    /// Recommandations intelligentes en français pour un film ou une série (TMDB `/recommendations` + `/similar`,
+    /// avec repli automatique via catalogues publics si aucune clé TMDB n'est renseignée).
+    func fetchRecommendations(for item: MetaPreview, apiKey: String?) async -> [MetaPreview] {
+        let isMovie = (item.type == "movie")
+        let endpoint = isMovie ? "movie" : "tv"
+        let mediaType = isMovie ? "movie" : "series"
+        var results: [MetaPreview] = []
+        var seen = Set<String>([item.uniqueKey])
+
+        if let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
+            var tmdbId: Int? = nil
+            if item.id.lowercased().hasPrefix("tmdb:") {
+                tmdbId = Int(item.id.dropFirst(5).split(separator: ":").first ?? "")
+            } else if item.id.hasPrefix("tt") {
+                let findURL = "https://api.themoviedb.org/3/find/\(item.id)?api_key=\(rawKey)&external_source=imdb_id&language=fr-FR"
+                if let findResp: TMDBFindResponse = try? await fetch(findURL) {
+                    tmdbId = isMovie ? findResp.movie_results?.first?.id : findResp.tv_results?.first?.id
+                }
+            }
+            if let tid = tmdbId {
+                async let recResp: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/\(endpoint)/\(tid)/recommendations?api_key=\(rawKey)&language=fr-FR&page=1")
+                async let simResp: TMDBListResponse? = try? fetch("https://api.themoviedb.org/3/\(endpoint)/\(tid)/similar?api_key=\(rawKey)&language=fr-FR&page=1")
+                for raw in ((await recResp?.results ?? []) + (await simResp?.results ?? [])) {
+                    let preview = raw.toMetaPreview(type: mediaType)
+                    guard preview.poster != nil || preview.background != nil else { continue }
+                    guard seen.insert(preview.uniqueKey).inserted else { continue }
+                    results.append(preview)
+                    if results.count >= 14 { break }
+                }
+            }
+        }
+
+        // Repli gratuit en français par genre si clé TMDB absente ou peu de résultats
+        if results.count < 6 {
+            let firstGenre = item.genres?.first ?? "Action"
+            let encGenre = firstGenre.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "Action"
+            async let pubTrend: CatalogResponse? = try? fetch("\(Self.publicTmdbAddonBase)/catalog/\(mediaType)/tmdb.trending.json")
+            async let cinGenre: CatalogResponse? = try? fetch("https://v3-cinemeta.strem.io/catalog/\(mediaType)/top/genre=\(encGenre).json")
+            for m in ((await pubTrend?.metas ?? []) + (await cinGenre?.metas ?? [])) {
+                guard m.poster != nil || m.background != nil else { continue }
+                guard seen.insert(m.uniqueKey).inserted else { continue }
+                results.append(m)
+                if results.count >= 14 { break }
+            }
+        }
+        return results
+    }
+
     static func releaseYear(from str: String?) -> Int {
         guard let str else { return 0 }
         let digits = str.prefix(4)

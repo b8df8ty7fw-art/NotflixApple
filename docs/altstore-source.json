@@ -18,11 +18,11 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.9.0",
-          "date": "2026-12-21T01:40:00+01:00",
-          "localizedDescription": "v3.9.0 : Son optimisé au casque & AirPods (downmix stéréo + voix claires, fin du son creux/étouffé) + liaison par QR Code et synchronisation multi-appareils Trakt et Simkl.",
+          "version": "3.10.0",
+          "date": "2026-12-21T02:05:00+01:00",
+          "localizedDescription": "v3.10.0 : Épisode suivant + Regarder le générique, suggestions à la fin d'un film/série, boutons cliquables Passer l'intro/l'outro (zéro saut auto) et système J'aime/Je n'aime pas qui personnalise les recommandations.",
           "downloadURL": "https://github.com/b8df8ty7fw-art/NotflixApple/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
-          "size": 47120000,
+          "size": 49700000,
           "minOSVersion": "17.0"
         }
       ],

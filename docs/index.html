@@ -8,15 +8,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.9.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.9.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.9.0" />
-  <link rel="stylesheet" href="styles.css?v=3.9.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.10.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.10.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.10.0" />
+  <link rel="stylesheet" href="styles.css?v=3.10.0" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
   <div id="vo-live" lang="fr" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.9.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.10.0" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -294,7 +294,7 @@
 
         <h2 class="section-heading">Mises à jour de l'application</h2>
         <div class="settings-card">
-          <div id="update-status" class="status-text">Version installée : v3.9.0</div>
+          <div id="update-status" class="status-text">Version installée : v3.10.0</div>
           <div class="modal-actions">
             <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
             <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -414,6 +414,41 @@
         </div>
       </div>
 
+      <!-- BOUTON CLIQUABLE NETFLIX « PASSER L'INTRO / LE RÉCAP / L'OUTRO » (ZÉRO SAUT AUTO) -->
+      <button id="btn-skip-segment" class="nf-skip-btn hidden" type="button" aria-label="Passer l'introduction">Passer l'intro ⏭</button>
+
+      <!-- CARTE NETFLIX « ÉPISODE SUIVANT » + « REGARDER LE GÉNÉRIQUE » -->
+      <div id="nf-next-ep-card" class="nf-next-ep-card hidden" role="dialog" aria-label="Épisode suivant">
+        <div class="nf-next-ep-head">
+          <span class="nf-next-ep-badge">ÉPISODE SUIVANT</span>
+          <span id="nf-next-ep-timer" class="nf-next-ep-timer">dans 10s</span>
+        </div>
+        <div id="nf-next-ep-title" class="nf-next-ep-title"></div>
+        <div class="nf-next-ep-actions">
+          <button id="btn-play-next-now" class="btn-nf-white" type="button">▶ Épisode suivant</button>
+          <button id="btn-watch-credits" class="btn-nf-dark" type="button">Regarder le générique</button>
+        </div>
+      </div>
+
+      <!-- ÉCRAN NETFLIX DE FIN DE FILM / FIN DE SÉRIE : « À REGARDER ENSUITE » + J'AIME / J'AIME PAS -->
+      <div id="nf-end-suggestions" class="nf-end-suggestions hidden" role="dialog" aria-modal="true" aria-label="Suggestions à regarder ensuite">
+        <div class="nf-end-panel">
+          <div class="nf-end-head">
+            <div>
+              <h3 class="nf-end-title">À regarder ensuite</h3>
+              <div id="nf-end-sub" class="nf-end-sub">Sélectionné selon vos goûts</div>
+            </div>
+            <div class="nf-end-controls">
+              <button id="btn-end-like" class="btn-nf-dark" type="button" aria-label="J'aime">👍 J'aime</button>
+              <button id="btn-end-dislike" class="btn-nf-dark" type="button" aria-label="Je n'aime pas">👎 Pas aimé</button>
+              <button id="btn-end-credits" class="btn-nf-dark" type="button">Regarder le générique</button>
+              <button id="btn-end-close" class="btn-primary" type="button">Fermer</button>
+            </div>
+          </div>
+          <div id="nf-end-grid" class="row-scroll"></div>
+        </div>
+      </div>
+
       <!-- MODALE NETFLIX AUDIO (FR/JAPONAIS/EN) & SOUS-TITRES / VOICEOVER -->
       <div id="player-av-drawer" class="nf-sheet hidden" role="dialog" aria-modal="true" aria-label="Audio et sous-titres">
         <div class="nf-sheet-head">
@@ -476,6 +511,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.9.0"></script>
+  <script src="app.js?v=3.10.0"></script>
 </body>
 </html>

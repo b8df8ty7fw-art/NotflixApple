@@ -790,3 +790,74 @@ button, a.btn-secondary {
   85%     { opacity: 0.8; transform: scaleX(4.2) scaleY(1.25); }
   100%    { opacity: 0; transform: scaleX(7.5) scaleY(1.4); }
 }
+
+/* ===== v3.10.0 : Bouton Passer Intro/Outro (cliquable), Épisode suivant, Suggestions fin & J'aime/J'aime pas ===== */
+.nf-skip-btn {
+  position: absolute;
+  right: 20px;
+  bottom: 92px;
+  z-index: 42;
+  padding: 11px 20px;
+  border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.45);
+  background: rgba(255,255,255,0.94);
+  color: #0b0b0f;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+  transition: transform 0.14s ease, opacity 0.18s ease;
+}
+.nf-skip-btn:active { transform: scale(0.96); }
+
+.nf-next-ep-card {
+  position: absolute;
+  right: 18px;
+  bottom: 34px;
+  z-index: 45;
+  width: min(370px, calc(100vw - 36px));
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(16,16,22,0.95);
+  border: 1px solid rgba(255,255,255,0.16);
+  box-shadow: 0 14px 36px rgba(0,0,0,0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nf-next-ep-head { display: flex; justify-content: space-between; align-items: center; }
+.nf-next-ep-badge { font-size: 11px; font-weight: 900; letter-spacing: 1.2px; color: #e50914; }
+.nf-next-ep-timer { font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.78); }
+.nf-next-ep-title { font-size: 15px; font-weight: 800; color: #fff; }
+.nf-next-ep-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.nf-next-ep-actions button { flex: 1 1 auto; font-size: 13px; padding: 10px 12px; }
+
+.nf-end-suggestions {
+  position: absolute;
+  inset: 0;
+  z-index: 46;
+  background: rgba(6,6,10,0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+}
+.nf-end-panel {
+  width: min(980px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.nf-end-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.nf-end-title { margin: 0; font-size: 20px; font-weight: 900; color: #fff; }
+.nf-end-sub { font-size: 13px; color: rgba(255,255,255,0.72); margin-top: 3px; }
+.nf-end-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn-rate-like { background: rgba(22, 163, 74, 0.88) !important; color: #fff !important; border-color: rgba(74, 222, 128, 0.6) !important; }
+.btn-rate-dislike { background: rgba(220, 38, 38, 0.88) !important; color: #fff !important; border-color: rgba(248, 113, 113, 0.6) !important; }

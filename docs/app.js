@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.9.0";
+  const APP_VERSION = "3.10.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -585,13 +585,17 @@
       for (const res of results) {
         if (res.status !== "fulfilled" || !res.value.metas.length) continue;
         const { cat, metas } = res.value;
-        for (const m of metas) {
+        const visibleMetas = metas.filter(m => !isDislikedItem(m));
+        for (const m of visibleMetas) {
           const k = `${m.type}:${m.id}`;
           if (!poolMap.has(k)) poolMap.set(k, m);
         }
-        rowsEl.appendChild(createRowElement(translateCatalogTitle(cat.name || cat.id, cat.type), metas));
+        if (visibleMetas.length) {
+          rowsEl.appendChild(createRowElement(translateCatalogTitle(cat.name || cat.id, cat.type), visibleMetas));
+        }
       }
       state.allCatalogItems = Array.from(poolMap.values());
+      refreshWebRecommendedRow();
 
       // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes de streaming)
       loadHeroReleases(state.allCatalogItems);
@@ -937,11 +941,14 @@
     const prof = activeProfile();
     const key = (prof?.tmdbKey || "").trim();
 
-    // Exclure Ma liste, l'historique, les derniers tirages ET les titres déjà affichés sur l'accueil pour garantir une vraie découverte !
+    // Exclure Ma liste, l'historique, les derniers tirages, les titres dislikés ET les titres déjà affichés sur l'accueil
+    const ratingsMap = loadRatingsMap();
+    const dislikedKeys = Object.values(ratingsMap).filter(r => r.rating === "disliked").map(r => r.key);
     const hardExcluded = new Set([
       ...state.favs.map(f => `${f.type}:${f.id}`),
       ...state.history.map(h => h.key),
-      ...state.recentRandomKeys
+      ...state.recentRandomKeys,
+      ...dislikedKeys
     ]);
     const homeKeys = new Set(state.allCatalogItems.map(i => `${i.type}:${i.id}`));
 
@@ -1009,7 +1016,13 @@
       return;
     }
 
-    const rawPick = pool[Math.floor(Math.random() * pool.length)];
+    let rawPick = pool[Math.floor(Math.random() * pool.length)];
+    const tasteWeights = computeGenreWeights();
+    if (Object.keys(tasteWeights).length && Math.random() < 0.70) {
+      const topRanked = [...pool].sort((a, b) => computeTasteScore(b, tasteWeights) - computeTasteScore(a, tasteWeights));
+      const topSlice = topRanked.slice(0, Math.min(6, topRanked.length));
+      rawPick = topSlice[Math.floor(Math.random() * topSlice.length)];
+    }
     const pickKey = `${rawPick.type}:${rawPick.id}`;
     state.recentRandomKeys = [pickKey, ...state.recentRandomKeys.filter(k => k !== pickKey)].slice(0, 35);
 
@@ -1018,6 +1031,7 @@
     const genresFr = translateGenres(pick.genres).slice(0, 3);
     const typeLabel = pick.type === "movie" ? "Découverte • Film" : "Découverte • Série";
     const metaParts = [pick.releaseInfo, pick.imdbRating ? `★ ${pick.imdbRating}` : "", ...genresFr].filter(Boolean);
+    const curRate = getItemRating(pick);
 
     stage.innerHTML = `
       <article class="random-card">
@@ -1031,6 +1045,8 @@
           <div class="random-actions">
             <button id="random-open-btn" class="btn-nf-white" type="button">▶ Voir la fiche</button>
             <button id="random-fav-btn" class="btn-nf-dark" type="button">${isFav(pick) ? "✓ Ma liste" : "+ Ma liste"}</button>
+            <button id="random-like-btn" class="btn-nf-dark ${curRate === "liked" ? "btn-rate-like" : ""}" type="button" aria-label="J'aime">👍</button>
+            <button id="random-dislike-btn" class="btn-nf-dark ${curRate === "disliked" ? "btn-rate-dislike" : ""}" type="button" aria-label="Je n'aime pas, autre proposition">👎</button>
           </div>
         </div>
       </article>
@@ -1039,6 +1055,15 @@
     document.getElementById("random-fav-btn").addEventListener("click", () => {
       toggleFav(pick);
       document.getElementById("random-fav-btn").textContent = isFav(pick) ? "✓ Ma liste" : "+ Ma liste";
+    });
+    document.getElementById("random-like-btn").addEventListener("click", () => {
+      const r = setItemRating(pick, "liked");
+      document.getElementById("random-like-btn").classList.toggle("btn-rate-like", r === "liked");
+      document.getElementById("random-dislike-btn").classList.toggle("btn-rate-dislike", r === "disliked");
+    });
+    document.getElementById("random-dislike-btn").addEventListener("click", () => {
+      const r = setItemRating(pick, "disliked");
+      if (r === "disliked") rollRandom();
     });
   }
 
@@ -1158,6 +1183,8 @@
           <button id="btn-quick-play" class="detail-play-full hidden" type="button">▶ Lecture</button>
           <div class="detail-action-bar">
             <button id="btn-detail-fav" class="detail-action-item" type="button">${isFav(preview) ? ICON_CHECK_SVG : ICON_PLUS_SVG}<span>${favLabel}</span></button>
+            <button id="btn-detail-like" class="detail-action-item ${getItemRating(preview) === "liked" ? "btn-rate-like" : ""}" type="button" aria-label="J'aime ce titre"><span>👍</span><span>J'aime</span></button>
+            <button id="btn-detail-dislike" class="detail-action-item ${getItemRating(preview) === "disliked" ? "btn-rate-dislike" : ""}" type="button" aria-label="Je n'aime pas ce titre"><span>👎</span><span>Pas aimé</span></button>
             <button id="btn-detail-toggle-sources" class="detail-action-item" type="button">${ICON_SOURCES_SVG}<span id="detail-sources-count">Sources</span></button>
             <button id="btn-detail-toggle-subs" class="detail-action-item" type="button">${ICON_SUBS_SVG}<span id="detail-subs-count">Sous-titres</span></button>
           </div>
@@ -1178,6 +1205,16 @@
         toggleFav(preview);
         const on = isFav(preview);
         document.getElementById("btn-detail-fav").innerHTML = `${on ? ICON_CHECK_SVG : ICON_PLUS_SVG}<span>${on ? "✓ Ma liste" : "+ Ma liste"}</span>`;
+      });
+      document.getElementById("btn-detail-like").addEventListener("click", () => {
+        const r = setItemRating(Object.assign({}, preview, { genres: meta.genres || preview.genres }), "liked");
+        document.getElementById("btn-detail-like").classList.toggle("btn-rate-like", r === "liked");
+        document.getElementById("btn-detail-dislike").classList.toggle("btn-rate-dislike", r === "disliked");
+      });
+      document.getElementById("btn-detail-dislike").addEventListener("click", () => {
+        const r = setItemRating(Object.assign({}, preview, { genres: meta.genres || preview.genres }), "disliked");
+        document.getElementById("btn-detail-like").classList.toggle("btn-rate-like", r === "liked");
+        document.getElementById("btn-detail-dislike").classList.toggle("btn-rate-dislike", r === "disliked");
       });
       document.getElementById("btn-detail-toggle-sources").addEventListener("click", () => {
         document.getElementById("sources-section").classList.toggle("hidden");
@@ -1552,7 +1589,296 @@
   }
 
   function showPlayerLoadingImmediate(title) {
-    applySubtitleBannerSize();
+    // ==================== J'AIME / J'AIME PAS, SKIP INTRO/OUTRO & FIN NETFLIX (v3.10.0) ====================
+  const RATINGS_KEY_BASE = "pinceflix_ratings_web_v1";
+  function ratingsKeyForProfile() { return state.activeId ? `${RATINGS_KEY_BASE}_${state.activeId}` : RATINGS_KEY_BASE; }
+  function loadRatingsMap() { try { return JSON.parse(localStorage.getItem(ratingsKeyForProfile()) || "{}"); } catch { return {}; } }
+  function saveRatingsMap(map) { localStorage.setItem(ratingsKeyForProfile(), JSON.stringify(map)); }
+  function getItemRating(item) { if (!item) return null; return loadRatingsMap()[`${item.type}:${item.id}`]?.rating || null; }
+  function isDislikedItem(item) { return getItemRating(item) === "disliked"; }
+  function setItemRating(item, newRating) {
+    if (!item) return null;
+    const key = `${item.type}:${item.id}`;
+    const map = loadRatingsMap();
+    if (map[key]?.rating === newRating) {
+      delete map[key];
+      saveRatingsMap(map);
+      refreshWebRecommendedRow();
+      return null;
+    }
+    const genres = translateGenres(item.genres || []).map(g => String(g).trim().toLowerCase()).filter(Boolean);
+    map[key] = { key, id: item.id, type: item.type, name: item.name || item.id, genres, rating: newRating, updatedAt: Date.now() };
+    saveRatingsMap(map);
+    refreshWebRecommendedRow();
+    return newRating;
+  }
+  function computeGenreWeights() {
+    const w = {};
+    const add = (genres, d) => { for (const g of translateGenres(genres || [])) { const k = String(g).trim().toLowerCase(); if (k) w[k] = (w[k] || 0) + d; } };
+    for (const r of Object.values(loadRatingsMap())) add(r.genres, r.rating === "liked" ? 3.5 : -4.0);
+    for (const f of state.favs) add(f.genres, 1.5);
+    for (const h of state.history) add(h.item?.genres, 1.0);
+    return w;
+  }
+  function computeTasteScore(item, weights) {
+    const r = getItemRating(item);
+    if (r === "disliked") return -1000;
+    if (r === "liked") return 20;
+    let sc = 0;
+    for (const g of translateGenres(item.genres || [])) sc += (weights[String(g).trim().toLowerCase()] || 0);
+    const num = parseFloat(item.imdbRating || "0");
+    if (Number.isFinite(num) && num > 0) sc += (num - 6.0) * 0.7;
+    return sc;
+  }
+  async function fetchWebRecommendations(item) {
+    if (!item) return [];
+    const isMovie = item.type === "movie";
+    const ep = isMovie ? "movie" : "tv";
+    const mType = isMovie ? "movie" : "series";
+    const key = (activeProfile()?.tmdbKey || "").trim();
+    const out = [], seen = new Set([`${item.type}:${item.id}`]);
+    if (key) {
+      let tid = null;
+      if (String(item.id).toLowerCase().startsWith("tmdb:")) tid = parseInt(String(item.id).slice(5), 10);
+      else if (String(item.id).startsWith("tt")) {
+        try {
+          const fd = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(item.id)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+          tid = (isMovie ? fd.movie_results?.[0]?.id : fd.tv_results?.[0]?.id) || null;
+        } catch {}
+      }
+      if (tid) {
+        const [r1, r2] = await Promise.allSettled([
+          fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}/recommendations?api_key=${encodeURIComponent(key)}&language=fr-FR&page=1`),
+          fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}/similar?api_key=${encodeURIComponent(key)}&language=fr-FR&page=1`)
+        ]);
+        for (const res of [r1, r2]) {
+          if (res.status !== "fulfilled") continue;
+          for (const raw of (res.value?.results || [])) {
+            const meta = tmdbResultToMeta(raw, mType, "");
+            const k = `${meta.type}:${meta.id}`;
+            if ((meta.poster || meta.background) && !seen.has(k) && !isDislikedItem(meta)) {
+              seen.add(k); out.push(meta);
+            }
+          }
+        }
+      }
+    }
+    if (out.length < 6) {
+      for (const m of state.allCatalogItems) {
+        const k = `${m.type}:${m.id}`;
+        if ((m.poster || m.background) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); out.push(m); }
+      }
+    }
+    const w = computeGenreWeights();
+    return out.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 12);
+  }
+  async function refreshWebRecommendedRow() {
+    const rowsEl = document.getElementById("catalog-rows");
+    if (!rowsEl) return;
+    const ratings = Object.values(loadRatingsMap());
+    const liked = ratings.filter(r => r.rating === "liked").sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const seeds = liked.slice(0, 2).map(l => ({ id: l.id, type: l.type, name: l.name, genres: l.genres }));
+    if (!seeds.length && !state.allCatalogItems.length) return;
+    const recBatches = await Promise.allSettled(seeds.map(s => fetchWebRecommendations(s)));
+    const excluded = new Set([...ratings.map(r => r.key), ...state.history.map(h => h.key)]);
+    const seen = new Set(), pool = [];
+    for (const b of recBatches) {
+      if (b.status === "fulfilled") for (const m of b.value) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k)) { seen.add(k); pool.push(m); } }
+    }
+    for (const m of state.allCatalogItems) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); pool.push(m); } }
+    const w = computeGenreWeights();
+    const ranked = pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 16);
+    const oldRow = document.getElementById("recommended-for-you-row");
+    if (!ranked.length) { if (oldRow) oldRow.remove(); return; }
+    const newRow = createRowElement(liked.length ? "✨ Sélectionné pour vous" : "✨ Suggestions pour vous", ranked);
+    newRow.id = "recommended-for-you-row";
+    if (oldRow) oldRow.replaceWith(newRow);
+    else {
+      const cw = document.getElementById("continue-watching-row");
+      if (cw && cw.nextSibling) rowsEl.insertBefore(newRow, cw.nextSibling);
+      else if (cw) rowsEl.appendChild(newRow);
+      else rowsEl.prepend(newRow);
+    }
+  }
+
+  let webSkipSegments = [], webDismissedSkipIds = new Set(), webEndDismissed = false, webNextEpTimer = null, webNextEpSec = 10, webEndSuggestionsList = [];
+  const btnSkipSeg = document.getElementById("btn-skip-segment");
+  const nextEpCard = document.getElementById("nf-next-ep-card");
+  const nextEpTitleEl = document.getElementById("nf-next-ep-title");
+  const nextEpTimerEl = document.getElementById("nf-next-ep-timer");
+  const endSugOverlay = document.getElementById("nf-end-suggestions");
+  const endSugGrid = document.getElementById("nf-end-grid");
+
+  function cancelWebNextEpCountdown() { if (webNextEpTimer) { clearInterval(webNextEpTimer); webNextEpTimer = null; } }
+  function resetPlayerNetflixOverlays() {
+    cancelWebNextEpCountdown();
+    webSkipSegments = [];
+    webDismissedSkipIds = new Set();
+    webEndDismissed = false;
+    btnSkipSeg?.classList.add("hidden");
+    nextEpCard?.classList.add("hidden");
+    endSugOverlay?.classList.add("hidden");
+  }
+  async function loadWebSkipSegments() {
+    if (!state.currentPreview) return;
+    const rawId = String(state.currentPreview.id || "");
+    const baseId = rawId.startsWith("tt") ? rawId.split(":")[0] : rawId.split(":").slice(0, 2).join(":");
+    const se = parseEpSE(state.currentEpisodeId);
+    const isMovie = state.currentPreview.type === "movie";
+    let imdbId = baseId.startsWith("tt") ? baseId : null;
+    let malId = baseId.toLowerCase().startsWith("mal:") ? parseInt(baseId.slice(4), 10) : null;
+    try {
+      if (!imdbId && baseId.toLowerCase().startsWith("tmdb:")) {
+        const arm = await fetchJson(`https://arm.haglund.dev/api/v2/themoviedb?id=${encodeURIComponent(baseId.slice(5))}`);
+        const hit = Array.isArray(arm) ? arm[0] : arm;
+        if (hit?.imdb) imdbId = hit.imdb;
+        if (hit?.myanimelist) malId = hit.myanimelist;
+      } else if (imdbId && !malId && !isMovie) {
+        const arm = await fetchJson(`https://arm.haglund.dev/api/v2/imdb?id=${encodeURIComponent(imdbId)}`);
+        const hit = Array.isArray(arm) ? arm[0] : arm;
+        if (hit?.myanimelist) malId = hit.myanimelist;
+      }
+    } catch {}
+    const found = [], seenKind = new Set();
+    if (imdbId) {
+      try {
+        const q = isMovie ? `imdb_id=${encodeURIComponent(imdbId)}` : `imdb_id=${encodeURIComponent(imdbId)}${se ? `&season=${se.season}&episode=${se.episode}` : ""}`;
+        const d = await fetchJson(`https://api.introdb.app/segments?${q}`);
+        for (const [k, lbl] of [["recap", "Passer le récap"], ["intro", "Passer l'intro"], ["outro", "Passer l'outro"]]) {
+          const obj = d?.[k];
+          if (obj && obj.end_sec > obj.start_sec + 3) {
+            seenKind.add(k);
+            found.push({ id: `${k}_${Math.round(obj.start_sec)}`, kind: k, label: lbl, start: obj.start_sec, end: obj.end_sec });
+          }
+        }
+      } catch {}
+    }
+    if (!isMovie && malId && se?.episode) {
+      try {
+        const d = await fetchJson(`https://api.aniskip.com/v2/skip-times/${malId}/${se.episode}?types=op&types=ed&types=recap&episodeLength=0`);
+        for (const r of (d?.results || [])) {
+          const st = r?.interval?.startTime, en = r?.interval?.endTime;
+          if (!(en > st + 3)) continue;
+          const t = String(r.skipType || "").toLowerCase();
+          const kind = t.includes("op") ? "intro" : (t.includes("ed") ? "outro" : (t === "recap" ? "recap" : null));
+          const lbl = kind === "intro" ? "Passer l'intro" : (kind === "outro" ? "Passer l'outro" : "Passer le récap");
+          if (kind && !seenKind.has(kind)) {
+            seenKind.add(kind);
+            found.push({ id: `${kind}_${Math.round(st)}`, kind, label: lbl, start: st, end: en });
+          }
+        }
+      } catch {}
+    }
+    webSkipSegments = found.sort((a, b) => a.start - b.start);
+  }
+  async function preloadWebEndSuggestions() {
+    webEndSuggestionsList = [];
+    if (!state.currentPreview) return;
+    webEndSuggestionsList = await fetchWebRecommendations(state.currentPreview);
+  }
+  function updateEndRatingButtons() {
+    const r = getItemRating(state.currentPreview);
+    document.getElementById("btn-end-like")?.classList.toggle("btn-rate-like", r === "liked");
+    document.getElementById("btn-end-dislike")?.classList.toggle("btn-rate-dislike", r === "disliked");
+  }
+  function showWebEndSuggestions() {
+    if (!endSugOverlay) return;
+    const sub = document.getElementById("nf-end-sub");
+    if (sub && state.currentPreview) sub.textContent = `Sélectionné selon vos goûts après « ${state.currentPreview.name} »`;
+    updateEndRatingButtons();
+    if (endSugGrid) {
+      endSugGrid.innerHTML = "";
+      for (const sug of webEndSuggestionsList.slice(0, 8)) {
+        const card = createPosterCard(sug);
+        card.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePlayer();
+          openDetail(sug, false);
+        }, true);
+        endSugGrid.appendChild(card);
+      }
+    }
+    btnSkipSeg?.classList.add("hidden");
+    endSugOverlay.classList.remove("hidden");
+  }
+  function evaluateWebSkipAndEndOverlays(cur, dur, forceEnd) {
+    const nextEp = getNextEpisodeObj();
+    const cardOpen = !nextEpCard?.classList.contains("hidden") || !endSugOverlay?.classList.contains("hidden");
+    // 1. Bouton CLIQUABLE Passer Intro / Récap / Outro (JAMAIS de saut auto !)
+    const activeSeg = !cardOpen ? webSkipSegments.find(s => !webDismissedSkipIds.has(s.id) && cur >= s.start && cur < Math.max(s.start + 2, s.end - 1.5)) : null;
+    if (activeSeg && btnSkipSeg) {
+      btnSkipSeg.textContent = `${activeSeg.label} ⏭`;
+      btnSkipSeg.dataset.segId = activeSeg.id;
+      btnSkipSeg.dataset.segEnd = String(activeSeg.end);
+      btnSkipSeg.classList.remove("hidden");
+    } else if (btnSkipSeg) {
+      btnSkipSeg.classList.add("hidden");
+    }
+
+    // 2. Carte Épisode suivant OU Suggestions fin de film/série
+    if (webEndDismissed || cardOpen || (!forceEnd && !(dur > 120))) return;
+    const remaining = Math.max(0, dur - cur);
+    const outro = webSkipSegments.find(s => s.kind === "outro");
+    let trigger = false;
+    if (forceEnd) trigger = true;
+    else if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    else if (nextEp) trigger = (remaining <= 45 && cur > 60);
+    else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
+    if (!trigger) return;
+
+    if (nextEp && nextEpCard) {
+      btnSkipSeg?.classList.add("hidden");
+      if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
+      webNextEpSec = 10;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+      nextEpCard.classList.remove("hidden");
+      cancelWebNextEpCountdown();
+      webNextEpTimer = setInterval(() => {
+        webNextEpSec -= 1;
+        if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+        if (webNextEpSec <= 0) {
+          cancelWebNextEpCountdown();
+          nextEpCard.classList.add("hidden");
+          btnNextEpisode.click();
+        }
+      }, 1000);
+    } else {
+      showWebEndSuggestions();
+    }
+  }
+  btnSkipSeg?.addEventListener("click", () => {
+    const id = btnSkipSeg.dataset.segId;
+    const target = parseFloat(btnSkipSeg.dataset.segEnd || "0");
+    if (id) webDismissedSkipIds.add(id);
+    btnSkipSeg.classList.add("hidden");
+    if (Number.isFinite(target) && target > 0) {
+      if (typeof seekToRealTime === "function") seekToRealTime(target);
+      else videoEl.currentTime = target;
+    }
+  });
+  document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
+    cancelWebNextEpCountdown();
+    nextEpCard?.classList.add("hidden");
+    btnNextEpisode.click();
+  });
+  document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
+    cancelWebNextEpCountdown();
+    webEndDismissed = true;
+    nextEpCard?.classList.add("hidden");
+  });
+  document.getElementById("btn-end-credits")?.addEventListener("click", () => {
+    webEndDismissed = true;
+    endSugOverlay?.classList.add("hidden");
+  });
+  document.getElementById("btn-end-close")?.addEventListener("click", () => closePlayer());
+  document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
+  document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
+  videoEl.addEventListener("ended", () => {
+    evaluateWebSkipAndEndOverlays(realDuration(), Math.max(realDuration(), 180), true);
+  });
+
+  applySubtitleBannerSize();
     document.getElementById("player-title").textContent = title || "";
     nfSubline.textContent = "Préparation du flux…";
     sourcesDrawer.classList.add("hidden");
@@ -1962,7 +2288,296 @@
     state.cues = [];
     state.lastSpokenIdx = -1;
 
-    applySubtitleBannerSize();
+    // ==================== J'AIME / J'AIME PAS, SKIP INTRO/OUTRO & FIN NETFLIX (v3.10.0) ====================
+  const RATINGS_KEY_BASE = "pinceflix_ratings_web_v1";
+  function ratingsKeyForProfile() { return state.activeId ? `${RATINGS_KEY_BASE}_${state.activeId}` : RATINGS_KEY_BASE; }
+  function loadRatingsMap() { try { return JSON.parse(localStorage.getItem(ratingsKeyForProfile()) || "{}"); } catch { return {}; } }
+  function saveRatingsMap(map) { localStorage.setItem(ratingsKeyForProfile(), JSON.stringify(map)); }
+  function getItemRating(item) { if (!item) return null; return loadRatingsMap()[`${item.type}:${item.id}`]?.rating || null; }
+  function isDislikedItem(item) { return getItemRating(item) === "disliked"; }
+  function setItemRating(item, newRating) {
+    if (!item) return null;
+    const key = `${item.type}:${item.id}`;
+    const map = loadRatingsMap();
+    if (map[key]?.rating === newRating) {
+      delete map[key];
+      saveRatingsMap(map);
+      refreshWebRecommendedRow();
+      return null;
+    }
+    const genres = translateGenres(item.genres || []).map(g => String(g).trim().toLowerCase()).filter(Boolean);
+    map[key] = { key, id: item.id, type: item.type, name: item.name || item.id, genres, rating: newRating, updatedAt: Date.now() };
+    saveRatingsMap(map);
+    refreshWebRecommendedRow();
+    return newRating;
+  }
+  function computeGenreWeights() {
+    const w = {};
+    const add = (genres, d) => { for (const g of translateGenres(genres || [])) { const k = String(g).trim().toLowerCase(); if (k) w[k] = (w[k] || 0) + d; } };
+    for (const r of Object.values(loadRatingsMap())) add(r.genres, r.rating === "liked" ? 3.5 : -4.0);
+    for (const f of state.favs) add(f.genres, 1.5);
+    for (const h of state.history) add(h.item?.genres, 1.0);
+    return w;
+  }
+  function computeTasteScore(item, weights) {
+    const r = getItemRating(item);
+    if (r === "disliked") return -1000;
+    if (r === "liked") return 20;
+    let sc = 0;
+    for (const g of translateGenres(item.genres || [])) sc += (weights[String(g).trim().toLowerCase()] || 0);
+    const num = parseFloat(item.imdbRating || "0");
+    if (Number.isFinite(num) && num > 0) sc += (num - 6.0) * 0.7;
+    return sc;
+  }
+  async function fetchWebRecommendations(item) {
+    if (!item) return [];
+    const isMovie = item.type === "movie";
+    const ep = isMovie ? "movie" : "tv";
+    const mType = isMovie ? "movie" : "series";
+    const key = (activeProfile()?.tmdbKey || "").trim();
+    const out = [], seen = new Set([`${item.type}:${item.id}`]);
+    if (key) {
+      let tid = null;
+      if (String(item.id).toLowerCase().startsWith("tmdb:")) tid = parseInt(String(item.id).slice(5), 10);
+      else if (String(item.id).startsWith("tt")) {
+        try {
+          const fd = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(item.id)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+          tid = (isMovie ? fd.movie_results?.[0]?.id : fd.tv_results?.[0]?.id) || null;
+        } catch {}
+      }
+      if (tid) {
+        const [r1, r2] = await Promise.allSettled([
+          fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}/recommendations?api_key=${encodeURIComponent(key)}&language=fr-FR&page=1`),
+          fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}/similar?api_key=${encodeURIComponent(key)}&language=fr-FR&page=1`)
+        ]);
+        for (const res of [r1, r2]) {
+          if (res.status !== "fulfilled") continue;
+          for (const raw of (res.value?.results || [])) {
+            const meta = tmdbResultToMeta(raw, mType, "");
+            const k = `${meta.type}:${meta.id}`;
+            if ((meta.poster || meta.background) && !seen.has(k) && !isDislikedItem(meta)) {
+              seen.add(k); out.push(meta);
+            }
+          }
+        }
+      }
+    }
+    if (out.length < 6) {
+      for (const m of state.allCatalogItems) {
+        const k = `${m.type}:${m.id}`;
+        if ((m.poster || m.background) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); out.push(m); }
+      }
+    }
+    const w = computeGenreWeights();
+    return out.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 12);
+  }
+  async function refreshWebRecommendedRow() {
+    const rowsEl = document.getElementById("catalog-rows");
+    if (!rowsEl) return;
+    const ratings = Object.values(loadRatingsMap());
+    const liked = ratings.filter(r => r.rating === "liked").sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const seeds = liked.slice(0, 2).map(l => ({ id: l.id, type: l.type, name: l.name, genres: l.genres }));
+    if (!seeds.length && !state.allCatalogItems.length) return;
+    const recBatches = await Promise.allSettled(seeds.map(s => fetchWebRecommendations(s)));
+    const excluded = new Set([...ratings.map(r => r.key), ...state.history.map(h => h.key)]);
+    const seen = new Set(), pool = [];
+    for (const b of recBatches) {
+      if (b.status === "fulfilled") for (const m of b.value) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k)) { seen.add(k); pool.push(m); } }
+    }
+    for (const m of state.allCatalogItems) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); pool.push(m); } }
+    const w = computeGenreWeights();
+    const ranked = pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 16);
+    const oldRow = document.getElementById("recommended-for-you-row");
+    if (!ranked.length) { if (oldRow) oldRow.remove(); return; }
+    const newRow = createRowElement(liked.length ? "✨ Sélectionné pour vous" : "✨ Suggestions pour vous", ranked);
+    newRow.id = "recommended-for-you-row";
+    if (oldRow) oldRow.replaceWith(newRow);
+    else {
+      const cw = document.getElementById("continue-watching-row");
+      if (cw && cw.nextSibling) rowsEl.insertBefore(newRow, cw.nextSibling);
+      else if (cw) rowsEl.appendChild(newRow);
+      else rowsEl.prepend(newRow);
+    }
+  }
+
+  let webSkipSegments = [], webDismissedSkipIds = new Set(), webEndDismissed = false, webNextEpTimer = null, webNextEpSec = 10, webEndSuggestionsList = [];
+  const btnSkipSeg = document.getElementById("btn-skip-segment");
+  const nextEpCard = document.getElementById("nf-next-ep-card");
+  const nextEpTitleEl = document.getElementById("nf-next-ep-title");
+  const nextEpTimerEl = document.getElementById("nf-next-ep-timer");
+  const endSugOverlay = document.getElementById("nf-end-suggestions");
+  const endSugGrid = document.getElementById("nf-end-grid");
+
+  function cancelWebNextEpCountdown() { if (webNextEpTimer) { clearInterval(webNextEpTimer); webNextEpTimer = null; } }
+  function resetPlayerNetflixOverlays() {
+    cancelWebNextEpCountdown();
+    webSkipSegments = [];
+    webDismissedSkipIds = new Set();
+    webEndDismissed = false;
+    btnSkipSeg?.classList.add("hidden");
+    nextEpCard?.classList.add("hidden");
+    endSugOverlay?.classList.add("hidden");
+  }
+  async function loadWebSkipSegments() {
+    if (!state.currentPreview) return;
+    const rawId = String(state.currentPreview.id || "");
+    const baseId = rawId.startsWith("tt") ? rawId.split(":")[0] : rawId.split(":").slice(0, 2).join(":");
+    const se = parseEpSE(state.currentEpisodeId);
+    const isMovie = state.currentPreview.type === "movie";
+    let imdbId = baseId.startsWith("tt") ? baseId : null;
+    let malId = baseId.toLowerCase().startsWith("mal:") ? parseInt(baseId.slice(4), 10) : null;
+    try {
+      if (!imdbId && baseId.toLowerCase().startsWith("tmdb:")) {
+        const arm = await fetchJson(`https://arm.haglund.dev/api/v2/themoviedb?id=${encodeURIComponent(baseId.slice(5))}`);
+        const hit = Array.isArray(arm) ? arm[0] : arm;
+        if (hit?.imdb) imdbId = hit.imdb;
+        if (hit?.myanimelist) malId = hit.myanimelist;
+      } else if (imdbId && !malId && !isMovie) {
+        const arm = await fetchJson(`https://arm.haglund.dev/api/v2/imdb?id=${encodeURIComponent(imdbId)}`);
+        const hit = Array.isArray(arm) ? arm[0] : arm;
+        if (hit?.myanimelist) malId = hit.myanimelist;
+      }
+    } catch {}
+    const found = [], seenKind = new Set();
+    if (imdbId) {
+      try {
+        const q = isMovie ? `imdb_id=${encodeURIComponent(imdbId)}` : `imdb_id=${encodeURIComponent(imdbId)}${se ? `&season=${se.season}&episode=${se.episode}` : ""}`;
+        const d = await fetchJson(`https://api.introdb.app/segments?${q}`);
+        for (const [k, lbl] of [["recap", "Passer le récap"], ["intro", "Passer l'intro"], ["outro", "Passer l'outro"]]) {
+          const obj = d?.[k];
+          if (obj && obj.end_sec > obj.start_sec + 3) {
+            seenKind.add(k);
+            found.push({ id: `${k}_${Math.round(obj.start_sec)}`, kind: k, label: lbl, start: obj.start_sec, end: obj.end_sec });
+          }
+        }
+      } catch {}
+    }
+    if (!isMovie && malId && se?.episode) {
+      try {
+        const d = await fetchJson(`https://api.aniskip.com/v2/skip-times/${malId}/${se.episode}?types=op&types=ed&types=recap&episodeLength=0`);
+        for (const r of (d?.results || [])) {
+          const st = r?.interval?.startTime, en = r?.interval?.endTime;
+          if (!(en > st + 3)) continue;
+          const t = String(r.skipType || "").toLowerCase();
+          const kind = t.includes("op") ? "intro" : (t.includes("ed") ? "outro" : (t === "recap" ? "recap" : null));
+          const lbl = kind === "intro" ? "Passer l'intro" : (kind === "outro" ? "Passer l'outro" : "Passer le récap");
+          if (kind && !seenKind.has(kind)) {
+            seenKind.add(kind);
+            found.push({ id: `${kind}_${Math.round(st)}`, kind, label: lbl, start: st, end: en });
+          }
+        }
+      } catch {}
+    }
+    webSkipSegments = found.sort((a, b) => a.start - b.start);
+  }
+  async function preloadWebEndSuggestions() {
+    webEndSuggestionsList = [];
+    if (!state.currentPreview) return;
+    webEndSuggestionsList = await fetchWebRecommendations(state.currentPreview);
+  }
+  function updateEndRatingButtons() {
+    const r = getItemRating(state.currentPreview);
+    document.getElementById("btn-end-like")?.classList.toggle("btn-rate-like", r === "liked");
+    document.getElementById("btn-end-dislike")?.classList.toggle("btn-rate-dislike", r === "disliked");
+  }
+  function showWebEndSuggestions() {
+    if (!endSugOverlay) return;
+    const sub = document.getElementById("nf-end-sub");
+    if (sub && state.currentPreview) sub.textContent = `Sélectionné selon vos goûts après « ${state.currentPreview.name} »`;
+    updateEndRatingButtons();
+    if (endSugGrid) {
+      endSugGrid.innerHTML = "";
+      for (const sug of webEndSuggestionsList.slice(0, 8)) {
+        const card = createPosterCard(sug);
+        card.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePlayer();
+          openDetail(sug, false);
+        }, true);
+        endSugGrid.appendChild(card);
+      }
+    }
+    btnSkipSeg?.classList.add("hidden");
+    endSugOverlay.classList.remove("hidden");
+  }
+  function evaluateWebSkipAndEndOverlays(cur, dur, forceEnd) {
+    const nextEp = getNextEpisodeObj();
+    const cardOpen = !nextEpCard?.classList.contains("hidden") || !endSugOverlay?.classList.contains("hidden");
+    // 1. Bouton CLIQUABLE Passer Intro / Récap / Outro (JAMAIS de saut auto !)
+    const activeSeg = !cardOpen ? webSkipSegments.find(s => !webDismissedSkipIds.has(s.id) && cur >= s.start && cur < Math.max(s.start + 2, s.end - 1.5)) : null;
+    if (activeSeg && btnSkipSeg) {
+      btnSkipSeg.textContent = `${activeSeg.label} ⏭`;
+      btnSkipSeg.dataset.segId = activeSeg.id;
+      btnSkipSeg.dataset.segEnd = String(activeSeg.end);
+      btnSkipSeg.classList.remove("hidden");
+    } else if (btnSkipSeg) {
+      btnSkipSeg.classList.add("hidden");
+    }
+
+    // 2. Carte Épisode suivant OU Suggestions fin de film/série
+    if (webEndDismissed || cardOpen || (!forceEnd && !(dur > 120))) return;
+    const remaining = Math.max(0, dur - cur);
+    const outro = webSkipSegments.find(s => s.kind === "outro");
+    let trigger = false;
+    if (forceEnd) trigger = true;
+    else if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    else if (nextEp) trigger = (remaining <= 45 && cur > 60);
+    else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
+    if (!trigger) return;
+
+    if (nextEp && nextEpCard) {
+      btnSkipSeg?.classList.add("hidden");
+      if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
+      webNextEpSec = 10;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+      nextEpCard.classList.remove("hidden");
+      cancelWebNextEpCountdown();
+      webNextEpTimer = setInterval(() => {
+        webNextEpSec -= 1;
+        if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+        if (webNextEpSec <= 0) {
+          cancelWebNextEpCountdown();
+          nextEpCard.classList.add("hidden");
+          btnNextEpisode.click();
+        }
+      }, 1000);
+    } else {
+      showWebEndSuggestions();
+    }
+  }
+  btnSkipSeg?.addEventListener("click", () => {
+    const id = btnSkipSeg.dataset.segId;
+    const target = parseFloat(btnSkipSeg.dataset.segEnd || "0");
+    if (id) webDismissedSkipIds.add(id);
+    btnSkipSeg.classList.add("hidden");
+    if (Number.isFinite(target) && target > 0) {
+      if (typeof seekToRealTime === "function") seekToRealTime(target);
+      else videoEl.currentTime = target;
+    }
+  });
+  document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
+    cancelWebNextEpCountdown();
+    nextEpCard?.classList.add("hidden");
+    btnNextEpisode.click();
+  });
+  document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
+    cancelWebNextEpCountdown();
+    webEndDismissed = true;
+    nextEpCard?.classList.add("hidden");
+  });
+  document.getElementById("btn-end-credits")?.addEventListener("click", () => {
+    webEndDismissed = true;
+    endSugOverlay?.classList.add("hidden");
+  });
+  document.getElementById("btn-end-close")?.addEventListener("click", () => closePlayer());
+  document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
+  document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
+  videoEl.addEventListener("ended", () => {
+    evaluateWebSkipAndEndOverlays(realDuration(), Math.max(realDuration(), 180), true);
+  });
+
+  applySubtitleBannerSize();
     document.getElementById("player-title").textContent = title;
     nfSubline.textContent = "";
     updateVoiceButton();
@@ -1975,6 +2590,9 @@
     showHud(true);
 
     playStreamAtIndex(startIdx, { startSec: resumeSeconds > 15 ? resumeSeconds : 0 });
+    resetPlayerNetflixOverlays();
+    loadWebSkipSegments();
+    preloadWebEndSuggestions();
     if (state.selectedSubUrl) await loadSubtitleCues(state.selectedSubUrl);
   }
 
@@ -2437,12 +3055,16 @@
     triedCount = 0;
     document.getElementById("player-title").textContent = state.activeMediaTitle;
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
+    resetPlayerNetflixOverlays();
+    loadWebSkipSegments();
     playStreamAtIndex(0);
     await loadSubtitleCues(state.selectedSubUrl);
   });
 
   function closePlayer() {
     saveWatchProgress(realCurrentTime(), realDuration());
+    trackerScrobble("stop", realCurrentTime(), realDuration()).catch(() => {});
+    resetPlayerNetflixOverlays();
     clearTimeout(playbackCheckTimer);
     clearTimeout(hudHideTimer);
     clearEmbeddedSubTimers();
@@ -2496,6 +3118,7 @@
       state.lastProgressSaveTs = now;
       saveWatchProgress(cur, dur);
     }
+    evaluateWebSkipAndEndOverlays(cur, dur, false);
 
     if (!state.cues.length) return;
     const baseTime = state.selectedSubIsEmbedded
@@ -3744,6 +4367,295 @@
   });
   document.getElementById("btn-simkl-sync")?.addEventListener("click", () => syncSimklNow());
   document.getElementById("btn-simkl-logout")?.addEventListener("click", () => { stopSimklQr(); saveSimklSession(null); updateTrackersUi(null, "Déconnecté de Simkl."); });
+
+  // ==================== J'AIME / J'AIME PAS, SKIP INTRO/OUTRO & FIN NETFLIX (v3.10.0) ====================
+  const RATINGS_KEY_BASE = "pinceflix_ratings_web_v1";
+  function ratingsKeyForProfile() { return state.activeId ? `${RATINGS_KEY_BASE}_${state.activeId}` : RATINGS_KEY_BASE; }
+  function loadRatingsMap() { try { return JSON.parse(localStorage.getItem(ratingsKeyForProfile()) || "{}"); } catch { return {}; } }
+  function saveRatingsMap(map) { localStorage.setItem(ratingsKeyForProfile(), JSON.stringify(map)); }
+  function getItemRating(item) { if (!item) return null; return loadRatingsMap()[`${item.type}:${item.id}`]?.rating || null; }
+  function isDislikedItem(item) { return getItemRating(item) === "disliked"; }
+  function setItemRating(item, newRating) {
+    if (!item) return null;
+    const key = `${item.type}:${item.id}`;
+    const map = loadRatingsMap();
+    if (map[key]?.rating === newRating) {
+      delete map[key];
+      saveRatingsMap(map);
+      refreshWebRecommendedRow();
+      return null;
+    }
+    const genres = translateGenres(item.genres || []).map(g => String(g).trim().toLowerCase()).filter(Boolean);
+    map[key] = { key, id: item.id, type: item.type, name: item.name || item.id, genres, rating: newRating, updatedAt: Date.now() };
+    saveRatingsMap(map);
+    refreshWebRecommendedRow();
+    return newRating;
+  }
+  function computeGenreWeights() {
+    const w = {};
+    const add = (genres, d) => { for (const g of translateGenres(genres || [])) { const k = String(g).trim().toLowerCase(); if (k) w[k] = (w[k] || 0) + d; } };
+    for (const r of Object.values(loadRatingsMap())) add(r.genres, r.rating === "liked" ? 3.5 : -4.0);
+    for (const f of state.favs) add(f.genres, 1.5);
+    for (const h of state.history) add(h.item?.genres, 1.0);
+    return w;
+  }
+  function computeTasteScore(item, weights) {
+    const r = getItemRating(item);
+    if (r === "disliked") return -1000;
+    if (r === "liked") return 20;
+    let sc = 0;
+    for (const g of translateGenres(item.genres || [])) sc += (weights[String(g).trim().toLowerCase()] || 0);
+    const num = parseFloat(item.imdbRating || "0");
+    if (Number.isFinite(num) && num > 0) sc += (num - 6.0) * 0.7;
+    return sc;
+  }
+  async function fetchWebRecommendations(item) {
+    if (!item) return [];
+    const isMovie = item.type === "movie";
+    const ep = isMovie ? "movie" : "tv";
+    const mType = isMovie ? "movie" : "series";
+    const key = (activeProfile()?.tmdbKey || "").trim();
+    const out = [], seen = new Set([`${item.type}:${item.id}`]);
+    if (key) {
+      let tid = null;
+      if (String(item.id).toLowerCase().startsWith("tmdb:")) tid = parseInt(String(item.id).slice(5), 10);
+      else if (String(item.id).startsWith("tt")) {
+        try {
+          const fd = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(item.id)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+          tid = (isMovie ? fd.movie_results?.[0]?.id : fd.tv_results?.[0]?.id) || null;
+        } catch {}
+      }
+      if (tid) {
+        const [r1, r2] = await Promise.allSettled([
+          fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}/recommendations?api_key=${encodeURIComponent(key)}&language=fr-FR&page=1`),
+          fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}/similar?api_key=${encodeURIComponent(key)}&language=fr-FR&page=1`)
+        ]);
+        for (const res of [r1, r2]) {
+          if (res.status !== "fulfilled") continue;
+          for (const raw of (res.value?.results || [])) {
+            const meta = tmdbResultToMeta(raw, mType, "");
+            const k = `${meta.type}:${meta.id}`;
+            if ((meta.poster || meta.background) && !seen.has(k) && !isDislikedItem(meta)) {
+              seen.add(k); out.push(meta);
+            }
+          }
+        }
+      }
+    }
+    if (out.length < 6) {
+      for (const m of state.allCatalogItems) {
+        const k = `${m.type}:${m.id}`;
+        if ((m.poster || m.background) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); out.push(m); }
+      }
+    }
+    const w = computeGenreWeights();
+    return out.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 12);
+  }
+  async function refreshWebRecommendedRow() {
+    const rowsEl = document.getElementById("catalog-rows");
+    if (!rowsEl) return;
+    const ratings = Object.values(loadRatingsMap());
+    const liked = ratings.filter(r => r.rating === "liked").sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const seeds = liked.slice(0, 2).map(l => ({ id: l.id, type: l.type, name: l.name, genres: l.genres }));
+    if (!seeds.length && !state.allCatalogItems.length) return;
+    const recBatches = await Promise.allSettled(seeds.map(s => fetchWebRecommendations(s)));
+    const excluded = new Set([...ratings.map(r => r.key), ...state.history.map(h => h.key)]);
+    const seen = new Set(), pool = [];
+    for (const b of recBatches) {
+      if (b.status === "fulfilled") for (const m of b.value) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k)) { seen.add(k); pool.push(m); } }
+    }
+    for (const m of state.allCatalogItems) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); pool.push(m); } }
+    const w = computeGenreWeights();
+    const ranked = pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 16);
+    const oldRow = document.getElementById("recommended-for-you-row");
+    if (!ranked.length) { if (oldRow) oldRow.remove(); return; }
+    const newRow = createRowElement(liked.length ? "✨ Sélectionné pour vous" : "✨ Suggestions pour vous", ranked);
+    newRow.id = "recommended-for-you-row";
+    if (oldRow) oldRow.replaceWith(newRow);
+    else {
+      const cw = document.getElementById("continue-watching-row");
+      if (cw && cw.nextSibling) rowsEl.insertBefore(newRow, cw.nextSibling);
+      else if (cw) rowsEl.appendChild(newRow);
+      else rowsEl.prepend(newRow);
+    }
+  }
+
+  let webSkipSegments = [], webDismissedSkipIds = new Set(), webEndDismissed = false, webNextEpTimer = null, webNextEpSec = 10, webEndSuggestionsList = [];
+  const btnSkipSeg = document.getElementById("btn-skip-segment");
+  const nextEpCard = document.getElementById("nf-next-ep-card");
+  const nextEpTitleEl = document.getElementById("nf-next-ep-title");
+  const nextEpTimerEl = document.getElementById("nf-next-ep-timer");
+  const endSugOverlay = document.getElementById("nf-end-suggestions");
+  const endSugGrid = document.getElementById("nf-end-grid");
+
+  function cancelWebNextEpCountdown() { if (webNextEpTimer) { clearInterval(webNextEpTimer); webNextEpTimer = null; } }
+  function resetPlayerNetflixOverlays() {
+    cancelWebNextEpCountdown();
+    webSkipSegments = [];
+    webDismissedSkipIds = new Set();
+    webEndDismissed = false;
+    btnSkipSeg?.classList.add("hidden");
+    nextEpCard?.classList.add("hidden");
+    endSugOverlay?.classList.add("hidden");
+  }
+  async function loadWebSkipSegments() {
+    if (!state.currentPreview) return;
+    const rawId = String(state.currentPreview.id || "");
+    const baseId = rawId.startsWith("tt") ? rawId.split(":")[0] : rawId.split(":").slice(0, 2).join(":");
+    const se = parseEpSE(state.currentEpisodeId);
+    const isMovie = state.currentPreview.type === "movie";
+    let imdbId = baseId.startsWith("tt") ? baseId : null;
+    let malId = baseId.toLowerCase().startsWith("mal:") ? parseInt(baseId.slice(4), 10) : null;
+    try {
+      if (!imdbId && baseId.toLowerCase().startsWith("tmdb:")) {
+        const arm = await fetchJson(`https://arm.haglund.dev/api/v2/themoviedb?id=${encodeURIComponent(baseId.slice(5))}`);
+        const hit = Array.isArray(arm) ? arm[0] : arm;
+        if (hit?.imdb) imdbId = hit.imdb;
+        if (hit?.myanimelist) malId = hit.myanimelist;
+      } else if (imdbId && !malId && !isMovie) {
+        const arm = await fetchJson(`https://arm.haglund.dev/api/v2/imdb?id=${encodeURIComponent(imdbId)}`);
+        const hit = Array.isArray(arm) ? arm[0] : arm;
+        if (hit?.myanimelist) malId = hit.myanimelist;
+      }
+    } catch {}
+    const found = [], seenKind = new Set();
+    if (imdbId) {
+      try {
+        const q = isMovie ? `imdb_id=${encodeURIComponent(imdbId)}` : `imdb_id=${encodeURIComponent(imdbId)}${se ? `&season=${se.season}&episode=${se.episode}` : ""}`;
+        const d = await fetchJson(`https://api.introdb.app/segments?${q}`);
+        for (const [k, lbl] of [["recap", "Passer le récap"], ["intro", "Passer l'intro"], ["outro", "Passer l'outro"]]) {
+          const obj = d?.[k];
+          if (obj && obj.end_sec > obj.start_sec + 3) {
+            seenKind.add(k);
+            found.push({ id: `${k}_${Math.round(obj.start_sec)}`, kind: k, label: lbl, start: obj.start_sec, end: obj.end_sec });
+          }
+        }
+      } catch {}
+    }
+    if (!isMovie && malId && se?.episode) {
+      try {
+        const d = await fetchJson(`https://api.aniskip.com/v2/skip-times/${malId}/${se.episode}?types=op&types=ed&types=recap&episodeLength=0`);
+        for (const r of (d?.results || [])) {
+          const st = r?.interval?.startTime, en = r?.interval?.endTime;
+          if (!(en > st + 3)) continue;
+          const t = String(r.skipType || "").toLowerCase();
+          const kind = t.includes("op") ? "intro" : (t.includes("ed") ? "outro" : (t === "recap" ? "recap" : null));
+          const lbl = kind === "intro" ? "Passer l'intro" : (kind === "outro" ? "Passer l'outro" : "Passer le récap");
+          if (kind && !seenKind.has(kind)) {
+            seenKind.add(kind);
+            found.push({ id: `${kind}_${Math.round(st)}`, kind, label: lbl, start: st, end: en });
+          }
+        }
+      } catch {}
+    }
+    webSkipSegments = found.sort((a, b) => a.start - b.start);
+  }
+  async function preloadWebEndSuggestions() {
+    webEndSuggestionsList = [];
+    if (!state.currentPreview) return;
+    webEndSuggestionsList = await fetchWebRecommendations(state.currentPreview);
+  }
+  function updateEndRatingButtons() {
+    const r = getItemRating(state.currentPreview);
+    document.getElementById("btn-end-like")?.classList.toggle("btn-rate-like", r === "liked");
+    document.getElementById("btn-end-dislike")?.classList.toggle("btn-rate-dislike", r === "disliked");
+  }
+  function showWebEndSuggestions() {
+    if (!endSugOverlay) return;
+    const sub = document.getElementById("nf-end-sub");
+    if (sub && state.currentPreview) sub.textContent = `Sélectionné selon vos goûts après « ${state.currentPreview.name} »`;
+    updateEndRatingButtons();
+    if (endSugGrid) {
+      endSugGrid.innerHTML = "";
+      for (const sug of webEndSuggestionsList.slice(0, 8)) {
+        const card = createPosterCard(sug);
+        card.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePlayer();
+          openDetail(sug, false);
+        }, true);
+        endSugGrid.appendChild(card);
+      }
+    }
+    btnSkipSeg?.classList.add("hidden");
+    endSugOverlay.classList.remove("hidden");
+  }
+  function evaluateWebSkipAndEndOverlays(cur, dur, forceEnd) {
+    const nextEp = getNextEpisodeObj();
+    const cardOpen = !nextEpCard?.classList.contains("hidden") || !endSugOverlay?.classList.contains("hidden");
+    // 1. Bouton CLIQUABLE Passer Intro / Récap / Outro (JAMAIS de saut auto !)
+    const activeSeg = !cardOpen ? webSkipSegments.find(s => !webDismissedSkipIds.has(s.id) && cur >= s.start && cur < Math.max(s.start + 2, s.end - 1.5)) : null;
+    if (activeSeg && btnSkipSeg) {
+      btnSkipSeg.textContent = `${activeSeg.label} ⏭`;
+      btnSkipSeg.dataset.segId = activeSeg.id;
+      btnSkipSeg.dataset.segEnd = String(activeSeg.end);
+      btnSkipSeg.classList.remove("hidden");
+    } else if (btnSkipSeg) {
+      btnSkipSeg.classList.add("hidden");
+    }
+
+    // 2. Carte Épisode suivant OU Suggestions fin de film/série
+    if (webEndDismissed || cardOpen || (!forceEnd && !(dur > 120))) return;
+    const remaining = Math.max(0, dur - cur);
+    const outro = webSkipSegments.find(s => s.kind === "outro");
+    let trigger = false;
+    if (forceEnd) trigger = true;
+    else if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    else if (nextEp) trigger = (remaining <= 45 && cur > 60);
+    else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
+    if (!trigger) return;
+
+    if (nextEp && nextEpCard) {
+      btnSkipSeg?.classList.add("hidden");
+      if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
+      webNextEpSec = 10;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+      nextEpCard.classList.remove("hidden");
+      cancelWebNextEpCountdown();
+      webNextEpTimer = setInterval(() => {
+        webNextEpSec -= 1;
+        if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+        if (webNextEpSec <= 0) {
+          cancelWebNextEpCountdown();
+          nextEpCard.classList.add("hidden");
+          btnNextEpisode.click();
+        }
+      }, 1000);
+    } else {
+      showWebEndSuggestions();
+    }
+  }
+  btnSkipSeg?.addEventListener("click", () => {
+    const id = btnSkipSeg.dataset.segId;
+    const target = parseFloat(btnSkipSeg.dataset.segEnd || "0");
+    if (id) webDismissedSkipIds.add(id);
+    btnSkipSeg.classList.add("hidden");
+    if (Number.isFinite(target) && target > 0) {
+      if (typeof seekToRealTime === "function") seekToRealTime(target);
+      else videoEl.currentTime = target;
+    }
+  });
+  document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
+    cancelWebNextEpCountdown();
+    nextEpCard?.classList.add("hidden");
+    btnNextEpisode.click();
+  });
+  document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
+    cancelWebNextEpCountdown();
+    webEndDismissed = true;
+    nextEpCard?.classList.add("hidden");
+  });
+  document.getElementById("btn-end-credits")?.addEventListener("click", () => {
+    webEndDismissed = true;
+    endSugOverlay?.classList.add("hidden");
+  });
+  document.getElementById("btn-end-close")?.addEventListener("click", () => closePlayer());
+  document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
+  document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
+  videoEl.addEventListener("ended", () => {
+    evaluateWebSkipAndEndOverlays(realDuration(), Math.max(realDuration(), 180), true);
+  });
 
   applySubtitleBannerSize();
   updateVoiceOverSeekButtons();

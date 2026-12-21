@@ -204,17 +204,24 @@ struct HomeView: View {
                                 }
                             }
 
-                            // Catalogues
-                            ForEach(appState.homeRows) { row in
+                            // Ligne personnalisée « Sélectionné pour vous » (alimentée par vos J'aime / J'aime pas)
+                            if !appState.recommendedForYou.isEmpty {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Text(row.title)
-                                        .font(.headline)
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal)
+                                    HStack(spacing: 8) {
+                                        Text(appState.contentRatings.values.contains(where: { $0.rating == .liked })
+                                             ? "Sélectionné pour vous"
+                                             : "Suggestions pour vous")
+                                            .font(.headline)
+                                            .foregroundStyle(.white)
+                                        Image(systemName: "sparkles")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    }
+                                    .padding(.horizontal)
 
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         LazyHStack(alignment: .top, spacing: rowSpacing) {
-                                            ForEach(row.items, id: \.uniqueKey) { item in
+                                            ForEach(appState.recommendedForYou, id: \.uniqueKey) { item in
                                                 NavigationLink(destination: DetailView(preview: item)) {
                                                     PosterCardView(item: item)
                                                 }
@@ -226,6 +233,35 @@ struct HomeView: View {
                                             }
                                         }
                                         .padding(.horizontal)
+                                    }
+                                }
+                            }
+
+                            // Catalogues (les titres dislikés sont masqués des suggestions)
+                            ForEach(appState.homeRows) { row in
+                                let visibleItems = row.items.filter { !appState.isDisliked($0) }
+                                if !visibleItems.isEmpty {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(row.title)
+                                            .font(.headline)
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal)
+
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            LazyHStack(alignment: .top, spacing: rowSpacing) {
+                                                ForEach(visibleItems, id: \.uniqueKey) { item in
+                                                    NavigationLink(destination: DetailView(preview: item)) {
+                                                        PosterCardView(item: item)
+                                                    }
+                                                    #if os(tvOS)
+                                                    .buttonStyle(.card)
+                                                    #else
+                                                    .buttonStyle(.plain)
+                                                    #endif
+                                                }
+                                            }
+                                            .padding(.horizontal)
+                                        }
                                     }
                                 }
                             }

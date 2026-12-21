@@ -15,6 +15,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var isPlaying: Bool = false
     @Published var isBuffering: Bool = true
     @Published var didFail: Bool = false
+    @Published var didReachEnd: Bool = false
     @Published var currentTimeSeconds: Double = 0
     @Published var durationSeconds: Double = 0
     @Published var audioTracks: [MediaTrackOption] = []
@@ -24,6 +25,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     @Published var currentEmbeddedSubId: Int32 = -1
     @Published var currentEmbeddedSubName: String = ""
     @Published var isHeadphoneOutputActive: Bool = AudioOutputRouteHelper.isHeadphoneRoute()
+    @Published var chapterSkipSegments: [SkipSegment] = []
 
     var onTimeUpdate: ((Double, Double, Bool) -> Void)?
     /// Appelé dès que les pistes audio du fichier sont découvertes : indique le mode effectivement appliqué (`vf` si piste FR trouvée, sinon `vostfr`).
@@ -81,6 +83,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         mediaPlayer.delegate = self
         mediaPlayer.stop()
         didFail = false
+        didReachEnd = false
         isBuffering = true
         isPlaying = false
         currentTimeSeconds = 0
@@ -90,6 +93,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         currentAudioTrackName = ""
         embeddedSubtitleTracks = []
         currentEmbeddedSubName = ""
+        chapterSkipSegments = []
         pendingSeekSeconds = startAtSeconds
         hasAppliedInitialTrackPrefs = false
         self.desiredLanguageMode = languageMode
@@ -301,6 +305,35 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             }
             onInitialLanguageApplied?(appliedMode)
         }
+
+        if chapterSkipSegments.isEmpty {
+            extractMKVChapterSegments()
+        }
+    }
+
+    /// Extrait automatiquement les chapitres MKV (Opening, Intro, Recap, Ending, Credits) via VLCKit.
+    private func extractMKVChapterSegments() {
+        let titleIdx = mediaPlayer.currentTitleIndex
+        guard titleIdx >= 0 else { return }
+        let rawChapters = mediaPlayer.chapterDescriptionsOfTitle(titleIdx)
+        guard !rawChapters.isEmpty else { return }
+        let totalDur = durationSeconds > 0 ? durationSeconds : Double(mediaPlayer.media?.length.intValue ?? 0) / 1000.0
+        var extracted: [SkipSegment] = []
+        for entry in rawChapters {
+            guard let dict = entry as? [String: Any] else { continue }
+            let name = (dict[VLCChapterDescriptionName] as? String) ?? ""
+            let startMs = (dict[VLCChapterDescriptionTimeOffset] as? NSNumber)?.doubleValue ?? -1
+            let durMs = (dict[VLCChapterDescriptionDuration] as? NSNumber)?.doubleValue ?? 0
+            guard startMs >= 0, durMs > 4000 else { continue }
+            let startSec = startMs / 1000.0
+            let endSec = (startMs + durMs) / 1000.0
+            if let kind = SkipSegmentService.classifyChapterName(name, startSeconds: startSec, durationSeconds: totalDur) {
+                extracted.append(SkipSegment(kind: kind, startSeconds: startSec, endSeconds: endSec, source: "mkv_chapter"))
+            }
+        }
+        if !extracted.isEmpty {
+            chapterSkipSegments = extracted.sorted { $0.startSeconds < $1.startSeconds }
+        }
     }
 
     private func isFrenchTrackName(_ name: String) -> Bool {
@@ -338,7 +371,13 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
                 self.isBuffering = false
                 self.isPlaying = false
                 self.didFail = true
-            case .paused, .stopped, .ended:
+            case .ended:
+                self.isBuffering = false
+                self.didReachEnd = true
+                if !withinUserGrace {
+                    self.isPlaying = false
+                }
+            case .paused, .stopped:
                 self.isBuffering = false
                 if !withinUserGrace {
                     self.isPlaying = false

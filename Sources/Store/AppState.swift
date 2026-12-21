@@ -4,6 +4,22 @@ import SwiftUI
 import TVServices
 #endif
 
+enum ContentRating: String, Codable, Equatable {
+    case liked = "liked"
+    case disliked = "disliked"
+}
+
+struct RatedContentEntry: Codable, Equatable, Identifiable {
+    var id: String { key }
+    let key: String
+    let itemId: String
+    let type: String
+    let name: String
+    let genres: [String]
+    let rating: ContentRating
+    let updatedAt: Date
+}
+
 enum HeadphoneAudioMode: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case always = "always"
@@ -68,6 +84,8 @@ final class AppState: ObservableObject {
     @Published var favorites: [MetaPreview] = []
     @Published var watchHistory: [WatchProgress] = []
     @Published var recentSearches: [String] = []
+    @Published var contentRatings: [String: RatedContentEntry] = [:]
+    @Published var recommendedForYou: [MetaPreview] = []
 
     @Published var playIntroOnLaunch: Bool = true
     @Published var introSoundMode: IntroSoundMode = .custom
@@ -110,6 +128,7 @@ final class AppState: ObservableObject {
     private let activeKey = "notflix_apple_active_profile_v1"
     private let favsKey = "notflix_apple_favorites_v1"
     private let historyKey = "notflix_apple_history_v1"
+    private let ratingsKey = "pinceflix_content_ratings_v1"
     private let globalTmdbKey = "notflix_apple_global_tmdb_v1"
     private let traktClientIdKey = "pinceflix_trakt_client_id_v1"
     private let traktClientSecretKey = "pinceflix_trakt_client_secret_v1"
@@ -159,6 +178,11 @@ final class AppState: ObservableObject {
         return "\(favsKey)_\(id.uuidString)"
     }
 
+    private func scopedRatingsKey(for profileId: UUID?) -> String {
+        guard let id = profileId else { return ratingsKey }
+        return "\(ratingsKey)_\(id.uuidString)"
+    }
+
     private func loadProfileScopedData(for profileId: UUID?) {
         let hKey = scopedHistoryKey(for: profileId)
         if let data = UserDefaults.standard.data(forKey: hKey),
@@ -188,6 +212,15 @@ final class AppState: ObservableObject {
 
         traktUsername = TrackerSyncService.shared.loadTraktSession(profileId: profileId)?.username
         simklUsername = TrackerSyncService.shared.loadSimklSession(profileId: profileId)?.username
+
+        let rKey = scopedRatingsKey(for: profileId)
+        if let data = UserDefaults.standard.data(forKey: rKey),
+           let decoded = try? JSONDecoder().decode([String: RatedContentEntry].self, from: data) {
+            contentRatings = decoded
+        } else {
+            contentRatings = [:]
+        }
+        recommendedForYou = []
     }
 
     var continueWatchingItems: [WatchProgress] {
@@ -323,7 +356,150 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(watchHistory) {
             UserDefaults.standard.set(data, forKey: scopedHistoryKey(for: activeProfileId))
         }
+        if let data = try? JSONEncoder().encode(contentRatings) {
+            UserDefaults.standard.set(data, forKey: scopedRatingsKey(for: activeProfileId))
+        }
         UserDefaults.standard.set(recentSearches, forKey: searchesKey)
+    }
+
+    // MARK: - Système J'aime / Je n'aime pas & Algorithme de sélection personnalisé
+
+    func rating(for item: MetaPreview) -> ContentRating? {
+        contentRatings[item.uniqueKey]?.rating
+    }
+
+    func isLiked(_ item: MetaPreview) -> Bool {
+        contentRatings[item.uniqueKey]?.rating == .liked
+    }
+
+    func isDisliked(_ item: MetaPreview) -> Bool {
+        contentRatings[item.uniqueKey]?.rating == .disliked
+    }
+
+    func setRating(_ newRating: ContentRating, for item: MetaPreview) {
+        let key = item.uniqueKey
+        if contentRatings[key]?.rating == newRating {
+            contentRatings.removeValue(forKey: key)
+        } else {
+            let normGenres = (StremioClient.translateGenres(item.genres) ?? item.genres ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+            contentRatings[key] = RatedContentEntry(
+                key: key,
+                itemId: item.id,
+                type: item.type,
+                name: item.name,
+                genres: normGenres,
+                rating: newRating,
+                updatedAt: Date()
+            )
+        }
+        persist()
+        Task { await refreshPersonalizedRecommendations() }
+    }
+
+    /// Calcule les poids d'affinité par genre à partir des J'aime (+3,5), Je n'aime pas (-4,0), Ma liste (+1,5) et historique (+1,0).
+    func genreAffinityWeights() -> [String: Double] {
+        var weights: [String: Double] = [:]
+        func add(_ genres: [String]?, delta: Double) {
+            let translated = StremioClient.translateGenres(genres) ?? genres ?? []
+            for raw in translated {
+                let g = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !g.isEmpty else { continue }
+                weights[g, default: 0] += delta
+            }
+        }
+        for entry in contentRatings.values {
+            let delta: Double = (entry.rating == .liked) ? 3.5 : -4.0
+            for g in entry.genres {
+                weights[g, default: 0] += delta
+            }
+        }
+        for fav in favorites { add(fav.genres, delta: 1.5) }
+        for h in watchHistory { add(h.item.genres, delta: 1.0) }
+        return weights
+    }
+
+    /// Score personnalisé d'un film ou d'une série (exclut fortement les titres dislikés).
+    func tasteScore(for item: MetaPreview, weights: [String: Double]? = nil) -> Double {
+        if let existing = contentRatings[item.uniqueKey] {
+            if existing.rating == .disliked { return -1000.0 }
+            if existing.rating == .liked { return 20.0 }
+        }
+        let w = weights ?? genreAffinityWeights()
+        var score: Double = 0
+        let translated = StremioClient.translateGenres(item.genres) ?? item.genres ?? []
+        for raw in translated {
+            let g = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            score += w[g] ?? 0
+        }
+        if let rStr = item.imdbRating, let r = Double(rStr) {
+            score += (r - 6.0) * 0.7
+        }
+        return score
+    }
+
+    /// Trie une liste de candidats selon les goûts du profil en masquant tout titre disliké.
+    func rankByUserTaste(_ items: [MetaPreview], excludingKeys: Set<String> = []) -> [MetaPreview] {
+        let weights = genreAffinityWeights()
+        var seen = Set<String>()
+        let filtered = items.filter { item in
+            guard !excludingKeys.contains(item.uniqueKey) else { return false }
+            guard !isDisliked(item) else { return false }
+            return seen.insert(item.uniqueKey).inserted
+        }
+        return filtered.sorted { tasteScore(for: $0, weights: weights) > tasteScore(for: $1, weights: weights) }
+    }
+
+    /// Met à jour la rangée « Sélectionné pour vous » sur l'Accueil en combinant recommandations TMDB des titres aimés + tri par affinité.
+    func refreshPersonalizedRecommendations() async {
+        let apiKey = effectiveTmdbApiKey
+        let likedEntries = contentRatings.values
+            .filter { $0.rating == .liked }
+            .sorted { $0.updatedAt > $1.updatedAt }
+
+        var seeds: [MetaPreview] = []
+        for entry in likedEntries.prefix(3) {
+            seeds.append(MetaPreview(
+                id: entry.itemId,
+                type: entry.type,
+                name: entry.name,
+                poster: nil,
+                background: nil,
+                description: nil,
+                releaseInfo: nil,
+                imdbRating: nil,
+                genres: entry.genres
+            ))
+        }
+        if seeds.isEmpty {
+            seeds = Array((favorites.prefix(2) + watchHistory.prefix(2).map(\.item)).prefix(3))
+        }
+
+        var tmdbCandidates: [MetaPreview] = []
+        if !seeds.isEmpty {
+            tmdbCandidates = await withTaskGroup(of: [MetaPreview].self) { group in
+                for s in seeds {
+                    group.addTask {
+                        await StremioClient.shared.fetchRecommendations(for: s, apiKey: apiKey)
+                    }
+                }
+                var out: [MetaPreview] = []
+                for await batch in group { out.append(contentsOf: batch) }
+                return out
+            }
+        }
+
+        var excluded = Set<String>()
+        for entry in contentRatings.values { excluded.insert(entry.key) }
+        for h in watchHistory { excluded.insert(h.item.uniqueKey) }
+
+        let catalogPool = homeRows.flatMap(\.items)
+        let combined = tmdbCandidates + catalogPool
+        let ranked = rankByUserTaste(combined, excludingKeys: excluded)
+        if !ranked.isEmpty {
+            recommendedForYou = Array(ranked.prefix(18))
+        }
     }
 
     /// Met à jour instantanément une fiche de l'historique dès que DetailView a chargé son titre/affiche réels.
@@ -1447,6 +1623,7 @@ final class AppState: ObservableObject {
             if simklUsername != nil {
                 await syncWithSimkl()
             }
+            await refreshPersonalizedRecommendations()
         } catch {
             if gen == refreshHomeGeneration {
                 self.errorMessage = error.localizedDescription

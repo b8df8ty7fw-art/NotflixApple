@@ -256,6 +256,37 @@ struct RandomPickerView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
                             .buttonStyle(.card)
+
+                            Button {
+                                appState.setRating(.liked, for: item)
+                            } label: {
+                                Image(systemName: appState.isLiked(item) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                    .font(.headline.bold())
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 16)
+                                    .background(appState.isLiked(item) ? Color.green.opacity(0.85) : Color.white.opacity(0.16))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.card)
+                            .accessibilityLabel(appState.isLiked(item) ? "Retirer J'aime" : "J'aime ce titre")
+
+                            Button {
+                                appState.setRating(.disliked, for: item)
+                                if appState.isDisliked(item) {
+                                    Task { await rollRandom() }
+                                }
+                            } label: {
+                                Image(systemName: appState.isDisliked(item) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                                    .font(.headline.bold())
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 16)
+                                    .background(appState.isDisliked(item) ? Color.red.opacity(0.85) : Color.white.opacity(0.16))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.card)
+                            .accessibilityLabel("Je n'aime pas, passer à une autre proposition")
                         }
                     } else {
                         Spacer()
@@ -389,6 +420,37 @@ struct RandomPickerView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
+
+                            Button {
+                                appState.setRating(.liked, for: item)
+                            } label: {
+                                Image(systemName: appState.isLiked(item) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                    .font(.subheadline.bold())
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                                    .background(appState.isLiked(item) ? Color.green.opacity(0.85) : Color.white.opacity(0.16))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(appState.isLiked(item) ? "Retirer J'aime" : "J'aime ce titre")
+
+                            Button {
+                                appState.setRating(.disliked, for: item)
+                                if appState.isDisliked(item) {
+                                    Task { await rollRandom() }
+                                }
+                            } label: {
+                                Image(systemName: appState.isDisliked(item) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                                    .font(.subheadline.bold())
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                                    .background(appState.isDisliked(item) ? Color.red.opacity(0.85) : Color.white.opacity(0.16))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Je n'aime pas, passer à une autre proposition")
                         }
                     } else {
                         Spacer()
@@ -447,10 +509,13 @@ struct RandomPickerView: View {
             }
         }()
 
-        // Exclure Ma liste, l'historique, les derniers tirages ET les titres de l'accueil pour une vraie découverte !
+        // Exclure Ma liste, l'historique, les derniers tirages, TOUS les titres dislikés, ET les titres de l'accueil pour une vraie découverte !
         var hardExcluded = Set(recentKeys)
         for fav in appState.favorites { hardExcluded.insert(fav.uniqueKey) }
         for hist in appState.watchHistory { hardExcluded.insert(hist.item.uniqueKey) }
+        for entry in appState.contentRatings.values where entry.rating == .disliked {
+            hardExcluded.insert(entry.key)
+        }
         let homeKeys = Set(appState.homeRows.flatMap(\.items).map(\.uniqueKey))
 
         let discovered = await StremioClient.shared.fetchRandomDiscovery(
@@ -468,15 +533,25 @@ struct RandomPickerView: View {
                 let isSeries = item.type == "series" || item.type == "anime"
                 if targetType == "movie" && isSeries { return false }
                 if targetType == "series" && !isSeries { return false }
-                return !recentKeys.contains(item.uniqueKey)
+                return !recentKeys.contains(item.uniqueKey) && !appState.isDisliked(item)
             }
         }
         if pool.isEmpty {
             recentKeys = []
-            pool = discovered.isEmpty ? appState.homeRows.flatMap(\.items) : discovered
+            pool = (discovered.isEmpty ? appState.homeRows.flatMap(\.items) : discovered).filter { !appState.isDisliked($0) }
         }
 
-        if let rawChoice = pool.randomElement() {
+        // Pondération intelligente selon vos J'aime / J'aime pas (70 % affinité goûts + 30 % découverte pure)
+        let weights = appState.genreAffinityWeights()
+        let rawChoice: MetaPreview?
+        if !weights.isEmpty && Double.random(in: 0...1) < 0.70 {
+            let topRanked = pool.sorted { appState.tasteScore(for: $0, weights: weights) > appState.tasteScore(for: $1, weights: weights) }
+            rawChoice = Array(topRanked.prefix(max(1, min(6, topRanked.count)))).randomElement()
+        } else {
+            rawChoice = pool.randomElement()
+        }
+
+        if let rawChoice {
             // Enrichir systématiquement en français (titre + synopsis + genres FR) avant affichage !
             let frenchChoice = await StremioClient.shared.enrichPreviewFrench(
                 rawChoice,
