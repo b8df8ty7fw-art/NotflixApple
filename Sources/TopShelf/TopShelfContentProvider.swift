@@ -17,6 +17,7 @@ private struct TopShelfEntry: Codable {
 }
 
 private struct TopShelfPayload: Codable {
+    let profileName: String?
     let history: [TopShelfEntry]
     let featured: [TopShelfEntry]
 }
@@ -36,16 +37,20 @@ private struct FallbackMeta: Decodable {
     let genres: [String]?
 }
 
-@objc(TopShelfContentProvider)
+/// IMPORTANT : NE PAS mettre `@objc(TopShelfContentProvider)` ici !
+/// Info.plist déclare `$(PRODUCT_MODULE_NAME).TopShelfContentProvider` (`TopShelf.TopShelfContentProvider`),
+/// ce qui correspond au nom Swift natif de la classe (sans renommage `@objc` nu).
 final class TopShelfContentProvider: TVTopShelfContentProvider {
     private let baseAppGroup = "group.com.yanis.notflix.tvos"
+    private let cacheFileName = "topshelf_cache.json"
+    private let defaultsPayloadKey = "pinceflix_topshelf_payload_v2"
 
     override func loadTopShelfContent() async -> (any TVTopShelfContent)? {
         let payload = loadCachedPayload()
         var entries: [TopShelfEntry] = []
 
         if let payload {
-            // Priorité absolue à l'historique « Reprendre la lecture » lorsqu'il est disponible
+            // Priorité absolue à « Reprendre » du profil principal Yanis uniquement
             entries.append(contentsOf: payload.history.prefix(6))
             let seen = Set(entries.map { "\($0.type):\($0.id)" })
             for item in payload.featured where !seen.contains("\(item.type):\(item.id)") {
@@ -54,9 +59,14 @@ final class TopShelfContentProvider: TVTopShelfContentProvider {
             }
         }
 
-        // Si aucun cache n'a encore été écrit (premier démarrage), charge dynamiquement les tendances films/séries
-        if entries.isEmpty {
-            entries = await fetchLiveFallbackFeatured()
+        // Si le cache ne contient pas encore d'éléments « À l'affiche » (1er lancement), charger en direct en français !
+        if entries.count < 4 {
+            let live = await fetchLiveFallbackFeatured()
+            let seen = Set(entries.map { "\($0.type):\($0.id)" })
+            for item in live where !seen.contains("\(item.type):\(item.id)") {
+                entries.append(item)
+                if entries.count >= 12 { break }
+            }
         }
 
         let carouselItems: [TVTopShelfCarouselItem] = entries.compactMap { entry in
@@ -68,24 +78,63 @@ final class TopShelfContentProvider: TVTopShelfContentProvider {
     }
 
     private func loadCachedPayload() -> TopShelfPayload? {
-        guard let url = sharedCacheURL(),
-              let data = try? Data(contentsOf: url) else {
-            return nil
-        }
-        return try? JSONDecoder().decode(TopShelfPayload.self, from: data)
-    }
+        let groups = resolveCandidateAppGroups()
 
-    private func sharedCacheURL() -> URL? {
-        var candidates: [String] = [baseAppGroup]
-        if let custom = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String, !custom.isEmpty {
-            candidates.insert(custom, at: 0)
-        }
-        for group in candidates {
+        // 1) Fichier JSON dans le conteneur App Group (prioritaire)
+        for group in groups {
             if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
-                return dir.appendingPathComponent("topshelf_cache.json")
+                let fileURL = dir.appendingPathComponent(cacheFileName)
+                if let data = try? Data(contentsOf: fileURL),
+                   let decoded = try? JSONDecoder().decode(TopShelfPayload.self, from: data) {
+                    return decoded
+                }
+            }
+        }
+
+        // 2) Repli UserDefaults(suiteName:) pour le même App Group signé
+        for group in groups {
+            if let ud = UserDefaults(suiteName: group),
+               let data = ud.data(forKey: defaultsPayloadKey),
+               let decoded = try? JSONDecoder().decode(TopShelfPayload.self, from: data) {
+                return decoded
             }
         }
         return nil
+    }
+
+    /// Résout dynamiquement l'App Group réel signé par Xcode ou `atvloadly`/`plumesign` (avec suffixe TeamID).
+    private func resolveCandidateAppGroups() -> [String] {
+        var result: [String] = []
+        func appendUnique(_ g: String?) {
+            guard let clean = g?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !clean.isEmpty,
+                  !result.contains(clean) else { return }
+            result.append(clean)
+        }
+
+        // 1) Lire directement `com.apple.security.application-groups` depuis embedded.mobileprovision
+        if let provURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let raw = try? Data(contentsOf: provURL),
+           let start = raw.range(of: Data("<plist".utf8)),
+           let end = raw.range(of: Data("</plist>".utf8), in: start.lowerBound..<raw.endIndex) {
+            let plistData = raw[start.lowerBound..<end.upperBound]
+            if let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+               let ents = plist["Entitlements"] as? [String: Any],
+               let groups = ents["com.apple.security.application-groups"] as? [String] {
+                for g in groups { appendUnique(g) }
+            }
+        }
+
+        // 2) Dériver `group.<mainBundleId>` (ex. `com.yanis.notflix.tvos.8ZLDZAT9B7.TopShelf` -> `group.com.yanis.notflix.tvos.8ZLDZAT9B7`)
+        if let bid = Bundle.main.bundleIdentifier {
+            let mainBid = bid.hasSuffix(".TopShelf") ? String(bid.dropLast(".TopShelf".count)) : bid
+            appendUnique("group.\(mainBid)")
+        }
+
+        // 3) Info.plist éventuel + App Group de base
+        appendUnique(Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String)
+        appendUnique(baseAppGroup)
+        return result
     }
 
     private func makeCarouselItem(from entry: TopShelfEntry) -> TVTopShelfCarouselItem? {
@@ -102,9 +151,11 @@ final class TopShelfContentProvider: TVTopShelfContentProvider {
             item.setImageURL(imgURL, for: .screenScale2x)
         }
 
+        // Clic sur « Regarder / Reprendre » -> lance directement sous le profil principal Yanis
         if let playURL = makeDeepLinkURL(action: "play", entry: entry) {
             item.playAction = TVTopShelfAction(url: playURL)
         }
+        // Clic sur la fiche / « Infos » -> ouvre la fiche directement sous le profil principal Yanis
         if let openURL = makeDeepLinkURL(action: "open", entry: entry) {
             item.displayAction = TVTopShelfAction(url: openURL)
         }
@@ -118,7 +169,8 @@ final class TopShelfContentProvider: TVTopShelfContentProvider {
         var query: [URLQueryItem] = [
             URLQueryItem(name: "type", value: entry.type),
             URLQueryItem(name: "id", value: entry.id),
-            URLQueryItem(name: "name", value: entry.name)
+            URLQueryItem(name: "name", value: entry.name),
+            URLQueryItem(name: "profile", value: "primary")
         ]
         if let ep = entry.episodeId, !ep.isEmpty {
             query.append(URLQueryItem(name: "ep", value: ep))
@@ -134,19 +186,30 @@ final class TopShelfContentProvider: TVTopShelfContentProvider {
     }
 
     private func fetchLiveFallbackFeatured() async -> [TopShelfEntry] {
-        async let movies = fetchCinemeta(type: "movie")
-        async let series = fetchCinemeta(type: "series")
-        let (m, s) = await (movies, series)
+        async let frMovies = fetchCatalog(
+            urlStr: "https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D/catalog/movie/tmdb.trending.json",
+            type: "movie"
+        )
+        async let frSeries = fetchCatalog(
+            urlStr: "https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D/catalog/series/tmdb.trending.json",
+            type: "series"
+        )
+        let (tm, ts) = await (frMovies, frSeries)
+        var m = tm
+        var s = ts
+        if m.isEmpty { m = await fetchCatalog(urlStr: "https://v3-cinemeta.strem.io/catalog/movie/top.json", type: "movie") }
+        if s.isEmpty { s = await fetchCatalog(urlStr: "https://v3-cinemeta.strem.io/catalog/series/top.json", type: "series") }
+
         var merged: [TopShelfEntry] = []
-        for i in 0..<5 {
+        for i in 0..<6 {
             if i < m.count { merged.append(m[i]) }
             if i < s.count { merged.append(s[i]) }
         }
         return merged
     }
 
-    private func fetchCinemeta(type: String) async -> [TopShelfEntry] {
-        guard let url = URL(string: "https://v3-cinemeta.strem.io/catalog/\(type)/top.json") else { return [] }
+    private func fetchCatalog(urlStr: String, type: String) async -> [TopShelfEntry] {
+        guard let url = URL(string: urlStr) else { return [] }
         var req = URLRequest(url: url)
         req.timeoutInterval = 8
         guard let (data, _) = try? await URLSession.shared.data(for: req),

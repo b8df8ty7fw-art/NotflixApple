@@ -299,6 +299,7 @@ final class AppState: ObservableObject {
             headphoneAudioMode = hp
         }
         nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
+        syncTopShelfCache()
     }
 
     func saveAccessibilitySettings() {
@@ -676,19 +677,81 @@ final class AppState: ObservableObject {
         returnToHomeTrigger &+= 1
     }
 
+    /// Profil principal dédié au Top Shelf Apple TV (toujours Yanis / profil #1, jamais les autres profils).
+    var primaryTopShelfProfile: AddonProfile? {
+        profiles.first(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Yanis") == .orderedSame })
+            ?? profiles.first(where: { $0.nuvioProfileIndex == 1 })
+            ?? profiles.first
+    }
+
+    /// Résout dynamiquement les App Groups signés (lit `embedded.mobileprovision` pour supporter `atvloadly`/`plumesign`).
+    private func resolveTopShelfAppGroups() -> [String] {
+        var result: [String] = []
+        func appendUnique(_ g: String?) {
+            guard let clean = g?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !clean.isEmpty,
+                  !result.contains(clean) else { return }
+            result.append(clean)
+        }
+        if let provURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let raw = try? Data(contentsOf: provURL),
+           let start = raw.range(of: Data("<plist".utf8)),
+           let end = raw.range(of: Data("</plist>".utf8), in: start.lowerBound..<raw.endIndex) {
+            let plistData = raw[start.lowerBound..<end.upperBound]
+            if let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+               let ents = plist["Entitlements"] as? [String: Any],
+               let groups = ents["com.apple.security.application-groups"] as? [String] {
+                for g in groups { appendUnique(g) }
+            }
+        }
+        if let bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
+            appendUnique("group.\(bid)")
+        }
+        appendUnique(Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String)
+        appendUnique("group.com.yanis.notflix.tvos")
+        return result
+    }
+
+    private func primaryProfileContinueWatching() -> [WatchProgress] {
+        guard let primary = primaryTopShelfProfile else { return continueWatchingItems }
+        let rawHistory: [WatchProgress]
+        if activeProfileId == primary.id {
+            rawHistory = watchHistory
+        } else if let data = UserDefaults.standard.data(forKey: scopedHistoryKey(for: primary.id)),
+                  let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data) {
+            rawHistory = decoded
+        } else {
+            rawHistory = []
+        }
+        return rawHistory
+            .filter { $0.positionSeconds >= 10 && $0.progressFraction < 0.96 }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
     func handleDeepLink(_ url: URL) {
         guard url.scheme?.lowercased() == "pinceflix",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         let items = comps.queryItems ?? []
-        func val(_ name: String) -> String? { items.first(where: { $0.name == name })?.value }
+        func val(_ k: String) -> String? { items.first(where: { $0.name == k })?.value }
         guard let id = val("id"), !id.isEmpty,
               let type = val("type"), !type.isEmpty else { return }
-
-        let name = val("name") ?? "Contenu"
+        let name = val("name") ?? id
         let ep = val("ep")
         let bg = val("bg")
         let poster = val("poster")
         let autoPlay = (url.host?.lowercased() == "play")
+
+        // Toujours basculer automatiquement sur le profil principal Yanis lors d'un clic depuis le Top Shelf Apple TV !
+        if let primary = primaryTopShelfProfile {
+            if activeProfileId != primary.id {
+                activeProfileId = primary.id
+                loadProfileScopedData(for: primary.id)
+                persist()
+                Task { await refreshHome() }
+            } else if homeRows.isEmpty {
+                Task { await refreshHome() }
+            }
+        }
 
         let existing = watchHistory.first(where: { $0.item.id == id && $0.item.type == type })?.item
             ?? heroSlides.first(where: { $0.item.id == id && $0.item.type == type })?.item
@@ -730,11 +793,16 @@ final class AppState: ObservableObject {
             let progressPercent: Int?
         }
         struct TSPayload: Codable {
+            let profileName: String?
             let history: [TSEntry]
             let featured: [TSEntry]
         }
 
-        let histEntries: [TSEntry] = continueWatchingItems.prefix(8).map { prog in
+        let primary = primaryTopShelfProfile
+        let primaryHistory = primaryProfileContinueWatching()
+        let isPrimaryActive = (primary == nil || activeProfileId == primary?.id)
+
+        let histEntries: [TSEntry] = primaryHistory.prefix(8).map { prog in
             let pct = Int((prog.progressFraction * 100).rounded())
             let epPart = prog.episodeTitle.map { " • \($0)" } ?? ""
             return TSEntry(
@@ -753,37 +821,76 @@ final class AppState: ObservableObject {
             )
         }
 
-        let featEntries: [TSEntry] = heroSlides.prefix(10).map { slide in
-            TSEntry(
-                id: slide.item.id,
-                type: slide.item.type,
-                name: slide.item.name,
-                episodeId: nil,
-                episodeTitle: nil,
-                contextBadge: slide.badge,
-                summary: slide.item.description,
-                backdropURL: slide.item.background ?? slide.item.poster,
-                posterURL: slide.item.poster,
-                genre: slide.item.genres?.prefix(2).joined(separator: " • "),
-                year: slide.item.releaseInfo,
-                progressPercent: nil
-            )
+        var featEntries: [TSEntry] = []
+        if isPrimaryActive && !heroSlides.isEmpty {
+            featEntries = heroSlides.prefix(10).map { slide in
+                TSEntry(
+                    id: slide.item.id,
+                    type: slide.item.type,
+                    name: slide.item.name,
+                    episodeId: nil,
+                    episodeTitle: nil,
+                    contextBadge: slide.badge,
+                    summary: slide.item.description,
+                    backdropURL: slide.item.background ?? slide.item.poster,
+                    posterURL: slide.item.poster,
+                    genre: slide.item.genres?.prefix(2).joined(separator: " • "),
+                    year: slide.item.releaseInfo,
+                    progressPercent: nil
+                )
+            }
+        } else if !heroSlides.isEmpty {
+            featEntries = heroSlides.prefix(10).map { slide in
+                TSEntry(
+                    id: slide.item.id,
+                    type: slide.item.type,
+                    name: slide.item.name,
+                    episodeId: nil,
+                    episodeTitle: nil,
+                    contextBadge: slide.badge,
+                    summary: slide.item.description,
+                    backdropURL: slide.item.background ?? slide.item.poster,
+                    posterURL: slide.item.poster,
+                    genre: slide.item.genres?.prefix(2).joined(separator: " • "),
+                    year: slide.item.releaseInfo,
+                    progressPercent: nil
+                )
+            }
         }
 
-        let payload = TSPayload(history: histEntries, featured: featEntries)
+        let groups = resolveTopShelfAppGroups()
+        // Conserver les précédents films/séries « À l'affiche » si l'accueil n'est pas encore chargé (ex. au boot)
+        if featEntries.isEmpty {
+            for grp in groups {
+                if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: grp),
+                   let prevData = try? Data(contentsOf: dir.appendingPathComponent("topshelf_cache.json")),
+                   let prev = try? JSONDecoder().decode(TSPayload.self, from: prevData),
+                   !prev.featured.isEmpty {
+                    featEntries = prev.featured
+                    break
+                }
+            }
+        }
+
+        let payload = TSPayload(profileName: primary?.name ?? "Yanis", history: histEntries, featured: featEntries)
         guard let data = try? JSONEncoder().encode(payload) else { return }
 
-        var groups = ["group.com.yanis.notflix.tvos"]
-        if let custom = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String, !custom.isEmpty {
-            groups.insert(custom, at: 0)
-        }
+        var wroteAny = false
         for grp in groups {
             if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: grp) {
                 let file = dir.appendingPathComponent("topshelf_cache.json")
-                try? data.write(to: file, options: .atomic)
-                TVTopShelfContentProvider.topShelfContentDidChange()
-                break
+                if (try? data.write(to: file, options: .atomic)) != nil {
+                    wroteAny = true
+                }
             }
+            if let ud = UserDefaults(suiteName: grp) {
+                ud.set(data, forKey: "pinceflix_topshelf_payload_v2")
+                ud.synchronize()
+                wroteAny = true
+            }
+        }
+        if wroteAny {
+            TVTopShelfContentProvider.topShelfContentDidChange()
         }
         #endif
     }

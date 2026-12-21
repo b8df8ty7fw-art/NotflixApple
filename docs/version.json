@@ -1,8 +1,8 @@
 {
-  "version": "3.13.0",
-  "build": 46,
+  "version": "3.14.0",
+  "build": 47,
   "releaseDate": "2026-12-21",
-  "notes": "v3.13.0 : Correspondance universelle VOSTFR (vraie langue originale — japonais pour DBZ/Ippo/animés, coréen, espagnol, français, anglais...) et VF sur toutes les plateformes avec bascule automatique sur un flux MULTI/VOSTFR/VF si la piste manque, plus sélecteur manuel Audio & Sous-titres style Netflix intégré (accessible à tout moment et ouvert automatiquement en secours si la correspondance auto est impossible).",
+  "notes": "v3.14.0 : Activation complète du Top Shelf interactif Apple TV 4K (carrousel plein écran « Reprendre » + « À l'affiche en ce moment » avec lancement direct au clic, strictement verrouillé sur le profil principal Yanis uniquement, résolution dynamique de l'App Group signé par atvloadly/plumesign).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
