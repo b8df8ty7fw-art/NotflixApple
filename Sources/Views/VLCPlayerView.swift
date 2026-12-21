@@ -315,7 +315,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     private func extractMKVChapterSegments() {
         let titleIdx = mediaPlayer.currentTitleIndex
         guard titleIdx >= 0 else { return }
-        let rawChapters = mediaPlayer.chapterDescriptionsOfTitle(titleIdx)
+        let rawChapters = mediaPlayer.chapterDescriptions(ofTitle: titleIdx)
         guard !rawChapters.isEmpty else { return }
         let totalDur = durationSeconds > 0 ? durationSeconds : Double(mediaPlayer.media?.length.intValue ?? 0) / 1000.0
         var extracted: [SkipSegment] = []
