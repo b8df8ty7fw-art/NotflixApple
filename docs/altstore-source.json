@@ -18,11 +18,11 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.11.0",
-          "date": "2026-12-21T02:20:00+01:00",
-          "localizedDescription": "v3.11.0 : Écran de fin d'épisode sans enchaînement auto par défaut (« Lancer l'épisode suivant » ou « Revenir à l'accueil » + option dans les réglages) et refonte complète des Réglages en 6 catégories claires avec guide intégré.",
+          "version": "3.12.0",
+          "date": "2026-12-21T12:55:00+01:00",
+          "localizedDescription": "v3.12.0 : VOSTFR sélectionne désormais la vraie langue originale (ex. Japonais sur Dragon Ball Z et animés, Coréen sur K-dramas, jamais le doublage anglais US si la VO existe).",
           "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
-          "size": 49850000,
+          "size": 49930000,
           "minOSVersion": "17.0"
         }
       ],

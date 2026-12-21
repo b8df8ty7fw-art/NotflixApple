@@ -1,5 +1,8 @@
 package com.pinceflix.app.ui
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +27,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +60,7 @@ fun PosterCard(
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .focusable()
-            .semantics {
+            .clearAndSetSemantics {
                 contentDescription = buildString {
                     append(item.name)
                     if (!subtitleNote.isNullOrBlank()) append(", $subtitleNote")
@@ -138,8 +142,14 @@ fun PosterCard(
 
 @Composable
 fun HomeScreen(appState: AppState) {
+    val context = LocalContext.current
     var heroIdx by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+
+    val isTalkBackActive = remember {
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        am != null && am.isEnabled && (am.isTouchExplorationEnabled || am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_SPOKEN).isNotEmpty())
+    }
 
     LaunchedEffect(appState.activeProfileId) {
         heroIdx = 0
@@ -148,8 +158,9 @@ fun HomeScreen(appState: AppState) {
         }
     }
 
-    LaunchedEffect(appState.heroSlides.size) {
-        if (appState.heroSlides.size > 1) {
+    // Pause la rotation automatique du Hero quand TalkBack est actif (évite de reconstruire l'arbre Accessibilité toutes les 6,5 s sur Chromecast 4K !)
+    LaunchedEffect(appState.heroSlides.size, isTalkBackActive) {
+        if (appState.heroSlides.size > 1 && !isTalkBackActive) {
             while (true) {
                 delay(6500)
                 heroIdx = (heroIdx + 1) % appState.heroSlides.size

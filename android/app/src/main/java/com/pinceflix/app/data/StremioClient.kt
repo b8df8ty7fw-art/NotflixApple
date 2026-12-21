@@ -179,6 +179,7 @@ object StremioClient {
         var release = meta.releaseInfo
         var videos = meta.videos
         var streamId = meta.id
+        var origLang = meta.originalLanguage
 
         // 1. TMDB API FR si clé disponible
         val key = apiKey?.trim()
@@ -215,6 +216,7 @@ object StremioClient {
                     val imdb = d.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
                         ?: d.optString("imdb_id").takeIf { it.startsWith("tt") }
                     if (imdb != null) streamId = imdb
+                    d.optString("original_language").takeIf { it.isNotBlank() }?.let { origLang = it.lowercase() }
                 }
             }
         }
@@ -275,7 +277,8 @@ object StremioClient {
             genres = genres,
             runtime = meta.runtime,
             videos = videos,
-            streamId = streamId
+            streamId = streamId,
+            originalLanguage = origLang
         )
     }
 
@@ -516,7 +519,8 @@ object StremioClient {
                         background = bg,
                         description = o.optString("overview").takeIf { it.isNotBlank() },
                         releaseInfo = rel.takeIf { it.length == 4 },
-                        imdbRating = if (vote > 0) "%.1f".format(vote) else null
+                        imdbRating = if (vote > 0) "%.1f".format(vote) else null,
+                        originalLanguage = o.optString("original_language").takeIf { it.isNotBlank() }?.lowercase()
                     )
                 )
             }

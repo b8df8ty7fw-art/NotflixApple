@@ -170,7 +170,9 @@ class TalkBackSubtitleEngine(private val context: Context) {
 
     fun attachAnnounceView(view: TextView?) {
         announceView = view
-        view?.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+        // CRITIQUE : ACCESSIBILITY_LIVE_REGION_NONE pour éviter la DOUBLE lecture TalkBack !
+        // On passe uniquement par un seul appel ciblé `announceForAccessibility(frenchSpan)`.
+        view?.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
     }
 
     fun isTalkBackRunning(): Boolean {
@@ -267,10 +269,14 @@ class TalkBackSubtitleEngine(private val context: Context) {
         ttsReady = false
     }
 
+    private var lastSpokenNormalized: String = ""
+
     private fun speakUnique(key: String, text: String) {
         val now = System.currentTimeMillis()
-        if (key == lastSpokenKey && (now - lastSpokenAtMs) < 3500L) return
+        val norm = text.trim().lowercase()
+        if ((key == lastSpokenKey || norm == lastSpokenNormalized) && (now - lastSpokenAtMs) < 4000L) return
         lastSpokenKey = key
+        lastSpokenNormalized = norm
         lastSpokenAtMs = now
         speakNow(text)
     }
@@ -284,10 +290,9 @@ class TalkBackSubtitleEngine(private val context: Context) {
             }
             val useTalkBack = (readMode == SubtitleReadMode.TALKBACK) && isTalkBackRunning()
             if (useTalkBack) {
-                // Passage direct sur le vrai TalkBack Android (canal Accessibilité, zéro coupure audio, français forcé !)
+                // UN SEUL appel announceForAccessibility (sans LIVE_REGION_ASSERTIVE sur view.text) = ZERO double lecture !
                 val view = announceView
                 if (view != null) {
-                    view.text = frenchSpan
                     view.announceForAccessibility(frenchSpan)
                 } else if (ttsReady) {
                     speakViaTts(text)

@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.11.0";
+  const APP_VERSION = "3.12.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -297,7 +297,8 @@
             poster: det.poster_path ? `https://image.tmdb.org/t/p/w500${det.poster_path}` : meta.poster,
             background: det.backdrop_path ? `https://image.tmdb.org/t/p/w1280${det.backdrop_path}` : meta.background,
             releaseInfo: (det.release_date || det.first_air_date || "").slice(0, 4) || meta.releaseInfo,
-            streamLookupId: resolvedImdb || meta.id
+            streamLookupId: resolvedImdb || meta.id,
+            originalLanguage: det.original_language || meta.originalLanguage || ""
           };
           tmdbCache.set(cacheKey, patch);
           return Object.assign({}, meta, patch);
@@ -2157,14 +2158,48 @@
     const l = String(label || "").toLowerCase();
     return l.includes("comment") || l.includes("director") || l.includes("réalisateur");
   }
+  function isEnglishAudioLabel(label) {
+    const l = String(label || "").toLowerCase();
+    return /\b(en|eng|english|anglais)\b/.test(l) || l.includes("english") || l.includes("anglais");
+  }
+  function isAsianOriginalAudioLabel(label) {
+    const l = String(label || "").toLowerCase();
+    return /\b(ja|jp|jpn|jap|ko|kor|zh|zho|chi)\b/.test(l) || l.includes("japan") || l.includes("japon") || l.includes("korean") || l.includes("coréen") || l.includes("chinois");
+  }
+  function matchesIsoAudioLabel(iso, label) {
+    const c = String(iso || "").toLowerCase();
+    const l = String(label || "").toLowerCase();
+    if (!c) return false;
+    if (c === "ja" || c === "jpn") return /\b(ja|jp|jpn|jap)\b/.test(l) || l.includes("japan") || l.includes("japon");
+    if (c === "ko" || c === "kor") return /\b(ko|kor)\b/.test(l) || l.includes("korean") || l.includes("coréen");
+    if (c === "zh" || c === "zho") return /\b(zh|zho|chi)\b/.test(l) || l.includes("chinois") || l.includes("chinese");
+    if (c === "es" || c === "spa") return /\b(es|spa)\b/.test(l) || l.includes("spanish") || l.includes("espagnol");
+    if (c === "en" || c === "eng") return isEnglishAudioLabel(l);
+    return l.includes(c);
+  }
+  function pickTrueVoAudioTrack(tracks) {
+    const clean = tracks.filter(t => !isCommentaryAudioLabel(t.label));
+    const pool = clean.length ? clean : tracks;
+    const origLang = String(state.currentPreview?.originalLanguage || "").toLowerCase();
+    const isAnim = state.currentPreview?.type === "anime" || (state.currentPreview?.genres || []).some(g => String(g).toLowerCase().includes("anim"));
+    if (origLang && origLang !== "fr") {
+      const exact = pool.find(t => matchesIsoAudioLabel(origLang, t.label));
+      if (exact) return exact;
+    }
+    const asian = pool.find(t => isAsianOriginalAudioLabel(t.label));
+    if (asian && (isAnim || !origLang)) return asian;
+    if (origLang !== "en") {
+      const nonEn = pool.find(t => !isFrenchAudioLabel(t.label) && !isEnglishAudioLabel(t.label));
+      if (nonEn) return nonEn;
+    }
+    return pool.find(t => !isFrenchAudioLabel(t.label)) || tracks[0];
+  }
   async function applyWebLanguageMode(mode) {
     state.activeLangMode = mode;
     const tracks = state.activeAudioTracks || [];
     const frTrack = tracks.find(t => isFrenchAudioLabel(t.label) && !isCommentaryAudioLabel(t.label))
       || tracks.find(t => isFrenchAudioLabel(t.label));
-    const voTrack = tracks.find(t => !isFrenchAudioLabel(t.label) && !isCommentaryAudioLabel(t.label))
-      || tracks.find(t => !isFrenchAudioLabel(t.label))
-      || tracks[0];
+    const voTrack = pickTrueVoAudioTrack(tracks);
 
     if (mode === "vf") {
       // Couper automatiquement TOUS les sous-titres + VoiceOver en VF

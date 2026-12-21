@@ -117,6 +117,7 @@ struct MetaDetail: Codable, Identifiable {
     let runtime: String?
     let videos: [VideoEpisode]?
     let imdb_id: String?
+    let original_language: String?
 
     init(
         id: String,
@@ -130,7 +131,8 @@ struct MetaDetail: Codable, Identifiable {
         genres: [String]?,
         runtime: String?,
         videos: [VideoEpisode]?,
-        imdb_id: String? = nil
+        imdb_id: String? = nil,
+        original_language: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -144,6 +146,7 @@ struct MetaDetail: Codable, Identifiable {
         self.runtime = runtime
         self.videos = videos
         self.imdb_id = imdb_id
+        self.original_language = original_language
     }
 }
 

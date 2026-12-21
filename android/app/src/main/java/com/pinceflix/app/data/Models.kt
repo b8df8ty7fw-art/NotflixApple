@@ -96,7 +96,8 @@ data class MetaPreview(
     val description: String? = null,
     val releaseInfo: String? = null,
     val imdbRating: String? = null,
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val originalLanguage: String? = null
 ) {
     val uniqueKey: String get() = "$type:$id"
 
@@ -144,7 +145,8 @@ data class MetaDetail(
     val genres: List<String> = emptyList(),
     val runtime: String? = null,
     val videos: List<VideoEpisode> = emptyList(),
-    val streamId: String = id
+    val streamId: String = id,
+    val originalLanguage: String? = null
 ) {
     fun toPreview(): MetaPreview = MetaPreview(
         id = id,
@@ -155,7 +157,8 @@ data class MetaDetail(
         description = description,
         releaseInfo = releaseInfo,
         imdbRating = imdbRating,
-        genres = genres
+        genres = genres,
+        originalLanguage = originalLanguage
     )
 }
 

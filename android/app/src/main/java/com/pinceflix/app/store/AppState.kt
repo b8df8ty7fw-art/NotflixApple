@@ -384,11 +384,13 @@ class AppState(application: Application) : AndroidViewModel(application) {
             }
             manifest = loaded
             val base = StremioClient.baseURL(prof.manifestURL)
-            val visibleCats = loaded.catalogs.filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }.take(16)
+            val maxRows = if (isTV) 10 else 16
+            val maxItems = if (isTV) 15 else 22
+            val visibleCats = loaded.catalogs.filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }.take(maxRows)
             val rows = coroutineScope {
                 visibleCats.mapIndexed { idx, cat ->
                     async {
-                        val metas = StremioClient.fetchCatalog(base, cat.type, cat.id).take(22)
+                        val metas = StremioClient.fetchCatalog(base, cat.type, cat.id).take(maxItems)
                         if (metas.isNotEmpty()) idx to HomeRow(cat.uniqueKey, StremioClient.translateCatalogTitle(cat.name, cat.type), cat.type, metas)
                         else null
                     }
@@ -690,12 +692,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.11.0")
+                    val remoteVer = o.optString("version", "3.12.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.11.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.11.0)."
+                    updateStatus = if (remoteVer != "3.12.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.12.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.11.0 installé."
+                    updateStatus = "Pinceflix v3.12.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."

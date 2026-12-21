@@ -395,7 +395,8 @@ final class StremioClient {
                         genres: (det.genres?.isEmpty == false ? det.genres?.map(\.name) : nil) ?? translatedGenres,
                         runtime: baseDetail.runtime,
                         videos: baseDetail.videos,
-                        imdb_id: resolvedImdb
+                        imdb_id: resolvedImdb,
+                        original_language: det.original_language ?? meta.original_language
                     )
                     return (frDetail, resolvedImdb ?? meta.id, resolvedTmdbId)
                 }
@@ -421,7 +422,8 @@ final class StremioClient {
                     genres: (pub.genres?.isEmpty == false ? Self.translateGenres(pub.genres) : nil) ?? translatedGenres,
                     runtime: baseDetail.runtime ?? pub.runtime,
                     videos: mergedVideos,
-                    imdb_id: pub.imdb_id ?? meta.imdb_id
+                    imdb_id: pub.imdb_id ?? meta.imdb_id,
+                    original_language: pub.original_language ?? meta.original_language
                 )
                 let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
                 let tmdbNum = meta.id.hasPrefix("tmdb:") ? Int(meta.id.dropFirst(5)) : nil
@@ -702,6 +704,7 @@ private struct TMDBDetailResponse: Codable {
     let release_date: String?
     let first_air_date: String?
     let imdb_id: String?
+    let original_language: String?
     let genres: [TMDBGenre]?
     let external_ids: TMDBExternalIds?
 }

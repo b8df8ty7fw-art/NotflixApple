@@ -1,10 +1,15 @@
 package com.pinceflix.app
 
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -39,6 +44,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Optimisation RAM Chromecast 4K / Android TV (2 Go RAM) :
+        // Bitmaps RGB_565 (-50 % RAM), cache mémoire plafonné à 14 % (TV) / 22 % (mobile), zéro crossfade lourd sur TV !
+        val tvMode = appState.isTV
+        Coil.setImageLoader(
+            ImageLoader.Builder(applicationContext)
+                .bitmapConfig(Bitmap.Config.RGB_565)
+                .allowHardware(true)
+                .crossfade(!tvMode)
+                .memoryCache {
+                    MemoryCache.Builder(applicationContext)
+                        .maxSizePercent(if (tvMode) 0.14 else 0.22)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("coil_posters"))
+                        .maxSizeBytes(80L * 1024L * 1024L)
+                        .build()
+                }
+                .build()
+        )
         setContent {
             MaterialTheme(colorScheme = PinceflixDarkScheme) {
                 PinceflixRoot(appState)

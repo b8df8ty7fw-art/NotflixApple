@@ -1,6 +1,7 @@
 package com.pinceflix.app.ui
 
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -29,8 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,14 +42,17 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import coil.Coil
 import com.pinceflix.app.data.*
 import com.pinceflix.app.store.AppState
 import kotlinx.coroutines.delay
@@ -93,6 +96,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     // Skip Intro/Outro (100 % cliquable, ZERO saut auto) + Fin d'épisode + Suggestions fin
     var skipSegments by remember { mutableStateOf<List<SkipSegment>>(emptyList()) }
     var dismissedSkipIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var activeSkipSegment by remember { mutableStateOf<SkipSegment?>(null) }
     var showNextEpOverlay by remember { mutableStateOf(false) }
     var isEpisodeEndedFullScreen by remember { mutableStateOf(false) }
     var dismissedEndCard by remember { mutableStateOf(false) }
@@ -111,16 +115,27 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     val nextEpFocus = remember { FocusRequester() }
 
     val exoPlayer = remember {
+        // Libérer la RAM du cache d'affiches avant d'ouvrir le décodeur 4K (crucial sur Chromecast 4K 2 Go RAM !)
+        try { Coil.imageLoader(context).memoryCache?.clear() } catch (_: Exception) {}
+
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.11.0")
+            .setUserAgent("Pinceflix-Android/3.12.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        // Buffer RAM plafonné à 24 Mo (8s–18s) au lieu de ~200 Mo par défaut :
+        // garde le Chromecast 4K + TalkBack ultra-fluides même en 4K HDR !
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(8_000, 18_000, 1_500, 2_500)
+            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
 
         ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
@@ -150,52 +165,108 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
 
-        fun isFrLang(lang: String?, label: String?): Boolean {
+        fun isFrTrack(lang: String?, label: String?): Boolean {
             val l = (lang ?: "").lowercase()
             val n = (label ?: "").lowercase()
             return l == "fr" || l == "fre" || l == "fra" || l.startsWith("fr-")
                 || n.contains("french") || n.contains("français") || n.contains("francais")
                 || n.contains("vff") || n.contains("vfq") || n.contains("truefrench")
+                || n == "vf" || n.endsWith(" vf") || n.contains("[fr]") || n.contains("(fr)")
+        }
+
+        fun isEnTrack(lang: String?, label: String?): Boolean {
+            val l = (lang ?: "").lowercase()
+            val n = (label ?: "").lowercase()
+            return l == "en" || l == "eng" || l.startsWith("en-")
+                || n.contains("english") || n.contains("anglais") || n.contains("[en]") || n.contains("(en)")
+        }
+
+        fun isCommentaryTrack(label: String?): Boolean {
+            val n = (label ?: "").lowercase()
+            return n.contains("comment") || n.contains("director") || n.contains("réalisateur")
+        }
+
+        fun matchesIsoLang(iso: String, lang: String?, label: String?): Boolean {
+            val code = iso.lowercase().trim()
+            val l = (lang ?: "").lowercase()
+            val n = (label ?: "").lowercase()
+            return when (code) {
+                "ja", "jp", "jpn" -> l == "ja" || l == "jpn" || l == "jap" || l.startsWith("ja-") || n.contains("japan") || n.contains("japon") || n.contains("jpn")
+                "ko", "kor" -> l == "ko" || l == "kor" || l.startsWith("ko-") || n.contains("korean") || n.contains("coréen") || n.contains("coreen")
+                "zh", "zho", "chi" -> l == "zh" || l == "zho" || l == "chi" || l.startsWith("zh-") || n.contains("chinese") || n.contains("chinois") || n.contains("mandarin") || n.contains("cantonese")
+                "es", "spa" -> l == "es" || l == "spa" || l.startsWith("es-") || n.contains("spanish") || n.contains("espagnol") || n.contains("castellano")
+                "de", "deu", "ger" -> l == "de" || l == "deu" || l == "ger" || l.startsWith("de-") || n.contains("german") || n.contains("allemand")
+                "it", "ita" -> l == "it" || l == "ita" || l.startsWith("it-") || n.contains("italian") || n.contains("italien")
+                "pt", "por" -> l == "pt" || l == "por" || l.startsWith("pt-") || n.contains("portug")
+                "ru", "rus" -> l == "ru" || l == "rus" || l.startsWith("ru-") || n.contains("russian") || n.contains("russe")
+                "en", "eng" -> isEnTrack(lang, label)
+                else -> l == code || l.startsWith("$code-") || n.contains(code)
+            }
+        }
+
+        data class AudioCandidate(val group: Tracks.Group, val idx: Int, val lang: String?, val label: String?)
+        val allAudio = audioGroups.flatMap { g ->
+            (0 until g.length).map { i ->
+                val f = g.getTrackFormat(i)
+                AudioCandidate(g, i, f.language, f.label)
+            }
+        }
+        val cleanAudio = allAudio.filterNot { isCommentaryTrack(it.label) }.ifEmpty { allAudio }
+
+        val origLang = request.preview.originalLanguage?.lowercase()?.takeIf { it.isNotBlank() && it != "fr" }
+        val isAnime = request.preview.type.equals("anime", ignoreCase = true) ||
+            request.preview.genres.any { it.contains("anim", ignoreCase = true) }
+
+        fun pickTrueOriginalAudio(): AudioCandidate? {
+            // 1) Correspondance exacte avec la langue originale TMDB (ex. "ja" pour Dragon Ball Z, "ko" pour K-drama, "es", "en"...)
+            if (origLang != null) {
+                cleanAudio.firstOrNull { matchesIsoLang(origLang, it.lang, it.label) }?.let { return it }
+            }
+            // 2) Pour les animés ou MKV multi-audio (FR + EN doublage US + JA original) : privilégier Japonais / Coréen / Chinois avant l'anglais !
+            val asianVO = cleanAudio.firstOrNull {
+                matchesIsoLang("ja", it.lang, it.label) ||
+                    matchesIsoLang("ko", it.lang, it.label) ||
+                    matchesIsoLang("zh", it.lang, it.label)
+            }
+            if (asianVO != null && (isAnime || origLang == null)) return asianVO
+            // 3) Si une autre piste originale non-FR / non-EN existe (ex. Espagnol, Italien, Allemand) et qu'on n'a pas origLang="en", la privilégier
+            if (origLang != "en") {
+                cleanAudio.firstOrNull { !isFrTrack(it.lang, it.label) && !isEnTrack(it.lang, it.label) }?.let { return it }
+            }
+            // 4) Piste anglaise (VO pour films/séries US/UK) puis toute piste non-FR
+            return cleanAudio.firstOrNull { !isFrTrack(it.lang, it.label) } ?: cleanAudio.firstOrNull()
         }
 
         val pb = exoPlayer.trackSelectionParameters.buildUpon()
-        val effectiveMode: PlaybackLanguageMode
+        pb.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        pb.clearOverridesOfType(C.TRACK_TYPE_TEXT)
 
-        if (mode == PlaybackLanguageMode.VF) {
-            val frAudio = audioGroups.firstOrNull { g -> (0 until g.length).any { isFrLang(g.getTrackFormat(it).language, g.getTrackFormat(it).label) } }
-            if (frAudio != null) {
-                pb.setPreferredAudioLanguage("fr")
-                pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                effectiveMode = PlaybackLanguageMode.VF
-            } else {
-                // Pas de piste VF sur cette source -> reste en VOSTFR
-                effectiveMode = PlaybackLanguageMode.VOSTFR
-            }
-        } else {
-            effectiveMode = PlaybackLanguageMode.VOSTFR
-        }
+        val frAudio = cleanAudio.firstOrNull { isFrTrack(it.lang, it.label) }
+        val effectiveMode = if (mode == PlaybackLanguageMode.VF && frAudio != null) PlaybackLanguageMode.VF else PlaybackLanguageMode.VOSTFR
 
-        if (effectiveMode == PlaybackLanguageMode.VF) {
+        if (effectiveMode == PlaybackLanguageMode.VF && frAudio != null) {
+            pb.setOverrideForType(TrackSelectionOverride(frAudio.group.mediaTrackGroup, frAudio.idx))
+            pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             subEngine.isReadingEnabled = false
             subEngine.stopSpeaking()
             currentSubtitleText = ""
-            pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         } else {
-            // Sélectionner la piste audio VO (première non-FR)
-            val voLang = audioGroups.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
-                .firstOrNull { !isFrLang(it.language, it.label) }?.language
-            if (!voLang.isNullOrBlank()) pb.setPreferredAudioLanguage(voLang)
-            // Activer les sous-titres FR intégrés MKV s'il y en a (sauf forcés)
-            val hasFrEmbedded = textGroups.any { g ->
-                (0 until g.length).any { idx ->
-                    val fmt = g.getTrackFormat(idx)
-                    isFrLang(fmt.language, fmt.label) && !(fmt.label ?: "").lowercase().contains("forc")
-                }
+            val vo = pickTrueOriginalAudio()
+            if (vo != null) {
+                pb.setOverrideForType(TrackSelectionOverride(vo.group.mediaTrackGroup, vo.idx))
             }
-            if (hasFrEmbedded) {
+            // Choisir la piste sous-titre FR COMPLÈTE (non forcée, pas "signs/songs") via override explicite
+            data class SubCandidate(val group: Tracks.Group, val idx: Int, val lang: String?, val label: String?)
+            val allSubs = textGroups.flatMap { g -> (0 until g.length).map { i -> val f = g.getTrackFormat(i); SubCandidate(g, i, f.language, f.label) } }
+            val frFullSub = allSubs.firstOrNull {
+                isFrTrack(it.lang, it.label) &&
+                    !(it.label ?: "").lowercase().let { n -> n.contains("forc") || n.contains("sign") || n.contains("song") || n.contains("panneau") }
+            } ?: allSubs.firstOrNull { isFrTrack(it.lang, it.label) }
+
+            if (frFullSub != null) {
                 useExternalSubs = false
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                pb.setPreferredTextLanguage("fr")
+                pb.setOverrideForType(TrackSelectionOverride(frFullSub.group.mediaTrackGroup, frFullSub.idx))
             } else {
                 useExternalSubs = subEngine.externalCuesCount > 0
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -215,11 +286,12 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         activeLangMode = effectiveMode
 
         if (announceToast) {
+            val voName = pickTrueOriginalAudio()?.let { it.label?.takeIf { l -> l.isNotBlank() } ?: it.lang?.uppercase() } ?: "VO"
             showToast(
                 when {
-                    mode == PlaybackLanguageMode.VF && effectiveMode == PlaybackLanguageMode.VOSTFR -> "VOSTFR (aucune piste VF sur cette source)"
+                    mode == PlaybackLanguageMode.VF && effectiveMode == PlaybackLanguageMode.VOSTFR -> "VOSTFR ($voName — aucune piste VF sur cette source)"
                     effectiveMode == PlaybackLanguageMode.VF -> "VF — Français (sous-titres coupés)"
-                    else -> "VOSTFR — VO + Sous-titres FR TalkBack"
+                    else -> "VOSTFR — $voName + Sous-titres FR TalkBack"
                 }
             )
         }
@@ -357,21 +429,43 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         else appState.rankByUserTaste(appState.homeRows.flatMap { it.items }, setOf(request.preview.uniqueKey)).take(8)
     }
 
-    // Boucle haute réactivité 80 ms : synchro sous-titres externes TalkBack + auto-hide HUD 4,5s + détection fin générique
+    // Boucle économe CPU/RAM (optimisée Chromecast 4K + TalkBack !) :
+    // - ZÉRO recomposition Compose quand le HUD est masqué (ne met à jour currentPosMs QUE quand showControls == true, à 1 Hz)
+    // - Met à jour currentSubtitleText et activeSkipSegment UNIQUEMENT quand leur valeur change réellement !
     LaunchedEffect(exoPlayer) {
         var lastSaveAt = System.currentTimeMillis()
+        var lastHudSyncAt = 0L
         while (true) {
-            delay(80)
+            delay(200)
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration.coerceAtLeast(0L)
-            currentPosMs = pos
-            if (dur > 0L) durationMs = dur
+            val now = System.currentTimeMillis()
 
-            if (activeLangMode == PlaybackLanguageMode.VOSTFR && useExternalSubs) {
-                currentSubtitleText = subEngine.resolveExternalSubtitleAt(pos, exoPlayer.isPlaying)
+            if (showControls && now - lastHudSyncAt >= 900L) {
+                lastHudSyncAt = now
+                currentPosMs = pos
+                if (dur > 0L) durationMs = dur
+            } else if (dur > 0L && durationMs == 0L) {
+                durationMs = dur
             }
 
-            val now = System.currentTimeMillis()
+            if (activeLangMode == PlaybackLanguageMode.VOSTFR && useExternalSubs) {
+                val nextSub = subEngine.resolveExternalSubtitleAt(pos, exoPlayer.isPlaying)
+                if (nextSub != currentSubtitleText) {
+                    currentSubtitleText = nextSub
+                }
+            }
+
+            // Bouton cliquable Passer Intro/Récap/Outro : ne recompose QUE sur transition entrée/sortie de segment !
+            val sec = pos / 1000.0
+            val nextSkip = if (showNextEpOverlay || showEndSuggestions || sec < 0.5) null
+            else skipSegments.firstOrNull { seg ->
+                !dismissedSkipIds.contains(seg.id) && sec >= seg.startSeconds && sec < maxOf(seg.startSeconds + 2.0, seg.endSeconds - 1.5)
+            }
+            if (nextSkip?.id != activeSkipSegment?.id) {
+                activeSkipSegment = nextSkip
+            }
+
             if (exoPlayer.isPlaying && now - lastSaveAt >= 10_000L) {
                 lastSaveAt = now
                 persistProgressNow()
@@ -384,7 +478,6 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
             // Détection fin d'épisode / fin de film pendant le générique
             if (!dismissedEndCard && !showNextEpOverlay && !showEndSuggestions && dur > 120_000L) {
-                val sec = pos / 1000.0
                 val durSec = dur / 1000.0
                 val rem = durSec - sec
                 val outro = skipSegments.firstOrNull { it.kind == SkipSegmentKind.OUTRO }
@@ -428,12 +521,11 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
-    val activeSkipSegment = remember(currentPosMs, skipSegments, dismissedSkipIds, showNextEpOverlay, showEndSuggestions) {
-        if (showNextEpOverlay || showEndSuggestions) return@remember null
-        val sec = currentPosMs / 1000.0
-        if (sec < 0.5) return@remember null
-        skipSegments.firstOrNull { seg ->
-            !dismissedSkipIds.contains(seg.id) && sec >= seg.startSeconds && sec < maxOf(seg.startSeconds + 2.0, seg.endSeconds - 1.5)
+    LaunchedEffect(showControls) {
+        if (showControls) {
+            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val d = exoPlayer.duration
+            if (d > 0L) durationMs = d
         }
     }
 
@@ -483,24 +575,26 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 if (!showNextEpOverlay && !showEndSuggestions) showControls = !showControls
             }
     ) {
-        // Surface ExoPlayer plein écran
+        // Surface ExoPlayer plein écran (subtitleView natif MASQUÉ pour éviter le double affichage de sous-titres !)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
                     player = exoPlayer
                     keepScreenOn = true
+                    subtitleView?.visibility = View.GONE
                     layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 }
             },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Vue invisible dédiée à l'annonce TalkBack FR instantanée (ACCESSIBILITY_LIVE_REGION_ASSERTIVE)
+        // Vue invisible dédiée à l'annonce TalkBack FR unique (sans LIVE_REGION_ASSERTIVE -> zéro double lecture !)
         AndroidView(
             factory = { ctx ->
                 TextView(ctx).apply {
                     alpha = 0.01f
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                     layoutParams = FrameLayout.LayoutParams(1, 1)
                     subEngine.attachAnnounceView(this)
                 }
@@ -529,7 +623,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             )
         }
 
-        // Sous-titres visuels haute lisibilité (toujours masqués pour TalkBack car subEngine annonce déjà proprement !)
+        // Sous-titres visuels uniques haute lisibilité (strictement exclus de TalkBack via clearAndSetSemantics -> zéro double lecture !)
         if (currentSubtitleText.isNotEmpty() && activeLangMode == PlaybackLanguageMode.VOSTFR) {
             Text(
                 text = currentSubtitleText,
@@ -539,6 +633,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .clearAndSetSemantics { }
                     .padding(horizontal = 28.dp, vertical = if (showControls) 136.dp else 44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black.copy(alpha = 0.84f))
@@ -547,11 +642,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
 
         // BOUTON STRICTEMENT CLIQUABLE « PASSER L'INTRO / LE RÉCAP / L'OUTRO » (ZÉRO SAUT AUTO !)
-        if (activeSkipSegment != null) {
+        val currentSkip = activeSkipSegment
+        if (currentSkip != null) {
             Button(
                 onClick = {
-                    dismissedSkipIds = dismissedSkipIds + activeSkipSegment.id
-                    val targetMs = (activeSkipSegment.endSeconds * 1000.0).toLong().coerceAtMost((durationMs - 2000L).coerceAtLeast(0L))
+                    dismissedSkipIds = dismissedSkipIds + currentSkip.id
+                    activeSkipSegment = null
+                    val targetMs = (currentSkip.endSeconds * 1000.0).toLong().coerceAtMost((durationMs - 2000L).coerceAtLeast(0L))
                     exoPlayer.seekTo(targetMs)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
@@ -559,7 +656,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     .align(Alignment.BottomEnd)
                     .padding(end = if (appState.isTV) 48.dp else 18.dp, bottom = if (showControls) 150.dp else 56.dp)
             ) {
-                Text(activeSkipSegment.kind.buttonTitle, fontWeight = FontWeight.Bold)
+                Text(currentSkip.kind.buttonTitle, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
                 Icon(Icons.Default.FastForward, contentDescription = null)
             }

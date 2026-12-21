@@ -34,6 +34,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
     private var pendingSeekSeconds: Double = 0
     private var hasAppliedInitialTrackPrefs = false
     private var desiredLanguageMode: PlaybackLanguageMode = .vf
+    private var preferredOriginalLanguage: String? = nil
+    private var isAnimationContent: Bool = false
     private var disableEmbeddedSubsByDefault = true
     private var isShutDown = false
     private var lastPublishedTime: Double = -10
@@ -77,7 +79,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         languageMode: PlaybackLanguageMode = .vf,
         hasExternalSubtitles: Bool = true,
         audioDelayMs: Int = 0,
-        headphoneMode: HeadphoneAudioMode = .auto
+        headphoneMode: HeadphoneAudioMode = .auto,
+        originalLanguage: String? = nil,
+        isAnimation: Bool = false
     ) {
         isShutDown = false
         mediaPlayer.delegate = self
@@ -97,6 +101,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         pendingSeekSeconds = startAtSeconds
         hasAppliedInitialTrackPrefs = false
         self.desiredLanguageMode = languageMode
+        self.preferredOriginalLanguage = originalLanguage?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.isAnimationContent = isAnimation
         self.disableEmbeddedSubsByDefault = hasExternalSubtitles || (languageMode == .vf)
 
         let detectedHeadphones = AudioOutputRouteHelper.isHeadphoneRoute()
@@ -212,18 +218,74 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
             ?? audioTracks.first(where: { isFrenchTrackName($0.name) })
     }
 
-    /// Trouve la piste Version Originale (VO) quelle que soit la langue (japonais, coréen, anglais, espagnol, etc.).
+    /// Trouve la VRAIE piste Version Originale (VO) — ex. Japonais pour un animé comme Dragon Ball Z
+    /// (jamais le doublage anglais US si la piste japonaise / coréenne / originale existe dans le MKV !).
     private func findOriginalAudioTrack() -> MediaTrackOption? {
-        // 1) Toute piste non française qui n'est ni commentaire ni audiodescription
-        if let cleanVO = audioTracks.first(where: { !isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) }) {
+        let clean = audioTracks.filter { !isCommentaryTrack($0.name) }
+        let pool = clean.isEmpty ? audioTracks : clean
+
+        // 1) Correspondance exacte avec la langue originale TMDB (ex. "ja", "ko", "es", "zh", "de", "it", "en")
+        if let orig = preferredOriginalLanguage, !orig.isEmpty, orig != "fr" {
+            if let exact = pool.first(where: { matchesIsoLanguage(orig, trackName: $0.name) }) {
+                return exact
+            }
+        }
+
+        // 2) Pour les animés ou MKV multi-audio (FR + EN doublage + JA/KO/ZH original) :
+        //    privilégier la piste japonaise / coréenne / chinoise AVANT l'anglais !
+        if let asianVO = pool.first(where: {
+            matchesIsoLanguage("ja", trackName: $0.name)
+                || matchesIsoLanguage("ko", trackName: $0.name)
+                || matchesIsoLanguage("zh", trackName: $0.name)
+        }) {
+            if isAnimationContent || preferredOriginalLanguage == nil {
+                return asianVO
+            }
+        }
+
+        // 3) Si une autre langue originale non-FR / non-EN existe (ex. Espagnol, Italien, Allemand) et qu'on n'a pas orig="en"
+        if preferredOriginalLanguage != "en",
+           let nonEnVO = pool.first(where: { !isFrenchTrackName($0.name) && !isEnglishTrackName($0.name) }) {
+            return nonEnVO
+        }
+
+        // 4) Piste anglaise (VO pour films/séries US/UK) puis toute piste non française
+        if let cleanVO = pool.first(where: { !isFrenchTrackName($0.name) }) {
             return cleanVO
         }
-        // 2) Toute piste non française
-        if let anyVO = audioTracks.first(where: { !isFrenchTrackName($0.name) }) {
-            return anyVO
-        }
-        // 3) Repli piste unique
         return audioTracks.first
+    }
+
+    private func isEnglishTrackName(_ name: String) -> Bool {
+        let l = name.lowercased()
+        return l.contains("english") || l.contains("anglais") || l.contains("[en]") || l.contains("(en)")
+            || l == "en" || l == "eng" || l.hasPrefix("en ") || l.hasPrefix("eng ") || l.contains(" eng")
+    }
+
+    private func matchesIsoLanguage(_ iso: String, trackName: String) -> Bool {
+        let l = trackName.lowercased()
+        switch iso {
+        case "ja", "jp", "jpn":
+            return l.contains("japan") || l.contains("japon") || l.contains("jpn") || l.contains("[ja]") || l.contains("(ja)") || l == "ja" || l == "jp"
+        case "ko", "kor":
+            return l.contains("korean") || l.contains("coréen") || l.contains("coreen") || l.contains("kor") || l == "ko"
+        case "zh", "zho", "chi":
+            return l.contains("chinese") || l.contains("chinois") || l.contains("mandarin") || l.contains("cantonese") || l.contains("zho") || l == "zh"
+        case "es", "spa":
+            return l.contains("spanish") || l.contains("espagnol") || l.contains("castellano") || l.contains("spa") || l == "es"
+        case "de", "deu", "ger":
+            return l.contains("german") || l.contains("allemand") || l.contains("deutsch") || l.contains("deu") || l == "de"
+        case "it", "ita":
+            return l.contains("italian") || l.contains("italien") || l.contains("ita") || l == "it"
+        case "pt", "por":
+            return l.contains("portug") || l.contains("por") || l == "pt"
+        case "ru", "rus":
+            return l.contains("russian") || l.contains("russe") || l.contains("rus") || l == "ru"
+        case "en", "eng":
+            return isEnglishTrackName(trackName)
+        default:
+            return l == iso || l.contains("[\(iso)]") || l.contains("(\(iso))") || l.hasPrefix("\(iso) ")
+        }
     }
 
     private func isCommentaryTrack(_ name: String) -> Bool {

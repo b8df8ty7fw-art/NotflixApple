@@ -13,6 +13,8 @@ struct PlaybackRequest: Identifiable {
     let episodeTitle: String?
     let allEpisodes: [VideoEpisode]
     let startAtSeconds: Double
+    var originalLanguage: String? = nil
+    var isAnimation: Bool = false
 }
 
 struct DetailView: View {
@@ -814,6 +816,8 @@ struct DetailView: View {
         } else {
             displayTitle = detail?.name ?? preview.name
         }
+        let genresAll = (detail?.genres ?? preview.genres ?? []).map { $0.lowercased() }
+        let isAnim = preview.type.lowercased() == "anime" || genresAll.contains(where: { $0.contains("anim") })
         activePlayback = PlaybackRequest(
             preview: enrichedPreview,
             streams: list,
@@ -824,7 +828,9 @@ struct DetailView: View {
             episodeId: selectedEpisodeId,
             episodeTitle: currentEpisodeObj?.displayTitle,
             allEpisodes: sortedAllEpisodes,
-            startAtSeconds: resume ? savedResumeSeconds : 0
+            startAtSeconds: resume ? savedResumeSeconds : 0,
+            originalLanguage: detail?.original_language,
+            isAnimation: isAnim
         )
     }
 
@@ -2590,7 +2596,9 @@ struct PlayerScreen: View {
             languageMode: activeLanguageMode,
             hasExternalSubtitles: true,
             audioDelayMs: appState.audioDelayMs,
-            headphoneMode: appState.headphoneAudioMode
+            headphoneMode: appState.headphoneAudioMode,
+            originalLanguage: request.originalLanguage,
+            isAnimation: request.isAnimation
         )
 
         // Toujours pré-indexer les pistes ST du MKV en arrière-plan (pour bascule VF -> VOSTFR instantanée !),
