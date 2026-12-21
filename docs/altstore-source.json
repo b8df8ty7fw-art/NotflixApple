@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.15.0",
-          "date": "2026-12-21T14:40:00+01:00",
-          "localizedDescription": "v3.15.0 : Lecture vocale VoiceOver VOSTFR rétablie sur Apple TV, reprise exacte à la seconde près, calibration synchro multi-appareils Notflix/Nuvio ↔ Pinceflix et support Simkl OAuth 2.0 Device Flow.",
+          "version": "3.16.0",
+          "date": "2026-12-21T15:15:00+01:00",
+          "localizedDescription": "v3.16.0 : Correction définitive de l'écran noir du carrousel Top Shelf Apple TV 4K (Library/Caches/TopShelf + bannières pré-cachées + profil principal Yanis).",
           "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
           "size": 49930000,
           "minOSVersion": "17.0"

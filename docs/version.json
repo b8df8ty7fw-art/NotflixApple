@@ -1,8 +1,8 @@
 {
-  "version": "3.15.0",
-  "build": 48,
+  "version": "3.16.0",
+  "build": 49,
   "releaseDate": "2026-12-21",
-  "notes": "v3.15.0 : Rétablissement lecture vocale VoiceOver FR sur Apple TV en VOSTFR (mixWithOthers tvOS + priorité absolue ST FR complets MKV + annonces immédiates), reprise exacte à la seconde près après avoir quitté un épisode (seek VLCKit vérifié + start-time), calibration complète de la synchronisation multi-appareils Notflix/Nuvio ↔ Pinceflix (ID IMDb canonique tt..., pull auto au premier plan sur Apple TV/Chromecast/iPhone/iPad/Mac/Web) et support Simkl OAuth 2.0 Device Flow (RFC 8628) + repli V1.",
+  "notes": "v3.16.0 : Correction définitive de l'écran noir du carrousel Top Shelf sur Apple TV 4K (stockage tvOS dans Library/Caches/TopShelf, suppression de UserDefaults(suiteName:) qui bloquait cfprefsd, pré-cache local des bannières JPEG pour affichage instantané et bascule sur loadTopShelfContent(completionHandler:) strictement lié au profil principal Yanis).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

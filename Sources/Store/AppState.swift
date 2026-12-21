@@ -920,6 +920,7 @@ final class AppState: ObservableObject {
             let summary: String?
             let backdropURL: String?
             let posterURL: String?
+            let localImageName: String?
             let genre: String?
             let year: String?
             let progressPercent: Int?
@@ -930,13 +931,37 @@ final class AppState: ObservableObject {
             let featured: [TSEntry]
         }
 
+        func topShelfDir() -> URL? {
+            for grp in resolveTopShelfAppGroups() {
+                if let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: grp) {
+                    // CRITIQUE tvOS : écrire UNIQUEMENT dans Library/Caches/TopShelf (la racine échoue sur vrai Apple TV !)
+                    let dir = base.appendingPathComponent("Library/Caches/TopShelf", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    return dir
+                }
+            }
+            return nil
+        }
+
+        func imageFileName(for urlStr: String?) -> String? {
+            guard let urlStr, urlStr.hasPrefix("http") else { return nil }
+            var hash: UInt64 = 1_469_598_103_934_665_603
+            for b in urlStr.utf8 {
+                hash ^= UInt64(b)
+                hash &*= 1_099_511_628_211
+            }
+            return "ts_\(String(hash, radix: 16)).jpg"
+        }
+
+        guard let dir = topShelfDir() else { return }
+
         let primary = primaryTopShelfProfile
         let primaryHistory = primaryProfileContinueWatching()
-        let isPrimaryActive = (primary == nil || activeProfileId == primary?.id)
 
-        let histEntries: [TSEntry] = primaryHistory.prefix(8).map { prog in
+        let histEntries: [TSEntry] = primaryHistory.prefix(6).map { prog in
             let pct = Int((prog.progressFraction * 100).rounded())
             let epPart = prog.episodeTitle.map { " • \($0)" } ?? ""
+            let bg = prog.item.background ?? prog.item.poster
             return TSEntry(
                 id: prog.item.id,
                 type: prog.item.type,
@@ -945,84 +970,83 @@ final class AppState: ObservableObject {
                 episodeTitle: prog.episodeTitle,
                 contextBadge: "Reprendre\(epPart) • \(pct) %",
                 summary: prog.item.description,
-                backdropURL: prog.item.background ?? prog.item.poster,
+                backdropURL: bg,
                 posterURL: prog.item.poster,
+                localImageName: imageFileName(for: bg),
                 genre: prog.item.genres?.prefix(2).joined(separator: " • "),
                 year: prog.item.releaseInfo,
                 progressPercent: pct
             )
         }
 
-        var featEntries: [TSEntry] = []
-        if isPrimaryActive && !heroSlides.isEmpty {
-            featEntries = heroSlides.prefix(10).map { slide in
-                TSEntry(
-                    id: slide.item.id,
-                    type: slide.item.type,
-                    name: slide.item.name,
-                    episodeId: nil,
-                    episodeTitle: nil,
-                    contextBadge: slide.badge,
-                    summary: slide.item.description,
-                    backdropURL: slide.item.background ?? slide.item.poster,
-                    posterURL: slide.item.poster,
-                    genre: slide.item.genres?.prefix(2).joined(separator: " • "),
-                    year: slide.item.releaseInfo,
-                    progressPercent: nil
-                )
-            }
-        } else if !heroSlides.isEmpty {
-            featEntries = heroSlides.prefix(10).map { slide in
-                TSEntry(
-                    id: slide.item.id,
-                    type: slide.item.type,
-                    name: slide.item.name,
-                    episodeId: nil,
-                    episodeTitle: nil,
-                    contextBadge: slide.badge,
-                    summary: slide.item.description,
-                    backdropURL: slide.item.background ?? slide.item.poster,
-                    posterURL: slide.item.poster,
-                    genre: slide.item.genres?.prefix(2).joined(separator: " • "),
-                    year: slide.item.releaseInfo,
-                    progressPercent: nil
-                )
-            }
+        var featEntries: [TSEntry] = heroSlides.prefix(10).map { slide in
+            let bg = slide.item.background ?? slide.item.poster
+            return TSEntry(
+                id: slide.item.id,
+                type: slide.item.type,
+                name: slide.item.name,
+                episodeId: nil,
+                episodeTitle: nil,
+                contextBadge: slide.badge,
+                summary: slide.item.description,
+                backdropURL: bg,
+                posterURL: slide.item.poster,
+                localImageName: imageFileName(for: bg),
+                genre: slide.item.genres?.prefix(2).joined(separator: " • "),
+                year: slide.item.releaseInfo,
+                progressPercent: nil
+            )
         }
 
-        let groups = resolveTopShelfAppGroups()
-        // Conserver les précédents films/séries « À l'affiche » si l'accueil n'est pas encore chargé (ex. au boot)
-        if featEntries.isEmpty {
-            for grp in groups {
-                if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: grp),
-                   let prevData = try? Data(contentsOf: dir.appendingPathComponent("topshelf_cache.json")),
-                   let prev = try? JSONDecoder().decode(TSPayload.self, from: prevData),
-                   !prev.featured.isEmpty {
-                    featEntries = prev.featured
-                    break
-                }
-            }
+        let cacheFile = dir.appendingPathComponent("topshelf_cache.json")
+        if featEntries.isEmpty,
+           let prevData = try? Data(contentsOf: cacheFile),
+           let prev = try? JSONDecoder().decode(TSPayload.self, from: prevData),
+           !prev.featured.isEmpty {
+            featEntries = prev.featured
         }
 
         let payload = TSPayload(profileName: primary?.name ?? "Yanis", history: histEntries, featured: featEntries)
         guard let data = try? JSONEncoder().encode(payload) else { return }
+        if (try? data.write(to: cacheFile, options: .atomic)) != nil {
+            TVTopShelfContentProvider.topShelfContentDidChange()
+        }
 
-        var wroteAny = false
-        for grp in groups {
-            if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: grp) {
-                let file = dir.appendingPathComponent("topshelf_cache.json")
-                if (try? data.write(to: file, options: .atomic)) != nil {
-                    wroteAny = true
+        // Pré-télécharger les bannières JPEG dans Library/Caches/TopShelf/ pour un affichage Top Shelf instantané sans écran noir !
+        let imagesToCache: [(String, String)] = (histEntries + featEntries).compactMap { entry in
+            guard let url = entry.backdropURL, let fname = entry.localImageName else { return nil }
+            return (url, fname)
+        }
+        if !imagesToCache.isEmpty {
+            Task.detached(priority: .utility) {
+                var downloadedAny = false
+                let keepNames = Set(imagesToCache.map(\.1))
+                for (urlStr, fname) in imagesToCache {
+                    let dest = dir.appendingPathComponent(fname)
+                    if FileManager.default.fileExists(atPath: dest.path) { continue }
+                    guard let u = URL(string: urlStr) else { continue }
+                    var req = URLRequest(url: u)
+                    req.timeoutInterval = 10
+                    if let (imgData, resp) = try? await URLSession.shared.data(for: req),
+                       let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                       imgData.count > 2048 {
+                        if (try? imgData.write(to: dest, options: .atomic)) != nil {
+                            downloadedAny = true
+                        }
+                    }
+                }
+                // Nettoyer les anciennes images inutilisées
+                if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                    for f in files where f.lastPathComponent.hasPrefix("ts_") && !keepNames.contains(f.lastPathComponent) {
+                        try? FileManager.default.removeItem(at: f)
+                    }
+                }
+                if downloadedAny {
+                    await MainActor.run {
+                        TVTopShelfContentProvider.topShelfContentDidChange()
+                    }
                 }
             }
-            if let ud = UserDefaults(suiteName: grp) {
-                ud.set(data, forKey: "pinceflix_topshelf_payload_v2")
-                ud.synchronize()
-                wroteAny = true
-            }
-        }
-        if wroteAny {
-            TVTopShelfContentProvider.topShelfContentDidChange()
         }
         #endif
     }
