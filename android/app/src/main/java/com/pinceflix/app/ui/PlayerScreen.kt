@@ -128,7 +128,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.13.0")
+            .setUserAgent("Pinceflix-Android/3.18.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -325,9 +325,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val voAudio = pickTrueOriginalAudioStrict()
 
         // Vérifier si la langue demandée est réellement absente du fichier courant -> tenter un autre flux MULTI/VOSTFR/VF !
+        // Couvre TOUTES les langues originales (ja, ko, es, de, it, zh, tr, hi, ru, pt, en...) et pas seulement le japonais !
         val missingRequestedAudio = when (mode) {
             PlaybackLanguageMode.VF -> frAudio == null && cleanAudio.isNotEmpty()
-            PlaybackLanguageMode.VOSTFR -> (voAudio == null || (rawOrigLang == "ja" && !matchesIsoLang("ja", voAudio.lang, voAudio.label) && isEnTrack(voAudio.lang, voAudio.label))) && cleanAudio.isNotEmpty()
+            PlaybackLanguageMode.VOSTFR -> (
+                voAudio == null ||
+                    (rawOrigLang != null && !isFrenchOriginal && !matchesIsoLang(rawOrigLang, voAudio.lang, voAudio.label))
+                ) && cleanAudio.isNotEmpty()
         }
 
         if (missingRequestedAudio && allowStreamFallback && !triedAutoStreamSwitchModes.contains(mode)) {
@@ -374,24 +378,38 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 pb.setOverrideForType(TrackSelectionOverride(chosenVo.group.mediaTrackGroup, chosenVo.idx))
                 selectedAudioKey = "${chosenVo.groupIdx}:${chosenVo.idx}"
             }
-            data class SubCandidate(val group: Tracks.Group, val groupIdx: Int, val idx: Int, val lang: String?, val label: String?)
-            val allSubs = textGroups.flatMapIndexed { gi, g ->
-                (0 until g.length).map { i -> val f = g.getTrackFormat(i); SubCandidate(g, gi, i, f.language, f.label) }
+            data class SubCandidate(val group: Tracks.Group, val groupIdx: Int, val idx: Int, val lang: String?, val label: String?, val mime: String?)
+            fun isBitmapSub(mime: String?): Boolean {
+                val m = (mime ?: "").lowercase()
+                return m.contains("pgs") || m.contains("vobsub") || m.contains("dvb")
             }
-            val frFullSub = allSubs.firstOrNull {
+            val allSubs = textGroups.flatMapIndexed { gi, g ->
+                (0 until g.length).map { i -> val f = g.getTrackFormat(i); SubCandidate(g, gi, i, f.language, f.label, f.sampleMimeType) }
+            }
+            // CRITIQUE TalkBack : privilégier STRICTEMENT les pistes TEXTE (SRT/ASS/SSA/VTT/TTML) lisibles par TalkBack !
+            // Les pistes image (PGS/VOBSUB Blu-ray) ont Cue.text == null -> si seules des pistes bitmap existent, utiliser OpenSubtitles FR texte !
+            val textOnlySubs = allSubs.filterNot { isBitmapSub(it.mime) }
+            val frFullTextSub = textOnlySubs.firstOrNull {
                 isFrTrack(it.lang, it.label) &&
                     !(it.label ?: "").lowercase().let { n -> n.contains("forc") || n.contains("sign") || n.contains("song") || n.contains("panneau") }
-            } ?: allSubs.firstOrNull { isFrTrack(it.lang, it.label) }
+            } ?: textOnlySubs.firstOrNull { isFrTrack(it.lang, it.label) }
+            val frAnySub = frFullTextSub ?: allSubs.firstOrNull { isFrTrack(it.lang, it.label) }
 
-            if (frFullSub != null) {
+            if (frFullTextSub != null) {
                 useExternalSubs = false
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                pb.setOverrideForType(TrackSelectionOverride(frFullSub.group.mediaTrackGroup, frFullSub.idx))
-                selectedSubKey = "emb:${frFullSub.groupIdx}:${frFullSub.idx}"
+                pb.setOverrideForType(TrackSelectionOverride(frFullTextSub.group.mediaTrackGroup, frFullTextSub.idx))
+                selectedSubKey = "emb:${frFullTextSub.groupIdx}:${frFullTextSub.idx}"
             } else if (subEngine.externalCuesCount > 0) {
                 useExternalSubs = true
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 selectedSubKey = "ext:0"
+            } else if (frAnySub != null) {
+                // Dernier recours si aucun OpenSubtitles FR disponible : garder la piste embarquée
+                useExternalSubs = false
+                pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                pb.setOverrideForType(TrackSelectionOverride(frAnySub.group.mediaTrackGroup, frAnySub.idx))
+                selectedSubKey = "emb:${frAnySub.groupIdx}:${frAnySub.idx}"
             } else {
                 useExternalSubs = false
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -533,7 +551,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             activeStreams = newStreams
             activeSubtitles = newSubs
             triedAutoStreamSwitchModes = emptySet()
-            newSubs.firstOrNull { it.isFrench }?.let { subEngine.loadExternalSubtitles(it.url) }
+            subEngine.isReadingEnabled = (activeLangMode == PlaybackLanguageMode.VOSTFR) && appState.autoReadSubtitles
+            if (activeLangMode == PlaybackLanguageMode.VOSTFR) {
+                newSubs.firstOrNull { it.isFrench }?.let { sub ->
+                    val loaded = subEngine.loadExternalSubtitles(sub.url)
+                    if (loaded > 0) useExternalSubs = true
+                }
+            }
             val bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, activeLangMode)
             playSourceAt(bestNextIdx, 0.0)
             loadSkipSegmentsNow()
@@ -551,7 +575,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 }
                 val pos = exoPlayer.currentPosition / 1000.0
                 val dur = exoPlayer.duration / 1000.0
-                if (dur > 30.0) appState.scrobble(if (playing) "start" else "pause", request.preview, activeEpId, pos, dur)
+                if (dur > 30.0) appState.scrobble(if (playing) "start" else "pause", request.preview, activeEpId, pos, dur, request.canonicalContentId)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -602,7 +626,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             persistProgressNow()
             val pos = exoPlayer.currentPosition / 1000.0
             val dur = exoPlayer.duration / 1000.0
-            if (dur > 30.0) appState.scrobble("stop", request.preview, activeEpId, pos, dur)
+            if (dur > 30.0) appState.scrobble("stop", request.preview, activeEpId, pos, dur, request.canonicalContentId)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             subEngine.release()

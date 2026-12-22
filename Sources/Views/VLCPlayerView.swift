@@ -218,9 +218,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
 
         case .vostfr:
             if let voTrack = findOriginalAudioTrackStrict() {
-                // Si contenu japonais avéré (ex. DBZ, Hajime no Ippo) mais seule piste EN trouvée -> signaler matchedRequested = false
+                // Si la langue originale est connue (japonais, coréen, espagnol, allemand, italien, chinois, etc.)
+                // mais que la piste trouvée ne correspond PAS à cette langue (ex. doublage anglais EN) -> signaler matchedRequested = false
                 let exactOk: Bool
-                if preferredOriginalLanguage == "ja" && !matchesIsoLanguage("ja", trackName: voTrack.name) && isEnglishTrackName(voTrack.name) {
+                if let orig = preferredOriginalLanguage, !orig.isEmpty,
+                   orig != "fr", orig != "fre", orig != "fra",
+                   !matchesIsoLanguage(orig, trackName: voTrack.name) {
                     exactOk = false
                 } else {
                     exactOk = true

@@ -140,7 +140,7 @@ class TrackerSyncService(context: Context) {
                 .url("$simklApi/oauth2/device")
                 .header("Accept", "application/json")
                 .header("Cache-Control", "no-cache, no-store")
-                .header("User-Agent", "Pinceflix/3.15.0")
+                .header("User-Agent", "Pinceflix/3.18.0")
                 .post(v2Body.toRequestBody(formType))
                 .build()
             StremioClient.http.newCall(v2Req).execute().use { v2Resp ->
@@ -167,8 +167,8 @@ class TrackerSyncService(context: Context) {
                 }
             }
             // 2) Repli automatique vers Simkl PIN V1 pour anciens Client ID
-            val u = "$simklApi/oauth/pin?client_id=${URLEncoder.encode(cid, "UTF-8")}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=3.15.0"
-            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.15.0").build()
+            val u = "$simklApi/oauth/pin?client_id=${URLEncoder.encode(cid, "UTF-8")}&redirect=urn:ietf:wg:oauth:2.0:oob&app-name=pinceflix&app-version=3.18.0"
+            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.18.0").build()
             StremioClient.http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw Exception("Simkl refusé (HTTP ${resp.code}) — vérifiez votre Client ID sur simkl.com/settings/developer")
                 val o = JSONObject(resp.body?.string().orEmpty())
@@ -199,7 +199,7 @@ class TrackerSyncService(context: Context) {
                 val req = Request.Builder()
                     .url("$simklApi/oauth2/token")
                     .header("Accept", "application/json")
-                    .header("User-Agent", "Pinceflix/3.15.0")
+                    .header("User-Agent", "Pinceflix/3.18.0")
                     .post(body.toRequestBody(formType))
                     .build()
                 StremioClient.http.newCall(req).execute().use { resp ->
@@ -210,7 +210,7 @@ class TrackerSyncService(context: Context) {
                         var uname = "Compte Simkl"
                         try {
                             val uReq = Request.Builder()
-                                .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.15.0")
+                                .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.18.0")
                                 .header("simkl-api-key", cid).header("Authorization", "Bearer $tok")
                                 .header("Accept", "application/json")
                                 .post("{}".toRequestBody(jsonType)).build()
@@ -231,8 +231,8 @@ class TrackerSyncService(context: Context) {
                     }
                 }
             }
-            val u = "$simklApi/oauth/pin/${URLEncoder.encode(qr.userCode, "UTF-8")}?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.15.0"
-            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.15.0").build()
+            val u = "$simklApi/oauth/pin/${URLEncoder.encode(qr.userCode, "UTF-8")}?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.18.0"
+            val req = Request.Builder().url(u).header("User-Agent", "Pinceflix/3.18.0").build()
             StremioClient.http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext "pending"
                 val o = JSONObject(resp.body?.string().orEmpty())
@@ -241,7 +241,7 @@ class TrackerSyncService(context: Context) {
                     var uname = "Compte Simkl"
                     try {
                         val uReq = Request.Builder()
-                            .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.15.0")
+                            .url("$simklApi/users/settings?client_id=${URLEncoder.encode(cid, "UTF-8")}&app-name=pinceflix&app-version=3.18.0")
                             .header("simkl-api-key", cid).header("Authorization", "Bearer $tok")
                             .post("{}".toRequestBody(jsonType)).build()
                         StremioClient.http.newCall(uReq).execute().use { ur ->

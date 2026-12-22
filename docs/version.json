@@ -1,8 +1,8 @@
 {
-  "version": "3.17.0",
-  "build": 50,
-  "releaseDate": "2026-12-21",
-  "notes": "v3.17.0 : Correctif critique VoiceOver Apple TV (suppression de setPreferredOutputNumberOfChannels et des reconfigurations AVAudioSession sur routeChangeNotification qui bloquaient audiomxd/VoiceOver dans tout tvOS au lancement d'un épisode, plus protection anti-flood des annonces VoiceOver).",
+  "version": "3.18.0",
+  "build": 51,
+  "releaseDate": "2026-12-22",
+  "notes": "v3.18.0 : Audit qualite complet multi-plateformes — correction critique doublons Web App (0 SyntaxError ES2022), detection VO universelle (ja/ko/es/de/it/zh/tr/hi/fr/en) sur Apple/Android/Web, fallback sous-titres PGS/VOBSUB vers OpenSubtitles FR + parseur ASS externe pour TalkBack Chromecast 4K, sync canonique IMDb 10s + scrobble unifie.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

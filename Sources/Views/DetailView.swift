@@ -2292,7 +2292,8 @@ struct PlayerScreen: View {
                         episodeId: activeEpisodeId,
                         episodeTitle: activeEpisodeTitle,
                         position: secs,
-                        duration: dur
+                        duration: dur,
+                        canonicalContentId: request.canonicalContentId
                     )
                 }
                 evaluateEndOfPlaybackOverlays(seconds: secs, duration: dur)
@@ -2547,9 +2548,10 @@ struct PlayerScreen: View {
         cancelNextEpisodeCountdown()
 
         let bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, mode: activeLanguageMode)
+        subtitleController.isReadingEnabled = (activeLanguageMode == .vostfr) && appState.autoReadSubtitles
         playSource(at: bestNextIdx, resetAttempts: true, startAt: 0)
         loadSkipSegmentsForCurrentMedia()
-        if let sub = activeSelectedSub, sub.isFrench {
+        if activeLanguageMode == .vostfr, let sub = activeSelectedSub, sub.isFrench {
             await subtitleController.load(from: sub.url)
         }
     }

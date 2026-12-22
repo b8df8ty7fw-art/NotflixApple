@@ -83,7 +83,12 @@ object SubtitleParser {
     }
 
     fun parse(raw: String): List<SubtitleCue> {
-        val normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+        val normalized = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace("\r", "\n")
+        // Support complet ASS/SSA (fréquent sur les animés OpenSubtitles)
+        if (normalized.contains("[Events]") || normalized.contains("Dialogue:")) {
+            val ass = parseASS(normalized)
+            if (ass.isNotEmpty()) return ass
+        }
         val blocks = normalized.split("\n\n")
         val cues = mutableListOf<SubtitleCue>()
         var idx = 0
@@ -99,6 +104,25 @@ object SubtitleParser {
             val text = cleanSubtitleText(lines.drop(timeIdx + 1).joinToString(" "))
             if (text.isEmpty()) continue
             cues.add(SubtitleCue(idx++, start, end, text))
+        }
+        return cues.sortedBy { it.startMs }
+    }
+
+    private fun parseASS(text: String): List<SubtitleCue> {
+        val cues = mutableListOf<SubtitleCue>()
+        var idx = 0
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (!line.startsWith("Dialogue:")) continue
+            val body = line.removePrefix("Dialogue:")
+            val parts = body.split(",", limit = 10)
+            if (parts.size < 10) continue
+            val start = parseTimestampMs(parts[1].trim()) ?: continue
+            val end = parseTimestampMs(parts[2].trim()) ?: continue
+            if (end <= start) continue
+            val cleaned = cleanSubtitleText(parts[9].replace("\\h", " "))
+            if (cleaned.isEmpty()) continue
+            cues.add(SubtitleCue(idx++, start, end, cleaned))
         }
         return cues.sortedBy { it.startMs }
     }
@@ -274,7 +298,10 @@ class TalkBackSubtitleEngine(private val context: Context) {
     private fun speakUnique(key: String, text: String) {
         val now = System.currentTimeMillis()
         val norm = text.trim().lowercase()
+        if (!norm.any { it.isLetterOrDigit() }) return
         if ((key == lastSpokenKey || norm == lastSpokenNormalized) && (now - lastSpokenAtMs) < 4000L) return
+        // Protection anti-flood TalkBack (250 ms) pour pistes ASS animées rapides sur Chromecast 4K
+        if (readMode == SubtitleReadMode.TALKBACK && (now - lastSpokenAtMs) < 250L) return
         lastSpokenKey = key
         lastSpokenNormalized = norm
         lastSpokenAtMs = now

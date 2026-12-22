@@ -447,12 +447,25 @@ class AppState(application: Application) : AndroidViewModel(application) {
         persistProfileScopedData()
     }
 
-    fun scrobble(action: String, item: MetaPreview, episodeId: String?, posSec: Double, durSec: Double) {
+    fun scrobble(
+        action: String,
+        item: MetaPreview,
+        episodeId: String?,
+        posSec: Double,
+        durSec: Double,
+        canonicalContentId: String? = null
+    ) {
         if (durSec < 30.0) return
         val pct = (posSec / durSec) * 100.0
         val pid = activeProfileId
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val se = parseSE(episodeId)
+        val normEpId = if (episodeId != null && canonId.startsWith("tt") && !episodeId.startsWith("tt") && se != null) {
+            "$canonId:${se.first}:${se.second}"
+        } else episodeId
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
         viewModelScope.launch {
-            trackers.scrobble(action, item, episodeId, pct, traktClientId, simklClientId, pid)
+            trackers.scrobble(action, canonItem, normEpId, pct, traktClientId, simklClientId, pid)
         }
     }
 
