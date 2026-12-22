@@ -94,7 +94,6 @@ fun ProfilePickerScreen(appState: AppState) {
                             .zIndex(if (focused) 10f else 0f)
                             .scale(scale)
                             .clickable(interactionSource = interactionSource, indication = null) { appState.selectProfile(profile) }
-                            .focusable(interactionSource = interactionSource)
                             .padding(6.dp)
                     ) {
                         Box(

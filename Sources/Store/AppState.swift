@@ -216,6 +216,15 @@ final class AppState: ObservableObject {
         traktUsername = TrackerSyncService.shared.loadTraktSession(profileId: profileId)?.username
         simklUsername = TrackerSyncService.shared.loadSimklSession(profileId: profileId)?.username
 
+        // Lecture vocale des sous-titres mémorisée PAR PROFIL (d'office activée = true pour tout profil non modifié,
+        // afin que Yanis l'ait toujours d'office et qu'un proche puisse la couper en 1 clic sur son profil !)
+        let voiceProfileKey = "pinceflix_auto_read_\(profileId?.uuidString ?? "default")"
+        if UserDefaults.standard.object(forKey: voiceProfileKey) != nil {
+            autoReadSubtitles = UserDefaults.standard.bool(forKey: voiceProfileKey)
+        } else {
+            autoReadSubtitles = true
+        }
+
         let rKey = scopedRatingsKey(for: profileId)
         if let data = UserDefaults.standard.data(forKey: rKey),
            let decoded = try? JSONDecoder().decode([String: RatedContentEntry].self, from: data) {
@@ -272,8 +281,13 @@ final class AppState: ObservableObject {
         } else if UserDefaults.standard.object(forKey: preferFrAudioKey) != nil {
             playbackLanguageMode = UserDefaults.standard.bool(forKey: preferFrAudioKey) ? .vf : .vostfr
         }
-        if UserDefaults.standard.object(forKey: autoReadKey) != nil {
+        let voiceProfileKey = "pinceflix_auto_read_\(activeProfileId?.uuidString ?? "default")"
+        if UserDefaults.standard.object(forKey: voiceProfileKey) != nil {
+            autoReadSubtitles = UserDefaults.standard.bool(forKey: voiceProfileKey)
+        } else if UserDefaults.standard.object(forKey: autoReadKey) != nil {
             autoReadSubtitles = UserDefaults.standard.bool(forKey: autoReadKey)
+        } else {
+            autoReadSubtitles = true
         }
         if !UserDefaults.standard.bool(forKey: voMigratedV31Key) {
             subtitleReadMode = .voiceOver
@@ -310,6 +324,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(playbackLanguageMode.rawValue, forKey: langModeKey)
         UserDefaults.standard.set(playbackLanguageMode == .vf, forKey: preferFrAudioKey)
         UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
+        UserDefaults.standard.set(autoReadSubtitles, forKey: "pinceflix_auto_read_\(activeProfileId?.uuidString ?? "default")")
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)

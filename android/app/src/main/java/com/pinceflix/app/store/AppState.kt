@@ -142,6 +142,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveSettings() {
+        val k = activeProfileId ?: "default"
         prefs.edit()
             .putBoolean("play_intro", playIntroOnLaunch)
             .putString("intro_sound", introSoundMode.id)
@@ -150,6 +151,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .putString("lang_mode", playbackLanguageMode.id)
             .putString("hp_mode", headphoneAudioMode.id)
             .putBoolean("auto_read_subs", autoReadSubtitles)
+            .putBoolean("auto_read_subs_$k", autoReadSubtitles)
             .putString("sub_read_mode", subtitleReadMode.id)
             .putFloat("sub_speech_rate", subtitleSpeechRate)
             .putFloat("sub_font_scale", subtitleFontScale)
@@ -178,6 +180,13 @@ class AppState(application: Application) : AndroidViewModel(application) {
         watchHistory = decodeHistory(prefs.getString("hist_$k", null))
         favorites = decodeFavorites(prefs.getString("favs_$k", null))
         contentRatings = decodeRatings(prefs.getString("ratings_$k", null))
+        // Lecture vocale des sous-titres mémorisée PAR PROFIL (d'office activée = true pour tout profil non modifié,
+        // et un autre utilisateur peut la désactiver sur son profil sans toucher à celui de Yanis !)
+        autoReadSubtitles = if (prefs.contains("auto_read_subs_$k")) {
+            prefs.getBoolean("auto_read_subs_$k", true)
+        } else {
+            true
+        }
         traktUsername = trackers.loadTraktUsername(profileId)
         simklUsername = trackers.loadSimklUsername(profileId)
         recommendedForYou = emptyList()

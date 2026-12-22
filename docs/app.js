@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.19.0";
+  const APP_VERSION = "3.20.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -526,9 +526,27 @@
   });
 
   // ==================== NAVIGATION & CHARGEMENT PARALLÈLE ====================
+  function profileVoiceKey(pid = state.activeId) {
+    return `pinceflix_voice_st_${pid || "default"}`;
+  }
+  function loadProfileVoicePref(pid = state.activeId) {
+    const raw = localStorage.getItem(profileVoiceKey(pid));
+    if (raw === "0" || raw === "false") return false;
+    if (raw === "1" || raw === "true") return true;
+    return state.settings.autoRead !== false;
+  }
+  function saveProfileVoicePref(enabled, pid = state.activeId) {
+    const val = Boolean(enabled);
+    localStorage.setItem(profileVoiceKey(pid), val ? "1" : "0");
+    state.settings.autoRead = val;
+    saveState();
+  }
+
   async function selectProfile(id) {
     const switched = state.activeId !== id;
     state.activeId = id;
+    state.settings.autoRead = loadProfileVoicePref(id);
+    state.voiceStActive = state.settings.autoRead;
     if (switched && loadNuvioSession()) {
       state.history = [];
       state.favs = [];
@@ -2238,7 +2256,7 @@
     if (state.settings.defaultPlayer === "outplayer") { window.location.href = links.outplayer; return; }
     if (state.settings.defaultPlayer === "infuse") { window.location.href = links.infuse; return; }
 
-    state.voiceStActive = state.settings.autoRead;
+    state.voiceStActive = loadProfileVoicePref();
     state.cues = [];
     state.lastSpokenIdx = -1;
 
@@ -2614,11 +2632,25 @@
     scheduleHudHide();
   });
 
-  avVoiceToggle?.addEventListener("change", () => {
-    state.voiceStActive = avVoiceToggle.checked;
+  const btnPlayerVoiceToggle = document.getElementById("btn-player-voice-toggle");
+  const btnPlayerVoiceLabel = document.getElementById("btn-player-voice-label");
+
+  function setVoiceReadingForProfile(nextOn) {
+    state.voiceStActive = Boolean(nextOn);
+    saveProfileVoicePref(state.voiceStActive);
     if (state.voiceStActive) unlockSafariSpeech();
     else stopSpeech();
     updateVoiceButton();
+    showToast(state.voiceStActive ? "Lecture vocale activée (mémorisée sur ce profil)" : "Lecture vocale coupée (ST écrits conservés)");
+  }
+
+  btnPlayerVoiceToggle?.addEventListener("click", () => {
+    setVoiceReadingForProfile(!state.voiceStActive);
+    scheduleHudHide();
+  });
+
+  avVoiceToggle?.addEventListener("change", () => {
+    setVoiceReadingForProfile(avVoiceToggle.checked);
   });
 
   document.querySelectorAll(".sub-offset-btn").forEach(btn => {
@@ -2752,7 +2784,13 @@
 
   function updateVoiceButton() {
     if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
+    if (btnPlayerVoiceLabel) btnPlayerVoiceLabel.textContent = state.voiceStActive ? "Voix ST : ON" : "Voix ST : OFF";
+    if (btnPlayerVoiceToggle) {
+      btnPlayerVoiceToggle.style.background = state.voiceStActive ? "rgba(147, 51, 234, 0.85)" : "";
+      btnPlayerVoiceToggle.setAttribute("aria-pressed", state.voiceStActive ? "true" : "false");
+    }
     updateVoiceOverSeekButtons();
+    updatePlayerStatusLine();
   }
 
   videoEl.addEventListener("pause", () => {

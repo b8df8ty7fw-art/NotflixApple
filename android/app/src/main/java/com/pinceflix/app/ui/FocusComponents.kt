@@ -94,7 +94,6 @@ fun PinceflixFocusPill(
                 indication = null,
                 onClick = onClick
             )
-            .focusable(enabled = enabled, interactionSource = interactionSource)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding)
     ) {
         if (icon != null) {
@@ -198,7 +197,6 @@ fun PinceflixFocusIconButton(
                 indication = null,
                 onClick = onClick
             )
-            .focusable(interactionSource = interactionSource)
     ) {
         Icon(
             imageVector = icon,
@@ -254,7 +252,6 @@ fun PinceflixFocusRow(
                 indication = null,
                 onClick = onClick
             )
-            .focusable(interactionSource = interactionSource)
             .padding(contentPadding)
     ) {
         content(isFocused)

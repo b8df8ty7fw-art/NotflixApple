@@ -980,20 +980,32 @@ struct DetailView: View {
             errorMessage = lastError
         }
 
-        // Sous-titres sur l'ID IMDb gagnant (ou le premier candidat `tt...` pour OpenSubtitles v3)
+        // Démarrage vidéo INSTANTANÉ dès que les flux arrivent (sans JAMAIS bloquer sur OpenSubtitles !)
         let subTarget = winningId.hasPrefix("tt")
             ? winningId
             : (candidates.first(where: { $0.hasPrefix("tt") }) ?? winningId)
+
+        let shouldLaunchNow = (autoPlay || pendingLaunchAfterLoad) && !playableStreams.isEmpty
+        if shouldLaunchNow {
+            pendingLaunchAfterLoad = false
+            launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
+            // Récupérer les sous-titres OpenSubtitles en parallèle en arrière-plan pour la fiche
+            Task {
+                let subs = (try? await StremioClient.shared.fetchSubtitles(base: base, type: streamType, id: subTarget)) ?? []
+                if !subs.isEmpty {
+                    await MainActor.run {
+                        subtitles = subs
+                        if selectedSubtitle == nil { selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first }
+                    }
+                }
+            }
+            return
+        }
+
         let subs = (try? await StremioClient.shared.fetchSubtitles(base: base, type: streamType, id: subTarget)) ?? []
         subtitles = subs
         selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
-
-        if (autoPlay || pendingLaunchAfterLoad), !playableStreams.isEmpty {
-            pendingLaunchAfterLoad = false
-            launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
-        } else {
-            pendingLaunchAfterLoad = false
-        }
+        pendingLaunchAfterLoad = false
     }
 }
 
@@ -1397,6 +1409,28 @@ struct PlayerScreen: View {
                                 }
                                 .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 18, verticalPadding: 10))
                                 .accessibilityLabel("Mode actuel \(activeLanguageMode.shortLabel). Appuyez pour passer en \(activeLanguageMode == .vf ? "VOSTFR" : "VF")")
+
+                                // Bouton 1 clic « Voix ST : ON / OFF » mémorisé par profil (d'office ON pour Yanis, coupable en 1 clic pour un proche !)
+                                if activeLanguageMode == .vostfr {
+                                    Button {
+                                        let nextVoice = !subtitleController.isReadingEnabled
+                                        subtitleController.isReadingEnabled = nextVoice
+                                        if !nextVoice { subtitleController.stopSpeaking() }
+                                        appState.autoReadSubtitles = nextVoice
+                                        appState.saveAccessibilitySettings()
+                                        presentLangToast(nextVoice ? "Lecture vocale activée (mémorisée sur ce profil)" : "Lecture vocale coupée (ST écrits conservés)")
+                                        scheduleAutoHideControls()
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            Image(systemName: subtitleController.isReadingEnabled ? "waveform.circle.fill" : "speaker.slash.fill")
+                                                .font(.title3)
+                                            Text(subtitleController.isReadingEnabled ? "Voix ST : ON" : "Voix ST : OFF")
+                                                .font(.caption2.weight(.bold))
+                                        }
+                                    }
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: subtitleController.isReadingEnabled, accentColor: .purple, horizontalPadding: 16, verticalPadding: 10))
+                                    .accessibilityLabel(subtitleController.isReadingEnabled ? "Lecture vocale des sous-titres activée. Appuyez pour couper." : "Lecture vocale des sous-titres coupée. Appuyez pour activer.")
+                                }
 
                                 // Bouton style Netflix : Audio & Sous-titres (choix manuel de toutes les pistes + fallback)
                                 Button {
@@ -2118,6 +2152,8 @@ struct PlayerScreen: View {
                         Toggle("Lire les sous-titres FR à voix haute (en VOSTFR)", isOn: $subtitleController.isReadingEnabled)
                             .onChange(of: subtitleController.isReadingEnabled) { _, on in
                                 if !on { subtitleController.stopSpeaking() }
+                                appState.autoReadSubtitles = on
+                                appState.saveAccessibilitySettings()
                             }
 
                         Picker("Moteur vocal", selection: $appState.subtitleReadMode) {
@@ -2219,14 +2255,27 @@ struct PlayerScreen: View {
             scheduleAutoHideControls()
         }
         .task {
-            if activeLanguageMode == .vostfr, let sub = request.selectedSubtitle, sub.isFrench {
-                await subtitleController.load(from: sub.url)
-                if subtitleController.cuesCount == 0,
-                   let firstMkv = subtitleController.nativeMKVTracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
-                    ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
-                    activeSelectedSub = nil
-                    vlc.disableEmbeddedSubtitles()
-                    subtitleController.selectNativeMKVTrack(firstMkv.trackNumber)
+            if activeLanguageMode == .vostfr {
+                var subToLoad = request.selectedSubtitle?.isFrench == true ? request.selectedSubtitle : activeSubtitles.first(where: \.isFrench)
+                if subToLoad == nil, let base = appState.activeBaseURL {
+                    let targetSubId = activeEpisodeId ?? request.canonicalContentId ?? request.preview.id
+                    let streamType = (request.preview.type == "movie") ? "movie" : "series"
+                    let fetchedSubs = (try? await StremioClient.shared.fetchSubtitles(base: base, type: streamType, id: targetSubId)) ?? []
+                    if !fetchedSubs.isEmpty {
+                        activeSubtitles = fetchedSubs
+                        subToLoad = fetchedSubs.first(where: \.isFrench) ?? fetchedSubs.first
+                        activeSelectedSub = subToLoad
+                    }
+                }
+                if let sub = subToLoad, sub.isFrench, subtitleController.selectedNativeMKVTrackNumber == nil {
+                    await subtitleController.load(from: sub.url)
+                    if subtitleController.cuesCount == 0,
+                       let firstMkv = subtitleController.nativeMKVTracks.first(where: { $0.isFrench && !$0.isEffectivelyForced })
+                        ?? subtitleController.nativeMKVTracks.first(where: \.isFrench) {
+                        activeSelectedSub = nil
+                        vlc.disableEmbeddedSubtitles()
+                        subtitleController.selectNativeMKVTrack(firstMkv.trackNumber)
+                    }
                 }
             }
             // Pré-charger les suggestions personnalisées de fin de film / fin de série en arrière-plan

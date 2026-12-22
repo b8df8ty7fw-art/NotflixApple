@@ -250,7 +250,6 @@ private fun ProfileTopRightAvatar(appState: AppState) {
                 indication = null,
                 onClick = { appState.showProfilePicker = true }
             )
-            .focusable(interactionSource = interactionSource)
             .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Box(

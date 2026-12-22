@@ -72,7 +72,6 @@ fun PosterCard(
             .scale(scale)
             .width(w)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource)
             .clearAndSetSemantics {
                 contentDescription = buildString {
                     append(item.name)

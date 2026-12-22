@@ -9,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,6 +30,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +82,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     var activeTitle by remember { mutableStateOf(request.title) }
     var activeLangMode by remember { mutableStateOf(appState.playbackLanguageMode) }
 
+    var isVoiceReadingOn by remember { mutableStateOf(appState.autoReadSubtitles) }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
@@ -119,24 +122,27 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
     val isHeadphones = remember { AudioOutputHelper.isHeadphoneConnected(context) }
     val playFocus = remember { FocusRequester() }
+    val hiddenPlayerFocus = remember { FocusRequester() }
     val nextEpFocus = remember { FocusRequester() }
+    val audioSubModalFocus = remember { FocusRequester() }
+    val sourcesModalFocus = remember { FocusRequester() }
+    val skipBtnFocus = remember { FocusRequester() }
 
     val exoPlayer = remember {
-        // Libérer la RAM du cache d'affiches avant d'ouvrir le décodeur 4K (crucial sur Chromecast 4K 2 Go RAM !)
+        // Libérer la RAM du cache d'affiches avant d'ouvrir le décodeur 4K (crucial sur Chromecast 4K / Thomson 2 Go RAM !)
         try { Coil.imageLoader(context).memoryCache?.clear() } catch (_: Exception) {}
 
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.19.0")
+            .setUserAgent("Pinceflix-Android/3.20.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        // Buffer RAM plafonné à 24 Mo (8s–18s) au lieu de ~200 Mo par défaut :
-        // garde le Chromecast 4K + TalkBack ultra-fluides même en 4K HDR !
+        // Démarrage quasi-instantané (bufferForPlaybackMs = 500 ms) + plafond RAM 24 Mo pour garder Android TV ultra-fluide !
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(8_000, 18_000, 1_500, 2_500)
+            .setBufferDurationsMs(4_000, 18_000, 500, 1_200)
             .setTargetBufferBytes(24 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -415,7 +421,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 selectedSubKey = "off"
             }
-            subEngine.isReadingEnabled = appState.autoReadSubtitles
+            subEngine.isReadingEnabled = isVoiceReadingOn
             if (missingRequestedAudio && announceToast) {
                 openManualFallback = true
             }
@@ -485,7 +491,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         exoPlayer.trackSelectionParameters = pb.build()
         useExternalSubs = false
         selectedSubKey = "emb:$groupIdx:$trackIdx"
-        subEngine.isReadingEnabled = appState.autoReadSubtitles
+        subEngine.isReadingEnabled = isVoiceReadingOn
         showToast("Sous-titres : $label")
     }
 
@@ -495,7 +501,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         exoPlayer.trackSelectionParameters = pb.build()
         selectedSubKey = "ext:$extIdx"
-        subEngine.isReadingEnabled = appState.autoReadSubtitles
+        subEngine.isReadingEnabled = isVoiceReadingOn
         scope.launch {
             val loaded = subEngine.loadExternalSubtitles(sub.url)
             useExternalSubs = loaded > 0
@@ -551,15 +557,20 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             activeStreams = newStreams
             activeSubtitles = newSubs
             triedAutoStreamSwitchModes = emptySet()
-            subEngine.isReadingEnabled = (activeLangMode == PlaybackLanguageMode.VOSTFR) && appState.autoReadSubtitles
-            if (activeLangMode == PlaybackLanguageMode.VOSTFR) {
-                newSubs.firstOrNull { it.isFrench }?.let { sub ->
-                    val loaded = subEngine.loadExternalSubtitles(sub.url)
-                    if (loaded > 0) useExternalSubs = true
-                }
-            }
+            subEngine.isReadingEnabled = (activeLangMode == PlaybackLanguageMode.VOSTFR) && isVoiceReadingOn
             val bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, activeLangMode)
             playSourceAt(bestNextIdx, 0.0)
+            if (activeLangMode == PlaybackLanguageMode.VOSTFR) {
+                launch {
+                    newSubs.firstOrNull { it.isFrench }?.let { sub ->
+                        val loaded = subEngine.loadExternalSubtitles(sub.url)
+                        if (loaded > 0 && selectedSubKey == "off") {
+                            useExternalSubs = true
+                            selectedSubKey = "ext:0"
+                        }
+                    }
+                }
+            }
             loadSkipSegmentsNow()
         }
     }
@@ -633,18 +644,39 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
-    // Démarrage initial + pré-chargement sous-titres FR + segments skip + suggestions fin
+    // Démarrage IMMÉDIAT de la vidéo (0 attente réseau avant ExoPlayer !) + chargement sous-titres / skip / recs en parallèle !
     LaunchedEffect(Unit) {
-        request.selectedSubtitle?.takeIf { it.isFrench }?.let { sub ->
-            val count = subEngine.loadExternalSubtitles(sub.url)
-            if (count > 0) useExternalSubs = true
-        }
         playSourceAt(request.startIndex, request.startAtSeconds)
+        launch {
+            var subsList = activeSubtitles
+            if (subsList.isEmpty()) {
+                val base = appState.activeBaseURL
+                val cid = activeEpId ?: request.canonicalContentId ?: request.preview.id
+                if (base != null) {
+                    val fetched = StremioClient.fetchSubtitles(base, request.preview.type, cid)
+                    if (fetched.isNotEmpty()) {
+                        activeSubtitles = fetched
+                        subsList = fetched
+                    }
+                }
+            }
+            val chosenSub = request.selectedSubtitle?.takeIf { it.isFrench } ?: subsList.firstOrNull { it.isFrench }
+            if (chosenSub != null) {
+                val count = subEngine.loadExternalSubtitles(chosenSub.url)
+                if (count > 0 && activeLangMode == PlaybackLanguageMode.VOSTFR && (selectedSubKey == "auto" || selectedSubKey == "off")) {
+                    useExternalSubs = true
+                    selectedSubKey = "ext:0"
+                    subEngine.isReadingEnabled = isVoiceReadingOn
+                }
+            }
+        }
         loadSkipSegmentsNow()
-        val rawRecs = StremioClient.fetchRecommendations(request.preview, appState.effectiveTmdbApiKey)
-        val ranked = appState.rankByUserTaste(rawRecs, setOf(request.preview.uniqueKey))
-        endSuggestions = if (ranked.isNotEmpty()) ranked.take(8)
-        else appState.rankByUserTaste(appState.homeRows.flatMap { it.items }, setOf(request.preview.uniqueKey)).take(8)
+        launch {
+            val rawRecs = StremioClient.fetchRecommendations(request.preview, appState.effectiveTmdbApiKey)
+            val ranked = appState.rankByUserTaste(rawRecs, setOf(request.preview.uniqueKey))
+            endSuggestions = if (ranked.isNotEmpty()) ranked.take(8)
+            else appState.rankByUserTaste(appState.homeRows.flatMap { it.items }, setOf(request.preview.uniqueKey)).take(8)
+        }
     }
 
     // Boucle économe CPU/RAM (optimisée Chromecast 4K + TalkBack !) :
@@ -689,8 +721,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 persistProgressNow()
             }
 
-            // Masquage automatique HUD après 4,5 s (même avec TalkBack actif)
-            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 4500L) {
+            // Masquage automatique HUD après 5,5 s d'inactivité (même avec TalkBack actif)
+            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 5500L) {
                 showControls = false
             }
 
@@ -739,11 +771,30 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
-    LaunchedEffect(showControls) {
-        if (showControls) {
+    // Focus télécommande GARANTI dès l'ouverture ou fermeture du HUD et des modales (bulle blanche mobile immédiate !)
+    LaunchedEffect(showControls, showAudioSubModal, showSourcesModal, showNextEpOverlay, showEndSuggestions) {
+        if (showControls && !showAudioSubModal && !showSourcesModal && !showNextEpOverlay && !showEndSuggestions) {
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             val d = exoPlayer.duration
             if (d > 0L) durationMs = d
+            delay(70)
+            try { playFocus.requestFocus() } catch (_: Exception) {}
+        } else if (showAudioSubModal) {
+            delay(70)
+            try { audioSubModalFocus.requestFocus() } catch (_: Exception) {}
+        } else if (showSourcesModal) {
+            delay(70)
+            try { sourcesModalFocus.requestFocus() } catch (_: Exception) {}
+        } else if (!showControls && !showNextEpOverlay && !showEndSuggestions && activeSkipSegment == null) {
+            delay(70)
+            try { hiddenPlayerFocus.requestFocus() } catch (_: Exception) {}
+        }
+    }
+
+    LaunchedEffect(activeSkipSegment?.id, showControls) {
+        if (activeSkipSegment != null && !showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
+            delay(60)
+            try { skipBtnFocus.requestFocus() } catch (_: Exception) {}
         }
     }
 
@@ -789,9 +840,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 }
                 false
             }
-            .clickable {
-                lastInteractionMs = System.currentTimeMillis()
-                if (!showNextEpOverlay && !showEndSuggestions) showControls = !showControls
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    lastInteractionMs = System.currentTimeMillis()
+                    if (!showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
+                        showControls = !showControls
+                    }
+                }
             }
     ) {
         // Surface ExoPlayer plein écran (subtitleView natif MASQUÉ pour éviter le double affichage de sous-titres !)
@@ -807,6 +862,16 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // Capteur de focus invisible quand le HUD est masqué : garantit que OK / Flèches / Retour réveillent toujours le lecteur TV !
+        if (!showControls && !showAudioSubModal && !showSourcesModal && !showNextEpOverlay && !showEndSuggestions && activeSkipSegment == null) {
+            Box(
+                modifier = Modifier
+                    .size(1.dp)
+                    .focusRequester(hiddenPlayerFocus)
+                    .focusable()
+            )
+        }
 
         // Vue invisible dédiée à l'annonce TalkBack FR unique (sans LIVE_REGION_ASSERTIVE -> zéro double lecture !)
         AndroidView(
@@ -876,6 +941,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = if (appState.isTV) 48.dp else 18.dp, bottom = if (showControls) 150.dp else 56.dp)
+                    .focusRequester(skipBtnFocus)
             )
         }
 
@@ -1007,6 +1073,28 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 applyLanguageMode(next, announceToast = true, allowStreamFallback = true)
                             }
                         )
+
+                        // Bouton 1 clic « Voix : ON / OFF » mémorisé par profil (d'office ON pour Yanis, coupable en 1 clic pour un proche !)
+                        if (activeLangMode == PlaybackLanguageMode.VOSTFR) {
+                            PinceflixFocusPill(
+                                text = if (isVoiceReadingOn) "Voix ST : ON" else "Voix ST : OFF",
+                                icon = if (isVoiceReadingOn) Icons.Default.RecordVoiceOver else Icons.Default.VoiceOverOff,
+                                selected = isVoiceReadingOn,
+                                accentColor = Color(0xFF9333EA),
+                                fontSize = 14.sp,
+                                horizontalPadding = 16.dp,
+                                verticalPadding = 11.dp,
+                                onClick = {
+                                    lastInteractionMs = System.currentTimeMillis()
+                                    isVoiceReadingOn = !isVoiceReadingOn
+                                    subEngine.isReadingEnabled = isVoiceReadingOn
+                                    if (!isVoiceReadingOn) subEngine.stopSpeaking()
+                                    appState.autoReadSubtitles = isVoiceReadingOn
+                                    appState.saveSettings()
+                                    showToast(if (isVoiceReadingOn) "Lecture vocale activée (mémorisée sur ce profil)" else "Lecture vocale coupée (ST écrits conservés)")
+                                }
+                            )
+                        }
 
                         PinceflixFocusButton(
                             text = "Audio & ST",
@@ -1192,7 +1280,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         )
                     }
 
-                    // Raccourcis rapides VF / VOSTFR
+                    // Raccourcis rapides VF / VOSTFR + Voix ST ON/OFF (par profil)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusPill(
                             text = "Auto VOSTFR (VO + ST FR)",
@@ -1202,7 +1290,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 audioSubFallbackNotice = null
                                 applyLanguageMode(PlaybackLanguageMode.VOSTFR, announceToast = true, allowStreamFallback = true)
                             },
-                            fontSize = 14.sp
+                            fontSize = 14.sp,
+                            modifier = Modifier.focusRequester(audioSubModalFocus)
                         )
                         PinceflixFocusPill(
                             text = "Auto VF (Français)",
@@ -1211,6 +1300,21 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 showAudioSubModal = false
                                 audioSubFallbackNotice = null
                                 applyLanguageMode(PlaybackLanguageMode.VF, announceToast = true, allowStreamFallback = true)
+                            },
+                            fontSize = 14.sp
+                        )
+                        PinceflixFocusPill(
+                            text = if (isVoiceReadingOn) "Voix ST : ON" else "Voix ST : OFF",
+                            icon = if (isVoiceReadingOn) Icons.Default.RecordVoiceOver else Icons.Default.VoiceOverOff,
+                            selected = isVoiceReadingOn,
+                            accentColor = Color(0xFF9333EA),
+                            onClick = {
+                                isVoiceReadingOn = !isVoiceReadingOn
+                                subEngine.isReadingEnabled = isVoiceReadingOn && activeLangMode == PlaybackLanguageMode.VOSTFR
+                                if (!isVoiceReadingOn) subEngine.stopSpeaking()
+                                appState.autoReadSubtitles = isVoiceReadingOn
+                                appState.saveSettings()
+                                showToast(if (isVoiceReadingOn) "Lecture vocale activée sur ce profil" else "Lecture vocale coupée sur ce profil")
                             },
                             fontSize = 14.sp
                         )
@@ -1346,7 +1450,12 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Choisir une source (${activeStreams.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Spacer(Modifier.weight(1f))
-                        PinceflixFocusButton(text = "Fermer", fontSize = 13.sp, onClick = { showSourcesModal = false })
+                        PinceflixFocusButton(
+                            text = "Fermer",
+                            fontSize = 13.sp,
+                            onClick = { showSourcesModal = false },
+                            modifier = Modifier.focusRequester(sourcesModalFocus)
+                        )
                     }
                     LazyColumn(
                         modifier = Modifier.heightIn(max = 360.dp),

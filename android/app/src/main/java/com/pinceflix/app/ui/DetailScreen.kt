@@ -32,6 +32,7 @@ import com.pinceflix.app.store.AppState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: String? = null) {
@@ -97,17 +98,29 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
         }
         var foundStreams = emptyList<StremioStream>()
         var foundSubs = emptyList<StremioSubtitle>()
+        var winningId = candidates.first()
         for (cid in candidates) {
-            val pair = coroutineScope {
-                val s = async { StremioClient.fetchStreams(base, preview.type, cid) }
-                val sub = async { StremioClient.fetchSubtitles(base, preview.type, cid) }
-                s.await() to sub.await()
+            val res = StremioClient.fetchStreams(base, preview.type, cid)
+            if (res.isNotEmpty()) {
+                foundStreams = res
+                winningId = cid
+                break
             }
-            if (foundSubs.isEmpty() && pair.second.isNotEmpty()) foundSubs = pair.second
-            if (pair.first.isNotEmpty()) { foundStreams = pair.first; break }
+        }
+        // Ne JAMAIS bloquer le lancement vidéo sur OpenSubtitles : court délai (1,5s max),
+        // et si besoin PlayerScreen charge les sous-titres externes en parallèle pendant que la vidéo démarre !
+        val subJob = scope.launch {
+            val s = StremioClient.fetchSubtitles(base, preview.type, winningId)
+            if (s.isNotEmpty()) subtitles = s
+        }
+        if (!autoPlayNow && !pendingAutoLaunch) {
+            foundSubs = withTimeoutOrNull(1800L) {
+                subJob.join()
+                subtitles
+            } ?: subtitles
         }
         streams = foundStreams
-        subtitles = foundSubs
+        if (foundSubs.isNotEmpty()) subtitles = foundSubs
         isLoading = false
         if ((autoPlayNow || pendingAutoLaunch) && foundStreams.isNotEmpty()) {
             pendingAutoLaunch = false

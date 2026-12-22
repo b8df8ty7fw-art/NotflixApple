@@ -123,9 +123,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         }
 
         let media = VLCMedia(url: url)
-        // Calibration audio/vidéo optimale (sans clock-jitter=0 qui désactivait la compensation de dérive A/V) + VideoToolbox 4K HDR
+        // Calibration audio/vidéo optimale + démarrage ultra-rapide (650 ms) + VideoToolbox 4K HDR
         var mediaOptions: [String: Any] = [
-            "network-caching": 1200,
+            "network-caching": 650,
             "http-reconnect": true,
             "avcodec-hw": "any",
             "videotoolbox": true
