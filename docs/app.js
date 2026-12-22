@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.20.0";
+  const APP_VERSION = "3.20.2";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -3021,12 +3021,14 @@
       const remote = await fetchJson(`./version.json?ts=${Date.now()}`);
       if (remote.version && remote.version !== APP_VERSION) {
         statusEl.textContent = `Nouvelle version v${remote.version} disponible ! ${remote.notes || ""}`;
-        if (autoReloadIfNew) {
+        const reloadFlagKey = `pinceflix_reloaded_${remote.version}`;
+        if (autoReloadIfNew && !sessionStorage.getItem(reloadFlagKey)) {
+          sessionStorage.setItem(reloadFlagKey, "1");
           if ("caches" in window) {
             const keys = await caches.keys();
             await Promise.all(keys.map(k => caches.delete(k)));
           }
-          window.location.href = `${window.location.pathname}?v=${encodeURIComponent(remote.version)}&t=${Date.now()}`;
+          window.location.replace(`${window.location.pathname}?v=${encodeURIComponent(remote.version)}&t=${Date.now()}`);
         }
       } else {
         statusEl.textContent = `Vous utilisez déjà la dernière version (v${APP_VERSION}).`;
@@ -3139,17 +3141,19 @@
         if (remuxStatus) remuxStatus.textContent = "✅ Passerelle HLS configurée automatiquement";
       }
     } catch {}
-    try {
-      const res = await fetch(`${window.location.origin}/health`, { cache: "no-store" });
-      if (res.ok) {
-        const d = await res.json();
-        if (d && d.hls) {
-          sameOriginGateway = window.location.origin;
-          if (remuxStatus) remuxStatus.textContent = `✅ Moteur Apple HLS intégré actif (v${d.version || "2.1"})`;
-          return;
+    if (!/github\.io$/i.test(window.location.hostname || "")) {
+      try {
+        const res = await fetch(`${window.location.origin}/health`, { cache: "no-store" });
+        if (res.ok) {
+          const d = await res.json();
+          if (d && d.hls) {
+            sameOriginGateway = window.location.origin;
+            if (remuxStatus) remuxStatus.textContent = `✅ Moteur Apple HLS intégré actif (v${d.version || "2.1"})`;
+            return;
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
     // Vérifie si ./gateway.json pointe vers un cloud permanent (ex. onrender.com) et migre les anciens tunnels temporaires
     let gatewayJsonUrl = "";
     try {
@@ -3600,9 +3604,19 @@
     loadHome();
   });
   let nuvioQrPollTimer = null;
+  let nuvioQrActivePollFn = null;
   function stopNuvioQrPolling() {
     if (nuvioQrPollTimer) { clearInterval(nuvioQrPollTimer); nuvioQrPollTimer = null; }
+    nuvioQrActivePollFn = null;
   }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && typeof nuvioQrActivePollFn === "function") {
+      nuvioQrActivePollFn();
+    }
+  });
+  window.addEventListener("focus", () => {
+    if (typeof nuvioQrActivePollFn === "function") nuvioQrActivePollFn();
+  });
   document.getElementById("btn-nuvio-qr")?.addEventListener("click", async () => {
     stopNuvioQrPolling();
     const qrBox = document.getElementById("nuvio-qr-box");
@@ -3635,15 +3649,17 @@
       if (qrImg) qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(completeUrl)}`;
       if (qrCodeEl) qrCodeEl.textContent = first.user_code;
       if (qrLinkEl) qrLinkEl.href = completeUrl;
-      if (qrHintEl) qrHintEl.textContent = `Scannez le QR code ou cliquez le lien (${first.verification_uri}) puis autorisez Pinceflix…`;
+      if (qrHintEl) qrHintEl.textContent = `Scannez le QR code ou cliquez le bouton ci-dessus (${first.verification_uri}), autorisez Pinceflix puis revenez ici…`;
       if (qrBox) qrBox.classList.remove("hidden");
       updateNuvioUi(`QR Code prêt (${first.user_code}) — en attente d'autorisation sur Nuvio...`);
 
       let ticks = 0;
-      const everyMs = Math.max(2500, (first.poll_interval_seconds || 3) * 1000);
-      nuvioQrPollTimer = setInterval(async () => {
+      let pollBusy = false;
+      const pollOnce = async () => {
+        if (pollBusy || !nuvioQrPollTimer) return;
+        pollBusy = true;
         ticks += 1;
-        if (ticks > 120) { stopNuvioQrPolling(); updateNuvioUi("QR Code expiré. Cliquez à nouveau pour en générer un neuf."); return; }
+        if (ticks > 160) { stopNuvioQrPolling(); updateNuvioUi("QR Code expiré. Cliquez à nouveau pour en générer un neuf."); pollBusy = false; return; }
         try {
           const pRes = await fetch(`${NUVIO_URL}/rest/v1/rpc/poll_tv_login_session`, {
             method: "POST",
@@ -3678,15 +3694,19 @@
             if (qrBox) qrBox.classList.add("hidden");
             await nuvioSyncAll(true);
             updateActiveAvatarBtn();
-            if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) {
-              loadHome();
+            if (state.profiles.length) {
+              showProfileScreen(false);
             }
           } else if (st === "expired" || st === "denied" || st === "cancelled") {
             stopNuvioQrPolling();
             updateNuvioUi("QR Code expiré ou refusé. Cliquez pour en générer un nouveau.");
           }
         } catch {}
-      }, everyMs);
+        pollBusy = false;
+      };
+      nuvioQrActivePollFn = pollOnce;
+      const everyMs = Math.max(2500, (first.poll_interval_seconds || 3) * 1000);
+      nuvioQrPollTimer = setInterval(pollOnce, everyMs);
     } catch (e) {
       updateNuvioUi(`❌ Erreur QR Code Nuvio : ${e.message || e}`);
     }
@@ -4500,7 +4520,7 @@
   refreshSettingsStatusPills();
   initGatewayAutoConfig();
   showProfileScreen(false);
-  checkForAppUpdate(false);
+  checkForAppUpdate(true);
   if (loadNuvioSession()) nuvioSyncAll(true).then(() => pullTrackerCredsFromNuvio()).catch(() => {});
   if (loadTraktSession()) syncTraktNow().catch(() => {});
   if (loadSimklSession()) syncSimklNow().catch(() => {});

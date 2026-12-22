@@ -1,8 +1,8 @@
 {
-  "version": "3.20.0",
-  "build": 53,
-  "releaseDate": "2026-12-22",
-  "notes": "v3.20.0 : Telecommande lecteur Android TV 100% reactive (suppression double focusable + focus automatique playFocus + capteur HUD masque), demarrage video instantane sans attendre OpenSubtitles (buffer 500ms / 650ms), et bouton 1-clic Voix ST ON/OFF memorise par profil (actif d office pour Yanis, coupable en 1 clic par les proches).",
+  "version": "3.20.2",
+  "build": 55,
+  "releaseDate": "2026-12-23",
+  "notes": "v3.20.2 : Correctif Web App connexion Nuvio (bouton Qui est-ce ? + QR Code auto + reprise immediate au retour Safari/PWA + auto-mise a jour anti-cache).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -3,15 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.20.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.20.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.20.0" />
-  <link rel="stylesheet" href="styles.css?v=3.20.1" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.20.2" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.20.2" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.20.2" />
+  <link rel="stylesheet" href="styles.css?v=3.20.2" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
@@ -145,7 +148,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.20.0</span>
+            <span class="settings-ver-badge">v3.20.2</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -215,8 +218,8 @@
             <div id="nuvio-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
               <img id="nuvio-qr-img" src="" alt="QR Code connexion Nuvio" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
               <div id="nuvio-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
-              <a id="nuvio-qr-link" class="btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Ouvrir nuvio.tv/link sur cet appareil</a>
-              <div id="nuvio-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code avec votre téléphone puis autorisez l'appareil…</div>
+              <a id="nuvio-qr-link" class="btn-primary" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Ouvrir nuvio.tv/link sur cet appareil</a>
+              <div id="nuvio-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code ou cliquez le bouton ci-dessus puis revenez sur Pinceflix.</div>
             </div>
             <div id="nuvio-login-fields">
               <label class="field-label" for="input-nuvio-email">Ou e-mail du compte Nuvio</label>
@@ -344,7 +347,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.20.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.20.2</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -575,6 +578,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.20.1"></script>
+  <script src="app.js?v=3.20.2"></script>
 </body>
 </html>
