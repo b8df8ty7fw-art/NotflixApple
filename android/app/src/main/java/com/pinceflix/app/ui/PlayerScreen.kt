@@ -128,7 +128,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.18.0")
+            .setUserAgent("Pinceflix-Android/3.19.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -863,22 +863,20 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         // BOUTON STRICTEMENT CLIQUABLE « PASSER L'INTRO / LE RÉCAP / L'OUTRO » (ZÉRO SAUT AUTO !)
         val currentSkip = activeSkipSegment
         if (currentSkip != null) {
-            Button(
+            PinceflixFocusButton(
+                text = currentSkip.kind.buttonTitle,
+                icon = Icons.Default.FastForward,
+                primary = true,
                 onClick = {
                     dismissedSkipIds = dismissedSkipIds + currentSkip.id
                     activeSkipSegment = null
                     val targetMs = (currentSkip.endSeconds * 1000.0).toLong().coerceAtMost((durationMs - 2000L).coerceAtLeast(0L))
                     exoPlayer.seekTo(targetMs)
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = if (appState.isTV) 48.dp else 18.dp, bottom = if (showControls) 150.dp else 56.dp)
-            ) {
-                Text(currentSkip.kind.buttonTitle, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(6.dp))
-                Icon(Icons.Default.FastForward, contentDescription = null)
-            }
+            )
         }
 
         // HUD NETFLIX ÉPURÉ (Unique bouton VF ↔ VOSTFR + auto-hide 4,5 s)
@@ -896,9 +894,12 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
-                    IconButton(onClick = { onExit() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quitter le lecteur", tint = Color.White)
-                    }
+                    PinceflixFocusIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Quitter le lecteur",
+                        unfocusedBg = Color.Black.copy(alpha = 0.55f),
+                        onClick = { onExit() }
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(activeTitle, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -911,40 +912,42 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     }
                 }
 
-                // Contrôles centraux
+                // Contrôles centraux (bulle blanche mobile au focus)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.Center)
                 ) {
-                    IconButton(
-                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
-                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
-                    ) { Icon(Icons.Default.Replay10, contentDescription = "Reculer de 10 secondes", tint = Color.White) }
+                    PinceflixFocusIconButton(
+                        icon = Icons.Default.Replay10,
+                        contentDescription = "Reculer de 10 secondes",
+                        size = 58.dp,
+                        iconSize = 28.dp,
+                        unfocusedBg = Color.Black.copy(alpha = 0.55f),
+                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) }
+                    )
 
-                    IconButton(
+                    PinceflixFocusIconButton(
+                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Lecture",
+                        size = 76.dp,
+                        iconSize = 38.dp,
+                        activeColor = Color(0xFFE50914),
                         onClick = {
                             lastInteractionMs = System.currentTimeMillis()
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         },
-                        modifier = Modifier
-                            .size(74.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .focusRequester(playFocus)
-                    ) {
-                        Icon(
-                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Lecture",
-                            tint = Color.Black,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
+                        modifier = Modifier.focusRequester(playFocus)
+                    )
 
-                    IconButton(
-                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
-                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
-                    ) { Icon(Icons.Default.Forward10, contentDescription = "Avancer de 10 secondes", tint = Color.White) }
+                    PinceflixFocusIconButton(
+                        icon = Icons.Default.Forward10,
+                        contentDescription = "Avancer de 10 secondes",
+                        size = 58.dp,
+                        iconSize = 28.dp,
+                        unfocusedBg = Color.Black.copy(alpha = 0.55f),
+                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) }
+                    )
                 }
 
                 // Barre basse : timeline + Unique bouton VF ↔ VOSTFR + Suivant + Sources + Décalage ST
@@ -976,11 +979,17 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         ) {
                             Text("Décalage ST : %+.1fs".format(subOffsetSec), color = Color.White, fontSize = 12.sp)
                             listOf(-1.0f, -0.5f, 0f, 0.5f, 1.0f).forEach { d ->
-                                OutlinedButton(onClick = {
-                                    subOffsetSec = if (d == 0f) 0f else (subOffsetSec + d)
-                                    subEngine.offsetMs = (subOffsetSec * 1000f).toLong()
-                                    lastInteractionMs = System.currentTimeMillis()
-                                }) { Text(if (d == 0f) "0" else "%+.1f".format(d), color = Color.White, fontSize = 12.sp) }
+                                PinceflixFocusPill(
+                                    text = if (d == 0f) "0" else "%+.1f".format(d),
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 7.dp,
+                                    onClick = {
+                                        subOffsetSec = if (d == 0f) 0f else (subOffsetSec + d)
+                                        subEngine.offsetMs = (subOffsetSec * 1000f).toLong()
+                                        lastInteractionMs = System.currentTimeMillis()
+                                    }
+                                )
                             }
                         }
                     }
@@ -989,43 +998,34 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
+                        PinceflixFocusButton(
+                            text = if (activeLangMode == PlaybackLanguageMode.VF) "VF → VOSTFR" else "VOSTFR → VF",
+                            primary = true,
                             onClick = {
                                 lastInteractionMs = System.currentTimeMillis()
                                 val next = if (activeLangMode == PlaybackLanguageMode.VF) PlaybackLanguageMode.VOSTFR else PlaybackLanguageMode.VF
                                 applyLanguageMode(next, announceToast = true, allowStreamFallback = true)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-                        ) {
-                            Text(
-                                if (activeLangMode == PlaybackLanguageMode.VF) "VF → VOSTFR" else "VOSTFR → VF",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                            }
+                        )
 
-                        OutlinedButton(onClick = {
-                            lastInteractionMs = System.currentTimeMillis()
-                            audioSubFallbackNotice = null
-                            showAudioSubModal = true
-                        }) {
-                            Text("Audio & ST", color = Color.White)
-                        }
+                        PinceflixFocusButton(
+                            text = "Audio & ST",
+                            onClick = {
+                                lastInteractionMs = System.currentTimeMillis()
+                                audioSubFallbackNotice = null
+                                showAudioSubModal = true
+                            }
+                        )
 
                         if (nextEpisode != null) {
-                            OutlinedButton(onClick = { loadNextEpisodeNow(nextEpisode) }) {
-                                Text("Suivant", color = Color.White)
-                            }
+                            PinceflixFocusButton(text = "Suivant", onClick = { loadNextEpisodeNow(nextEpisode) })
                         }
 
                         if (activeStreams.size > 1) {
-                            OutlinedButton(onClick = { showSourcesModal = true }) {
-                                Text("Sources (${activeStreams.size})", color = Color.White)
-                            }
+                            PinceflixFocusButton(text = "Sources (${activeStreams.size})", onClick = { showSourcesModal = true })
                         }
 
-                        OutlinedButton(onClick = { showSubOffsetBar = !showSubOffsetBar; lastInteractionMs = System.currentTimeMillis() }) {
-                            Text("Synchro ST", color = Color.White)
-                        }
+                        PinceflixFocusButton(text = "Synchro ST", onClick = { showSubOffsetBar = !showSubOffsetBar; lastInteractionMs = System.currentTimeMillis() })
                     }
                 }
             }
@@ -1065,24 +1065,22 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     }
                     Text(nextEpisode.displayTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
+                        PinceflixFocusButton(
+                            text = if (appState.autoPlayNextEpisode) "▶ Épisode suivant (${nextEpCountdown}s)" else "▶ Lancer l'épisode suivant",
+                            primary = true,
                             onClick = { loadNextEpisodeNow(nextEpisode) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                             modifier = Modifier.focusRequester(nextEpFocus)
-                        ) {
-                            Text(
-                                if (appState.autoPlayNextEpisode) "▶ Épisode suivant (${nextEpCountdown}s)" else "▶ Lancer l'épisode suivant",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        OutlinedButton(onClick = { persistProgressNow(); appState.returnToHome() }) {
-                            Text("🏠 Revenir à l'accueil", color = Color.White)
-                        }
+                        )
+                        PinceflixFocusButton(
+                            text = "🏠 Revenir à l'accueil",
+                            onClick = { persistProgressNow(); appState.returnToHome() }
+                        )
                     }
                     if (!isEpisodeEndedFullScreen) {
-                        TextButton(onClick = { dismissedEndCard = true; showNextEpOverlay = false }) {
-                            Text("Regarder le générique", color = Color.White.copy(alpha = 0.8f))
-                        }
+                        PinceflixFocusButton(
+                            text = "Regarder le générique",
+                            onClick = { dismissedEndCard = true; showNextEpOverlay = false }
+                        )
                     }
                 }
             }
@@ -1103,21 +1101,20 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             Text("À regarder ensuite", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
                             Text("Sélectionné selon vos goûts après « ${request.preview.name} »", color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
                         }
-                        IconButton(
-                            onClick = { appState.setRating(ContentRating.LIKED, request.preview) },
-                            modifier = Modifier.clip(CircleShape).background(if (appState.isLiked(request.preview)) Color(0xFF16A34A) else Color.White.copy(alpha = 0.14f))
-                        ) { Icon(Icons.Default.ThumbUp, contentDescription = "J'aime", tint = Color.White) }
-                        IconButton(
-                            onClick = { appState.setRating(ContentRating.DISLIKED, request.preview) },
-                            modifier = Modifier.clip(CircleShape).background(if (appState.isDisliked(request.preview)) Color(0xFFDC2626) else Color.White.copy(alpha = 0.14f))
-                        ) { Icon(Icons.Default.ThumbDown, contentDescription = "Je n'aime pas", tint = Color.White) }
-                        OutlinedButton(onClick = { dismissedEndCard = true; showEndSuggestions = false }) {
-                            Text("Générique", color = Color.White)
-                        }
-                        Button(
-                            onClick = { persistProgressNow(); appState.returnToHome() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-                        ) { Text("🏠 Accueil") }
+                        PinceflixFocusIconButton(
+                            icon = Icons.Default.ThumbUp,
+                            contentDescription = "J'aime",
+                            activeColor = if (appState.isLiked(request.preview)) Color(0xFF16A34A) else null,
+                            onClick = { appState.setRating(ContentRating.LIKED, request.preview) }
+                        )
+                        PinceflixFocusIconButton(
+                            icon = Icons.Default.ThumbDown,
+                            contentDescription = "Je n'aime pas",
+                            activeColor = if (appState.isDisliked(request.preview)) Color(0xFFDC2626) else null,
+                            onClick = { appState.setRating(ContentRating.DISLIKED, request.preview) }
+                        )
+                        PinceflixFocusButton(text = "Générique", onClick = { dismissedEndCard = true; showEndSuggestions = false })
+                        PinceflixFocusButton(text = "🏠 Accueil", primary = true, onClick = { persistProgressNow(); appState.returnToHome() })
                     }
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1176,14 +1173,10 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         Text("Audio et sous-titres", color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
                         Spacer(Modifier.weight(1f))
                         if (activeStreams.size > 1) {
-                            OutlinedButton(onClick = { showAudioSubModal = false; showSourcesModal = true }) {
-                                Text("Changer de source", color = Color.White, fontSize = 12.sp)
-                            }
+                            PinceflixFocusButton(text = "Changer de source", fontSize = 12.sp, onClick = { showAudioSubModal = false; showSourcesModal = true })
                             Spacer(Modifier.width(8.dp))
                         }
-                        TextButton(onClick = { showAudioSubModal = false; audioSubFallbackNotice = null }) {
-                            Text("Fermer", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
+                        PinceflixFocusButton(text = "Fermer", fontSize = 13.sp, onClick = { showAudioSubModal = false; audioSubFallbackNotice = null })
                     }
 
                     audioSubFallbackNotice?.let { notice ->
@@ -1201,27 +1194,26 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
                     // Raccourcis rapides VF / VOSTFR
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
+                        PinceflixFocusPill(
+                            text = "Auto VOSTFR (VO + ST FR)",
+                            selected = activeLangMode == PlaybackLanguageMode.VOSTFR,
                             onClick = {
                                 showAudioSubModal = false
                                 audioSubFallbackNotice = null
                                 applyLanguageMode(PlaybackLanguageMode.VOSTFR, announceToast = true, allowStreamFallback = true)
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (activeLangMode == PlaybackLanguageMode.VOSTFR) Color(0xFFE50914) else Color(0xFF252536)
-                            )
-                        ) { Text("Auto VOSTFR (VO + ST FR)", fontWeight = FontWeight.Bold) }
-
-                        Button(
+                            fontSize = 14.sp
+                        )
+                        PinceflixFocusPill(
+                            text = "Auto VF (Français)",
+                            selected = activeLangMode == PlaybackLanguageMode.VF,
                             onClick = {
                                 showAudioSubModal = false
                                 audioSubFallbackNotice = null
                                 applyLanguageMode(PlaybackLanguageMode.VF, announceToast = true, allowStreamFallback = true)
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (activeLangMode == PlaybackLanguageMode.VF) Color(0xFFE50914) else Color(0xFF252536)
-                            )
-                        ) { Text("Auto VF (Français)", fontWeight = FontWeight.Bold) }
+                            fontSize = 14.sp
+                        )
                     }
 
                     Row(
@@ -1237,23 +1229,21 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 }
                                 itemsIndexed(audioEntries) { _, entry ->
                                     val isSel = selectedAudioKey == entry.first
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSel) Color(0xFF2B141A) else Color(0xFF1E1E2B))
-                                            .clickable {
-                                                selectManualAudioTrack(entry.third.first, entry.third.second, entry.second)
-                                                showAudioSubModal = false
-                                                audioSubFallbackNotice = null
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    PinceflixFocusRow(
+                                        selected = isSel,
+                                        unfocusedBg = Color(0xFF1E1E2B),
+                                        selectedBg = Color(0xFF2B141A),
+                                        onClick = {
+                                            selectManualAudioTrack(entry.third.first, entry.third.second, entry.second)
+                                            showAudioSubModal = false
+                                            audioSubFallbackNotice = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { isFocused ->
                                         Text(
                                             (if (isSel) "✓ " else "") + entry.second,
-                                            color = if (isSel) Color(0xFFE50914) else Color.White,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            color = when { isFocused -> Color.Black; isSel -> Color(0xFFE50914); else -> Color.White },
+                                            fontWeight = if (isFocused || isSel) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
                                     }
@@ -1267,44 +1257,42 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 item {
                                     val isOff = selectedSubKey == "off"
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isOff) Color(0xFF2B141A) else Color(0xFF1E1E2B))
-                                            .clickable {
-                                                selectManualSubtitleOff()
-                                                showAudioSubModal = false
-                                                audioSubFallbackNotice = null
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
+                                    PinceflixFocusRow(
+                                        selected = isOff,
+                                        unfocusedBg = Color(0xFF1E1E2B),
+                                        selectedBg = Color(0xFF2B141A),
+                                        onClick = {
+                                            selectManualSubtitleOff()
+                                            showAudioSubModal = false
+                                            audioSubFallbackNotice = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { isFocused ->
                                         Text(
                                             (if (isOff) "✓ " else "") + "Désactivés",
-                                            color = if (isOff) Color(0xFFE50914) else Color.White,
-                                            fontWeight = if (isOff) FontWeight.Bold else FontWeight.Normal,
+                                            color = when { isFocused -> Color.Black; isOff -> Color(0xFFE50914); else -> Color.White },
+                                            fontWeight = if (isFocused || isOff) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
                                     }
                                 }
                                 itemsIndexed(embSubEntries) { _, entry ->
                                     val isSel = selectedSubKey == entry.first
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSel) Color(0xFF2B141A) else Color(0xFF1E1E2B))
-                                            .clickable {
-                                                selectManualEmbeddedSubtitle(entry.third.first, entry.third.second, entry.second)
-                                                showAudioSubModal = false
-                                                audioSubFallbackNotice = null
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
+                                    PinceflixFocusRow(
+                                        selected = isSel,
+                                        unfocusedBg = Color(0xFF1E1E2B),
+                                        selectedBg = Color(0xFF2B141A),
+                                        onClick = {
+                                            selectManualEmbeddedSubtitle(entry.third.first, entry.third.second, entry.second)
+                                            showAudioSubModal = false
+                                            audioSubFallbackNotice = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { isFocused ->
                                         Text(
                                             (if (isSel) "✓ " else "") + "${entry.second} (intégré)",
-                                            color = if (isSel) Color(0xFFE50914) else Color.White,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            color = when { isFocused -> Color.Black; isSel -> Color(0xFFE50914); else -> Color.White },
+                                            fontWeight = if (isFocused || isSel) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
                                     }
@@ -1312,22 +1300,21 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 itemsIndexed(frExtSubs) { idx, sub ->
                                     val key = "ext:$idx"
                                     val isSel = selectedSubKey == key
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isSel) Color(0xFF2B141A) else Color(0xFF1E1E2B))
-                                            .clickable {
-                                                selectManualExternalSubtitle(idx, sub)
-                                                showAudioSubModal = false
-                                                audioSubFallbackNotice = null
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
+                                    PinceflixFocusRow(
+                                        selected = isSel,
+                                        unfocusedBg = Color(0xFF1E1E2B),
+                                        selectedBg = Color(0xFF2B141A),
+                                        onClick = {
+                                            selectManualExternalSubtitle(idx, sub)
+                                            showAudioSubModal = false
+                                            audioSubFallbackNotice = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { isFocused ->
                                         Text(
                                             (if (isSel) "✓ " else "") + "Français #${idx + 1} (externe)",
-                                            color = if (isSel) Color(0xFFE50914) else Color.White,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            color = when { isFocused -> Color.Black; isSel -> Color(0xFFE50914); else -> Color.White },
+                                            fontWeight = if (isFocused || isSel) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
                                     }
@@ -1359,28 +1346,36 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Choisir une source (${activeStreams.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { showSourcesModal = false }) { Text("Fermer", color = Color.White) }
+                        PinceflixFocusButton(text = "Fermer", fontSize = 13.sp, onClick = { showSourcesModal = false })
                     }
                     LazyColumn(
                         modifier = Modifier.heightIn(max = 360.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         itemsIndexed(activeStreams) { idx, st ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (idx == currentIdx) Color(0xFF2B141A) else Color(0xFF1E1E2B))
-                                    .clickable {
-                                        showSourcesModal = false
-                                        playSourceAt(idx, currentPosMs / 1000.0)
-                                    }
-                                    .padding(12.dp)
-                            ) {
+                            PinceflixFocusRow(
+                                selected = idx == currentIdx,
+                                unfocusedBg = Color(0xFF1E1E2B),
+                                selectedBg = Color(0xFF2B141A),
+                                onClick = {
+                                    showSourcesModal = false
+                                    playSourceAt(idx, currentPosMs / 1000.0)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { isFocused ->
                                 Column {
-                                    Text("#${idx + 1} • ${st.displayName}", color = if (idx == currentIdx) Color(0xFFE50914) else Color.White, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "#${idx + 1} • ${st.displayName}",
+                                        color = when { isFocused -> Color.Black; idx == currentIdx -> Color(0xFFE50914); else -> Color.White },
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     if (st.displayDetails.isNotBlank()) {
-                                        Text(st.displayDetails, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 2)
+                                        Text(
+                                            st.displayDetails,
+                                            color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.7f),
+                                            fontSize = 12.sp,
+                                            maxLines = 2
+                                        )
                                     }
                                 }
                             }

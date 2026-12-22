@@ -182,16 +182,15 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                             )
                         )
                 )
-                IconButton(
+                PinceflixFocusIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Retour",
+                    unfocusedBg = Color.Black.copy(alpha = 0.65f),
                     onClick = { appState.closeDetail() },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(16.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = Color.White)
-                }
+                )
 
                 Column(
                     modifier = Modifier
@@ -226,10 +225,13 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
+                    PinceflixFocusButton(
+                        text = playLabel,
+                        icon = Icons.Default.PlayArrow,
+                        primary = true,
                         onClick = {
                             if (streams.isNotEmpty()) {
                                 val bestIdx = StremioClient.pickPreferredStreamIndex(streams, appState.playbackLanguageMode)
@@ -246,35 +248,32 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                         modifier = Modifier.focusRequester(playFocusRequester)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(playLabel, fontWeight = FontWeight.Bold)
-                    }
+                    )
 
-                    OutlinedButton(onClick = { appState.toggleFavorite(displayMeta) }) {
-                        Text(if (appState.isFavorite(displayMeta)) "✓ Ma liste" else "+ Ma liste", color = Color.White)
-                    }
+                    PinceflixFocusButton(
+                        text = if (appState.isFavorite(displayMeta)) "✓ Ma liste" else "+ Ma liste",
+                        onClick = { appState.toggleFavorite(displayMeta) }
+                    )
 
-                    IconButton(
-                        onClick = { appState.setRating(ContentRating.LIKED, displayMeta) },
-                        modifier = Modifier.clip(CircleShape).background(if (appState.isLiked(displayMeta)) Color(0xFF16A34A) else Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(Icons.Default.ThumbUp, contentDescription = "J'aime ce titre", tint = Color.White)
-                    }
+                    PinceflixFocusIconButton(
+                        icon = Icons.Default.ThumbUp,
+                        contentDescription = "J'aime ce titre",
+                        activeColor = if (appState.isLiked(displayMeta)) Color(0xFF16A34A) else null,
+                        onClick = { appState.setRating(ContentRating.LIKED, displayMeta) }
+                    )
 
-                    IconButton(
-                        onClick = { appState.setRating(ContentRating.DISLIKED, displayMeta) },
-                        modifier = Modifier.clip(CircleShape).background(if (appState.isDisliked(displayMeta)) Color(0xFFDC2626) else Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(Icons.Default.ThumbDown, contentDescription = "Je n'aime pas ce titre", tint = Color.White)
-                    }
+                    PinceflixFocusIconButton(
+                        icon = Icons.Default.ThumbDown,
+                        contentDescription = "Je n'aime pas ce titre",
+                        activeColor = if (appState.isDisliked(displayMeta)) Color(0xFFDC2626) else null,
+                        onClick = { appState.setRating(ContentRating.DISLIKED, displayMeta) }
+                    )
 
-                    OutlinedButton(onClick = { showSources = !showSources }) {
-                        Text("Sources (${streams.size})", color = Color.White)
-                    }
+                    PinceflixFocusButton(
+                        text = "Sources (${streams.size})",
+                        onClick = { showSources = !showSources }
+                    )
                 }
 
                 if (!displayMeta.description.isNullOrBlank()) {
@@ -304,23 +303,31 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                 ) {
                     Text("Sources disponibles (${streams.size})", color = Color.White, fontWeight = FontWeight.Bold)
                     streams.take(12).forEachIndexed { idx, st ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF171722))
-                                .clickable { launchPlayer(idx, resume = resumeSeconds >= 5.0) }
-                                .focusable()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        PinceflixFocusRow(
+                            onClick = { launchPlayer(idx, resume = resumeSeconds >= 5.0) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { isFocused ->
                             Column(Modifier.weight(1f)) {
-                                Text("#${idx + 1} • ${st.displayName}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    "#${idx + 1} • ${st.displayName}",
+                                    color = if (isFocused) Color.Black else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
                                 if (st.displayDetails.isNotBlank()) {
-                                    Text(st.displayDetails, color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp, maxLines = 2)
+                                    Text(
+                                        st.displayDetails,
+                                        color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.68f),
+                                        fontSize = 12.sp,
+                                        maxLines = 2
+                                    )
                                 }
                             }
-                            Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Color(0xFFE50914))
+                            Icon(
+                                Icons.Default.PlayCircle,
+                                contentDescription = null,
+                                tint = if (isFocused) Color.Black else Color(0xFFE50914)
+                            )
                         }
                     }
                 }
@@ -335,10 +342,13 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(seasons) { s ->
-                        FilterChip(
+                        PinceflixFocusPill(
+                            text = if (s == 0) "Spéciaux" else "Saison $s",
                             selected = selectedSeason == s,
                             onClick = { selectedSeason = s },
-                            label = { Text(if (s == 0) "Spéciaux" else "Saison $s") }
+                            fontSize = 14.sp,
+                            horizontalPadding = 16.dp,
+                            verticalPadding = 9.dp
                         )
                     }
                 }
@@ -346,23 +356,20 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
 
             items(seasonEpisodes, key = { it.id }) { ep ->
                 val isSelected = ep.id == selectedEpisodeId
-                Row(
+                PinceflixFocusRow(
+                    onClick = {
+                        selectedEpisodeId = ep.id
+                        scope.launch {
+                            loadStreamsFor(ep.id, ep.season, ep.episode, autoPlayNow = appState.autoPlayFirstStream)
+                        }
+                    },
+                    selected = isSelected,
+                    unfocusedBg = Color(0xFF14141D),
+                    selectedBg = Color(0xFF261218),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = hPad)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSelected) Color(0xFF261218) else Color(0xFF14141D))
-                        .clickable {
-                            selectedEpisodeId = ep.id
-                            scope.launch {
-                                loadStreamsFor(ep.id, ep.season, ep.episode, autoPlayNow = appState.autoPlayFirstStream)
-                            }
-                        }
-                        .focusable()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                ) { isFocused ->
                     AsyncImage(
                         model = ep.thumbnail ?: displayMeta.background ?: displayMeta.poster,
                         contentDescription = null,
@@ -372,10 +379,15 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                             .height(if (appState.isTV) 102.dp else 68.dp)
                             .clip(RoundedCornerShape(8.dp))
                     )
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             ep.displayTitle,
-                            color = if (isSelected) Color(0xFFE50914) else Color.White,
+                            color = when {
+                                isFocused -> Color.Black
+                                isSelected -> Color(0xFFE50914)
+                                else -> Color.White
+                            },
                             fontWeight = FontWeight.Bold,
                             fontSize = if (appState.isTV) 16.sp else 14.sp,
                             maxLines = 2
@@ -383,14 +395,18 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         if (!ep.overview.isNullOrBlank()) {
                             Text(
                                 ep.overview,
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.7f),
                                 fontSize = 12.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Lire", tint = Color.White)
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Lire",
+                        tint = if (isFocused) Color.Black else Color.White
+                    )
                 }
             }
         }

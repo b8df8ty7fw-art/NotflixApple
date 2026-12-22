@@ -1,8 +1,8 @@
 {
-  "version": "3.18.0",
-  "build": 51,
+  "version": "3.19.0",
+  "build": 52,
   "releaseDate": "2026-12-22",
-  "notes": "v3.18.0 : Audit qualite complet multi-plateformes — correction critique doublons Web App (0 SyntaxError ES2022), detection VO universelle (ja/ko/es/de/it/zh/tr/hi/fr/en) sur Apple/Android/Web, fallback sous-titres PGS/VOBSUB vers OpenSubtitles FR + parseur ASS externe pour TalkBack Chromecast 4K, sync canonique IMDb 10s + scrobble unifie.",
+  "notes": "v3.19.0 : Focus Bulle Blanche Mobile haute-visibilite (deficience visuelle & telecommande TV) sur toutes les versions (Android TV/Thomson/Chromecast 4K, Apple TV 4K, iPhone/iPad/Mac et Web App) — la bulle blanche pure + texte noir suit le curseur de bouton en bouton partout.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

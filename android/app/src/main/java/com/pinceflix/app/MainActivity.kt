@@ -12,9 +12,14 @@ import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,10 +30,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.pinceflix.app.store.AppState
 import com.pinceflix.app.ui.*
 
@@ -148,20 +156,15 @@ private fun MainShell(appState: AppState) {
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     tabs.forEach { (idx, title, icon) ->
-                        val sel = appState.selectedTab == idx
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (sel) Color.White else Color.White.copy(alpha = 0.10f))
-                                .clickable { appState.selectedTab = idx }
-                                .focusable()
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        ) {
-                            Icon(icon, contentDescription = null, tint = if (sel) Color.Black else Color.White, modifier = Modifier.size(18.dp))
-                            Text(title, color = if (sel) Color.Black else Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
+                        PinceflixFocusPill(
+                            text = title,
+                            icon = icon,
+                            selected = appState.selectedTab == idx,
+                            onClick = { appState.selectedTab = idx },
+                            fontSize = 15.sp,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 10.dp
+                        )
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -221,15 +224,34 @@ private fun MainShell(appState: AppState) {
 @Composable
 private fun ProfileTopRightAvatar(appState: AppState) {
     val prof = appState.activeProfile
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.08f else 1.0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "profileTopFocusScale"
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
+            .zIndex(if (isFocused) 10f else 0f)
+            .scale(scale)
+            .then(if (isFocused) Modifier.shadow(14.dp, RoundedCornerShape(999.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
             .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.12f))
-            .clickable { appState.showProfilePicker = true }
-            .focusable()
-            .padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp)
+            .background(if (isFocused) Color.White else Color.White.copy(alpha = 0.12f))
+            .border(
+                width = if (isFocused) 3.dp else 1.dp,
+                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(999.dp)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = { appState.showProfilePicker = true }
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Box(
             modifier = Modifier
@@ -240,6 +262,11 @@ private fun ProfileTopRightAvatar(appState: AppState) {
         ) {
             Text((prof?.name ?: "P").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
         }
-        Text(prof?.name ?: "Profil", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text(
+            prof?.name ?: "Profil",
+            color = if (isFocused) Color.Black else Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp
+        )
     }
 }

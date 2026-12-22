@@ -198,34 +198,25 @@ struct SettingsView: View {
                                     .font(.headline.bold())
                                     .foregroundStyle(.white)
                                     .frame(width: 40, height: 40)
-                                    .background(cat.accentColor.opacity(isSelected ? 1.0 : 0.72))
+                                    .background(cat.accentColor)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(cat.title)
-                                        .font(.headline)
-                                        .foregroundStyle(isSelected ? .black : .white)
+                                        .font(.headline.bold())
                                         .lineLimit(1)
                                     Text(subtitle(for: cat))
                                         .font(.caption)
-                                        .foregroundStyle(isSelected ? .black.opacity(0.70) : .white.opacity(0.65))
+                                        .opacity(0.78)
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
                                 Image(systemName: "chevron.right")
                                     .font(.caption.bold())
-                                    .foregroundStyle(isSelected ? .black.opacity(0.6) : .white.opacity(0.35))
+                                    .opacity(0.65)
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .background(isSelected ? Color.white : Color.white.opacity(0.07))
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
                         }
-                        #if os(tvOS)
-                        .buttonStyle(.card)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: isSelected))
                         .accessibilityLabel("\(cat.title), \(subtitle(for: cat))")
                     }
                 }

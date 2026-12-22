@@ -56,11 +56,13 @@ struct SearchView: View {
                             .accessibilityLabel("Effacer la recherche")
                         }
 
-                        Button("Chercher") {
+                        Button {
                             Task { await runSearch() }
+                        } label: {
+                            Text("Chercher")
+                                .font(.headline.bold())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 22, verticalPadding: 12))
                     }
                     .padding(.horizontal)
                     .padding(.top, 10)
@@ -69,12 +71,14 @@ struct SearchView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(appState.recentSearches, id: \.self) { term in
-                                    Button(term) {
+                                    Button {
                                         query = term
                                         Task { await runSearch() }
+                                    } label: {
+                                        Text(term)
+                                            .font(.subheadline.bold())
                                     }
-                                    .buttonStyle(.bordered)
-                                    .tint(.gray)
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 16, verticalPadding: 9))
                                 }
                             }
                             .padding(.horizontal)
@@ -105,7 +109,7 @@ struct SearchView: View {
                                         PosterCardView(item: item)
                                     }
                                     #if os(tvOS)
-                                    .buttonStyle(.card)
+                                    .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
                                     #else
                                     .buttonStyle(.plain)
                                     #endif

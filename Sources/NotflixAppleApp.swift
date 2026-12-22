@@ -39,14 +39,9 @@ private struct TVRootShell: View {
                                 selectedTab = tab
                             } label: {
                                 Label(tab.rawValue, systemImage: tab.icon)
-                                    .font(.headline.weight(isSelected ? .bold : .semibold))
-                                    .padding(.horizontal, 22)
-                                    .padding(.vertical, 12)
-                                    .background(isSelected ? Color.white : Color.white.opacity(0.10))
-                                    .foregroundStyle(isSelected ? Color.black : Color.white)
-                                    .clipShape(Capsule())
+                                    .font(.headline.bold())
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 22, verticalPadding: 12))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }

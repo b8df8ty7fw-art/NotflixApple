@@ -193,7 +193,7 @@ struct HomeView: View {
                                                     )
                                                 }
                                                 #if os(tvOS)
-                                                .buttonStyle(.card)
+                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
                                                 #else
                                                 .buttonStyle(.plain)
                                                 #endif
@@ -226,7 +226,7 @@ struct HomeView: View {
                                                     PosterCardView(item: item)
                                                 }
                                                 #if os(tvOS)
-                                                .buttonStyle(.card)
+                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
                                                 #else
                                                 .buttonStyle(.plain)
                                                 #endif
@@ -254,7 +254,7 @@ struct HomeView: View {
                                                         PosterCardView(item: item)
                                                     }
                                                     #if os(tvOS)
-                                                    .buttonStyle(.card)
+                                                    .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
                                                     #else
                                                     .buttonStyle(.plain)
                                                     #endif
@@ -467,17 +467,8 @@ struct HomeView: View {
                         Label(item.type == "movie" ? "Lecture" : "Épisodes", systemImage: "play.fill")
                             .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
-                            .padding(.horizontal, isTV ? 34 : 22)
-                            .padding(.vertical, isTV ? 16 : 12)
-                            .background(.white)
-                            .foregroundStyle(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
-                    #if os(tvOS)
-                    .buttonStyle(.card)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, cornerRadius: 10, horizontalPadding: isTV ? 34 : 22, verticalPadding: isTV ? 16 : 12))
 
                     Button {
                         appState.toggleFavorite(item)
@@ -485,17 +476,8 @@ struct HomeView: View {
                         Label("Ma liste", systemImage: appState.isFavorite(item) ? "checkmark" : "plus")
                             .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
-                            .padding(.horizontal, isTV ? 28 : 20)
-                            .padding(.vertical, isTV ? 16 : 12)
-                            .background(Color.white.opacity(0.22))
-                            .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
-                    #if os(tvOS)
-                    .buttonStyle(.card)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isFavorite(item), unfocusedBackground: Color.white.opacity(0.22), cornerRadius: 10, horizontalPadding: isTV ? 28 : 20, verticalPadding: isTV ? 16 : 12))
                 }
                 .padding(.top, 4)
             }

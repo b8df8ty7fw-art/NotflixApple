@@ -1,10 +1,14 @@
 package com.pinceflix.app.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -19,7 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
@@ -27,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.pinceflix.app.data.QRCodeHelper
 import com.pinceflix.app.store.AppState
 
@@ -74,23 +80,31 @@ fun ProfilePickerScreen(appState: AppState) {
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 items(appState.profiles, key = { it.id }) { profile ->
-                    var focused by remember { mutableStateOf(false) }
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val focused by interactionSource.collectIsFocusedAsState()
+                    val scale by animateFloatAsState(
+                        targetValue = if (focused) 1.08f else 1.0f,
+                        animationSpec = tween(durationMillis = 90),
+                        label = "profileCardFocus"
+                    )
                     val boxSize = if (appState.isTV) 168.dp else 112.dp
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .onFocusChanged { focused = it.isFocused }
-                            .clickable { appState.selectProfile(profile) }
-                            .focusable()
+                            .zIndex(if (focused) 10f else 0f)
+                            .scale(scale)
+                            .clickable(interactionSource = interactionSource, indication = null) { appState.selectProfile(profile) }
+                            .focusable(interactionSource = interactionSource)
                             .padding(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(boxSize)
+                                .then(if (focused) Modifier.shadow(18.dp, RoundedCornerShape(18.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(parseHexColor(profile.colorHex))
                                 .border(
-                                    width = if (focused) 4.dp else 2.dp,
+                                    width = if (focused) 5.dp else 2.dp,
                                     color = if (focused) Color.White else Color.White.copy(alpha = 0.22f),
                                     shape = RoundedCornerShape(18.dp)
                                 ),
@@ -106,9 +120,13 @@ fun ProfilePickerScreen(appState: AppState) {
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = profile.name,
-                            color = if (focused) Color.White else Color.White.copy(alpha = 0.85f),
+                            color = if (focused) Color.Black else Color.White.copy(alpha = 0.88f),
                             fontSize = if (appState.isTV) 20.sp else 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (focused) Color.White else Color.Transparent)
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -164,12 +182,8 @@ fun ProfilePickerScreen(appState: AppState) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { appState.startNuvioQRLogin() }) {
-                        Text("Nouveau QR", color = Color.White)
-                    }
-                    OutlinedButton(onClick = { appState.cancelNuvioQR() }) {
-                        Text("Annuler", color = Color(0xFFF87171))
-                    }
+                    PinceflixFocusButton(text = "Nouveau QR", onClick = { appState.startNuvioQRLogin() })
+                    PinceflixFocusButton(text = "Annuler", onClick = { appState.cancelNuvioQR() })
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -189,20 +203,18 @@ fun ProfilePickerScreen(appState: AppState) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = { appState.startNuvioQRLogin() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-            ) {
-                Icon(Icons.Default.QrCode2, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (appState.nuvioEmail != null) "Synchroniser Nuvio" else "Connexion Nuvio (QR Code)")
-            }
+            PinceflixFocusButton(
+                text = if (appState.nuvioEmail != null) "Synchroniser Nuvio" else "Connexion Nuvio (QR Code)",
+                icon = Icons.Default.QrCode2,
+                primary = true,
+                onClick = { appState.startNuvioQRLogin() }
+            )
 
-            OutlinedButton(onClick = { showAddForm = !showAddForm }) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
-                Spacer(Modifier.width(6.dp))
-                Text("Ajouter un profil AIOStreams", color = Color.White)
-            }
+            PinceflixFocusButton(
+                text = "Ajouter un profil AIOStreams",
+                icon = Icons.Default.Add,
+                onClick = { showAddForm = !showAddForm }
+            )
         }
 
         if (showAddForm) {
@@ -230,19 +242,18 @@ fun ProfilePickerScreen(appState: AppState) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Button(
+                PinceflixFocusButton(
+                    text = "Ajouter et activer",
+                    primary = true,
+                    enabled = newUrl.trim().isNotEmpty(),
                     onClick = {
                         appState.addProfile(newName, newUrl)
                         newName = ""
                         newUrl = ""
                         showAddForm = false
                     },
-                    enabled = newUrl.trim().isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914)),
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Ajouter et activer")
-                }
+                )
             }
         }
     }

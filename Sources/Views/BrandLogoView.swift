@@ -147,7 +147,6 @@ struct TopBarProfileButton: View {
                     if !compact {
                         Text(prof.name)
                             .font(.subheadline.bold())
-                            .foregroundStyle(.white)
                             .lineLimit(1)
                     }
                     ProfileAvatarView(
@@ -160,17 +159,8 @@ struct TopBarProfileButton: View {
                             .stroke(Color.white.opacity(0.35), lineWidth: 1.2)
                     )
                 }
-                .padding(.leading, compact ? 4 : 14)
-                .padding(.trailing, compact ? 4 : 8)
-                .padding(.vertical, compact ? 4 : 6)
-                .background(Color.white.opacity(compact ? 0.0 : 0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            #if os(tvOS)
-            .buttonStyle(.card)
-            #else
-            .buttonStyle(.plain)
-            #endif
+            .buttonStyle(PinceflixFocusProfileChipStyle())
             .accessibilityLabel("Profil actif : \(prof.name). Changer de profil")
         }
     }

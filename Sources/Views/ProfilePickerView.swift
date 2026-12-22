@@ -132,7 +132,7 @@ struct ProfilePickerView: View {
                     }
 
                     HStack(spacing: 20) {
-                        Button(isManaging ? "Terminé" : "Gérer les profils") {
+                        Button {
                             isManaging.toggle()
                             #if os(tvOS)
                             if let firstId = appState.profiles.first?.id {
@@ -141,9 +141,11 @@ struct ProfilePickerView: View {
                                 }
                             }
                             #endif
+                        } label: {
+                            Text(isManaging ? "Terminé" : "Gérer les profils")
+                                .font(.headline.bold())
                         }
-                        .buttonStyle(.bordered)
-                        .tint(isManaging ? .white : .gray)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isManaging, horizontalPadding: 24, verticalPadding: 13))
 
                         Button {
                             showNuvioLogin = true
@@ -152,9 +154,9 @@ struct ProfilePickerView: View {
                                 appState.nuvioEmail != nil ? "Synchro Nuvio active" : "Connecter compte Nuvio",
                                 systemImage: appState.nuvioEmail != nil ? "checkmark.icloud.fill" : "icloud.and.arrow.down"
                             )
+                            .font(.headline.bold())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(appState.nuvioEmail != nil ? .green : .red)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, accentColor: appState.nuvioEmail != nil ? .green : Color(red: 0.90, green: 0.04, blue: 0.08), horizontalPadding: 24, verticalPadding: 13))
                     }
                     #if os(tvOS)
                     .focusSection()
@@ -392,7 +394,7 @@ struct ProfilePickerView: View {
                 }
             }
             #if os(tvOS)
-            .buttonStyle(.card)
+            .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 20))
             .focused($focusedProfileId, equals: profile.id)
             #else
             .buttonStyle(.plain)

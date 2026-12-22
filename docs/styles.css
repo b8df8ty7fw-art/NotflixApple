@@ -908,3 +908,60 @@ button, a.btn-secondary {
 }
 .nf-next-ep-card.is-ended .nf-next-ep-head { justify-content: center; gap: 12px; }
 .nf-next-ep-card.is-ended #btn-watch-credits { display: none; }
+
+/* ==================== FOCUS BULLE BLANCHE MOBILE HAUTE-VISIBILITÉ (v3.19.0) ==================== */
+/* Accessibilité déficience visuelle / télécommande TV / clavier : la bulle blanche pure suit le curseur partout ! */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+.nav-btn:focus-visible,
+.pill:focus-visible,
+.btn:focus-visible,
+.nf-btn:focus-visible,
+.season-btn:focus-visible,
+.stream-card:focus-visible,
+.profile-chip:focus-visible,
+.settings-cat-btn:focus-visible {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #ffffff !important;
+  outline: 3px solid #ffffff !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.92), 0 8px 26px rgba(255, 255, 255, 0.42) !important;
+  transform: scale(1.06);
+  position: relative;
+  z-index: 20;
+  transition: transform 0.1s ease, background 0.1s ease, box-shadow 0.1s ease;
+}
+
+button:focus-visible *,
+a:focus-visible *,
+.nav-btn:focus-visible *,
+.stream-card:focus-visible *,
+.profile-chip:focus-visible *,
+.settings-cat-btn:focus-visible * {
+  color: #000000 !important;
+  fill: #000000 !important;
+}
+
+.poster-card:focus-visible,
+.card:focus-visible,
+.profile-card:focus-visible,
+.episode-card:focus-visible {
+  outline: 4px solid #ffffff !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px #ffffff, 0 10px 30px rgba(255, 255, 255, 0.48) !important;
+  transform: scale(1.06);
+  position: relative;
+  z-index: 20;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+/* L'onglet/filtre actif (non focalisé) passe en rouge Pinceflix pour que le BLANC appartienne uniquement au curseur */
+.nav-btn.active:not(:focus-visible),
+.pill.active:not(:focus-visible),
+.season-btn.active:not(:focus-visible),
+.settings-cat-btn.active:not(:focus-visible) {
+  background: #e50914 !important;
+  color: #ffffff !important;
+}

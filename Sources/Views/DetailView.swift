@@ -186,7 +186,6 @@ struct DetailView: View {
                                         HStack(spacing: 10) {
                                             if pendingLaunchAfterLoad && playableStreams.isEmpty {
                                                 ProgressView()
-                                                    .tint(.black)
                                                 Text("Lancement...")
                                             } else if !playableStreams.isEmpty || isLoading {
                                                 Label(playButtonTitle, systemImage: "play.fill")
@@ -195,17 +194,8 @@ struct DetailView: View {
                                             }
                                         }
                                         .font(isTV ? .headline.bold() : .subheadline.bold())
-                                        .padding(.horizontal, isTV ? 34 : 24)
-                                        .padding(.vertical, isTV ? 16 : 12)
-                                        .background(.white)
-                                        .foregroundStyle(.black)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.card)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, cornerRadius: 10, horizontalPadding: isTV ? 34 : 24, verticalPadding: isTV ? 16 : 12))
                                     .focused($isPlayButtonFocused)
                                     .accessibilityLabel(playButtonTitle)
 
@@ -214,34 +204,16 @@ struct DetailView: View {
                                     } label: {
                                         Label("Ma liste", systemImage: appState.isFavorite(preview) ? "checkmark" : "plus")
                                             .font(isTV ? .headline.bold() : .subheadline.bold())
-                                            .padding(.horizontal, isTV ? 24 : 18)
-                                            .padding(.vertical, isTV ? 16 : 12)
-                                            .background(Color.white.opacity(0.2))
-                                            .foregroundStyle(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.card)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isFavorite(preview), unfocusedBackground: Color.white.opacity(0.2), cornerRadius: 10, horizontalPadding: isTV ? 24 : 18, verticalPadding: isTV ? 16 : 12))
 
                                     Button {
                                         appState.setRating(.liked, for: enrichedPreview)
                                     } label: {
                                         Image(systemName: appState.isLiked(preview) ? "hand.thumbsup.fill" : "hand.thumbsup")
                                             .font(isTV ? .headline.bold() : .subheadline.bold())
-                                            .padding(.horizontal, isTV ? 20 : 14)
-                                            .padding(.vertical, isTV ? 16 : 12)
-                                            .background(appState.isLiked(preview) ? Color.green.opacity(0.85) : Color.white.opacity(0.18))
-                                            .foregroundStyle(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.card)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isLiked(preview), accentColor: Color.green.opacity(0.85), unfocusedBackground: Color.white.opacity(0.18), cornerRadius: 10, horizontalPadding: isTV ? 20 : 14, verticalPadding: isTV ? 16 : 12))
                                     .accessibilityLabel(appState.isLiked(preview) ? "J'aime actif — appuyez pour retirer" : "J'aime ce titre")
 
                                     Button {
@@ -249,17 +221,8 @@ struct DetailView: View {
                                     } label: {
                                         Image(systemName: appState.isDisliked(preview) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                                             .font(isTV ? .headline.bold() : .subheadline.bold())
-                                            .padding(.horizontal, isTV ? 20 : 14)
-                                            .padding(.vertical, isTV ? 16 : 12)
-                                            .background(appState.isDisliked(preview) ? Color.red.opacity(0.85) : Color.white.opacity(0.18))
-                                            .foregroundStyle(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.card)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isDisliked(preview), accentColor: Color.red.opacity(0.85), unfocusedBackground: Color.white.opacity(0.18), cornerRadius: 10, horizontalPadding: isTV ? 20 : 14, verticalPadding: isTV ? 16 : 12))
                                     .accessibilityLabel(appState.isDisliked(preview) ? "Je n'aime pas actif — appuyez pour retirer" : "Je n'aime pas ce titre")
 
                                     Button {
@@ -267,34 +230,16 @@ struct DetailView: View {
                                     } label: {
                                         Label("Sources (\(playableStreams.count))", systemImage: "slider.horizontal.3")
                                             .font(isTV ? .headline.bold() : .subheadline.bold())
-                                            .padding(.horizontal, isTV ? 22 : 16)
-                                            .padding(.vertical, isTV ? 16 : 12)
-                                            .background(showSourcesSection ? Color.red.opacity(0.45) : Color.white.opacity(0.16))
-                                            .foregroundStyle(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.card)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: showSourcesSection, unfocusedBackground: Color.white.opacity(0.16), cornerRadius: 10, horizontalPadding: isTV ? 22 : 16, verticalPadding: isTV ? 16 : 12))
 
                                     Button {
                                         withAnimation { showSubsSection.toggle() }
                                     } label: {
                                         Label("ST (\(subtitles.filter(\.isFrench).count) FR)", systemImage: "captions.bubble.fill")
                                             .font(isTV ? .headline.bold() : .subheadline.bold())
-                                            .padding(.horizontal, isTV ? 22 : 16)
-                                            .padding(.vertical, isTV ? 16 : 12)
-                                            .background(showSubsSection ? Color.red.opacity(0.45) : Color.white.opacity(0.16))
-                                            .foregroundStyle(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.card)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: showSubsSection, unfocusedBackground: Color.white.opacity(0.16), cornerRadius: 10, horizontalPadding: isTV ? 22 : 16, verticalPadding: isTV ? 16 : 12))
                                 }
                                 .padding(.top, 6)
                             }
@@ -512,13 +457,14 @@ struct DetailView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 10) {
                                     ForEach(seasons, id: \.self) { season in
-                                        Button(season == 0 ? "Spéciaux" : "Saison \(season)") {
+                                        Button {
                                             selectedSeason = season
                                             Task { await loadFrenchSeason(season) }
+                                        } label: {
+                                            Text(season == 0 ? "Spéciaux" : "Saison \(season)")
+                                                .font(.subheadline.bold())
                                         }
-                                        .buttonStyle(.borderedProminent)
-                                        .tint(selectedSeason == season ? .white : .gray.opacity(0.3))
-                                        .foregroundStyle(selectedSeason == season ? .black : .white)
+                                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: selectedSeason == season, horizontalPadding: 18, verticalPadding: 10))
                                     }
                                 }
                                 .padding(.horizontal)
@@ -589,7 +535,7 @@ struct DetailView: View {
                                             .frame(width: 340, alignment: .leading)
                                         }
                                         #if os(tvOS)
-                                        .buttonStyle(.card)
+                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
                                         #else
                                         .buttonStyle(.plain)
                                         #endif
@@ -1448,16 +1394,8 @@ struct PlayerScreen: View {
                                         Text(activeLanguageMode == .vf ? "VF → VOSTFR" : "VOSTFR → VF")
                                             .font(.caption2.weight(.bold))
                                     }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 6)
                                 }
-                                #if os(tvOS)
-                                .buttonStyle(.borderedProminent)
-                                .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                #else
-                                .buttonStyle(.plain)
-                                #endif
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 18, verticalPadding: 10))
                                 .accessibilityLabel("Mode actuel \(activeLanguageMode.shortLabel). Appuyez pour passer en \(activeLanguageMode == .vf ? "VOSTFR" : "VF")")
 
                                 // Bouton style Netflix : Audio & Sous-titres (choix manuel de toutes les pistes + fallback)
@@ -1471,15 +1409,8 @@ struct PlayerScreen: View {
                                         Text("Audio & ST")
                                             .font(.caption2.weight(.semibold))
                                     }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
                                 }
-                                #if os(tvOS)
-                                .buttonStyle(.bordered)
-                                #else
-                                .buttonStyle(.plain)
-                                #endif
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 16, verticalPadding: 10))
                                 .accessibilityLabel("Audio et sous-titres manuels style Netflix")
 
                                 if let nextEp = nextEpisode {
@@ -1492,15 +1423,8 @@ struct PlayerScreen: View {
                                             Text("Suivant")
                                                 .font(.caption2.weight(.semibold))
                                         }
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 6)
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.bordered)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 16, verticalPadding: 10))
                                 }
 
                                 if activeStreams.count > 1 {
@@ -1513,15 +1437,8 @@ struct PlayerScreen: View {
                                             Text("Sources")
                                                 .font(.caption2.weight(.semibold))
                                         }
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 6)
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(.bordered)
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 16, verticalPadding: 10))
                                 }
 
                                 #if os(tvOS)
@@ -1530,9 +1447,8 @@ struct PlayerScreen: View {
                                 } label: {
                                     Label("Masquer", systemImage: "eye.slash")
                                         .font(.caption.bold())
-                                        .foregroundStyle(.white)
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 16, verticalPadding: 10))
                                 #endif
                             }
                             .padding(.horizontal, 12)
@@ -1919,7 +1835,7 @@ struct PlayerScreen: View {
                                             PosterCardView(item: sug)
                                         }
                                         #if os(tvOS)
-                                        .buttonStyle(.card)
+                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
                                         #else
                                         .buttonStyle(.plain)
                                         #endif

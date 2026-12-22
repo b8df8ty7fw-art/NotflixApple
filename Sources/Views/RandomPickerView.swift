@@ -64,13 +64,14 @@ struct RandomPickerView: View {
 
                     HStack(spacing: 12) {
                         ForEach(RandomMediaFilter.allCases) { f in
-                            Button(f.rawValue) {
+                            Button {
                                 filter = f
                                 Task { await rollRandom() }
+                            } label: {
+                                Text(f.rawValue)
+                                    .font(.headline.bold())
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(filter == f ? .white : Color.white.opacity(0.14))
-                            .foregroundStyle(filter == f ? .black : .white)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: filter == f, horizontalPadding: 22, verticalPadding: 12))
                         }
                     }
 
@@ -79,13 +80,8 @@ struct RandomPickerView: View {
                     } label: {
                         Label(isRolling ? "Tirage..." : "Autre tirage", systemImage: "shuffle")
                             .font(.headline.bold())
-                            .padding(.horizontal, 28)
-                            .padding(.vertical, 14)
-                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
                     }
-                    .buttonStyle(.card)
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 28, verticalPadding: 14))
                     .disabled(isRolling)
                 }
                 .padding(.horizontal, 48)
@@ -233,13 +229,8 @@ struct RandomPickerView: View {
                             NavigationLink(destination: DetailView(preview: item)) {
                                 Label("Voir la fiche", systemImage: "play.fill")
                                     .font(.headline.bold())
-                                    .padding(.horizontal, 28)
-                                    .padding(.vertical, 16)
-                                    .background(.white)
-                                    .foregroundStyle(.black)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, cornerRadius: 12, horizontalPadding: 28, verticalPadding: 16))
 
                             Button {
                                 appState.toggleFavorite(item)
@@ -249,26 +240,16 @@ struct RandomPickerView: View {
                                     systemImage: appState.isFavorite(item) ? "checkmark" : "plus"
                                 )
                                 .font(.headline.bold())
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 16)
-                                .background(Color.white.opacity(0.16))
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isFavorite(item), cornerRadius: 12, horizontalPadding: 24, verticalPadding: 16))
 
                             Button {
                                 appState.setRating(.liked, for: item)
                             } label: {
                                 Image(systemName: appState.isLiked(item) ? "hand.thumbsup.fill" : "hand.thumbsup")
                                     .font(.headline.bold())
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 16)
-                                    .background(appState.isLiked(item) ? Color.green.opacity(0.85) : Color.white.opacity(0.16))
-                                    .foregroundStyle(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isLiked(item), accentColor: Color.green.opacity(0.85), cornerRadius: 12, horizontalPadding: 20, verticalPadding: 16))
                             .accessibilityLabel(appState.isLiked(item) ? "Retirer J'aime" : "J'aime ce titre")
 
                             Button {
@@ -279,13 +260,8 @@ struct RandomPickerView: View {
                             } label: {
                                 Image(systemName: appState.isDisliked(item) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                                     .font(.headline.bold())
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 16)
-                                    .background(appState.isDisliked(item) ? Color.red.opacity(0.85) : Color.white.opacity(0.16))
-                                    .foregroundStyle(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isDisliked(item), accentColor: Color.red.opacity(0.85), cornerRadius: 12, horizontalPadding: 20, verticalPadding: 16))
                             .accessibilityLabel("Je n'aime pas, passer à une autre proposition")
                         }
                     } else {

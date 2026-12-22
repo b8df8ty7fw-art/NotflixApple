@@ -3,10 +3,14 @@ package com.pinceflix.app.ui
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -23,7 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.pinceflix.app.data.ContentRating
 import com.pinceflix.app.data.MetaPreview
@@ -50,16 +56,23 @@ fun PosterCard(
     subtitleNote: String? = null,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.07f else 1.0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "posterFocusScale"
+    )
     val w = if (isTV) 168.dp else 118.dp
     val h = if (isTV) 252.dp else 177.dp
 
     Column(
         modifier = Modifier
+            .zIndex(if (focused) 10f else 0f)
+            .scale(scale)
             .width(w)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .focusable(interactionSource = interactionSource)
             .clearAndSetSemantics {
                 contentDescription = buildString {
                     append(item.name)
@@ -72,12 +85,13 @@ fun PosterCard(
             modifier = Modifier
                 .width(w)
                 .height(h)
-                .clip(RoundedCornerShape(10.dp))
+                .then(if (focused) Modifier.shadow(16.dp, RoundedCornerShape(12.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF1A1A22))
                 .border(
-                    width = if (focused) 3.dp else 0.dp,
+                    width = if (focused) 4.dp else 0.dp,
                     color = if (focused) Color.White else Color.Transparent,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
         ) {
             if (!item.poster.isNullOrBlank() || !item.background.isNullOrBlank()) {
@@ -122,11 +136,16 @@ fun PosterCard(
         Spacer(Modifier.height(6.dp))
         Text(
             item.name,
-            color = Color.White,
+            color = if (focused) Color.Black else Color.White,
             fontSize = if (isTV) 14.sp else 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (focused) Color.White else Color.Transparent)
+                .padding(horizontal = if (focused) 8.dp else 0.dp, vertical = if (focused) 3.dp else 0.dp)
         )
         if (!subtitleNote.isNullOrBlank()) {
             Text(
@@ -184,10 +203,11 @@ fun HomeScreen(appState: AppState) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                 Text("Erreur : ${appState.errorMessage}", color = Color.White)
                 Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { scope.launch { appState.refreshHome() } },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-                ) { Text("Réessayer") }
+                PinceflixFocusButton(
+                    text = "Réessayer",
+                    primary = true,
+                    onClick = { scope.launch { appState.refreshHome() } }
+                )
             }
         }
         return
@@ -260,18 +280,17 @@ fun HomeScreen(appState: AppState) {
                             )
                         }
                         Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { appState.openDetail(slide.item) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Lecture", fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(onClick = { appState.toggleFavorite(slide.item) }) {
-                                Text(if (appState.isFavorite(slide.item)) "✓ Ma liste" else "+ Ma liste", color = Color.White)
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PinceflixFocusButton(
+                                text = "Lecture",
+                                icon = Icons.Default.PlayArrow,
+                                primary = true,
+                                onClick = { appState.openDetail(slide.item) }
+                            )
+                            PinceflixFocusButton(
+                                text = if (appState.isFavorite(slide.item)) "✓ Ma liste" else "+ Ma liste",
+                                onClick = { appState.toggleFavorite(slide.item) }
+                            )
                         }
                     }
                 }
@@ -395,14 +414,12 @@ fun SearchScreen(appState: AppState) {
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            Button(
-                onClick = { doSearch() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-            ) {
-                Icon(Icons.Default.Search, contentDescription = "Rechercher")
-                Spacer(Modifier.width(4.dp))
-                Text("Chercher")
-            }
+            PinceflixFocusButton(
+                text = "Chercher",
+                icon = Icons.Default.Search,
+                primary = true,
+                onClick = { doSearch() }
+            )
         }
         Spacer(Modifier.height(16.dp))
         if (searching) {
@@ -483,21 +500,22 @@ fun RandomPickerScreen(appState: AppState) {
             Text("Au hasard", color = Color.White, fontSize = if (appState.isTV) 26.sp else 20.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.weight(1f))
             listOf("all" to "Tout", "movie" to "Films", "series" to "Séries").forEach { (k, lbl) ->
-                FilterChip(
+                PinceflixFocusPill(
+                    text = lbl,
                     selected = filter == k,
                     onClick = { filter = k; roll() },
-                    label = { Text(lbl) }
+                    fontSize = 14.sp,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp
                 )
             }
-            Button(
-                onClick = { roll() },
+            PinceflixFocusButton(
+                text = if (rolling) "Tirage..." else "Autre tirage",
+                icon = Icons.Default.Shuffle,
+                primary = true,
                 enabled = !rolling,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-            ) {
-                Icon(Icons.Default.Shuffle, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (rolling) "Tirage..." else "Autre tirage")
-            }
+                onClick = { roll() }
+            )
         }
 
         val item = picked
@@ -552,29 +570,32 @@ fun RandomPickerScreen(appState: AppState) {
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { appState.openDetail(item) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Voir la fiche", fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(onClick = { appState.toggleFavorite(item) }) {
-                                Text(if (appState.isFavorite(item)) "✓ Ma liste" else "+ Ma liste", color = Color.White)
-                            }
-                            IconButton(
-                                onClick = { appState.setRating(ContentRating.LIKED, item) },
-                                modifier = Modifier.clip(CircleShape).background(if (appState.isLiked(item)) Color(0xFF16A34A) else Color.White.copy(alpha = 0.14f))
-                            ) { Icon(Icons.Default.ThumbUp, contentDescription = "J'aime", tint = Color.White) }
-                            IconButton(
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            PinceflixFocusButton(
+                                text = "Voir la fiche",
+                                icon = Icons.Default.PlayArrow,
+                                primary = true,
+                                onClick = { appState.openDetail(item) }
+                            )
+                            PinceflixFocusButton(
+                                text = if (appState.isFavorite(item)) "✓ Ma liste" else "+ Ma liste",
+                                onClick = { appState.toggleFavorite(item) }
+                            )
+                            PinceflixFocusIconButton(
+                                icon = Icons.Default.ThumbUp,
+                                contentDescription = "J'aime",
+                                activeColor = if (appState.isLiked(item)) Color(0xFF16A34A) else null,
+                                onClick = { appState.setRating(ContentRating.LIKED, item) }
+                            )
+                            PinceflixFocusIconButton(
+                                icon = Icons.Default.ThumbDown,
+                                contentDescription = "Je n'aime pas, autre proposition",
+                                activeColor = if (appState.isDisliked(item)) Color(0xFFDC2626) else null,
                                 onClick = {
                                     appState.setRating(ContentRating.DISLIKED, item)
                                     if (appState.isDisliked(item)) roll()
-                                },
-                                modifier = Modifier.clip(CircleShape).background(if (appState.isDisliked(item)) Color(0xFFDC2626) else Color.White.copy(alpha = 0.14f))
-                            ) { Icon(Icons.Default.ThumbDown, contentDescription = "Je n'aime pas, autre proposition", tint = Color.White) }
+                                }
+                            )
                         }
                     }
                 }
