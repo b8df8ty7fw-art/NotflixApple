@@ -3587,7 +3587,10 @@
         expiresAt: Date.now() + Math.max(60, (d.expires_in || 3600) - 60) * 1000
       });
       await nuvioSyncAll(true);
-      if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) loadHome();
+      updateActiveAvatarBtn();
+      if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) {
+        loadHome();
+      }
     } catch (e) {
       updateNuvioUi(`❌ Connexion Nuvio échouée : ${e.message || e}`);
     }
@@ -3674,7 +3677,10 @@
             });
             if (qrBox) qrBox.classList.add("hidden");
             await nuvioSyncAll(true);
-            if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) loadHome();
+            updateActiveAvatarBtn();
+            if (state.profiles.length && !document.getElementById("app-shell").classList.contains("hidden")) {
+              loadHome();
+            }
           } else if (st === "expired" || st === "denied" || st === "cancelled") {
             stopNuvioQrPolling();
             updateNuvioUi("QR Code expiré ou refusé. Cliquez pour en générer un nouveau.");
@@ -3691,10 +3697,17 @@
     updateNuvioUi("Déconnecté du compte Nuvio.");
   });
   document.getElementById("btn-profile-nuvio")?.addEventListener("click", () => {
-    enterApp(false);
+    profileScreen.classList.add("hidden");
+    appShell.classList.remove("hidden");
     switchTab("settings");
     openSettingsCategory("accounts");
-    document.getElementById("nuvio-sync-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    updateNuvioUi();
+    setTimeout(() => {
+      document.getElementById("nuvio-sync-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+    if (!loadNuvioSession()) {
+      document.getElementById("btn-nuvio-qr")?.click();
+    }
   });
 
   // ==================== LIAISON QR CODE & SYNCHRO TRAKT + SIMKL ====================
