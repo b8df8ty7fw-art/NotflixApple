@@ -190,12 +190,12 @@ final class AppState: ObservableObject {
         let hKey = scopedHistoryKey(for: profileId)
         if let data = UserDefaults.standard.data(forKey: hKey),
            let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data) {
-            watchHistory = decoded
+            watchHistory = Self.deduplicateWatchHistory(decoded)
         } else if nuvioEmail == nil,
                   let data = UserDefaults.standard.data(forKey: historyKey),
                   let decoded = try? JSONDecoder().decode([WatchProgress].self, from: data),
                   profileId == profiles.first?.id {
-            watchHistory = decoded
+            watchHistory = Self.deduplicateWatchHistory(decoded)
         } else {
             watchHistory = []
         }
@@ -264,21 +264,45 @@ final class AppState: ObservableObject {
         type.lowercased() == "movie" ? "movie" : "series"
     }
 
+    private static func effectiveMediaFamily(_ entry: WatchProgress) -> String {
+        if let ep = entry.episodeId, !ep.isEmpty { return "series" }
+        if let epT = entry.episodeTitle, !epT.isEmpty { return "series" }
+        return mediaFamily(entry.item.type)
+    }
+
+    private static func normalizePosterKey(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "" }
+        let noQuery = raw.split(separator: "?").first.map(String.init) ?? raw
+        return noQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func cleanTitleForDedup(_ raw: String) -> String {
+        if looksLikeRawMediaId(raw) { return "" }
+        let stripped = raw.replacingOccurrences(of: #"\s*[\(\[]\d{4}[\)\]]"#, with: "", options: .regularExpression)
+        return normalizeTitleKey(stripped)
+    }
+
     static func deduplicateWatchHistory(_ list: [WatchProgress]) -> [WatchProgress] {
         let sorted = list.sorted { $0.updatedAt > $1.updatedAt }
         var result: [WatchProgress] = []
 
         for entry in sorted {
-            let fam = mediaFamily(entry.item.type)
+            let fam = effectiveMediaFamily(entry)
             let baseId = canonicalBaseId(entry.item.id)
-            let normTitle = looksLikeRawMediaId(entry.item.name) ? "" : normalizeTitleKey(entry.item.name)
+            let normTitle = cleanTitleForDedup(entry.item.name)
+            let posterKey = normalizePosterKey(entry.item.poster)
 
             if let idx = result.firstIndex(where: { existing in
-                let exFam = mediaFamily(existing.item.type)
-                guard exFam == fam else { return false }
-                if canonicalBaseId(existing.item.id) == baseId { return true }
-                let exTitle = looksLikeRawMediaId(existing.item.name) ? "" : normalizeTitleKey(existing.item.name)
-                return !normTitle.isEmpty && !exTitle.isEmpty && exTitle == normTitle
+                // 1) Même ID canonique (ex. tt0214341 ou tmdb:12971), peu importe movie vs series
+                if !baseId.isEmpty && canonicalBaseId(existing.item.id) == baseId { return true }
+                // 2) Même affiche URL exacte (garantit 100 % la même œuvre même si ID ou type diffère)
+                let exPoster = normalizePosterKey(existing.item.poster)
+                if !posterKey.isEmpty && !exPoster.isEmpty && posterKey == exPoster { return true }
+                // 3) Même titre normalisé dans la même famille (épisodes toujours considérés "series")
+                let exFam = effectiveMediaFamily(existing)
+                let exTitle = cleanTitleForDedup(existing.item.name)
+                if exFam == fam && !normTitle.isEmpty && !exTitle.isEmpty && exTitle == normTitle { return true }
+                return false
             }) {
                 // Fusionner les meilleures métadonnées (vrai titre FR + affiche + ID canonique tt...) dans l'entrée la plus récente
                 let win = result[idx]
@@ -1581,12 +1605,10 @@ final class AppState: ObservableObject {
         }
 
         if changed {
-            watchHistory.sort { $0.updatedAt > $1.updatedAt }
-            if watchHistory.count > 25 {
-                watchHistory = Array(watchHistory.prefix(25))
-            }
+            watchHistory = Array(Self.deduplicateWatchHistory(watchHistory).prefix(25))
             persist()
             await repairWatchHistoryMetadata(force: false)
+            watchHistory = Array(Self.deduplicateWatchHistory(watchHistory).prefix(25))
             syncTopShelfCache()
         }
     }

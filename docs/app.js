@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.22.1";
+  const APP_VERSION = "3.23.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -226,20 +226,36 @@
     return String(type || "").toLowerCase() === "movie" ? "movie" : "series";
   }
 
+  function effectiveMediaFamily(entry) {
+    if (entry?.episodeId || entry?.episodeTitle) return "series";
+    return mediaFamily(entry?.item?.type);
+  }
+
+  function normalizePosterKey(raw) {
+    return String(raw || "").split("?")[0].trim().toLowerCase();
+  }
+
+  function cleanTitleForDedup(raw) {
+    if (looksLikeRawMediaId(raw)) return "";
+    return normalizeTitleKey(String(raw || "").replace(/\s*[\(\[]\d{4}[\)\]]/g, ""));
+  }
+
   function deduplicateWebHistory(list) {
     const sorted = [...(Array.isArray(list) ? list : [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     const result = [];
     for (const entry of sorted) {
       if (!entry || !entry.item) continue;
-      const fam = mediaFamily(entry.item.type);
+      const fam = effectiveMediaFamily(entry);
       const baseId = canonicalBaseMediaId(entry.item.id);
-      const normTitle = looksLikeRawMediaId(entry.item.name) ? "" : normalizeTitleKey(entry.item.name);
+      const normTitle = cleanTitleForDedup(entry.item.name);
+      const posterKey = normalizePosterKey(entry.item.poster);
 
       const idx = result.findIndex(ex => {
-        if (mediaFamily(ex.item.type) !== fam) return false;
-        if (canonicalBaseMediaId(ex.item.id) === baseId) return true;
-        const exTitle = looksLikeRawMediaId(ex.item.name) ? "" : normalizeTitleKey(ex.item.name);
-        return Boolean(normTitle && exTitle && exTitle === normTitle);
+        if (baseId && canonicalBaseMediaId(ex.item.id) === baseId) return true;
+        const exPoster = normalizePosterKey(ex.item.poster);
+        if (posterKey && exPoster && posterKey === exPoster) return true;
+        const exTitle = cleanTitleForDedup(ex.item.name);
+        return Boolean(effectiveMediaFamily(ex) === fam && normTitle && exTitle && exTitle === normTitle);
       });
 
       if (idx >= 0) {

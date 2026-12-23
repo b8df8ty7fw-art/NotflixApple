@@ -177,7 +177,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     private fun loadProfileScopedData(profileId: String?) {
         val k = profileId ?: "default"
-        watchHistory = decodeHistory(prefs.getString("hist_$k", null))
+        watchHistory = deduplicateWatchHistory(decodeHistory(prefs.getString("hist_$k", null)))
         favorites = decodeFavorites(prefs.getString("favs_$k", null))
         contentRatings = decodeRatings(prefs.getString("ratings_$k", null))
         // Lecture vocale des sous-titres mémorisée PAR PROFIL (d'office activée = true pour tout profil non modifié,
@@ -368,19 +368,35 @@ class AppState(application: Application) : AndroidViewModel(application) {
     private fun mediaFamily(type: String): String =
         if (type.equals("movie", ignoreCase = true)) "movie" else "series"
 
+    private fun effectiveMediaFamily(entry: WatchProgress): String {
+        if (!entry.episodeId.isNullOrBlank() || !entry.episodeTitle.isNullOrBlank()) return "series"
+        return mediaFamily(entry.item.type)
+    }
+
+    private fun normalizePosterKey(raw: String?): String =
+        raw?.substringBefore("?")?.trim()?.lowercase().orEmpty()
+
+    private fun cleanTitleForDedup(raw: String): String {
+        if (looksLikeRawId(raw)) return ""
+        val stripped = raw.replace(Regex("\\s*[(\\[]\\d{4}[)\\]]"), "")
+        return normalizeTitle(stripped)
+    }
+
     private fun deduplicateWatchHistory(list: List<WatchProgress>): List<WatchProgress> {
         val sorted = list.sortedByDescending { it.updatedAtMs }
         val result = mutableListOf<WatchProgress>()
         for (entry in sorted) {
-            val fam = mediaFamily(entry.item.type)
+            val fam = effectiveMediaFamily(entry)
             val baseId = canonicalBaseId(entry.item.id)
-            val normTitle = if (looksLikeRawId(entry.item.name)) "" else normalizeTitle(entry.item.name)
+            val normTitle = cleanTitleForDedup(entry.item.name)
+            val posterKey = normalizePosterKey(entry.item.poster)
 
             val idx = result.indexOfFirst { existing ->
-                if (mediaFamily(existing.item.type) != fam) return@indexOfFirst false
-                if (canonicalBaseId(existing.item.id) == baseId) return@indexOfFirst true
-                val exTitle = if (looksLikeRawId(existing.item.name)) "" else normalizeTitle(existing.item.name)
-                normTitle.isNotBlank() && exTitle.isNotBlank() && exTitle == normTitle
+                if (baseId.isNotBlank() && canonicalBaseId(existing.item.id) == baseId) return@indexOfFirst true
+                val exPoster = normalizePosterKey(existing.item.poster)
+                if (posterKey.isNotBlank() && exPoster.isNotBlank() && posterKey == exPoster) return@indexOfFirst true
+                val exTitle = cleanTitleForDedup(existing.item.name)
+                effectiveMediaFamily(existing) == fam && normTitle.isNotBlank() && exTitle.isNotBlank() && exTitle == normTitle
             }
 
             if (idx >= 0) {
@@ -886,12 +902,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.22.0")
+                    val remoteVer = o.optString("version", "3.23.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.22.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.22.0)."
+                    updateStatus = if (remoteVer != "3.23.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.23.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.22.0 installé."
+                    updateStatus = "Pinceflix v3.23.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."

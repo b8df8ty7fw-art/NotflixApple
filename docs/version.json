@@ -1,8 +1,8 @@
 {
-  "version": "3.22.1",
-  "build": 58,
+  "version": "3.23.0",
+  "build": 59,
   "releaseDate": "2026-12-23",
-  "notes": "v3.22.1 : Fluidité lecteur Web App + passerelle HLS Cloud (ffprobe + copie vidéo 0 % CPU au lieu du transcodage CPU, reprise auto hls.js & Safari anti-coupure, tri 1080p/H.264 rapide, keep-alive cloud).",
+  "notes": "v3.23.0 : Déduplication blindée de Reprendre la lecture sur toutes les plateformes (même ID, même affiche ou même titre quel que soit le type movie/series/anime, y compris après synchro Nuvio/Trakt/Simkl).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
