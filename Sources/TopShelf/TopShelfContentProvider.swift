@@ -218,6 +218,7 @@ final class TopShelfContentProvider: TVTopShelfContentProvider {
 
         var req = URLRequest(url: url)
         req.timeoutInterval = 3.5
+        req.setValue("Mozilla/5.0 (AppleTV; CPU tvOS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await session.data(for: req),
               let resp = try? JSONDecoder().decode(FallbackCatalogResponse.self, from: data),
               let metas = resp.metas else {

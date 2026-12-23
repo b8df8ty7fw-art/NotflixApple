@@ -999,9 +999,9 @@ final class AppState: ObservableObject {
         } else {
             rawHistory = []
         }
-        return rawHistory
-            .filter { $0.positionSeconds >= 10 && $0.progressFraction < 0.96 }
-            .sorted { $0.updatedAt > $1.updatedAt }
+        return Self.deduplicateWatchHistory(
+            rawHistory.filter { $0.positionSeconds >= 10 && $0.progressFraction < 0.96 }
+        )
     }
 
     func handleDeepLink(_ url: URL) {

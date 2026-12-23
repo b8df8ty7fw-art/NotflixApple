@@ -144,7 +144,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.23.0")
+            .setUserAgent("Pinceflix-Android/3.24.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)

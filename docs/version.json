@@ -1,8 +1,8 @@
 {
-  "version": "3.23.0",
-  "build": 59,
+  "version": "3.24.0",
+  "build": 60,
   "releaseDate": "2026-12-23",
-  "notes": "v3.23.0 : Déduplication blindée de Reprendre la lecture sur toutes les plateformes (même ID, même affiche ou même titre quel que soit le type movie/series/anime, y compris après synchro Nuvio/Trakt/Simkl).",
+  "notes": "v3.24.0 : Top Shelf Apple TV réparé (_NSExtensionMain : carrousel dynamique Reprendre la lecture + Tendances FR) et déduplication blindée de Reprendre la lecture sur toutes les plateformes.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
