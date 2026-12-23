@@ -2488,7 +2488,9 @@
     mkvNotice.classList.add("hidden");
 
     const remuxBase = getActiveGateway();
-    const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl);
+    const stDesc = `${st.name || ""} ${st.description || ""} ${st.title || ""} ${st.behaviorHints?.filename || ""}`;
+    const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl)
+      || (!opts.forceRemux && /\.(mp4|m4v)\b/i.test(stDesc) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc));
 
     if (remuxBase && !alreadySafari) {
       setSpinner(true, "Préparation du flux...");
@@ -2558,7 +2560,11 @@
     attachHlsOrDirect(streamUrl, /\.m3u8(\?|$)/i.test(streamUrl));
     playbackCheckTimer = setTimeout(() => {
       if (videoEl.readyState < 2 || videoEl.error) {
-        tryNextSourceOrFallback("délai dépassé");
+        if (remuxBase && !opts.forceRemux) {
+          playStreamAtIndex(safeIdx, Object.assign({}, opts, { forceRemux: true }));
+        } else {
+          tryNextSourceOrFallback("délai dépassé");
+        }
       }
     }, 4500);
   }
