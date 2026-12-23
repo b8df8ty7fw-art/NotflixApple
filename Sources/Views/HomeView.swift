@@ -335,8 +335,9 @@ struct HomeView: View {
                         }
                     } label: {
                         Image(systemName: "chevron.left")
+                            .font(.callout.bold())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PinceflixFocusPillButtonStyle(horizontalPadding: 14, verticalPadding: 10))
                     #endif
 
                     ForEach(0..<slides.count, id: \.self) { idx in
@@ -358,8 +359,9 @@ struct HomeView: View {
                         }
                     } label: {
                         Image(systemName: "chevron.right")
+                            .font(.callout.bold())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PinceflixFocusPillButtonStyle(horizontalPadding: 14, verticalPadding: 10))
                     #endif
                 }
                 .frame(maxWidth: .infinity)

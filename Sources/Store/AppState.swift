@@ -236,9 +236,104 @@ final class AppState: ObservableObject {
     }
 
     var continueWatchingItems: [WatchProgress] {
-        watchHistory
-            .filter { $0.positionSeconds >= 15 && $0.progressFraction < 0.94 }
-            .sorted { $0.updatedAt > $1.updatedAt }
+        Self.deduplicateWatchHistory(
+            watchHistory.filter { $0.positionSeconds >= 15 && $0.progressFraction < 0.94 }
+        )
+        .filter { !($0.item.needsMetadataRepair && ($0.item.poster == nil || $0.item.poster?.isEmpty == true)) }
+    }
+
+    static func looksLikeRawMediaId(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if s.isEmpty { return true }
+        if s.hasPrefix("tt") && s.dropFirst(2).allSatisfy(\.isNumber) { return true }
+        if s.hasPrefix("tmdb:") || s.hasPrefix("kitsu:") || s.hasPrefix("mal:") || s.hasPrefix("anilist:") || s.hasPrefix("imdb:") { return true }
+        if s.allSatisfy(\.isNumber) { return true }
+        return false
+    }
+
+    private static func canonicalBaseId(_ rawId: String) -> String {
+        let s = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = s.split(separator: ":")
+        if parts.count >= 3, Int(parts[parts.count - 1]) != nil, Int(parts[parts.count - 2]) != nil {
+            return parts.dropLast(2).joined(separator: ":").lowercased()
+        }
+        return s.lowercased()
+    }
+
+    private static func mediaFamily(_ type: String) -> String {
+        type.lowercased() == "movie" ? "movie" : "series"
+    }
+
+    static func deduplicateWatchHistory(_ list: [WatchProgress]) -> [WatchProgress] {
+        let sorted = list.sorted { $0.updatedAt > $1.updatedAt }
+        var result: [WatchProgress] = []
+
+        for entry in sorted {
+            let fam = mediaFamily(entry.item.type)
+            let baseId = canonicalBaseId(entry.item.id)
+            let normTitle = looksLikeRawMediaId(entry.item.name) ? "" : normalizeTitleKey(entry.item.name)
+
+            if let idx = result.firstIndex(where: { existing in
+                let exFam = mediaFamily(existing.item.type)
+                guard exFam == fam else { return false }
+                if canonicalBaseId(existing.item.id) == baseId { return true }
+                let exTitle = looksLikeRawMediaId(existing.item.name) ? "" : normalizeTitleKey(existing.item.name)
+                return !normTitle.isEmpty && !exTitle.isEmpty && exTitle == normTitle
+            }) {
+                // Fusionner les meilleures métadonnées (vrai titre FR + affiche + ID canonique tt...) dans l'entrée la plus récente
+                let win = result[idx]
+                let wItem = win.item
+                let oItem = entry.item
+                let bestName = (!looksLikeRawMediaId(wItem.name) && !wItem.name.isEmpty) ? wItem.name : (!looksLikeRawMediaId(oItem.name) ? oItem.name : wItem.name)
+                let bestId = wItem.id.hasPrefix("tt") ? wItem.id : (oItem.id.hasPrefix("tt") ? oItem.id : wItem.id)
+                let metahubFallback = bestId.hasPrefix("tt") ? "https://images.metahub.space/poster/medium/\(bestId)/img" : nil
+                let bestPoster = (wItem.poster?.isEmpty == false ? wItem.poster : nil)
+                    ?? (oItem.poster?.isEmpty == false ? oItem.poster : nil)
+                    ?? metahubFallback
+                let bestBg = (wItem.background?.isEmpty == false ? wItem.background : nil)
+                    ?? (oItem.background?.isEmpty == false ? oItem.background : nil)
+                let mergedItem = MetaPreview(
+                    id: bestId,
+                    type: wItem.type,
+                    name: bestName,
+                    poster: bestPoster,
+                    background: bestBg,
+                    description: (wItem.description?.isEmpty == false ? wItem.description : oItem.description),
+                    releaseInfo: (wItem.releaseInfo?.isEmpty == false ? wItem.releaseInfo : oItem.releaseInfo),
+                    imdbRating: (wItem.imdbRating?.isEmpty == false ? wItem.imdbRating : oItem.imdbRating),
+                    genres: (wItem.genres?.isEmpty == false ? wItem.genres : oItem.genres)
+                )
+                result[idx] = WatchProgress(
+                    item: mergedItem,
+                    episodeId: win.episodeId ?? entry.episodeId,
+                    episodeTitle: win.episodeTitle ?? entry.episodeTitle,
+                    positionSeconds: win.positionSeconds,
+                    durationSeconds: win.durationSeconds,
+                    updatedAt: win.updatedAt
+                )
+            } else {
+                var cleanEntry = entry
+                if (cleanEntry.item.poster == nil || cleanEntry.item.poster?.isEmpty == true),
+                   cleanEntry.item.id.hasPrefix("tt") {
+                    let fallback = "https://images.metahub.space/poster/medium/\(cleanEntry.item.id)/img"
+                    let it = cleanEntry.item
+                    cleanEntry = WatchProgress(
+                        item: MetaPreview(
+                            id: it.id, type: it.type, name: it.name, poster: fallback,
+                            background: it.background, description: it.description,
+                            releaseInfo: it.releaseInfo, imdbRating: it.imdbRating, genres: it.genres
+                        ),
+                        episodeId: cleanEntry.episodeId,
+                        episodeTitle: cleanEntry.episodeTitle,
+                        positionSeconds: cleanEntry.positionSeconds,
+                        durationSeconds: cleanEntry.durationSeconds,
+                        updatedAt: cleanEntry.updatedAt
+                    )
+                }
+                result.append(cleanEntry)
+            }
+        }
+        return result
     }
 
     func loadSaved() {
@@ -614,6 +709,12 @@ final class AppState: ObservableObject {
             }
         }
 
+        let deduped = Self.deduplicateWatchHistory(watchHistory)
+        if deduped.count != watchHistory.count {
+            watchHistory = deduped
+            repairedCount = max(repairedCount, 1)
+        }
+
         if repairedCount > 0 {
             persist()
             syncTopShelfCache()
@@ -665,16 +766,16 @@ final class AppState: ObservableObject {
             durationSeconds: duration,
             updatedAt: Date()
         )
-        let normTitle = Self.normalizeTitleKey(item.name)
+        let normTitle = Self.looksLikeRawMediaId(item.name) ? "" : Self.normalizeTitleKey(item.name)
+        let fam = Self.mediaFamily(item.type)
         watchHistory.removeAll { existing in
             existing.item.uniqueKey == item.uniqueKey
                 || existing.item.uniqueKey == canonicalItem.uniqueKey
-                || (!normTitle.isEmpty && existing.item.type == item.type && Self.normalizeTitleKey(existing.item.name) == normTitle)
+                || (Self.mediaFamily(existing.item.type) == fam && Self.canonicalBaseId(existing.item.id) == Self.canonicalBaseId(canonicalItem.id))
+                || (!normTitle.isEmpty && Self.mediaFamily(existing.item.type) == fam && !Self.looksLikeRawMediaId(existing.item.name) && Self.normalizeTitleKey(existing.item.name) == normTitle)
         }
         watchHistory.insert(entry, at: 0)
-        if watchHistory.count > 25 {
-            watchHistory = Array(watchHistory.prefix(25))
-        }
+        watchHistory = Array(Self.deduplicateWatchHistory(watchHistory).prefix(25))
         persist()
         syncTopShelfCache()
 
@@ -797,7 +898,11 @@ final class AppState: ObservableObject {
             }
         }
         if changed {
-            watchHistory = Array(merged.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
+            watchHistory = Array(Self.deduplicateWatchHistory(merged).prefix(25))
+            if watchHistory.contains(where: { $0.item.needsMetadataRepair }) {
+                await repairWatchHistoryMetadata(force: false)
+                watchHistory = Array(Self.deduplicateWatchHistory(watchHistory).prefix(25))
+            }
             persist()
             syncTopShelfCache()
         }
@@ -1822,13 +1927,14 @@ final class AppState: ObservableObject {
                     ))
                 }
 
-                watchHistory = Array(freshHistory.sorted { $0.updatedAt > $1.updatedAt }.prefix(25))
+                watchHistory = Array(Self.deduplicateWatchHistory(freshHistory).prefix(25))
             }
 
             guard activeProfile?.id == targetProfileId else { return }
 
-            // Réparer automatiquement les éventuelles fiches locales encore en `tmdb:...` ou sans affiche
+            // Réparer automatiquement les éventuelles fiches locales encore en `tmdb:...` ou sans affiche, puis dédupliquer
             await repairWatchHistoryMetadata(force: false)
+            watchHistory = Array(Self.deduplicateWatchHistory(watchHistory).prefix(25))
 
             persist()
             syncTopShelfCache()

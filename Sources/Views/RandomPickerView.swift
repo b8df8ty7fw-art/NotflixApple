@@ -15,6 +15,7 @@ struct RandomPickerView: View {
 
     @State private var filter: RandomMediaFilter = .all
     @State private var pickedItem: MetaPreview?
+    @State private var selectedItemForDetail: MetaPreview?
     @State private var isRolling = false
     @State private var recentKeys: [String] = []
     @State private var rollGeneration: Int = 0
@@ -30,6 +31,9 @@ struct RandomPickerView: View {
     var body: some View {
         #if os(tvOS)
         randomContent
+            .navigationDestination(item: $selectedItemForDetail) { item in
+                DetailView(preview: item)
+            }
         #else
         NavigationStack {
             randomContent
@@ -226,11 +230,19 @@ struct RandomPickerView: View {
                         Spacer(minLength: 8)
 
                         HStack(spacing: 16) {
-                            NavigationLink(destination: DetailView(preview: item)) {
+                            Button {
+                                selectedItemForDetail = item
+                            } label: {
                                 Label("Voir la fiche", systemImage: "play.fill")
                                     .font(.headline.bold())
                             }
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, cornerRadius: 12, horizontalPadding: 28, verticalPadding: 16))
+                            .buttonStyle(PinceflixFocusPillButtonStyle(
+                                isSelected: true,
+                                accentColor: Color(red: 0.90, green: 0.04, blue: 0.08),
+                                cornerRadius: 12,
+                                horizontalPadding: 28,
+                                verticalPadding: 16
+                            ))
 
                             Button {
                                 appState.toggleFavorite(item)

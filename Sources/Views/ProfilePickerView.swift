@@ -425,7 +425,7 @@ struct ProfilePickerView: View {
             }
         }
         #if os(tvOS)
-        .buttonStyle(.card)
+        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: avatarSize * 0.12))
         #else
         .buttonStyle(.plain)
         #endif

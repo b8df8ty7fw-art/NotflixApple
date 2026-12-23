@@ -19,7 +19,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -144,6 +145,11 @@ private fun MainShell(appState: AppState) {
     if (appState.isTV) {
         // Barre unique tout en haut sur Android TV / Google TV :
         // [PINCEFLIX à gauche] — [4 onglets au centre] — [Avatar profil tout en haut à droite]
+        val firstTabFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(180)
+            runCatching { firstTabFocus.requestFocus() }
+        }
         Column(Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -161,6 +167,7 @@ private fun MainShell(appState: AppState) {
                             icon = icon,
                             selected = appState.selectedTab == idx,
                             onClick = { appState.selectedTab = idx },
+                            modifier = if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier,
                             fontSize = 15.sp,
                             horizontalPadding = 18.dp,
                             verticalPadding = 10.dp
@@ -225,10 +232,10 @@ private fun MainShell(appState: AppState) {
 private fun ProfileTopRightAvatar(appState: AppState) {
     val prof = appState.activeProfile
     val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
+    var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.08f else 1.0f,
-        animationSpec = tween(durationMillis = 90),
+        animationSpec = tween(durationMillis = 85),
         label = "profileTopFocusScale"
     )
     Row(
@@ -237,14 +244,15 @@ private fun ProfileTopRightAvatar(appState: AppState) {
         modifier = Modifier
             .zIndex(if (isFocused) 10f else 0f)
             .scale(scale)
-            .then(if (isFocused) Modifier.shadow(14.dp, RoundedCornerShape(999.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
+            .then(if (isFocused) Modifier.shadow(18.dp, RoundedCornerShape(999.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (isFocused) Color.White else Color.White.copy(alpha = 0.12f))
+            .background(if (isFocused) Color.White else Color(0xFF1B1B26))
             .border(
-                width = if (isFocused) 3.dp else 1.dp,
+                width = if (isFocused) 4.dp else 1.dp,
                 color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f),
                 shape = RoundedCornerShape(999.dp)
             )
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

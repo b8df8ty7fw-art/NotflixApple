@@ -10,7 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -57,10 +57,10 @@ fun PosterCard(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
+    var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.07f else 1.0f,
-        animationSpec = tween(durationMillis = 90),
+        animationSpec = tween(durationMillis = 85),
         label = "posterFocusScale"
     )
     val w = if (isTV) 168.dp else 118.dp
@@ -71,6 +71,7 @@ fun PosterCard(
             .zIndex(if (focused) 10f else 0f)
             .scale(scale)
             .width(w)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = buildString {

@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.21.0";
+  const APP_VERSION = "3.22.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -205,6 +205,70 @@
     return null;
   }
 
+  function looksLikeRawMediaId(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (!s) return true;
+    if (/^tt\d+$/.test(s)) return true;
+    if (/^(tmdb|kitsu|mal|anilist|imdb):/.test(s)) return true;
+    if (/^\d+$/.test(s)) return true;
+    return false;
+  }
+
+  function canonicalBaseMediaId(rawId) {
+    const parts = String(rawId || "").trim().split(":");
+    if (parts.length >= 3 && /^\d+$/.test(parts[parts.length - 1]) && /^\d+$/.test(parts[parts.length - 2])) {
+      return parts.slice(0, -2).join(":").toLowerCase();
+    }
+    return String(rawId || "").trim().toLowerCase();
+  }
+
+  function mediaFamily(type) {
+    return String(type || "").toLowerCase() === "movie" ? "movie" : "series";
+  }
+
+  function deduplicateWebHistory(list) {
+    const sorted = [...(Array.isArray(list) ? list : [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const result = [];
+    for (const entry of sorted) {
+      if (!entry || !entry.item) continue;
+      const fam = mediaFamily(entry.item.type);
+      const baseId = canonicalBaseMediaId(entry.item.id);
+      const normTitle = looksLikeRawMediaId(entry.item.name) ? "" : normalizeTitleKey(entry.item.name);
+
+      const idx = result.findIndex(ex => {
+        if (mediaFamily(ex.item.type) !== fam) return false;
+        if (canonicalBaseMediaId(ex.item.id) === baseId) return true;
+        const exTitle = looksLikeRawMediaId(ex.item.name) ? "" : normalizeTitleKey(ex.item.name);
+        return Boolean(normTitle && exTitle && exTitle === normTitle);
+      });
+
+      if (idx >= 0) {
+        const win = result[idx];
+        const w = win.item;
+        const o = entry.item;
+        const bestId = String(w.id || "").startsWith("tt") ? w.id : (String(o.id || "").startsWith("tt") ? o.id : w.id);
+        const bestName = (!looksLikeRawMediaId(w.name) && w.name) ? w.name : (!looksLikeRawMediaId(o.name) ? o.name : w.name);
+        const metahubFallback = String(bestId || "").startsWith("tt") ? `https://images.metahub.space/poster/medium/${bestId}/img` : null;
+        win.item = Object.assign({}, o, w, {
+          id: bestId,
+          name: bestName,
+          poster: w.poster || o.poster || metahubFallback,
+          background: w.background || o.background || null
+        });
+        win.key = `${win.item.type}:${win.item.id}`;
+        if (!win.episodeId && entry.episodeId) win.episodeId = entry.episodeId;
+        if (!win.episodeTitle && entry.episodeTitle) win.episodeTitle = entry.episodeTitle;
+      } else {
+        const cloned = Object.assign({}, entry, { item: Object.assign({}, entry.item) });
+        if (!cloned.item.poster && String(cloned.item.id || "").startsWith("tt")) {
+          cloned.item.poster = `https://images.metahub.space/poster/medium/${cloned.item.id}/img`;
+        }
+        result.push(cloned);
+      }
+    }
+    return result;
+  }
+
   function saveWatchProgress(position, duration) {
     if (!state.currentPreview || !Number.isFinite(position) || !Number.isFinite(duration)) return;
     if (position < 5 || duration < 30) return;
@@ -217,7 +281,6 @@
     }
     const canonItem = (canonId !== state.currentPreview.id) ? Object.assign({}, state.currentPreview, { id: canonId }) : state.currentPreview;
     const itemKey = `${canonItem.type}:${canonItem.id}`;
-    const normTitle = normalizeTitleKey(canonItem.name);
     const entry = {
       key: itemKey,
       item: canonItem,
@@ -227,14 +290,7 @@
       duration,
       updatedAt: Date.now()
     };
-    state.history = [
-      entry,
-      ...state.history.filter(h =>
-        h.key !== itemKey
-        && h.key !== `${state.currentPreview.type}:${state.currentPreview.id}`
-        && !(normTitle && h.item?.type === canonItem.type && normalizeTitleKey(h.item?.name) === normTitle)
-      )
-    ].slice(0, 25);
+    state.history = deduplicateWebHistory([entry, ...state.history]).slice(0, 25);
     saveState();
     nuvioPushProgress(entry).catch(() => {});
   }
@@ -597,7 +653,9 @@
   }
 
   function renderContinueWatchingRow() {
-    const active = state.history.filter(h => h.duration > 30 && h.position >= 15 && (h.position / h.duration) < 0.94);
+    const active = deduplicateWebHistory(
+      state.history.filter(h => h.duration > 30 && h.position >= 15 && (h.position / h.duration) < 0.94)
+    ).filter(h => !(looksLikeRawMediaId(h.item?.name) && !h.item?.poster));
     if (!active.length) return null;
     const block = document.createElement("div");
     block.className = "row-block";
@@ -3392,6 +3450,7 @@
       const fixed = await resolveHistoryMeta(h.item.type, h.item.id, base);
       if (fixed && !needsMetaRepair(fixed)) h.item = fixed;
     }));
+    state.history = deduplicateWebHistory(state.history).slice(0, 25);
     saveState();
     const oldRow = document.getElementById("continue-watching-row");
     const newRow = renderContinueWatchingRow();
@@ -3562,8 +3621,9 @@
         freshHist.push({ key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: ts });
       }));
       if (state.activeId !== targetProfileId) return;
-      state.history = freshHist.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 20);
+      state.history = deduplicateWebHistory(freshHist).slice(0, 25);
       await repairWebHistoryMetadata();
+      state.history = deduplicateWebHistory(state.history).slice(0, 25);
       saveState();
       const oldCw = document.getElementById("continue-watching-row");
       const newCw = renderContinueWatchingRow();

@@ -1,8 +1,8 @@
 {
-  "version": "3.21.0",
-  "build": 56,
+  "version": "3.22.0",
+  "build": 57,
   "releaseDate": "2026-12-23",
-  "notes": "v3.21.0 : Audio sans saccades hors casque (TV / HomePod / AirPlay / HDMI : spdif=false + stereo PCM + buffer 1500ms), bouton Retour en 2 temps partout (1er appui masque le lecteur, 2e appui quitte l'episode), navigation telecommande Android TV fluidifiee (suppression Slider piege + liaisons D-Pad explicites + barre scrollable).",
+  "notes": "v3.22.0 : Bulle blanche mobile partout sur Apple TV (Au hasard + fin d'épisode) et Android TV/Chromecast/Thomson ; suppression totale des doublons et fiches ID brut dans Reprendre la lecture sur toutes les plateformes.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

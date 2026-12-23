@@ -27,7 +27,7 @@ struct FavoritesView: View {
                                     PosterCardView(item: item)
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
                                 #else
                                 .buttonStyle(.plain)
                                 #endif

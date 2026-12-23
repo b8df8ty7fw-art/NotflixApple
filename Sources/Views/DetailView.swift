@@ -1515,15 +1515,23 @@ struct PlayerScreen: View {
                                 Image(systemName: skipSeg.kind.systemImage)
                                     .font(isPlayerTV ? .subheadline.bold() : .caption.bold())
                             }
-                            .padding(.horizontal, isPlayerTV ? 26 : 18)
-                            .padding(.vertical, isPlayerTV ? 14 : 11)
+                            #if !os(tvOS)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 11)
                             .background(Color.white.opacity(0.95))
                             .foregroundStyle(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .shadow(color: .black.opacity(0.55), radius: 10)
+                            #endif
                         }
                         #if os(tvOS)
-                        .buttonStyle(.card)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(
+                            isSelected: true,
+                            accentColor: Color(red: 0.90, green: 0.04, blue: 0.08),
+                            cornerRadius: 12,
+                            horizontalPadding: 28,
+                            verticalPadding: 14
+                        ))
                         .focused($skipButtonFocused)
                         #else
                         .buttonStyle(.plain)
@@ -1572,7 +1580,7 @@ struct PlayerScreen: View {
                                 }
                             }
 
-                            HStack(spacing: isPlayerTV ? 18 : 12) {
+                            HStack(spacing: isPlayerTV ? 20 : 12) {
                                 Button {
                                     cancelNextEpisodeCountdown()
                                     showNextEpisodeCard = false
@@ -1586,14 +1594,22 @@ struct PlayerScreen: View {
                                         systemImage: "play.fill"
                                     )
                                     .font(isPlayerTV ? .headline.bold() : .subheadline.bold())
-                                    .padding(.horizontal, isPlayerTV ? 30 : 18)
-                                    .padding(.vertical, isPlayerTV ? 16 : 13)
+                                    #if !os(tvOS)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 13)
                                     .background(.white)
                                     .foregroundStyle(.black)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    #endif
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(
+                                    isSelected: true,
+                                    accentColor: Color(red: 0.90, green: 0.04, blue: 0.08),
+                                    cornerRadius: 14,
+                                    horizontalPadding: 30,
+                                    verticalPadding: 16
+                                ))
                                 .focused($nextEpButtonFocused)
                                 #else
                                 .buttonStyle(.plain)
@@ -1604,34 +1620,49 @@ struct PlayerScreen: View {
                                 } label: {
                                     Label("Revenir à l'accueil", systemImage: "house.fill")
                                         .font(isPlayerTV ? .headline.bold() : .subheadline.bold())
-                                        .padding(.horizontal, isPlayerTV ? 28 : 18)
-                                        .padding(.vertical, isPlayerTV ? 16 : 13)
+                                        #if !os(tvOS)
+                                        .padding(.horizontal, 18)
+                                        .padding(.vertical, 13)
                                         .background(Color.white.opacity(0.18))
                                         .foregroundStyle(.white)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        #endif
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(
+                                    isSelected: false,
+                                    cornerRadius: 14,
+                                    horizontalPadding: 28,
+                                    verticalPadding: 16
+                                ))
                                 #else
                                 .buttonStyle(.plain)
                                 #endif
                             }
 
                             // Votes rapides J'aime / Je n'aime pas
-                            HStack(spacing: 12) {
+                            HStack(spacing: 16) {
                                 Button {
                                     appState.setRating(.liked, for: request.preview)
                                 } label: {
                                     Label("J'aime", systemImage: appState.isLiked(request.preview) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                                        .font(.caption.bold())
+                                        .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                        #if !os(tvOS)
                                         .padding(.horizontal, 16)
                                         .padding(.vertical, 10)
                                         .background(appState.isLiked(request.preview) ? Color.green.opacity(0.85) : Color.white.opacity(0.12))
                                         .foregroundStyle(.white)
                                         .clipShape(Capsule())
+                                        #endif
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(
+                                    isSelected: appState.isLiked(request.preview),
+                                    accentColor: Color.green.opacity(0.85),
+                                    cornerRadius: 999,
+                                    horizontalPadding: 22,
+                                    verticalPadding: 12
+                                ))
                                 #else
                                 .buttonStyle(.plain)
                                 #endif
@@ -1640,15 +1671,23 @@ struct PlayerScreen: View {
                                     appState.setRating(.disliked, for: request.preview)
                                 } label: {
                                     Label("Je n'aime pas", systemImage: appState.isDisliked(request.preview) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                                        .font(.caption.bold())
+                                        .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                        #if !os(tvOS)
                                         .padding(.horizontal, 16)
                                         .padding(.vertical, 10)
                                         .background(appState.isDisliked(request.preview) ? Color.red.opacity(0.85) : Color.white.opacity(0.12))
                                         .foregroundStyle(.white)
                                         .clipShape(Capsule())
+                                        #endif
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(
+                                    isSelected: appState.isDisliked(request.preview),
+                                    accentColor: Color.red.opacity(0.85),
+                                    cornerRadius: 999,
+                                    horizontalPadding: 22,
+                                    verticalPadding: 12
+                                ))
                                 #else
                                 .buttonStyle(.plain)
                                 #endif
@@ -1693,7 +1732,7 @@ struct PlayerScreen: View {
                                     .foregroundStyle(.white)
                                     .lineLimit(2)
 
-                                HStack(spacing: isPlayerTV ? 12 : 8) {
+                                HStack(spacing: isPlayerTV ? 14 : 8) {
                                     Button {
                                         cancelNextEpisodeCountdown()
                                         showNextEpisodeCard = false
@@ -1705,14 +1744,22 @@ struct PlayerScreen: View {
                                             systemImage: "play.fill"
                                         )
                                         .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                        .padding(.horizontal, isPlayerTV ? 20 : 12)
-                                        .padding(.vertical, isPlayerTV ? 13 : 10)
+                                        #if !os(tvOS)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
                                         .background(.white)
                                         .foregroundStyle(.black)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        #endif
                                     }
                                     #if os(tvOS)
-                                    .buttonStyle(.card)
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(
+                                        isSelected: true,
+                                        accentColor: Color(red: 0.90, green: 0.04, blue: 0.08),
+                                        cornerRadius: 12,
+                                        horizontalPadding: 22,
+                                        verticalPadding: 14
+                                    ))
                                     .focused($nextEpButtonFocused)
                                     #else
                                     .buttonStyle(.plain)
@@ -1723,14 +1770,21 @@ struct PlayerScreen: View {
                                     } label: {
                                         Label("Accueil", systemImage: "house.fill")
                                             .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                            .padding(.horizontal, isPlayerTV ? 18 : 12)
-                                            .padding(.vertical, isPlayerTV ? 13 : 10)
+                                            #if !os(tvOS)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 10)
                                             .background(Color.white.opacity(0.18))
                                             .foregroundStyle(.white)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            #endif
                                     }
                                     #if os(tvOS)
-                                    .buttonStyle(.card)
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(
+                                        isSelected: false,
+                                        cornerRadius: 12,
+                                        horizontalPadding: 20,
+                                        verticalPadding: 14
+                                    ))
                                     #else
                                     .buttonStyle(.plain)
                                     #endif
@@ -1740,14 +1794,21 @@ struct PlayerScreen: View {
                                     } label: {
                                         Text("Générique")
                                             .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                            .padding(.horizontal, isPlayerTV ? 16 : 10)
-                                            .padding(.vertical, isPlayerTV ? 13 : 10)
+                                            #if !os(tvOS)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 10)
                                             .background(Color.white.opacity(0.12))
                                             .foregroundStyle(.white)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            #endif
                                     }
                                     #if os(tvOS)
-                                    .buttonStyle(.card)
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(
+                                        isSelected: false,
+                                        cornerRadius: 12,
+                                        horizontalPadding: 20,
+                                        verticalPadding: 14
+                                    ))
                                     #else
                                     .buttonStyle(.plain)
                                     #endif
@@ -1789,20 +1850,28 @@ struct PlayerScreen: View {
                             Spacer()
 
                             // Votes J'aime / Je n'aime pas pour affiner l'algorithme dès la fin du visionnage
-                            HStack(spacing: 10) {
+                            HStack(spacing: 12) {
                                 Button {
                                     appState.setRating(.liked, for: request.preview)
                                 } label: {
                                     Image(systemName: appState.isLiked(request.preview) ? "hand.thumbsup.fill" : "hand.thumbsup")
                                         .font(isPlayerTV ? .headline : .subheadline)
-                                        .padding(.horizontal, isPlayerTV ? 16 : 12)
-                                        .padding(.vertical, isPlayerTV ? 12 : 9)
+                                        #if !os(tvOS)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 9)
                                         .background(appState.isLiked(request.preview) ? Color.green.opacity(0.85) : Color.white.opacity(0.16))
                                         .foregroundStyle(.white)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        #endif
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(
+                                    isSelected: appState.isLiked(request.preview),
+                                    accentColor: Color.green.opacity(0.85),
+                                    cornerRadius: 12,
+                                    horizontalPadding: 18,
+                                    verticalPadding: 12
+                                ))
                                 #else
                                 .buttonStyle(.plain)
                                 #endif
@@ -1813,14 +1882,22 @@ struct PlayerScreen: View {
                                 } label: {
                                     Image(systemName: appState.isDisliked(request.preview) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                                         .font(isPlayerTV ? .headline : .subheadline)
-                                        .padding(.horizontal, isPlayerTV ? 16 : 12)
-                                        .padding(.vertical, isPlayerTV ? 12 : 9)
+                                        #if !os(tvOS)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 9)
                                         .background(appState.isDisliked(request.preview) ? Color.red.opacity(0.85) : Color.white.opacity(0.16))
                                         .foregroundStyle(.white)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        #endif
                                 }
                                 #if os(tvOS)
-                                .buttonStyle(.card)
+                                .buttonStyle(PinceflixFocusPillButtonStyle(
+                                    isSelected: appState.isDisliked(request.preview),
+                                    accentColor: Color.red.opacity(0.85),
+                                    cornerRadius: 12,
+                                    horizontalPadding: 18,
+                                    verticalPadding: 12
+                                ))
                                 #else
                                 .buttonStyle(.plain)
                                 #endif
@@ -1832,14 +1909,21 @@ struct PlayerScreen: View {
                             } label: {
                                 Text("Regarder le générique")
                                     .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                    .padding(.horizontal, isPlayerTV ? 20 : 12)
-                                    .padding(.vertical, isPlayerTV ? 12 : 9)
+                                    #if !os(tvOS)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
                                     .background(Color.white.opacity(0.18))
                                     .foregroundStyle(.white)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    #endif
                             }
                             #if os(tvOS)
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(
+                                isSelected: false,
+                                cornerRadius: 12,
+                                horizontalPadding: 22,
+                                verticalPadding: 12
+                            ))
                             #else
                             .buttonStyle(.plain)
                             #endif
@@ -1849,14 +1933,22 @@ struct PlayerScreen: View {
                             } label: {
                                 Label("Accueil", systemImage: "house.fill")
                                     .font(isPlayerTV ? .callout.bold() : .caption.bold())
-                                    .padding(.horizontal, isPlayerTV ? 20 : 12)
-                                    .padding(.vertical, isPlayerTV ? 12 : 9)
+                                    #if !os(tvOS)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
                                     .background(Color(red: 0.90, green: 0.04, blue: 0.08))
                                     .foregroundStyle(.white)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    #endif
                             }
                             #if os(tvOS)
-                            .buttonStyle(.card)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(
+                                isSelected: true,
+                                accentColor: Color(red: 0.90, green: 0.04, blue: 0.08),
+                                cornerRadius: 12,
+                                horizontalPadding: 22,
+                                verticalPadding: 12
+                            ))
                             #else
                             .buttonStyle(.plain)
                             #endif

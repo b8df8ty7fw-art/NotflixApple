@@ -6,9 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,10 +32,11 @@ import androidx.compose.ui.zIndex
 val PinceflixRed = Color(0xFFE50914)
 
 /**
- * Bulle de focus BLANCHE MOBILE haute-visibilité (accessibilité déficience visuelle & télécommande TV) :
- * - Quand l'élément a le curseur (FOCUS) : fond BLANC PUR (#FFFFFF) + texte/icône NOIR PUR (#000000) + halo + zoom 1.07x !
- * - Quand sélectionné mais SANS le curseur : fond rouge Pinceflix (#E50914) + texte blanc (la bulle blanche suit UNIQUEMENT le curseur !).
- * - Quand normal et sans curseur : fond sombre discret + texte blanc.
+ * Bulle de focus BLANCHE MOBILE haute-visibilité (accessibilité déficience visuelle & télécommande Android TV / Chromecast / Thomson) :
+ * - Utilise `onFocusChanged` directement avant `.clickable(...)` (100 % fiable sur Android TV D-Pad + TalkBack, zéro double focusable !).
+ * - Quand l'élément a le curseur (FOCUS) : GROSSE BULLE BLANCHE PURE (#FFFFFF) + texte/icône NOIR PUR (#000000) + cadre blanc 4dp + halo + zoom 1.08x !
+ * - Quand sélectionné mais SANS le curseur : fond rouge Pinceflix (#E50914) + texte blanc (la bulle blanche suit EXCLUSIVEMENT le curseur !).
+ * - Quand normal et sans curseur : fond sombre opaque (#1B1B26) + texte blanc (plus aucun bouton translucide gris/bleu).
  */
 @Composable
 fun PinceflixFocusPill(
@@ -46,7 +46,7 @@ fun PinceflixFocusPill(
     icon: ImageVector? = null,
     selected: Boolean = false,
     accentColor: Color = PinceflixRed,
-    unfocusedBg: Color = Color.White.copy(alpha = 0.12f),
+    unfocusedBg: Color = Color(0xFF1B1B26),
     unfocusedText: Color = Color.White,
     enabled: Boolean = true,
     fontSize: TextUnit = 15.sp,
@@ -55,10 +55,10 @@ fun PinceflixFocusPill(
     shape: Shape = RoundedCornerShape(999.dp)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
+    var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.07f else 1.0f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (isFocused) 1.08f else 1.0f,
+        animationSpec = tween(durationMillis = 85),
         label = "pillFocusScale"
     )
 
@@ -73,9 +73,9 @@ fun PinceflixFocusPill(
         else -> unfocusedText
     }
     val borderStroke = when {
-        isFocused -> BorderStroke(3.dp, Color.White)
+        isFocused -> BorderStroke(4.dp, Color.White)
         selected -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f))
-        else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+        else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
     }
 
     Row(
@@ -84,10 +84,11 @@ fun PinceflixFocusPill(
         modifier = modifier
             .zIndex(if (isFocused) 10f else 0f)
             .scale(scale)
-            .then(if (isFocused) Modifier.shadow(14.dp, shape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
+            .then(if (isFocused) Modifier.shadow(18.dp, shape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
             .clip(shape)
             .background(bg)
             .border(borderStroke, shape)
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -116,9 +117,7 @@ fun PinceflixFocusPill(
 }
 
 /**
- * Bouton d'action principal / secondaire avec bulle BLANCHE MOBILE au focus.
- * Par défaut (non focalisé), un bouton principal est rouge Pinceflix (#E50914) ou gris anthracite,
- * afin que la BULLE BLANCHE reste un repère unique et immédiat de la position du curseur.
+ * Bouton d'action principal / secondaire avec GROSSE BULLE BLANCHE MOBILE au focus.
  */
 @Composable
 fun PinceflixFocusButton(
@@ -151,7 +150,7 @@ fun PinceflixFocusButton(
 
 /**
  * Bouton icône circulaire (J'aime, Je n'aime pas, Retour, Lecture/Pause, -10s, +10s)
- * avec bulle circulaire BLANCHE pure + icône NOIRE + zoom 1.12x au focus.
+ * avec bulle circulaire BLANCHE pure + icône NOIRE + zoom 1.14x au focus.
  */
 @Composable
 fun PinceflixFocusIconButton(
@@ -162,13 +161,13 @@ fun PinceflixFocusIconButton(
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
     activeColor: Color? = null,
-    unfocusedBg: Color = Color.White.copy(alpha = 0.14f)
+    unfocusedBg: Color = Color(0xFF1E1E2B)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
+    var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.12f else 1.0f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (isFocused) 1.14f else 1.0f,
+        animationSpec = tween(durationMillis = 85),
         label = "iconFocusScale"
     )
     val bg = when {
@@ -184,14 +183,15 @@ fun PinceflixFocusIconButton(
             .zIndex(if (isFocused) 10f else 0f)
             .scale(scale)
             .size(size)
-            .then(if (isFocused) Modifier.shadow(14.dp, CircleShape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
+            .then(if (isFocused) Modifier.shadow(18.dp, CircleShape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
             .clip(CircleShape)
             .background(bg)
             .border(
-                width = if (isFocused) 3.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f),
+                width = if (isFocused) 4.dp else 1.dp,
+                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.24f),
                 shape = CircleShape
             )
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -208,8 +208,8 @@ fun PinceflixFocusIconButton(
 }
 
 /**
- * Ligne cliquable (catégorie Réglages, source vidéo, piste Audio/ST, option de modale)
- * qui devient une BULLE BLANCHE pure (texte noir) dès qu'elle reçoit le curseur !
+ * Ligne cliquable (catégorie Réglages, source vidéo, piste Audio/ST, épisode, option de modale)
+ * qui devient une GROSSE BULLE BLANCHE pure (texte noir) dès qu'elle reçoit le curseur !
  */
 @Composable
 fun PinceflixFocusRow(
@@ -223,10 +223,10 @@ fun PinceflixFocusRow(
     content: @Composable RowScope.(isFocused: Boolean) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
+    var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.03f else 1.0f,
-        animationSpec = tween(durationMillis = 90),
+        animationSpec = tween(durationMillis = 85),
         label = "rowFocusScale"
     )
     val bg = when {
@@ -239,14 +239,15 @@ fun PinceflixFocusRow(
         modifier = modifier
             .zIndex(if (isFocused) 10f else 0f)
             .scale(scale)
-            .then(if (isFocused) Modifier.shadow(12.dp, shape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
+            .then(if (isFocused) Modifier.shadow(16.dp, shape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
             .clip(shape)
             .background(bg)
             .border(
-                width = if (isFocused) 3.dp else if (selected) 1.5.dp else 1.dp,
-                color = if (isFocused) Color.White else if (selected) PinceflixRed else Color.White.copy(alpha = 0.10f),
+                width = if (isFocused) 4.dp else if (selected) 1.5.dp else 1.dp,
+                color = if (isFocused) Color.White else if (selected) PinceflixRed else Color.White.copy(alpha = 0.14f),
                 shape = shape
             )
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -272,7 +273,7 @@ fun PinceflixFocusSwitchRow(
     PinceflixFocusRow(
         onClick = { onCheckedChange(!checked) },
         selected = false,
-        unfocusedBg = Color.White.copy(alpha = 0.06f),
+        unfocusedBg = Color(0xFF1B1B26),
         modifier = modifier.fillMaxWidth()
     ) { isFocused ->
         Column(Modifier.weight(1f)) {

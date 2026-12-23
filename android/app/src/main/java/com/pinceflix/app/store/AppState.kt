@@ -108,9 +108,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
             ?: globalTmdbApiKey.trim().takeIf { it.isNotEmpty() }
 
     val continueWatchingItems: List<WatchProgress>
-        get() = watchHistory
-            .filter { it.positionSeconds >= 15.0 && it.progressFraction < 0.94 }
-            .sortedByDescending { it.updatedAtMs }
+        get() = deduplicateWatchHistory(
+            watchHistory.filter { it.positionSeconds >= 15.0 && it.progressFraction < 0.94 }
+        ).filterNot { it.item.needsMetadataRepair && it.item.poster.isNullOrBlank() }
 
     init {
         loadSaved()
@@ -347,6 +347,76 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .lowercase()
             .filter { it.isLetterOrDigit() }
 
+    private fun looksLikeRawId(raw: String): Boolean {
+        val s = raw.trim().lowercase()
+        if (s.isEmpty()) return true
+        if (s.startsWith("tt") && s.drop(2).all { it.isDigit() }) return true
+        if (s.startsWith("tmdb:") || s.startsWith("kitsu:") || s.startsWith("mal:") || s.startsWith("anilist:") || s.startsWith("imdb:")) return true
+        if (s.all { it.isDigit() }) return true
+        return false
+    }
+
+    private fun canonicalBaseId(rawId: String): String {
+        val s = rawId.trim()
+        val parts = s.split(":")
+        if (parts.size >= 3 && parts.last().toIntOrNull() != null && parts[parts.size - 2].toIntOrNull() != null) {
+            return parts.dropLast(2).joinToString(":").lowercase()
+        }
+        return s.lowercase()
+    }
+
+    private fun mediaFamily(type: String): String =
+        if (type.equals("movie", ignoreCase = true)) "movie" else "series"
+
+    private fun deduplicateWatchHistory(list: List<WatchProgress>): List<WatchProgress> {
+        val sorted = list.sortedByDescending { it.updatedAtMs }
+        val result = mutableListOf<WatchProgress>()
+        for (entry in sorted) {
+            val fam = mediaFamily(entry.item.type)
+            val baseId = canonicalBaseId(entry.item.id)
+            val normTitle = if (looksLikeRawId(entry.item.name)) "" else normalizeTitle(entry.item.name)
+
+            val idx = result.indexOfFirst { existing ->
+                if (mediaFamily(existing.item.type) != fam) return@indexOfFirst false
+                if (canonicalBaseId(existing.item.id) == baseId) return@indexOfFirst true
+                val exTitle = if (looksLikeRawId(existing.item.name)) "" else normalizeTitle(existing.item.name)
+                normTitle.isNotBlank() && exTitle.isNotBlank() && exTitle == normTitle
+            }
+
+            if (idx >= 0) {
+                val win = result[idx]
+                val w = win.item
+                val o = entry.item
+                val bestName = if (!looksLikeRawId(w.name) && w.name.isNotBlank()) w.name else if (!looksLikeRawId(o.name)) o.name else w.name
+                val bestId = if (w.id.startsWith("tt")) w.id else if (o.id.startsWith("tt")) o.id else w.id
+                val metahubFallback = if (bestId.startsWith("tt")) "https://images.metahub.space/poster/medium/$bestId/img" else null
+                val bestPoster = w.poster?.takeIf { it.isNotBlank() } ?: o.poster?.takeIf { it.isNotBlank() } ?: metahubFallback
+                val bestBg = w.background?.takeIf { it.isNotBlank() } ?: o.background?.takeIf { it.isNotBlank() }
+                val mergedItem = w.copy(
+                    id = bestId,
+                    name = bestName,
+                    poster = bestPoster,
+                    background = bestBg,
+                    description = w.description?.takeIf { it.isNotBlank() } ?: o.description,
+                    releaseInfo = w.releaseInfo?.takeIf { it.isNotBlank() } ?: o.releaseInfo,
+                    imdbRating = w.imdbRating?.takeIf { it.isNotBlank() } ?: o.imdbRating,
+                    genres = if (w.genres.isNotEmpty()) w.genres else o.genres
+                )
+                result[idx] = win.copy(
+                    item = mergedItem,
+                    episodeId = win.episodeId ?: entry.episodeId,
+                    episodeTitle = win.episodeTitle ?: entry.episodeTitle
+                )
+            } else {
+                val cleanItem = if (entry.item.poster.isNullOrBlank() && entry.item.id.startsWith("tt")) {
+                    entry.item.copy(poster = "https://images.metahub.space/poster/medium/${entry.item.id}/img")
+                } else entry.item
+                result.add(entry.copy(item = cleanItem))
+            }
+        }
+        return result
+    }
+
     fun saveProgress(
         item: MetaPreview,
         episodeId: String?,
@@ -363,11 +433,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
         } else episodeId
         val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
         val entry = WatchProgress(canonItem, normEpId, episodeTitle, positionSec, durationSec, System.currentTimeMillis())
-        val normTitle = normalizeTitle(item.name)
-        watchHistory = (listOf(entry) + watchHistory.filterNot {
-            it.item.uniqueKey == item.uniqueKey || it.item.uniqueKey == canonItem.uniqueKey ||
-                (normTitle.isNotBlank() && it.item.type == item.type && normalizeTitle(it.item.name) == normTitle)
-        }).take(25)
+        val normTitle = if (looksLikeRawId(item.name)) "" else normalizeTitle(item.name)
+        val fam = mediaFamily(item.type)
+        watchHistory = deduplicateWatchHistory(
+            listOf(entry) + watchHistory.filterNot {
+                it.item.uniqueKey == item.uniqueKey || it.item.uniqueKey == canonItem.uniqueKey ||
+                    (mediaFamily(it.item.type) == fam && canonicalBaseId(it.item.id) == canonicalBaseId(canonItem.id)) ||
+                    (normTitle.isNotBlank() && mediaFamily(it.item.type) == fam && !looksLikeRawId(it.item.name) && normalizeTitle(it.item.name) == normTitle)
+            }
+        ).take(25)
         persistProfileScopedData()
         if (nuvioEmail != null) {
             val idx = activeProfile?.nuvioProfileIndex ?: 1
@@ -446,7 +520,19 @@ class AppState(application: Application) : AndroidViewModel(application) {
             }
         }
         if (changed) {
-            watchHistory = merged.sortedByDescending { it.updatedAtMs }.take(25)
+            val base = activeBaseURL
+            val apiKey = effectiveTmdbApiKey
+            val repaired = coroutineScope {
+                deduplicateWatchHistory(merged).map { w ->
+                    async {
+                        if (w.item.needsMetadataRepair) {
+                            val fixed = StremioClient.resolveMetaPreview(base, w.item.type, w.item.id, apiKey)
+                            if (fixed != null && !fixed.needsMetadataRepair) w.copy(item = fixed) else w
+                        } else w
+                    }
+                }.awaitAll()
+            }
+            watchHistory = deduplicateWatchHistory(repaired).take(25)
             persistProfileScopedData()
         }
     }
@@ -655,7 +741,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                     }
                 }.awaitAll()
             }
-            watchHistory = resolvedHist.sortedByDescending { it.updatedAtMs }.take(25)
+            watchHistory = deduplicateWatchHistory(resolvedHist).take(25)
             persistProfileScopedData()
             val timeStr = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date())
             nuvioStatus = "Synchronisé avec Nuvio (${profiles.size} profils • $timeStr)"
@@ -787,7 +873,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             changed = true
         }
         if (changed) {
-            watchHistory = updated.sortedByDescending { it.updatedAtMs }.take(25)
+            watchHistory = deduplicateWatchHistory(updated).take(25)
             persistProfileScopedData()
         }
     }
@@ -800,12 +886,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.17.0")
+                    val remoteVer = o.optString("version", "3.22.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.17.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.17.0)."
+                    updateStatus = if (remoteVer != "3.22.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.22.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.17.0 installé."
+                    updateStatus = "Pinceflix v3.22.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."
