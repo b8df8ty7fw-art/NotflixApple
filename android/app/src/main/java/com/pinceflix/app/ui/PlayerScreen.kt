@@ -5,16 +5,19 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -121,12 +125,17 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     }
 
     val isHeadphones = remember { AudioOutputHelper.isHeadphoneConnected(context) }
+    val backBtnFocus = remember { FocusRequester() }
+    val replayFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
+    val forwardFocus = remember { FocusRequester() }
+    val langBtnFocus = remember { FocusRequester() }
     val hiddenPlayerFocus = remember { FocusRequester() }
     val nextEpFocus = remember { FocusRequester() }
     val audioSubModalFocus = remember { FocusRequester() }
     val sourcesModalFocus = remember { FocusRequester() }
     val skipBtnFocus = remember { FocusRequester() }
+    var lastBackHandledMs by remember { mutableLongStateOf(0L) }
 
     val exoPlayer = remember {
         // Libérer la RAM du cache d'affiches avant d'ouvrir le décodeur 4K (crucial sur Chromecast 4K / Thomson 2 Go RAM !)
@@ -135,14 +144,14 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.20.0")
+            .setUserAgent("Pinceflix-Android/3.21.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        // Démarrage quasi-instantané (bufferForPlaybackMs = 500 ms) + plafond RAM 24 Mo pour garder Android TV ultra-fluide !
+        // Démarrage rapide (800 ms) + buffer de reprise anti-saccades audio (2 000 ms) + plafond RAM 24 Mo !
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(4_000, 18_000, 500, 1_200)
+            .setBufferDurationsMs(6_000, 20_000, 800, 2_000)
             .setTargetBufferBytes(24 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -427,13 +436,10 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
         }
 
-        // Optimisation casque : force max 2 canaux si mode casque actif
-        val applyHp = when (appState.headphoneAudioMode) {
-            HeadphoneAudioMode.AUTO -> isHeadphones
-            HeadphoneAudioMode.ALWAYS -> true
-            HeadphoneAudioMode.OFF -> false
-        }
-        if (applyHp) pb.setMaxAudioChannelCount(2) else pb.setMaxAudioChannelCount(Int.MAX_VALUE)
+        // Optimisation audio anti-saccades : force stéréo PCM propre (max 2 canaux) sur HP TV & Casque
+        // sauf si l'utilisateur choisit explicitement OFF (ampli 5.1 home-cinéma dédié)
+        val forceStereoPcm = appState.headphoneAudioMode != HeadphoneAudioMode.OFF
+        if (forceStereoPcm) pb.setMaxAudioChannelCount(2) else pb.setMaxAudioChannelCount(Int.MAX_VALUE)
 
         exoPlayer.trackSelectionParameters = pb.build()
         activeLangMode = effectiveMode
@@ -721,8 +727,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 persistProgressNow()
             }
 
-            // Masquage automatique HUD après 5,5 s d'inactivité (même avec TalkBack actif)
-            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 5500L) {
+            // Masquage automatique HUD après 6,5 s d'inactivité (laisse largement le temps de naviguer à la télécommande)
+            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 6500L) {
                 showControls = false
             }
 
@@ -798,6 +804,26 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
+    // Gestion unifiée du bouton Retour (télécommande TV + geste système) :
+    // 1er appui lorsque le HUD est visible -> masque l'interface ; 2e appui lorsque le HUD est masqué -> quitte l'épisode !
+    fun handleBackAction() {
+        val now = System.currentTimeMillis()
+        if (now - lastBackHandledMs < 220L) return
+        lastBackHandledMs = now
+        when {
+            showAudioSubModal -> { showAudioSubModal = false; audioSubFallbackNotice = null }
+            showSourcesModal -> { showSourcesModal = false }
+            showNextEpOverlay && !isEpisodeEndedFullScreen -> { dismissedEndCard = true; showNextEpOverlay = false }
+            showEndSuggestions -> { dismissedEndCard = true; showEndSuggestions = false }
+            showControls -> { showControls = false }
+            else -> { persistProgressNow(); onExit() }
+        }
+    }
+
+    BackHandler(enabled = true) {
+        handleBackAction()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -811,29 +837,30 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             showControls = true
                             return@onPreviewKeyEvent true
                         }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
                             exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                             showToast("-10 s")
                             return@onPreviewKeyEvent true
                         }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
                             exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
                             showToast("+10 s")
                             return@onPreviewKeyEvent true
                         }
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (!showControls && !showNextEpOverlay && !showEndSuggestions && activeSkipSegment == null) {
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
+                                showControls = true
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal && activeSkipSegment == null) {
                                 showControls = true
                                 return@onPreviewKeyEvent true
                             }
                         }
                         KeyEvent.KEYCODE_BACK -> {
-                            if (showAudioSubModal) { showAudioSubModal = false; audioSubFallbackNotice = null; return@onPreviewKeyEvent true }
-                            if (showSourcesModal) { showSourcesModal = false; return@onPreviewKeyEvent true }
-                            if (showNextEpOverlay && !isEpisodeEndedFullScreen) { dismissedEndCard = true; showNextEpOverlay = false; return@onPreviewKeyEvent true }
-                            if (showEndSuggestions) { dismissedEndCard = true; showEndSuggestions = false; return@onPreviewKeyEvent true }
-                            if (showControls) { showControls = false; return@onPreviewKeyEvent true }
-                            onExit()
+                            handleBackAction()
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -964,7 +991,10 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Quitter le lecteur",
                         unfocusedBg = Color.Black.copy(alpha = 0.55f),
-                        onClick = { onExit() }
+                        onClick = { persistProgressNow(); onExit() },
+                        modifier = Modifier
+                            .focusRequester(backBtnFocus)
+                            .focusProperties { down = playFocus }
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -978,7 +1008,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     }
                 }
 
-                // Contrôles centraux (bulle blanche mobile au focus)
+                // Contrôles centraux (bulle blanche mobile au focus + liaisons D-Pad explicites Haut/Bas/Gauche/Droite)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -990,7 +1020,10 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         size = 58.dp,
                         iconSize = 28.dp,
                         unfocusedBg = Color.Black.copy(alpha = 0.55f),
-                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) }
+                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                        modifier = Modifier
+                            .focusRequester(replayFocus)
+                            .focusProperties { up = backBtnFocus; down = langBtnFocus; right = playFocus }
                     )
 
                     PinceflixFocusIconButton(
@@ -1003,7 +1036,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             lastInteractionMs = System.currentTimeMillis()
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         },
-                        modifier = Modifier.focusRequester(playFocus)
+                        modifier = Modifier
+                            .focusRequester(playFocus)
+                            .focusProperties { up = backBtnFocus; down = langBtnFocus; left = replayFocus; right = forwardFocus }
                     )
 
                     PinceflixFocusIconButton(
@@ -1012,28 +1047,50 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         size = 58.dp,
                         iconSize = 28.dp,
                         unfocusedBg = Color.Black.copy(alpha = 0.55f),
-                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) }
+                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                        modifier = Modifier
+                            .focusRequester(forwardFocus)
+                            .focusProperties { up = backBtnFocus; down = langBtnFocus; left = playFocus }
                     )
                 }
 
-                // Barre basse : timeline + Unique bouton VF ↔ VOSTFR + Suivant + Sources + Décalage ST
+                // Barre basse : timeline TV non-bloquante + barre d'actions scrollable à la télécommande
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (durationMs > 1000L) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(formatMs(currentPosMs), color = Color.White, fontSize = 12.sp)
-                            Slider(
-                                value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                                onValueChange = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(it.toLong()) },
-                                valueRange = 0f..durationMs.toFloat(),
-                                colors = SliderDefaults.colors(thumbColor = Color(0xFFE50914), activeTrackColor = Color(0xFFE50914)),
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (appState.isTV) {
+                                // Sur Android TV : barre de progression rouge Netflix NON focalisable (zéro piège de focus D-Pad !)
+                                val frac = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White.copy(alpha = 0.28f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(frac)
+                                            .background(Color(0xFFE50914))
+                                    )
+                                }
+                            } else {
+                                Slider(
+                                    value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                                    onValueChange = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(it.toLong()) },
+                                    valueRange = 0f..durationMs.toFloat(),
+                                    colors = SliderDefaults.colors(thumbColor = Color(0xFFE50914), activeTrackColor = Color(0xFFE50914)),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Text(formatMs(durationMs), color = Color.White, fontSize = 12.sp)
                         }
                     }
@@ -1041,7 +1098,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     if (showSubOffsetBar) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
                         ) {
                             Text("Décalage ST : %+.1fs".format(subOffsetSec), color = Color.White, fontSize = 12.sp)
                             listOf(-1.0f, -0.5f, 0f, 0.5f, 1.0f).forEach { d ->
@@ -1062,7 +1120,11 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp)
                     ) {
                         PinceflixFocusButton(
                             text = if (activeLangMode == PlaybackLanguageMode.VF) "VF → VOSTFR" else "VOSTFR → VF",
@@ -1071,7 +1133,10 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 lastInteractionMs = System.currentTimeMillis()
                                 val next = if (activeLangMode == PlaybackLanguageMode.VF) PlaybackLanguageMode.VOSTFR else PlaybackLanguageMode.VF
                                 applyLanguageMode(next, announceToast = true, allowStreamFallback = true)
-                            }
+                            },
+                            modifier = Modifier
+                                .focusRequester(langBtnFocus)
+                                .focusProperties { up = playFocus }
                         )
 
                         // Bouton 1 clic « Voix : ON / OFF » mémorisé par profil (d'office ON pour Yanis, coupable en 1 clic pour un proche !)
@@ -1092,7 +1157,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                     appState.autoReadSubtitles = isVoiceReadingOn
                                     appState.saveSettings()
                                     showToast(if (isVoiceReadingOn) "Lecture vocale activée (mémorisée sur ce profil)" else "Lecture vocale coupée (ST écrits conservés)")
-                                }
+                                },
+                                modifier = Modifier.focusProperties { up = playFocus }
                             )
                         }
 
@@ -1102,18 +1168,31 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                 lastInteractionMs = System.currentTimeMillis()
                                 audioSubFallbackNotice = null
                                 showAudioSubModal = true
-                            }
+                            },
+                            modifier = Modifier.focusProperties { up = playFocus }
                         )
 
                         if (nextEpisode != null) {
-                            PinceflixFocusButton(text = "Suivant", onClick = { loadNextEpisodeNow(nextEpisode) })
+                            PinceflixFocusButton(
+                                text = "Suivant",
+                                onClick = { loadNextEpisodeNow(nextEpisode) },
+                                modifier = Modifier.focusProperties { up = playFocus }
+                            )
                         }
 
                         if (activeStreams.size > 1) {
-                            PinceflixFocusButton(text = "Sources (${activeStreams.size})", onClick = { showSourcesModal = true })
+                            PinceflixFocusButton(
+                                text = "Sources (${activeStreams.size})",
+                                onClick = { showSourcesModal = true },
+                                modifier = Modifier.focusProperties { up = playFocus }
+                            )
                         }
 
-                        PinceflixFocusButton(text = "Synchro ST", onClick = { showSubOffsetBar = !showSubOffsetBar; lastInteractionMs = System.currentTimeMillis() })
+                        PinceflixFocusButton(
+                            text = "Synchro ST",
+                            onClick = { showSubOffsetBar = !showSubOffsetBar; lastInteractionMs = System.currentTimeMillis() },
+                            modifier = Modifier.focusProperties { up = playFocus }
+                        )
                     }
                 }
             }

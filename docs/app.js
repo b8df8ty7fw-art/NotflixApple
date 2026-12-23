@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.20.2";
+  const APP_VERSION = "3.21.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -2697,12 +2697,17 @@
       renderPlayerAvDrawer();
       avDrawer.classList.toggle("hidden");
       showHud(false);
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" || e.key === "BrowserBack" || e.key === "GoBack") {
+      e.preventDefault();
       if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
         avDrawer.classList.add("hidden");
         sourcesDrawer.classList.add("hidden");
         scheduleHudHide();
+      } else if (!nfHud.classList.contains("hud-hidden")) {
+        // 1er appui sur Retour / Échap lorsque l'interface du lecteur est visible -> masque le HUD
+        hideHud(true);
       } else if (!document.fullscreenElement) {
+        // 2e appui lorsque l'interface est déjà masquée -> quitte l'épisode
         closePlayer();
       }
     }

@@ -148,9 +148,9 @@ enum AudioOutputRouteHelper {
         let names = outputs.map(\.portName).filter { !$0.isEmpty }
         let nameStr = names.isEmpty ? "Sortie système" : names.joined(separator: ", ")
         if isHeadphoneRoute() {
-            return "\(nameStr) (Casque détecté — downmix stéréo & voix claires)"
+            return "\(nameStr) (Casque détecté — stéréo PCM & voix claires)"
         }
-        return "\(nameStr) (TV / Haut-parleurs)"
+        return "\(nameStr) (TV / HomePod — stéréo PCM anti-saccades)"
     }
 }
 

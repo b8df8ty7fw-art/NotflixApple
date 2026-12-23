@@ -1037,6 +1037,7 @@ struct PlayerScreen: View {
     @State private var statusMessage: String = ""
     @State private var langToastText: String = ""
     @State private var langToastTask: Task<Void, Never>?
+    @State private var lastHudHiddenAt: Date = .distantPast
     @State private var showSourcesSheet = false
     @State private var showAvSheet = false
     @State private var avSheetFallbackNotice: String? = nil
@@ -1115,6 +1116,12 @@ struct PlayerScreen: View {
                                 },
                                 onSeek: { delta in
                                     triggerDoubleTapSeek(delta)
+                                },
+                                onExitPlayer: {
+                                    // Anti-double-déclenchement : si le HUD vient tout juste d'être masqué par Retour (< 350 ms), ne pas quitter !
+                                    guard Date().timeIntervalSince(lastHudHiddenAt) > 0.35 else { return }
+                                    persistProgressNow()
+                                    dismiss()
                                 }
                             )
                             .allowsHitTesting(false)
@@ -1921,11 +1928,20 @@ struct PlayerScreen: View {
         }
         .onExitCommand {
             if showNextEpisodeCard || showEndSuggestions {
-                watchCreditsNow()
-            } else if !showControls {
-                withAnimation { showControls = true }
-                scheduleAutoHideControls()
+                if isEpisodeEndedScreen {
+                    persistProgressNow()
+                    dismiss()
+                } else {
+                    watchCreditsNow()
+                }
+            } else if showControls {
+                // 1er appui sur Retour lorsque l'interface du lecteur est visible -> masque le HUD (sans quitter !)
+                lastHudHiddenAt = Date()
+                hideControlsTask?.cancel()
+                withAnimation(.easeOut(duration: 0.2)) { showControls = false }
             } else {
+                // 2e appui sur Retour lorsque l'interface est déjà masquée -> quitte proprement l'épisode
+                guard Date().timeIntervalSince(lastHudHiddenAt) > 0.35 else { return }
                 persistProgressNow()
                 dismiss()
             }
@@ -2942,12 +2958,14 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
     let onShowHud: () -> Void
     let onPlayPause: () -> Void
     let onSeek: (Int) -> Void
+    let onExitPlayer: () -> Void
 
     func makeUIViewController(context: Context) -> TVRemoteHiddenVC {
         let vc = TVRemoteHiddenVC()
         vc.onShowHud = onShowHud
         vc.onPlayPause = onPlayPause
         vc.onSeek = onSeek
+        vc.onExitPlayer = onExitPlayer
         return vc
     }
 
@@ -2955,12 +2973,14 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
         uiViewController.onShowHud = onShowHud
         uiViewController.onPlayPause = onPlayPause
         uiViewController.onSeek = onSeek
+        uiViewController.onExitPlayer = onExitPlayer
     }
 
     final class TVRemoteHiddenVC: UIViewController {
         var onShowHud: (() -> Void)?
         var onPlayPause: (() -> Void)?
         var onSeek: ((Int) -> Void)?
+        var onExitPlayer: (() -> Void)?
         private var installedRecognizers: [UIGestureRecognizer] = []
         private weak var attachedWindow: UIWindow?
 
@@ -2988,9 +3008,12 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
             selectTap.allowedPressTypes = [
                 NSNumber(value: UIPress.PressType.select.rawValue),
                 NSNumber(value: UIPress.PressType.upArrow.rawValue),
-                NSNumber(value: UIPress.PressType.downArrow.rawValue),
-                NSNumber(value: UIPress.PressType.menu.rawValue)
+                NSNumber(value: UIPress.PressType.downArrow.rawValue)
             ]
+
+            let menuTap = UITapGestureRecognizer(target: self, action: #selector(handleMenuExit))
+            menuTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+            menuTap.cancelsTouchesInView = true
 
             let ppTap = UITapGestureRecognizer(target: self, action: #selector(handlePlayPause))
             ppTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.playPause.rawValue)]
@@ -3002,9 +3025,9 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
             let rightTap = UITapGestureRecognizer(target: self, action: #selector(handleRight))
             rightTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.rightArrow.rawValue)]
 
-            let recs: [UIGestureRecognizer] = [selectTap, ppTap, leftTap, rightTap]
+            let recs: [UIGestureRecognizer] = [selectTap, menuTap, ppTap, leftTap, rightTap]
             for r in recs {
-                if r !== ppTap { r.cancelsTouchesInView = false }
+                if r !== ppTap && r !== menuTap { r.cancelsTouchesInView = false }
                 targetView.addGestureRecognizer(r)
             }
             installedRecognizers = recs
@@ -3021,6 +3044,7 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
         }
 
         @objc private func handleShow() { onShowHud?() }
+        @objc private func handleMenuExit() { onExitPlayer?() }
         @objc private func handlePlayPause() { onPlayPause?() }
         @objc private func handleLeft() { onSeek?(-10) }
         @objc private func handleRight() { onSeek?(10) }

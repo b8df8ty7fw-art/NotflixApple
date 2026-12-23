@@ -107,6 +107,7 @@ final class MKVSubtitleStreamer: NSObject, URLSessionDataDelegate {
             cfg.timeoutIntervalForRequest = 30
             cfg.timeoutIntervalForResource = 1800
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            cfg.networkServiceType = .background
             cfg.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0"]
 
             let sess = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
@@ -114,6 +115,7 @@ final class MKVSubtitleStreamer: NSObject, URLSessionDataDelegate {
             var req = URLRequest(url: url)
             req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
             let task = sess.dataTask(with: req)
+            task.priority = URLSessionTask.lowPriority
             self.dataTask = task
             task.resume()
         }

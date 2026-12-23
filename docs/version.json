@@ -1,8 +1,8 @@
 {
-  "version": "3.20.2",
-  "build": 55,
+  "version": "3.21.0",
+  "build": 56,
   "releaseDate": "2026-12-23",
-  "notes": "v3.20.2 : Correctif Web App connexion Nuvio (bouton Qui est-ce ? + QR Code auto + reprise immediate au retour Safari/PWA + auto-mise a jour anti-cache).",
+  "notes": "v3.21.0 : Audio sans saccades hors casque (TV / HomePod / AirPlay / HDMI : spdif=false + stereo PCM + buffer 1500ms), bouton Retour en 2 temps partout (1er appui masque le lecteur, 2e appui quitte l'episode), navigation telecommande Android TV fluidifiee (suppression Slider piege + liaisons D-Pad explicites + barre scrollable).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -115,31 +115,29 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
 
         let detectedHeadphones = AudioOutputRouteHelper.isHeadphoneRoute()
         self.isHeadphoneOutputActive = detectedHeadphones
-        let applyHeadphoneOptimization: Bool
-        switch headphoneMode {
-        case .auto: applyHeadphoneOptimization = detectedHeadphones
-        case .always: applyHeadphoneOptimization = true
-        case .off: applyHeadphoneOptimization = false
-        }
+        // Sur tvOS / iOS (TV HDMI, HomePod AirPlay ET Casque) avec VoiceOver `.mixWithOthers` :
+        // - TOUJOURS désactiver le passthrough S/PDIF brut (`spdif = false`) qui saccade sur HomePod/AirPlay et HP TV !
+        // - Buffer réseau 1500 ms (anti-saccades Wi-Fi + AirPlay HomePod, démarrage ~1s) + pas de time-stretch audio.
+        // - Downmix stéréo PCM propre (`stereo-mode = 1` + dynrng) actif sur Casque, HomePod et HP TV (sauf si l'utilisateur choisit explicitement `.off` pour un ampli 5.1 dédié).
+        let useStereoPcmDownmix = (headphoneMode != .off)
 
         let media = VLCMedia(url: url)
-        // Calibration audio/vidéo optimale + démarrage ultra-rapide (650 ms) + VideoToolbox 4K HDR
         var mediaOptions: [String: Any] = [
-            "network-caching": 650,
+            "network-caching": 1500,
+            "live-caching": 1500,
+            "file-caching": 1000,
             "http-reconnect": true,
             "avcodec-hw": "any",
-            "videotoolbox": true
+            "videotoolbox": true,
+            "spdif": false,
+            "audio-time-stretch": false
         ]
         if startAtSeconds >= 5 {
             // Reprise native dès l'ouverture HTTP (en plus du seek vérifié ci-dessous)
             mediaOptions["start-time"] = Int(startAtSeconds)
         }
-        if applyHeadphoneOptimization {
-            // Optimisation Casque / AirPods :
-            // - Pas de passthrough S/PDIF brut sur casque
-            // - Downmix stéréo pur (stereo-mode = 1) : mixe proprement le canal central (voix) dans G+D au lieu de le perdre
-            // - Compression dynamique Dolby AC3 / DTS activée : dialogues nets et équilibrés dans le casque
-            mediaOptions["spdif"] = false
+        if useStereoPcmDownmix {
+            // Downmix stéréo PCM pur (mixe proprement le canal central des dialogues dans G+D sur TV, HomePod et Casque, zéro saccade CoreAudio/AirPlay !)
             mediaOptions["stereo-mode"] = 1
             mediaOptions["a52-dynrng"] = true
             mediaOptions["dts-dynrng"] = true
