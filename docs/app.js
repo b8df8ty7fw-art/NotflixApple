@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.22.0";
+  const APP_VERSION = "3.22.1";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -1489,11 +1489,29 @@
       if (subCountEl) subCountEl.textContent = subs.length ? `ST (${subs.filter(s => isFrenchLang(s.lang)).length} FR)` : "ST (MKV auto)";
 
       const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
+      const scoreWebStream = (s) => {
+        const metaTxt = `${s.name || ""} ${s.description || ""} ${s.title || ""} ${s.url || ""}`;
+        let score = 0;
+        if (isWebFriendly(s)) score += 90;
+        if (/\b(x264|h\.?264|avc)\b/i.test(metaTxt)) score += 50;
+        if (/\b(1080p|720p)\b/i.test(metaTxt)) score += 35;
+        if (/\b(multi|vff|vfq|truefrench|french|vostfr|vf)\b/i.test(metaTxt)) score += 20;
+        if (/\b(2160p|4k|uhd)\b/i.test(metaTxt)) score -= 35;
+        if (/\b(remux|bdremux|bluray\s*remux)\b/i.test(metaTxt)) score -= 45;
+        if (/\b(dv|dolby\s*vision|dovi|hdr10\+|10bit|10-bit|hevc|x265|h\.?265)\b/i.test(metaTxt)) score -= 18;
+        const sizeMatch = metaTxt.match(/(\d+(?:[.,]\d+)?)\s*(GB|Go|MB|Mo)\b/i);
+        if (sizeMatch) {
+          const val = parseFloat(sizeMatch[1].replace(",", "."));
+          const gb = /gb|go/i.test(sizeMatch[2]) ? val : (val / 1024);
+          if (gb > 0 && gb <= 4.5) score += 22;
+          else if (gb > 12) score -= 35;
+          else if (gb > 7) score -= 15;
+        }
+        return score;
+      };
       const hasRemux = Boolean(getActiveGateway());
-      // Quand la passerelle HLS Multi-Audio est active, garder l'ordre exact AIOStreams (flux MULTI VF+VO+ST en #1) !
-      const streams = hasRemux
-        ? [...rawStreams]
-        : [...rawStreams].sort((a, b) => (isWebFriendly(b) ? 1 : 0) - (isWebFriendly(a) ? 1 : 0));
+      // Tri Web optimisé : privilégie les flux 1080p/H.264/MP4 fluides (copie directe 0 % CPU sur la passerelle) tout en gardant toutes les sources dans le tiroir
+      const streams = [...rawStreams].sort((a, b) => scoreWebStream(b) - scoreWebStream(a));
       const srcCountEl = document.getElementById("detail-sources-count");
       if (srcCountEl) srcCountEl.textContent = `Sources (${streams.length})`;
 
@@ -2393,7 +2411,23 @@
         };
         videoEl.addEventListener("canplay", retryPlay, { once: true });
       } else if (window.Hls && window.Hls.isSupported()) {
-        activeHlsInstance = new window.Hls({ lowLatencyMode: false, maxBufferLength: 30 });
+        let netRetries = 0;
+        let mediaRetries = 0;
+        activeHlsInstance = new window.Hls({
+          lowLatencyMode: false,
+          maxBufferLength: 60,
+          maxMaxBufferLength: 120,
+          maxBufferHole: 1.0,
+          highBufferWatchdogPeriod: 3,
+          nudgeMaxRetry: 8,
+          fragLoadingMaxRetry: 6,
+          fragLoadingRetryDelay: 1000,
+          fragLoadingTimeOut: 25000,
+          manifestLoadingMaxRetry: 6,
+          manifestLoadingTimeOut: 20000,
+          levelLoadingMaxRetry: 6,
+          levelLoadingTimeOut: 20000
+        });
         activeHlsInstance.loadSource(finalUrl);
         activeHlsInstance.attachMedia(videoEl);
         releaseGuard();
@@ -2405,7 +2439,18 @@
           videoEl.play().catch(() => {});
         });
         activeHlsInstance.on(window.Hls.Events.ERROR, (_, data) => {
-          if (data?.fatal) tryNextSourceOrFallback("erreur HLS");
+          if (!data?.fatal || !activeHlsInstance) return;
+          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && netRetries < 3) {
+            netRetries += 1;
+            setTimeout(() => { try { activeHlsInstance?.startLoad(); } catch {} }, 800 * netRetries);
+            return;
+          }
+          if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+            mediaRetries += 1;
+            try { activeHlsInstance.recoverMediaError(); } catch {}
+            return;
+          }
+          tryNextSourceOrFallback("erreur HLS");
         });
       } else {
         videoEl.src = finalUrl;
@@ -2446,15 +2491,19 @@
     const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl);
 
     if (remuxBase && !alreadySafari) {
-      setSpinner(true, "");
+      setSpinner(true, "Préparation du flux...");
       const ctrl = new AbortController();
       activeHlsAbort = ctrl;
+      const startFetchTimeout = setTimeout(() => {
+        try { ctrl.abort(); } catch {}
+      }, 32000);
       try {
         let qs = `url=${encodeURIComponent(streamUrl)}`;
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
         if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
         if (opts.forceSingleAudio) qs += `&single=1`;
         const resp = await fetch(`${remuxBase}/hls/start?${qs}`, { signal: ctrl.signal });
+        clearTimeout(startFetchTimeout);
         const data = await resp.json();
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
         if (!resp.ok || !data.ok || !data.playlistUrl) {
@@ -2490,9 +2539,11 @@
           if (videoEl.readyState < 2 || videoEl.error) {
             tryNextSourceOrFallback("délai dépassé");
           }
-        }, 16000);
+        }, 20000);
       } catch {
-        if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
+        clearTimeout(startFetchTimeout);
+        if (ctrl.signal.aborted && playerOverlay.classList.contains("hidden")) return;
+        if (playerOverlay.classList.contains("hidden")) return;
         tryNextSourceOrFallback("indisponible");
       }
       return;
@@ -2642,18 +2693,53 @@
     }
   });
 
+  let stallRecoveryTimer = null;
+  let stallRecoveries = 0;
+
   videoEl.addEventListener("playing", () => {
     clearTimeout(playbackCheckTimer);
+    clearTimeout(stallRecoveryTimer);
+    stallRecoveries = 0;
     setSpinner(false, "");
     mkvNotice.classList.add("hidden");
     btnPlayPause.innerHTML = ICON_PAUSE_SVG;
     scheduleHudHide();
   });
+  function scheduleStallRecovery() {
+    clearTimeout(stallRecoveryTimer);
+    if (playerOverlay.classList.contains("hidden") || videoEl.paused || isSwitchingStream) return;
+    stallRecoveryTimer = setTimeout(() => {
+      if (playerOverlay.classList.contains("hidden") || videoEl.paused || isSwitchingStream) return;
+      if (videoEl.readyState >= 3) return;
+      if (stallRecoveries === 0) {
+        stallRecoveries = 1;
+        try {
+          if (activeHlsInstance) activeHlsInstance.startLoad();
+          else if (videoEl.currentTime > 0.5) videoEl.currentTime = videoEl.currentTime + 0.05;
+          videoEl.play().catch(() => {});
+        } catch {}
+        scheduleStallRecovery();
+      } else if (stallRecoveries === 1 && getActiveGateway() && state.activeStreams.length) {
+        stallRecoveries = 2;
+        const curPos = (state.hlsStartOffset || 0) + (videoEl.currentTime || 0);
+        playStreamAtIndex(state.activeStreamIdx, { audioIdx: state.selectedAudioIdx, startSec: curPos, forceSingleAudio: true });
+      }
+    }, 6500);
+  }
   videoEl.addEventListener("waiting", () => {
-    if (!playerOverlay.classList.contains("hidden")) setSpinner(true, "");
+    if (!playerOverlay.classList.contains("hidden")) {
+      setSpinner(true, "");
+      scheduleStallRecovery();
+    }
+  });
+  videoEl.addEventListener("stalled", () => {
+    if (!playerOverlay.classList.contains("hidden") && !videoEl.paused) {
+      scheduleStallRecovery();
+    }
   });
   videoEl.addEventListener("error", () => {
     if (isSwitchingStream || !videoEl.getAttribute("src") || playerOverlay.classList.contains("hidden")) return;
+    clearTimeout(stallRecoveryTimer);
     tryNextSourceOrFallback("format non supporté");
   });
 
@@ -3232,21 +3318,32 @@
       }
     } catch {}
 
-    // Réveille / vérifie la passerelle active en arrière-plan (sans bloquer l'interface)
+    // Réveille / vérifie la passerelle active en arrière-plan + keep-alive toutes les 4 min (évite tout cold start Render)
+    const startGatewayKeepAlive = (gwUrl) => {
+      if (!gwUrl || window.__pinceflixKeepAliveStarted) return;
+      window.__pinceflixKeepAliveStarted = true;
+      setInterval(() => {
+        if (document.visibilityState === "visible") {
+          fetch(`${gwUrl}/health`, { cache: "no-store" }).catch(() => {});
+        }
+      }, 240000);
+    };
     const saved = getActiveGateway() || gatewayJsonUrl;
     if (saved) {
+      startGatewayKeepAlive(saved);
       try {
         const r = await fetch(`${saved}/health`, { cache: "no-store" });
         if (r.ok) {
           const d = await r.json();
           if (d && d.hls) {
-            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS active (v${d.version || "3.1.0"})`;
+            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS active (v${d.version || "3.5.0"})`;
             return;
           }
         }
       } catch {}
     }
     if (gatewayJsonUrl && gatewayJsonUrl !== saved) {
+      startGatewayKeepAlive(gatewayJsonUrl);
       try {
         const r = await fetch(`${gatewayJsonUrl}/health`, { cache: "no-store" });
         if (r.ok) {
@@ -3255,7 +3352,7 @@
             state.settings.remuxUrl = gatewayJsonUrl;
             saveState();
             if (setRemux) setRemux.value = gatewayJsonUrl;
-            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS connectée (v${d.version || "3.1.0"})`;
+            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS connectée (v${d.version || "3.5.0"})`;
           }
         }
       } catch {}

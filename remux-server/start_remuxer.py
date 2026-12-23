@@ -33,6 +33,9 @@ try:
 except Exception:
     FFMPEG_EXE = shutil.which("ffmpeg") or "ffmpeg"
 
+FFPROBE_EXE = shutil.which("ffprobe") or ""
+IS_CLOUD_ENV = bool(os.environ.get("RENDER") or os.environ.get("SPACE_ID") or os.environ.get("PINCEFLIX_CLOUD"))
+
 ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = ROOT_DIR / "docs"
 HLS_ROOT = pathlib.Path(tempfile.gettempdir()) / "pinceflix_hls_sessions"
@@ -177,13 +180,113 @@ def decode_subtitle_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def _probe_with_ffprobe(direct_url: str) -> dict | None:
+    """Analyse ultra-fiable via ffprobe (gère parfaitement TLS/HTTPS sur Linux/Docker/Render sans jamais retomber en unknown)."""
+    if not FFPROBE_EXE:
+        return None
+    cmd = [
+        FFPROBE_EXE,
+        "-v", "quiet",
+        "-print_format", "json",
+        "-show_format",
+        "-show_streams",
+        "-probesize", "500000",
+        "-analyzeduration", "1000000",
+        "-user_agent", "Mozilla/5.0",
+        direct_url,
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        if res.returncode != 0 or not res.stdout.strip():
+            return None
+        data = json.loads(res.stdout)
+        streams = data.get("streams") or []
+        fmt = data.get("format") or {}
+        info = {
+            "v_codec": "unknown",
+            "pix_fmt": "unknown",
+            "has_audio": False,
+            "default_audio_idx": 0,
+            "audio_tracks": [],
+            "subtitle_tracks": [],
+            "duration": float(fmt.get("duration") or 0.0),
+        }
+        v_streams = [s for s in streams if s.get("codec_type") == "video"]
+        if v_streams:
+            v0 = v_streams[0]
+            info["v_codec"] = (v0.get("codec_name") or "unknown").lower()
+            info["pix_fmt"] = (v0.get("pix_fmt") or "unknown").lower()
+
+        a_streams = [s for s in streams if s.get("codec_type") == "audio"]
+        if a_streams:
+            info["has_audio"] = True
+            tracks = []
+            fr_idx = None
+            for i, s in enumerate(a_streams):
+                tags = s.get("tags") or {}
+                lang = (tags.get("language") or tags.get("LANGUAGE") or "").lower()
+                title = (tags.get("title") or tags.get("TITLE") or "").strip()
+                a_codec = (s.get("codec_name") or "").lower()
+                a_ch = int(s.get("channels") or 0)
+                tracks.append({
+                    "index": i,
+                    "lang": lang or "und",
+                    "title": title,
+                    "label": format_audio_label(lang, title, i),
+                    "codec": a_codec,
+                    "channels": a_ch,
+                })
+                if fr_idx is None and is_french_meta(lang, title):
+                    fr_idx = i
+            info["audio_tracks"] = tracks
+            info["default_audio_idx"] = fr_idx if fr_idx is not None else 0
+
+        s_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
+        sub_tracks = []
+        for i, s in enumerate(s_streams):
+            codec = (s.get("codec_name") or "").lower()
+            if codec not in TEXT_SUB_CODECS:
+                continue
+            tags = s.get("tags") or {}
+            disp = s.get("disposition") or {}
+            lang = (tags.get("language") or tags.get("LANGUAGE") or "").lower()
+            title = (tags.get("title") or tags.get("TITLE") or "").strip()
+            is_fr = is_french_meta(lang, title)
+            forced = bool(disp.get("forced")) or is_forced_sub(0, title)
+            sub_tracks.append({
+                "index": i,
+                "lang": lang or "und",
+                "title": title,
+                "label": format_sub_label(lang, title, i, forced),
+                "codec": codec,
+                "isFrench": is_fr,
+                "isForced": forced,
+            })
+        sub_tracks.sort(key=lambda x: (
+            0 if (x["isFrench"] and not x["isForced"]) else
+            1 if x["isFrench"] else
+            2 if not x["isForced"] else 3,
+            x["index"]
+        ))
+        info["subtitle_tracks"] = sub_tracks
+        return info
+    except Exception as e:
+        log(f"[Probe/ffprobe] Avertissement : {e}")
+        return None
+
+
 def probe_media(direct_url: str) -> dict:
-    """Analyse rapide du flux distant (codec vidéo, pix_fmt, pistes audio et sous-titres texte)."""
+    """Analyse rapide du flux distant (ffprobe en priorité, repli PyAV). Ne met PAS en cache un résultat unknown."""
     cached = PROBE_CACHE.get(direct_url)
     if cached and (time.time() - cached[0] < 600):
         return cached[1]
 
-    info = {
+    ff_info = _probe_with_ffprobe(direct_url)
+    if ff_info and ff_info.get("v_codec") != "unknown":
+        PROBE_CACHE[direct_url] = (time.time(), ff_info)
+        return ff_info
+
+    info = ff_info or {
         "v_codec": "unknown",
         "pix_fmt": "unknown",
         "has_audio": False,
@@ -271,7 +374,8 @@ def probe_media(direct_url: str) -> dict:
     except Exception as e:
         log(f"[Probe] Avertissement : {e}")
 
-    PROBE_CACHE[direct_url] = (time.time(), info)
+    if info.get("v_codec") != "unknown":
+        PROBE_CACHE[direct_url] = (time.time(), info)
     return info
 
 
@@ -330,15 +434,17 @@ def stop_session(sid: str):
 
 def cleanup_old_sessions(keep_sid: str | None = None):
     now = time.time()
+    max_other = 0 if IS_CLOUD_ENV else 2
+    idle_limit = 240 if IS_CLOUD_ENV else 600
     ordered = sorted(SESSIONS.items(), key=lambda kv: kv[1].get("last_access", 0))
     to_remove = []
     for sid, s in ordered:
         if sid == keep_sid:
             continue
-        if now - s.get("last_access", 0) > 600:
+        if now - s.get("last_access", 0) > idle_limit:
             to_remove.append(sid)
     remaining = [sid for sid, _ in ordered if sid != keep_sid and sid not in to_remove]
-    while len(remaining) > 2:
+    while len(remaining) > max_other:
         to_remove.append(remaining.pop(0))
     for sid in to_remove:
         stop_session(sid)
@@ -349,12 +455,13 @@ def _audio_encode_args(track_meta: dict, out_idx: int | None = None) -> list[str
         track_meta.get("codec") == "aac"
         and 0 < int(track_meta.get("channels") or 0) <= 2
     )
+    bitrate = "128k" if IS_CLOUD_ENV else "192k"
     if out_idx is None:
-        return ["-c:a", "copy"] if is_direct_aac else ["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000"]
+        return ["-c:a", "copy"] if is_direct_aac else ["-c:a", "aac", "-ac", "2", "-b:a", bitrate, "-ar", "48000"]
     sel = f":a:{out_idx}"
     if is_direct_aac:
         return [f"-c{sel}", "copy"]
-    return [f"-c{sel}", "aac", f"-ac{sel}", "2", f"-b{sel}", "192k", f"-ar{sel}", "48000"]
+    return [f"-c{sel}", "aac", f"-ac{sel}", "2", f"-b{sel}", bitrate, f"-ar{sel}", "48000"]
 
 
 def build_master_playlist(sess: dict) -> str:
@@ -445,11 +552,21 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         cmd += ["-ss", f"{start_sec:.2f}"]
     cmd += ["-i", direct_url]
 
+    # Sur serveur Cloud gratuit (0,1 vCPU / 512 Mo RAM), limiter à 2 pistes audio max (piste choisie + VO/VF)
+    # pour éviter d'encoder 4 pistes AAC simultanément qui font saturer le CPU et couper la lecture !
+    max_mux_tracks = 2 if IS_CLOUD_ENV else 4
+    hls_seg_time = "4" if IS_CLOUD_ENV else "3"
+    hls_init_time = "2"
+
+    # Sur Cloud, nettoyer immédiatement les anciennes sessions AVANT de démarrer ffmpeg pour libérer toute la RAM
+    if IS_CLOUD_ENV:
+        with SESSIONS_LOCK:
+            cleanup_old_sessions(keep_sid=sid)
+
     cmd += ["-map", "0:v:0"]
     mux_tracks: list[dict] = []
     if use_multi:
-        # Jusqu'à 4 pistes audio (garantir que chosen_audio est incluse)
-        selected = list(tracks[:4])
+        selected = list(tracks[:max_mux_tracks])
         if all(t["index"] != chosen_audio for t in selected):
             picked = next((t for t in tracks if t["index"] == chosen_audio), None)
             if picked:
@@ -472,7 +589,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     playlist_name = "master.m3u8" if use_multi else "index.m3u8"
 
     if use_multi:
-        if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
+        if v_codec in ("h264", "unknown") and pix_fmt in ("yuv420p", "yuvj420p", "unknown"):
             mode = "copy-h264-multi"
             cmd += ["-c:v", "copy"]
         elif v_codec in ("hevc", "h265"):
@@ -482,7 +599,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
             mode = f"transcode-h264-multi({v_codec}/{pix_fmt})"
             cmd += [
                 "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                "-crf", "22", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high",
                 "-level", "4.1", "-g", "48", "-keyint_min", "24",
             ]
         for k, tr in enumerate(mux_tracks):
@@ -496,8 +613,8 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
 
         cmd += [
             "-f", "hls",
-            "-hls_init_time", "1",
-            "-hls_time", "2",
+            "-hls_init_time", hls_init_time,
+            "-hls_time", hls_seg_time,
             "-hls_list_size", "0",
             "-hls_playlist_type", "event",
             "-hls_segment_type", "fmp4",
@@ -511,11 +628,11 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     else:
         chosen_meta = tracks[chosen_audio] if 0 <= chosen_audio < len(tracks) else {}
         a_args = _audio_encode_args(chosen_meta, out_idx=None)
-        if v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p"):
+        if v_codec in ("h264", "unknown") and pix_fmt in ("yuv420p", "yuvj420p", "unknown"):
             mode = "copy-h264"
             cmd += [
                 "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", *a_args,
-                "-f", "hls", "-hls_init_time", "1", "-hls_time", "2",
+                "-f", "hls", "-hls_init_time", hls_init_time, "-hls_time", hls_seg_time,
                 "-hls_list_size", "0", "-hls_playlist_type", "event",
                 "-hls_flags", "independent_segments+temp_file",
                 "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
@@ -525,7 +642,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
             need_init_mp4 = True
             cmd += [
                 "-c:v", "copy", "-tag:v", "hvc1", *a_args,
-                "-f", "hls", "-hls_init_time", "1", "-hls_time", "2",
+                "-f", "hls", "-hls_init_time", hls_init_time, "-hls_time", hls_seg_time,
                 "-hls_list_size", "0", "-hls_playlist_type", "event",
                 "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
                 "-hls_flags", "independent_segments+temp_file",
@@ -535,9 +652,9 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
             mode = f"transcode-h264({v_codec}/{pix_fmt})"
             cmd += [
                 "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                "-crf", "22", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high",
                 "-level", "4.1", "-g", "48", "-keyint_min", "24", *a_args,
-                "-f", "hls", "-hls_init_time", "1", "-hls_time", "2",
+                "-f", "hls", "-hls_init_time", hls_init_time, "-hls_time", hls_seg_time,
                 "-hls_list_size", "0", "-hls_playlist_type", "event",
                 "-hls_flags", "independent_segments+temp_file",
                 "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
@@ -803,7 +920,9 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.2.0",
+                "version": "3.5.0",
+                "cloud": IS_CLOUD_ENV,
+                "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
                 "multiAudio": True,
                 "multiAudioMaster": True,

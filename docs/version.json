@@ -1,8 +1,8 @@
 {
-  "version": "3.22.0",
-  "build": 57,
+  "version": "3.22.1",
+  "build": 58,
   "releaseDate": "2026-12-23",
-  "notes": "v3.22.0 : Bulle blanche mobile partout sur Apple TV (Au hasard + fin d'épisode) et Android TV/Chromecast/Thomson ; suppression totale des doublons et fiches ID brut dans Reprendre la lecture sur toutes les plateformes.",
+  "notes": "v3.22.1 : Fluidité lecteur Web App + passerelle HLS Cloud (ffprobe + copie vidéo 0 % CPU au lieu du transcodage CPU, reprise auto hls.js & Safari anti-coupure, tri 1080p/H.264 rapide, keep-alive cloud).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
