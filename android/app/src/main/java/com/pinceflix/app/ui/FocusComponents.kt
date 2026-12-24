@@ -3,9 +3,11 @@ package com.pinceflix.app.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -38,11 +40,13 @@ val PinceflixRed = Color(0xFFE50914)
  * - Quand sélectionné mais SANS le curseur : fond rouge Pinceflix (#E50914) + texte blanc (la bulle blanche suit EXCLUSIVEMENT le curseur !).
  * - Quand normal et sans curseur : fond sombre opaque (#1B1B26) + texte blanc (plus aucun bouton translucide gris/bleu).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PinceflixFocusPill(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     icon: ImageVector? = null,
     selected: Boolean = false,
     accentColor: Color = PinceflixRed,
@@ -89,11 +93,12 @@ fun PinceflixFocusPill(
             .background(bg)
             .border(borderStroke, shape)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .clickable(
+            .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
             .padding(horizontal = horizontalPadding, vertical = verticalPadding)
     ) {
@@ -124,6 +129,7 @@ fun PinceflixFocusButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     icon: ImageVector? = null,
     primary: Boolean = false,
     accentColor: Color = PinceflixRed,
@@ -136,6 +142,7 @@ fun PinceflixFocusButton(
         text = text,
         onClick = onClick,
         modifier = modifier,
+        onLongClick = onLongClick,
         icon = icon,
         selected = primary,
         accentColor = accentColor,
@@ -211,10 +218,12 @@ fun PinceflixFocusIconButton(
  * Ligne cliquable (catégorie Réglages, source vidéo, piste Audio/ST, épisode, option de modale)
  * qui devient une GROSSE BULLE BLANCHE pure (texte noir) dès qu'elle reçoit le curseur !
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PinceflixFocusRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     selected: Boolean = false,
     shape: Shape = RoundedCornerShape(14.dp),
     unfocusedBg: Color = Color(0xFF171722),
@@ -248,10 +257,11 @@ fun PinceflixFocusRow(
                 shape = shape
             )
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
             .padding(contentPadding)
     ) {

@@ -1013,6 +1013,64 @@ final class AppState: ObservableObject {
         persist()
     }
 
+    func isMediaWatched(item: MetaPreview, canonicalId: String? = nil) -> Bool {
+        watchedKeysFor(item: item, season: 0, episode: 0, canonicalId: canonicalId).contains(where: { watchedEpisodeKeys.contains($0) })
+    }
+
+    func markMovieWatched(item: MetaPreview, canonicalContentId: String? = nil) {
+        for k in watchedKeysFor(item: item, season: 0, episode: 0, canonicalId: canonicalContentId) {
+            watchedEpisodeKeys.insert(k)
+        }
+        let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+        let canonItem = (canonId != item.id) ? MetaPreview(
+            id: canonId, type: item.type, name: item.name, poster: item.poster,
+            background: item.background, description: item.description,
+            releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres
+        ) : item
+        let completed = WatchProgress(item: canonItem, episodeId: nil, episodeTitle: nil, positionSeconds: 6500, durationSeconds: 6600, updatedAt: Date())
+        watchHistory.removeAll { Self.canonicalBaseId($0.item.id) == Self.canonicalBaseId(canonId) }
+        scrobblePlayback(action: "stop", item: canonItem, episodeId: nil, position: 6500, duration: 6600, canonicalContentId: canonId)
+        persist()
+        syncTopShelfCache()
+        if nuvioEmail != nil {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            Task.detached(priority: .utility) {
+                try? await NuvioSyncService.shared.pushWatchProgress(profileIndex: profIdx, progress: completed)
+            }
+        }
+    }
+
+    func unmarkMovieWatched(item: MetaPreview, canonicalContentId: String? = nil) {
+        for k in watchedKeysFor(item: item, season: 0, episode: 0, canonicalId: canonicalContentId) {
+            watchedEpisodeKeys.remove(k)
+        }
+        persist()
+    }
+
+    func markSeriesWatched(item: MetaPreview, allEpisodes: [VideoEpisode], canonicalContentId: String? = nil) {
+        for k in watchedKeysFor(item: item, season: 0, episode: 0, canonicalId: canonicalContentId) {
+            watchedEpisodeKeys.insert(k)
+        }
+        for ep in allEpisodes {
+            for k in watchedKeysFor(item: item, season: ep.season ?? 1, episode: ep.episode ?? 1, canonicalId: canonicalContentId) {
+                watchedEpisodeKeys.insert(k)
+            }
+        }
+        let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+        watchHistory.removeAll { Self.canonicalBaseId($0.item.id) == Self.canonicalBaseId(canonId) }
+        persist()
+        syncTopShelfCache()
+    }
+
+    func unmarkSeasonWatched(item: MetaPreview, season: Int, allEpisodes: [VideoEpisode], canonicalContentId: String? = nil) {
+        for ep in allEpisodes where (ep.season ?? 1) == season {
+            for k in watchedKeysFor(item: item, season: ep.season ?? season, episode: ep.episode ?? 1, canonicalId: canonicalContentId) {
+                watchedEpisodeKeys.remove(k)
+            }
+        }
+        persist()
+    }
+
     func markEpisodesThroughWatched(
         item: MetaPreview,
         targetEpisode: VideoEpisode,

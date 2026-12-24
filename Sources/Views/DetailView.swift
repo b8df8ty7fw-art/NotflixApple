@@ -198,6 +198,24 @@ struct DetailView: View {
                                     .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, cornerRadius: 10, horizontalPadding: isTV ? 34 : 24, verticalPadding: isTV ? 16 : 12))
                                     .focused($isPlayButtonFocused)
                                     .accessibilityLabel(playButtonTitle)
+                                    .contextMenu {
+                                        let canonId = detail?.imdb_id ?? detail?.id ?? preview.id
+                                        if preview.type == "movie" {
+                                            let seen = appState.isMediaWatched(item: preview, canonicalId: canonId)
+                                            Button {
+                                                if seen { appState.unmarkMovieWatched(item: preview, canonicalContentId: canonId) }
+                                                else { appState.markMovieWatched(item: preview, canonicalContentId: canonId) }
+                                            } label: {
+                                                Label(seen ? "Retirer ce film de « Déjà vu »" : "Marquer ce film comme déjà vu", systemImage: seen ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                                            }
+                                        } else {
+                                            Button {
+                                                appState.markSeriesWatched(item: preview, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+                                            } label: {
+                                                Label("Marquer toute la série comme vue", systemImage: "checkmark.circle.fill")
+                                            }
+                                        }
+                                    }
 
                                     Button {
                                         appState.toggleFavorite(preview)
@@ -461,10 +479,32 @@ struct DetailView: View {
                                             selectedSeason = season
                                             Task { await loadFrenchSeason(season) }
                                         } label: {
-                                            Text(season == 0 ? "Spéciaux" : "Saison \(season)")
+                                            let canonId = detail?.imdb_id ?? detail?.id ?? preview.id
+                                            let sEps = sortedAllEpisodes.filter { ($0.season ?? 1) == season }
+                                            let allDone = !sEps.isEmpty && sEps.allSatisfy { appState.isEpisodeWatched(item: preview, season: $0.season, episode: $0.episode, canonicalId: canonId) }
+                                            Text((season == 0 ? "Spéciaux" : "Saison \(season)") + (allDone ? " ✓" : ""))
                                                 .font(.subheadline.bold())
                                         }
                                         .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: selectedSeason == season, horizontalPadding: 18, verticalPadding: 10))
+                                        .contextMenu {
+                                            let canonId = detail?.imdb_id ?? detail?.id ?? preview.id
+                                            let sEps = sortedAllEpisodes.filter { ($0.season ?? 1) == season }
+                                            let allDone = !sEps.isEmpty && sEps.allSatisfy { appState.isEpisodeWatched(item: preview, season: $0.season, episode: $0.episode, canonicalId: canonId) }
+                                            Button {
+                                                if allDone {
+                                                    appState.unmarkSeasonWatched(item: preview, season: season, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+                                                } else {
+                                                    appState.markSeasonWatched(item: preview, season: season, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+                                                }
+                                            } label: {
+                                                Label(allDone ? "Retirer la saison \(season) de « Déjà vu »" : "Marquer toute la saison \(season) comme vue", systemImage: allDone ? "arrow.uturn.backward.circle" : "checkmark.seal.fill")
+                                            }
+                                            Button {
+                                                appState.markSeriesWatched(item: preview, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+                                            } label: {
+                                                Label("Marquer toute la série comme vue", systemImage: "checkmark.circle.fill")
+                                            }
+                                        }
                                     }
                                 }
                                 .padding(.horizontal)
@@ -781,6 +821,12 @@ struct DetailView: View {
             } label: {
                 Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
             }
+        }
+
+        Button {
+            appState.markSeriesWatched(item: preview, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+        } label: {
+            Label("Marquer toute la série comme vue", systemImage: "checkmark.circle.badge.plus")
         }
     }
 

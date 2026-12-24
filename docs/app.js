@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.27.1";
+  const APP_VERSION = "3.28.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -1389,6 +1389,55 @@
       await loadStreamsAndSubs(targetId, forceAutoPlay && preview.type === "movie");
     }
 
+    // Gestionnaire unifié « Déjà vu » (appui long 500 ms ou clic droit sur épisode / saison / film / série)
+    const getWebWatchedSet = () => {
+      try { return new Set(JSON.parse(localStorage.getItem(`pf_watched_${state.activeId || "default"}`) || "[]")); } catch { return new Set(); }
+    };
+    const saveWebWatchedSet = (set) => {
+      try { localStorage.setItem(`pf_watched_${state.activeId || "default"}`, JSON.stringify([...set])); } catch {}
+    };
+    const webCanonId = () => {
+      const raw = meta.streamLookupId || meta.imdb_id || preview.id || "";
+      return String(raw).startsWith("tt") ? raw : String(preview.id || "");
+    };
+    const isWebEpWatched = (s, e) => getWebWatchedSet().has(`${webCanonId()}:${s}:${e}`);
+    const openWebWatchedMenu = (title, actions) => {
+      document.getElementById("pf-watched-modal")?.remove();
+      const ov = document.createElement("div");
+      ov.id = "pf-watched-modal";
+      ov.style.cssText = "position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:20px;";
+      const box = document.createElement("div");
+      box.style.cssText = "background:#14141d;border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:20px;max-width:420px;width:100%;display:flex;flex-direction:column;gap:10px;color:#fff;";
+      box.innerHTML = `<h3 style="margin:0 0 6px;font-size:17px;">${escapeHtml(title)}</h3>`;
+      actions.forEach(act => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = act.primary ? "btn-primary" : "btn-secondary";
+        btn.style.cssText = "width:100%;text-align:left;padding:12px 14px;border-radius:10px;font-weight:700;";
+        btn.textContent = act.label;
+        btn.addEventListener("click", () => { act.onClick(); ov.remove(); });
+        box.appendChild(btn);
+      });
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "btn-secondary";
+      closeBtn.style.cssText = "margin-top:4px;";
+      closeBtn.textContent = "Fermer";
+      closeBtn.addEventListener("click", () => ov.remove());
+      box.appendChild(closeBtn);
+      ov.appendChild(box);
+      ov.addEventListener("click", (ev) => { if (ev.target === ov) ov.remove(); });
+      document.body.appendChild(ov);
+    };
+    const bindLongPressOrContext = (el, handler) => {
+      let timer = null;
+      let fired = false;
+      el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); handler(); });
+      el.addEventListener("touchstart", () => { fired = false; timer = setTimeout(() => { fired = true; handler(); }, 520); }, { passive: true });
+      ["touchend", "touchcancel", "touchmove"].forEach(ev => el.addEventListener(ev, () => clearTimeout(timer), { passive: true }));
+      el.addEventListener("click", (ev) => { if (fired) { ev.preventDefault(); ev.stopImmediatePropagation(); fired = false; } }, true);
+    };
+
     async function renderEpisodes() {
       const el = document.getElementById("episode-list");
       if (!el) return;
@@ -1397,9 +1446,11 @@
       videos.filter(v => (v.season ?? 1) === selectedSeason).forEach(ep => {
         const fr = frMap[ep.episode] || {};
         const epNum = ep.episode || 0;
+        const sNum = ep.season ?? 1;
         const frTitle = fr.name || ep.title || ep.name || `Épisode ${epNum}`;
         const frOverview = fr.overview || ep.overview || "";
         const thumb = fr.still || ep.thumbnail || meta.background || meta.poster || "";
+        const watched = isWebEpWatched(sNum, epNum);
         const b = document.createElement("button");
         b.type = "button";
         b.className = "nf-ep-card" + (state.currentEpisodeId === ep.id ? " active-ep" : "");
@@ -1407,6 +1458,7 @@
           <div class="nf-ep-top">
             <div class="nf-ep-thumb" style="background-image:url('${escapeHtml(thumb)}')">
               <span class="nf-ep-play-dot" aria-hidden="true">▶</span>
+              ${watched ? `<span style="position:absolute;top:6px;right:6px;background:rgba(22,163,74,.92);color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;">✓ Vu</span>` : ""}
             </div>
             <div class="nf-ep-meta">
               <span class="nf-ep-title">${epNum}. ${escapeHtml(frTitle)}</span>
@@ -1415,6 +1467,65 @@
           </div>
           ${frOverview ? `<p class="nf-ep-overview">${escapeHtml(frOverview.slice(0, 145))}${frOverview.length > 145 ? "…" : ""}</p>` : ""}
         `;
+        bindLongPressOrContext(b, () => {
+          const cid = webCanonId();
+          const curWatched = isWebEpWatched(sNum, epNum);
+          openWebWatchedMenu(`S${String(sNum).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`, [
+            {
+              label: curWatched ? "Retirer de « Déjà vu »" : "✓ Marquer comme déjà vu",
+              primary: !curWatched,
+              onClick: () => {
+                const ws = getWebWatchedSet();
+                if (curWatched) ws.delete(`${cid}:${sNum}:${epNum}`);
+                else ws.add(`${cid}:${sNum}:${epNum}`);
+                saveWebWatchedSet(ws);
+                if (!curWatched) {
+                  state.currentEpisodeId = ep.id;
+                  queueNextEpisodeWebIfAvailable();
+                }
+                renderEpisodes();
+              }
+            },
+            {
+              label: "Marquer tous les épisodes précédents comme vus",
+              onClick: () => {
+                const ws = getWebWatchedSet();
+                videos.filter(v => {
+                  const vs = v.season ?? 1, ve = v.episode ?? 0;
+                  return !(vs === 0 && sNum > 0) && (vs < sNum || (vs === sNum && ve <= epNum));
+                }).forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+                saveWebWatchedSet(ws);
+                state.currentEpisodeId = ep.id;
+                queueNextEpisodeWebIfAvailable();
+                renderEpisodes();
+              }
+            },
+            {
+              label: `Marquer toute la saison ${sNum} comme vue`,
+              onClick: () => {
+                const ws = getWebWatchedSet();
+                const sEps = videos.filter(v => (v.season ?? 1) === sNum);
+                sEps.forEach(v => ws.add(`${cid}:${sNum}:${v.episode ?? 1}`));
+                saveWebWatchedSet(ws);
+                if (sEps.length) {
+                  state.currentEpisodeId = sEps[sEps.length - 1].id;
+                  queueNextEpisodeWebIfAvailable();
+                }
+                renderEpisodes();
+              }
+            },
+            {
+              label: "Marquer toute la série comme vue",
+              onClick: () => {
+                const ws = getWebWatchedSet();
+                videos.forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+                ws.add(`${cid}:0:0`);
+                saveWebWatchedSet(ws);
+                renderEpisodes();
+              }
+            }
+          ]);
+        });
         b.addEventListener("click", () => {
           targetId = ep.id;
           state.currentEpisodeId = ep.id;
@@ -1555,6 +1666,38 @@
         ? `▶ Reprendre (${formatShortTime(resumeSec)})`
         : "▶ Lecture";
       quickBtn.onclick = () => openPlayerWithList(streams, 0, displayTitle, resumeSec);
+      if (!quickBtn.dataset.watchedBound) {
+        quickBtn.dataset.watchedBound = "1";
+        bindLongPressOrContext(quickBtn, () => {
+          const cid = webCanonId();
+          const ws = getWebWatchedSet();
+          const isMovie = meta.type === "movie";
+          const seen = ws.has(`${cid}:0:0`);
+          openWebWatchedMenu(meta.name, [
+            {
+              label: isMovie
+                ? (seen ? "Retirer ce film de « Déjà vu »" : "✓ Marquer ce film comme déjà vu")
+                : "✓ Marquer toute la série comme vue",
+              primary: true,
+              onClick: () => {
+                if (isMovie) {
+                  if (seen) ws.delete(`${cid}:0:0`);
+                  else {
+                    ws.add(`${cid}:0:0`);
+                    state.history = state.history.filter(h => canonicalBaseMediaId(h.item?.id) !== canonicalBaseMediaId(cid));
+                    saveState();
+                  }
+                } else {
+                  ws.add(`${cid}:0:0`);
+                  videos.forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+                }
+                saveWebWatchedSet(ws);
+                if (!isMovie) renderEpisodes();
+              }
+            }
+          ]);
+        });
+      }
 
       streams.forEach((st, idx) => {
         const b = document.createElement("button");

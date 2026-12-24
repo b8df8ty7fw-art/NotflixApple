@@ -573,6 +573,50 @@ class AppState(application: Application) : AndroidViewModel(application) {
         persistProfileScopedData()
     }
 
+    fun isMediaWatched(item: MetaPreview, canonicalId: String? = null): Boolean {
+        return watchedKeysFor(item, 0, 0, canonicalId).any { watchedEpisodeKeys.contains(it) }
+    }
+
+    fun markMovieWatched(item: MetaPreview, canonicalContentId: String? = null) {
+        watchedEpisodeKeys = watchedEpisodeKeys + watchedKeysFor(item, 0, 0, canonicalContentId)
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val completed = WatchProgress(canonItem, null, null, 6500.0, 6600.0, System.currentTimeMillis())
+        watchHistory = watchHistory.filterNot { canonicalBaseId(it.item.id) == canonicalBaseId(canonId) }
+        scrobble("stop", canonItem, null, 6500.0, 6600.0, canonId)
+        persistProfileScopedData()
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgress(idx, completed) }
+        }
+    }
+
+    fun unmarkMovieWatched(item: MetaPreview, canonicalContentId: String? = null) {
+        watchedEpisodeKeys = watchedEpisodeKeys - watchedKeysFor(item, 0, 0, canonicalContentId).toSet()
+        persistProfileScopedData()
+    }
+
+    fun markSeriesWatched(item: MetaPreview, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
+        val newKeys = watchedEpisodeKeys.toMutableSet()
+        newKeys.addAll(watchedKeysFor(item, 0, 0, canonicalContentId))
+        allEpisodes.forEach { ep ->
+            newKeys.addAll(watchedKeysFor(item, ep.season ?: 1, ep.episode ?: 1, canonicalContentId))
+        }
+        watchedEpisodeKeys = newKeys
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        watchHistory = watchHistory.filterNot { canonicalBaseId(it.item.id) == canonicalBaseId(canonId) }
+        persistProfileScopedData()
+    }
+
+    fun unmarkSeasonWatched(item: MetaPreview, season: Int, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
+        val toRemove = mutableSetOf<String>()
+        allEpisodes.filter { (it.season ?: 1) == season }.forEach { ep ->
+            toRemove.addAll(watchedKeysFor(item, ep.season ?: season, ep.episode ?: 1, canonicalContentId))
+        }
+        watchedEpisodeKeys = watchedEpisodeKeys - toRemove
+        persistProfileScopedData()
+    }
+
     fun markEpisodesThroughWatched(item: MetaPreview, targetEp: VideoEpisode, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
         val tS = targetEp.season ?: 1
         val tE = targetEp.episode ?: 1
@@ -1017,12 +1061,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.27.0")
+                    val remoteVer = o.optString("version", "3.28.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.27.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.27.0)."
+                    updateStatus = if (remoteVer != "3.28.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.28.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.27.0 installé."
+                    updateStatus = "Pinceflix v3.28.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."

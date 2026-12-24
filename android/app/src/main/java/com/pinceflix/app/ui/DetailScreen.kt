@@ -237,6 +237,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                 modifier = Modifier.padding(horizontal = hPad),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                var showMediaWatchedDialog by remember { mutableStateOf(false) }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -261,8 +262,50 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                 }
                             }
                         },
+                        onLongClick = { showMediaWatchedDialog = true },
                         modifier = Modifier.focusRequester(playFocusRequester)
                     )
+                    if (showMediaWatchedDialog) {
+                        val canonId = detail?.streamId ?: preview.id
+                        val isMovie = preview.type == "movie"
+                        val alreadySeen = appState.isMediaWatched(preview, canonId)
+                        AlertDialog(
+                            onDismissRequest = { showMediaWatchedDialog = false },
+                            containerColor = Color(0xFF14141D),
+                            titleContentColor = Color.White,
+                            textContentColor = Color.White,
+                            title = { Text(displayMeta.name, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (isMovie) {
+                                        PinceflixFocusPill(
+                                            text = if (alreadySeen) "Retirer ce film de « Déjà vu »" else "✓ Marquer ce film comme déjà vu",
+                                            selected = !alreadySeen,
+                                            accentColor = Color(0xFF15803D),
+                                            onClick = {
+                                                if (alreadySeen) appState.unmarkMovieWatched(preview, canonId)
+                                                else appState.markMovieWatched(preview, canonId)
+                                                showMediaWatchedDialog = false
+                                            }
+                                        )
+                                    } else {
+                                        PinceflixFocusPill(
+                                            text = "✓ Marquer toute la série comme vue",
+                                            selected = true,
+                                            accentColor = Color(0xFF15803D),
+                                            onClick = {
+                                                appState.markSeriesWatched(preview, allEpisodes, canonId)
+                                                showMediaWatchedDialog = false
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                PinceflixFocusPill(text = "Fermer", onClick = { showMediaWatchedDialog = false })
+                            }
+                        )
+                    }
 
                     PinceflixFocusButton(
                         text = if (appState.isFavorite(displayMeta)) "✓ Ma liste" else "+ Ma liste",
@@ -347,22 +390,61 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
             }
         }
 
-        // Saisons & Épisodes
+        // Saisons & Épisodes (maintenir OK sur une saison ou un épisode -> menu Déjà vu !)
         if (seasons.isNotEmpty()) {
             item {
+                val canonId = detail?.id ?: preview.id
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = hPad),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(seasons) { s ->
+                        var showSeasonMenu by remember(s) { mutableStateOf(false) }
+                        val sEps = allEpisodes.filter { (it.season ?: 1) == s }
+                        val allSeasonWatched = sEps.isNotEmpty() && sEps.all { appState.isEpisodeWatched(preview, it.season, it.episode, canonId) }
                         PinceflixFocusPill(
-                            text = if (s == 0) "Spéciaux" else "Saison $s",
+                            text = (if (s == 0) "Spéciaux" else "Saison $s") + (if (allSeasonWatched) " ✓" else ""),
                             selected = selectedSeason == s,
                             onClick = { selectedSeason = s },
+                            onLongClick = { showSeasonMenu = true },
                             fontSize = 14.sp,
                             horizontalPadding = 16.dp,
                             verticalPadding = 9.dp
                         )
+                        if (showSeasonMenu) {
+                            AlertDialog(
+                                onDismissRequest = { showSeasonMenu = false },
+                                containerColor = Color(0xFF14141D),
+                                titleContentColor = Color.White,
+                                textContentColor = Color.White,
+                                title = { Text(if (s == 0) "Spéciaux" else "Saison $s", fontWeight = FontWeight.Bold) },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        PinceflixFocusPill(
+                                            text = if (allSeasonWatched) "Retirer la saison $s de « Déjà vu »" else "✓ Marquer toute la saison $s comme vue",
+                                            selected = !allSeasonWatched,
+                                            accentColor = Color(0xFF15803D),
+                                            onClick = {
+                                                if (allSeasonWatched) appState.unmarkSeasonWatched(preview, s, allEpisodes, canonId)
+                                                else appState.markSeasonWatched(preview, s, allEpisodes, canonId)
+                                                showSeasonMenu = false
+                                            }
+                                        )
+                                        PinceflixFocusPill(
+                                            text = "Marquer toute la série comme vue",
+                                            selected = false,
+                                            onClick = {
+                                                appState.markSeriesWatched(preview, allEpisodes, canonId)
+                                                showSeasonMenu = false
+                                            }
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    PinceflixFocusPill(text = "Fermer", onClick = { showSeasonMenu = false })
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -373,88 +455,73 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                 val isWatched = appState.isEpisodeWatched(preview, ep.season, ep.episode, canonId)
                 var showWatchedMenu by remember(ep.id) { mutableStateOf(false) }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                PinceflixFocusRow(
+                    onClick = {
+                        selectedEpisodeId = ep.id
+                        scope.launch {
+                            loadStreamsFor(ep.id, ep.season, ep.episode, autoPlayNow = appState.autoPlayFirstStream)
+                        }
+                    },
+                    onLongClick = { showWatchedMenu = true },
+                    selected = isSelected,
+                    unfocusedBg = Color(0xFF14141D),
+                    selectedBg = Color(0xFF261218),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = hPad)
-                ) {
-                    PinceflixFocusRow(
-                        onClick = {
-                            selectedEpisodeId = ep.id
-                            scope.launch {
-                                loadStreamsFor(ep.id, ep.season, ep.episode, autoPlayNow = appState.autoPlayFirstStream)
-                            }
-                        },
-                        selected = isSelected,
-                        unfocusedBg = Color(0xFF14141D),
-                        selectedBg = Color(0xFF261218),
-                        modifier = Modifier.weight(1f)
-                    ) { isFocused ->
-                        Box {
-                            AsyncImage(
-                                model = ep.thumbnail ?: displayMeta.background ?: displayMeta.poster,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(if (appState.isTV) 180.dp else 120.dp)
-                                    .height(if (appState.isTV) 102.dp else 68.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
-                            if (isWatched) {
-                                Text(
-                                    "✓ Vu",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xDD16A34A))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                ep.displayTitle,
-                                color = when {
-                                    isFocused -> Color.Black
-                                    isSelected -> Color(0xFFE50914)
-                                    else -> Color.White
-                                },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = if (appState.isTV) 16.sp else 14.sp,
-                                maxLines = 2
-                            )
-                            if (!ep.overview.isNullOrBlank()) {
-                                Text(
-                                    ep.overview,
-                                    color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.7f),
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = "Lire",
-                            tint = if (isFocused) Color.Black else Color.White
+                ) { isFocused ->
+                    Box {
+                        AsyncImage(
+                            model = ep.thumbnail ?: displayMeta.background ?: displayMeta.poster,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(if (appState.isTV) 180.dp else 120.dp)
+                                .height(if (appState.isTV) 102.dp else 68.dp)
+                                .clip(RoundedCornerShape(8.dp))
                         )
+                        if (isWatched) {
+                            Text(
+                                "✓ Vu",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xDD16A34A))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
-
-                    PinceflixFocusPill(
-                        text = if (isWatched) "✓ Vu" else "Options",
-                        selected = isWatched,
-                        accentColor = Color(0xFF15803D),
-                        fontSize = 12.sp,
-                        horizontalPadding = 12.dp,
-                        verticalPadding = 10.dp,
-                        onClick = { showWatchedMenu = true }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            ep.displayTitle,
+                            color = when {
+                                isFocused -> Color.Black
+                                isSelected -> Color(0xFFE50914)
+                                else -> Color.White
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (appState.isTV) 16.sp else 14.sp,
+                            maxLines = 2
+                        )
+                        if (!ep.overview.isNullOrBlank()) {
+                            Text(
+                                ep.overview,
+                                color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.7f),
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Lire (maintenir OK pour Déjà vu)",
+                        tint = if (isFocused) Color.Black else Color.White
                     )
                 }
 
@@ -495,6 +562,14 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                         }
                                     )
                                 }
+                                PinceflixFocusPill(
+                                    text = "Marquer toute la série comme vue",
+                                    selected = false,
+                                    onClick = {
+                                        appState.markSeriesWatched(preview, allEpisodes, canonId)
+                                        showWatchedMenu = false
+                                    }
+                                )
                             }
                         },
                         confirmButton = {
