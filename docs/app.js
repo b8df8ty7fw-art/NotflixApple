@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.24.0";
+  const APP_VERSION = "3.25.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -114,7 +114,8 @@
         mode: "voiceover",
         voMigratedV31: false,
         rate: 1.0,
-        subSize: "large"
+        subSize: "large",
+        subBgOpacity: 0
       },
       loadJSON(STORAGE.settings, {})
     ),
@@ -1664,6 +1665,9 @@
   function applySubtitleBannerSize() {
     subBanner.classList.remove("size-normal", "size-large", "size-xlarge", "size-giant");
     subBanner.classList.add(`size-${state.settings.subSize || "large"}`);
+    const bgOp = Number.isFinite(Number(state.settings.subBgOpacity)) ? Math.min(Math.max(Number(state.settings.subBgOpacity), 0), 1) : 0;
+    subBanner.style.background = bgOp > 0.01 ? `rgba(0, 0, 0, ${bgOp})` : "transparent";
+    subBanner.style.boxShadow = bgOp > 0.01 ? "0 4px 20px rgba(0,0,0,0.75)" : "none";
   }
 
   function showHud(autoHide = true) {
@@ -3221,6 +3225,7 @@
   const setMode = document.getElementById("set-mode");
   const setRate = document.getElementById("set-rate");
   const setSubSize = document.getElementById("set-sub-size");
+  const setSubBgOpacity = document.getElementById("set-sub-bg-opacity");
   const remuxStatus = document.getElementById("remux-status");
 
   setIntro.checked = state.settings.playIntro;
@@ -3234,6 +3239,7 @@
   setMode.value = state.settings.mode;
   setRate.value = String(state.settings.rate);
   if (setSubSize) setSubSize.value = state.settings.subSize || "large";
+  if (setSubBgOpacity) setSubBgOpacity.value = String(state.settings.subBgOpacity ?? 0);
 
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
@@ -3264,6 +3270,7 @@
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); updateVoiceOverSeekButtons(); });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });
   if (setSubSize) setSubSize.addEventListener("change", () => { state.settings.subSize = setSubSize.value; saveState(); applySubtitleBannerSize(); });
+  if (setSubBgOpacity) setSubBgOpacity.addEventListener("change", () => { state.settings.subBgOpacity = Number(setSubBgOpacity.value); saveState(); applySubtitleBannerSize(); });
 
   document.getElementById("btn-test-remux")?.addEventListener("click", async () => {
     const base = (setRemux?.value || "").trim().replace(/\/+$/, "");

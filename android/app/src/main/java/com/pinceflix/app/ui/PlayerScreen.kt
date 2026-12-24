@@ -144,7 +144,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.24.0")
+            .setUserAgent("Pinceflix-Android/3.25.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -936,19 +936,27 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
         // Sous-titres visuels uniques haute lisibilité (strictement exclus de TalkBack via clearAndSetSemantics -> zéro double lecture !)
         if (currentSubtitleText.isNotEmpty() && activeLangMode == PlaybackLanguageMode.VOSTFR) {
+            val bgOp = appState.subtitleBgOpacity.coerceIn(0f, 1f)
             Text(
                 text = currentSubtitleText,
                 color = Color.White,
                 fontSize = ((if (appState.isTV) 28f else 18f) * appState.subtitleFontScale).sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
+                style = androidx.compose.ui.text.TextStyle(
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black,
+                        offset = androidx.compose.ui.geometry.Offset(0f, 2f),
+                        blurRadius = 6f
+                    )
+                ),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .clearAndSetSemantics { }
                     .padding(horizontal = 28.dp, vertical = if (showControls) 136.dp else 44.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.84f))
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .background(if (bgOp > 0.01f) Color.Black.copy(alpha = bgOp) else Color.Transparent)
+                    .padding(horizontal = if (bgOp > 0.01f) 18.dp else 8.dp, vertical = if (bgOp > 0.01f) 8.dp else 3.dp)
             )
         }
 
@@ -1111,6 +1119,22 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                     onClick = {
                                         subOffsetSec = if (d == 0f) 0f else (subOffsetSec + d)
                                         subEngine.offsetMs = (subOffsetSec * 1000f).toLong()
+                                        lastInteractionMs = System.currentTimeMillis()
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text("Fond ST :", color = Color.White, fontSize = 12.sp)
+                            listOf(0f to "0%", 0.25f to "25%", 0.5f to "50%", 0.75f to "75%", 0.9f to "90%").forEach { (op, lbl) ->
+                                PinceflixFocusPill(
+                                    text = lbl,
+                                    selected = kotlin.math.abs(appState.subtitleBgOpacity - op) < 0.05f,
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 7.dp,
+                                    onClick = {
+                                        appState.subtitleBgOpacity = op
+                                        appState.saveSettings()
                                         lastInteractionMs = System.currentTimeMillis()
                                     }
                                 )

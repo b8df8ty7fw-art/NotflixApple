@@ -1082,6 +1082,465 @@ struct PlayerScreen: View {
         }
     }
 
+    // MARK: - Panneaux overlay intégrés au lecteur (remplacent .sheet tvOS -> zéro écran noir, zéro fiche série derrière)
+    @ViewBuilder
+    private var avSettingsOverlay: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.04, blue: 0.07)
+                .opacity(0.93)
+                .ignoresSafeArea()
+
+            VStack(spacing: isPlayerTV ? 22 : 14) {
+                // En-tête du panneau
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Audio et sous-titres")
+                            .font(isPlayerTV ? .title2.bold() : .headline.bold())
+                            .foregroundStyle(.white)
+                        Text(activeTitle)
+                            .font(isPlayerTV ? .callout : .caption)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        avSheetFallbackNotice = nil
+                        withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                    } label: {
+                        Label("Fermer", systemImage: "xmark")
+                            .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(PinceflixFocusPillButtonStyle(
+                        isSelected: false,
+                        horizontalPadding: 24,
+                        verticalPadding: 12
+                    ))
+                    #else
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.white.opacity(0.18))
+                    #endif
+                }
+                .padding(.horizontal, isPlayerTV ? 48 : 20)
+                .padding(.top, isPlayerTV ? 36 : 18)
+
+                if let notice = avSheetFallbackNotice {
+                    Text(notice)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, isPlayerTV ? 48 : 20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if isPlayerTV {
+                    HStack(alignment: .top, spacing: 36) {
+                        ScrollView {
+                            avAudioColumn
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 10)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .focusSection()
+
+                        ScrollView {
+                            avSubtitlesColumn
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 10)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .focusSection()
+                    }
+                    .padding(.horizontal, 40)
+                    .padding(.bottom, 32)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            avAudioColumn
+                            avSubtitlesColumn
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 28)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avAudioColumn: some View {
+        VStack(alignment: .leading, spacing: isPlayerTV ? 14 : 10) {
+            Text("MODE RAPIDE")
+                .font(.caption.weight(.black))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.55))
+
+            Button {
+                avSheetFallbackNotice = nil
+                withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                applyPlayerLanguageMode(.vostfr, showToast: true, allowStreamFallback: true)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("VOSTFR — Version Originale + ST FR")
+                            .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                        Text("Vraie VO + sous-titres FR lus par VoiceOver")
+                            .font(.caption)
+                            .opacity(0.75)
+                    }
+                    Spacer()
+                    if activeLanguageMode == .vostfr {
+                        Image(systemName: "checkmark.circle.fill")
+                    }
+                }
+            }
+            .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: activeLanguageMode == .vostfr))
+
+            Button {
+                avSheetFallbackNotice = nil
+                withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                applyPlayerLanguageMode(.vf, showToast: true, allowStreamFallback: true)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("VF — Français")
+                            .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                        Text("Audio français • Sous-titres coupés")
+                            .font(.caption)
+                            .opacity(0.75)
+                    }
+                    Spacer()
+                    if activeLanguageMode == .vf {
+                        Image(systemName: "checkmark.circle.fill")
+                    }
+                }
+            }
+            .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: activeLanguageMode == .vf))
+
+            Text("PISTES AUDIO DU FLUX (\(vlc.audioTracks.count))")
+                .font(.caption.weight(.black))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.55))
+                .padding(.top, 8)
+
+            if vlc.audioTracks.isEmpty {
+                Text("Chargement des pistes audio...")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+            } else {
+                ForEach(vlc.audioTracks) { track in
+                    let isCur = vlc.currentAudioTrackId == track.id
+                    Button {
+                        vlc.selectAudioTrack(track.id)
+                        avSheetFallbackNotice = nil
+                        withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                        presentLangToast("Audio : \(track.name)")
+                    } label: {
+                        HStack {
+                            Text(track.name)
+                                .font(isPlayerTV ? .callout.weight(.semibold) : .subheadline)
+                            Spacer()
+                            if isCur {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                    .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: isCur))
+                }
+            }
+
+            if activeStreams.count > 1 {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showAvSheet = false
+                        showSourcesSheet = true
+                    }
+                } label: {
+                    HStack {
+                        Label("Changer de source (\(activeStreams.count) disponibles)", systemImage: "slider.horizontal.3")
+                            .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                }
+                .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: false))
+                .padding(.top, 6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avSubtitlesColumn: some View {
+        VStack(alignment: .leading, spacing: isPlayerTV ? 14 : 10) {
+            Text("SOUS-TITRES & VOICEOVER")
+                .font(.caption.weight(.black))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.55))
+
+            // Lecture vocale VoiceOver (1 clic)
+            Button {
+                let next = !subtitleController.isReadingEnabled
+                subtitleController.isReadingEnabled = next
+                if !next { subtitleController.stopSpeaking() }
+                appState.autoReadSubtitles = next
+                appState.saveAccessibilitySettings()
+                presentLangToast(next ? "Lecture vocale ST : ON" : "Lecture vocale ST : OFF")
+            } label: {
+                HStack {
+                    Label(
+                        subtitleController.isReadingEnabled ? "Voix sous-titres : Activée" : "Voix sous-titres : Désactivée",
+                        systemImage: subtitleController.isReadingEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+                    )
+                    .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                    Spacer()
+                    Text(subtitleController.isReadingEnabled ? "ON" : "OFF")
+                        .font(.caption.bold())
+                }
+            }
+            .buttonStyle(PinceflixFocusRowButtonStyle(
+                isSelected: subtitleController.isReadingEnabled,
+                accentColor: Color.green.opacity(0.82)
+            ))
+
+            // Opacité de l'arrière-plan des sous-titres (0 % = transparent par défaut)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ARRIÈRE-PLAN DES SOUS-TITRES (\(Int((appState.subtitleBackgroundOpacity * 100).rounded())) %)")
+                    .font(.caption.weight(.black))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.55))
+
+                HStack(spacing: isPlayerTV ? 10 : 6) {
+                    ForEach([(0.0, "0 %"), (0.25, "25 %"), (0.50, "50 %"), (0.75, "75 %"), (0.90, "90 %")], id: \.0) { val, label in
+                        let selected = abs(appState.subtitleBackgroundOpacity - val) < 0.05
+                        Button {
+                            appState.subtitleBackgroundOpacity = val
+                            appState.saveAccessibilitySettings()
+                            presentLangToast(val < 0.01 ? "Fond sous-titres : Aucun (0 %)" : "Fond sous-titres : \(label)")
+                        } label: {
+                            Text(label)
+                                .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(
+                            isSelected: selected,
+                            cornerRadius: 12,
+                            horizontalPadding: isPlayerTV ? 18 : 12,
+                            verticalPadding: isPlayerTV ? 10 : 8
+                        ))
+                    }
+                }
+            }
+            .padding(.top, 4)
+
+            // Taille des sous-titres
+            VStack(alignment: .leading, spacing: 8) {
+                Text("TAILLE DES SOUS-TITRES")
+                    .font(.caption.weight(.black))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.55))
+
+                HStack(spacing: isPlayerTV ? 10 : 6) {
+                    ForEach([(1.0, "Normal"), (1.15, "Grand"), (1.35, "Très grand"), (1.6, "Géant")], id: \.0) { val, label in
+                        let selected = abs(appState.subtitleFontScale - val) < 0.05
+                        Button {
+                            appState.subtitleFontScale = val
+                            appState.saveAccessibilitySettings()
+                        } label: {
+                            Text(label)
+                                .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(
+                            isSelected: selected,
+                            cornerRadius: 12,
+                            horizontalPadding: isPlayerTV ? 16 : 10,
+                            verticalPadding: isPlayerTV ? 10 : 8
+                        ))
+                    }
+                }
+            }
+
+            // Décalage sous-titres
+            VStack(alignment: .leading, spacing: 8) {
+                Text("DÉCALAGE SOUS-TITRES (\(String(format: "%+.1fs", subtitleController.timeOffset)))")
+                    .font(.caption.weight(.black))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.55))
+
+                HStack(spacing: isPlayerTV ? 10 : 6) {
+                    ForEach([-1.0, -0.5, 0.0, 0.5, 1.0], id: \.self) { delta in
+                        Button {
+                            subtitleController.timeOffset = delta == 0 ? 0 : (subtitleController.timeOffset + delta)
+                        } label: {
+                            Text(delta == 0 ? "0s" : String(format: "%+.1fs", delta))
+                                .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(
+                            isSelected: delta == 0 && abs(subtitleController.timeOffset) < 0.05,
+                            cornerRadius: 12,
+                            horizontalPadding: isPlayerTV ? 16 : 10,
+                            verticalPadding: isPlayerTV ? 10 : 8
+                        ))
+                    }
+                }
+            }
+
+            // Choix de la piste sous-titres
+            Text("PISTES SOUS-TITRES")
+                .font(.caption.weight(.black))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.55))
+                .padding(.top, 6)
+
+            let subsOff = subtitleController.cuesCount == 0 && vlc.currentEmbeddedSubId < 0
+            Button {
+                userManuallyPickedSubtitle = true
+                activeSelectedSub = nil
+                vlc.disableEmbeddedSubtitles()
+                subtitleController.isReadingEnabled = false
+                subtitleController.clearSubtitles()
+                avSheetFallbackNotice = nil
+                withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                presentLangToast("Sous-titres désactivés")
+            } label: {
+                HStack {
+                    Text("Désactivés")
+                        .font(isPlayerTV ? .callout.weight(.semibold) : .subheadline)
+                    Spacer()
+                    if subsOff { Image(systemName: "checkmark") }
+                }
+            }
+            .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: subsOff))
+
+            ForEach(subtitleController.nativeMKVTracks) { mkvSub in
+                let isCur = subtitleController.selectedNativeMKVTrackNumber == mkvSub.trackNumber
+                Button {
+                    userManuallyPickedSubtitle = true
+                    activeSelectedSub = nil
+                    vlc.disableEmbeddedSubtitles()
+                    subtitleController.isReadingEnabled = appState.autoReadSubtitles
+                    subtitleController.selectNativeMKVTrack(mkvSub.trackNumber)
+                    avSheetFallbackNotice = nil
+                    withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                    presentLangToast("ST MKV : \(mkvSub.displayLabel)")
+                } label: {
+                    HStack {
+                        Text("\(mkvSub.displayLabel) (MKV intégré)")
+                            .font(isPlayerTV ? .callout.weight(.semibold) : .subheadline)
+                        Spacer()
+                        if isCur { Image(systemName: "checkmark") }
+                    }
+                }
+                .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: isCur))
+            }
+
+            ForEach(Array(activeSubtitles.filter(\.isFrench).prefix(6).enumerated()), id: \.offset) { idx, extSub in
+                let isCur = activeSelectedSub?.url == extSub.url
+                Button {
+                    userManuallyPickedSubtitle = true
+                    activeSelectedSub = extSub
+                    vlc.disableEmbeddedSubtitles()
+                    subtitleController.isReadingEnabled = appState.autoReadSubtitles
+                    Task { await subtitleController.load(from: extSub.url, isGrowingVTT: extSub.id.hasPrefix("mkv_")) }
+                    avSheetFallbackNotice = nil
+                    withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+                    presentLangToast("ST externe : Français #\(idx + 1)")
+                } label: {
+                    HStack {
+                        Text("Français #\(idx + 1) (OpenSubtitles)")
+                            .font(isPlayerTV ? .callout.weight(.semibold) : .subheadline)
+                        Spacer()
+                        if isCur { Image(systemName: "checkmark") }
+                    }
+                }
+                .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: isCur))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sourcesOverlay: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.04, blue: 0.07)
+                .opacity(0.94)
+                .ignoresSafeArea()
+
+            VStack(spacing: isPlayerTV ? 20 : 12) {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Sources (\(activeStreams.count))")
+                            .font(isPlayerTV ? .title2.bold() : .headline.bold())
+                            .foregroundStyle(.white)
+                        Text(activeTitle)
+                            .font(isPlayerTV ? .callout : .caption)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if activeStreams.count > 1 {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
+                            switchToNextSource(manual: true)
+                        } label: {
+                            Label("Flux suivant", systemImage: "forward.end.fill")
+                                .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 22, verticalPadding: 12))
+                        #else
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        #endif
+                    }
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
+                    } label: {
+                        Label("Fermer", systemImage: "xmark")
+                            .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 22, verticalPadding: 12))
+                    #else
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.white.opacity(0.18))
+                    #endif
+                }
+                .padding(.horizontal, isPlayerTV ? 48 : 20)
+                .padding(.top, isPlayerTV ? 36 : 18)
+
+                ScrollView {
+                    LazyVStack(spacing: isPlayerTV ? 12 : 8) {
+                        ForEach(Array(activeStreams.enumerated()), id: \.element.id) { idx, stream in
+                            let isCur = idx == currentIndex
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
+                                playSource(at: idx, resetAttempts: true, startAt: vlc.currentTimeSeconds)
+                            } label: {
+                                HStack(spacing: 14) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("#\(idx + 1) • \(stream.displayName)")
+                                            .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                                        if !stream.displayDetails.isEmpty {
+                                            Text(stream.displayDetails)
+                                                .font(.caption)
+                                                .opacity(0.75)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    Spacer()
+                                    if isCur {
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.title3)
+                                    }
+                                }
+                            }
+                            .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: isCur))
+                        }
+                    }
+                    .padding(.horizontal, isPlayerTV ? 48 : 20)
+                    .padding(.vertical, 10)
+                }
+            }
+        }
+    }
+
     private var nextEpisode: VideoEpisode? {
         guard let epId = activeEpisodeId,
               let idx = request.allEpisodes.firstIndex(where: { $0.id == epId }),
@@ -1097,7 +1556,7 @@ struct PlayerScreen: View {
                 .overlay(alignment: .topLeading) {
                     // Cible focus invisible 1x1 px + capteur UIKit transparent quand le HUD est masqué :
                     // ZÉRO écran blanc, et Clic central / Haut / Bas / Play-Pause / Menu réaffichent instantanément le HUD !
-                    if !showControls {
+                    if !showControls && !showAvSheet && !showSourcesSheet {
                         ZStack(alignment: .topLeading) {
                             TVRemoteHiddenCatcher(
                                 onShowHud: {
@@ -1229,19 +1688,21 @@ struct PlayerScreen: View {
                 .transition(.opacity)
             }
 
-            // Sous-titres haute lisibilité (toujours propres et dégagés en plein écran)
+            // Sous-titres haute lisibilité (opacité d'arrière-plan réglable, 0 % = transparent par défaut)
             VStack {
                 Spacer()
                 if !subtitleController.currentText.isEmpty {
+                    let bgOp = appState.subtitleBackgroundOpacity
                     Text(subtitleController.currentText)
                         .font(.system(size: baseSubtitlePointSize * appState.subtitleFontScale, weight: .bold))
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.84))
+                        .padding(.horizontal, bgOp > 0.01 ? 20 : 10)
+                        .padding(.vertical, bgOp > 0.01 ? 10 : 4)
+                        .background(bgOp > 0.01 ? Color.black.opacity(bgOp) : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .shadow(color: .black.opacity(0.8), radius: 6)
+                        .shadow(color: .black.opacity(0.95), radius: bgOp > 0.01 ? 6 : 3, x: 0, y: 2)
+                        .shadow(color: bgOp > 0.01 ? .clear : .black.opacity(0.9), radius: 1, x: 0, y: 0)
                         .padding(.horizontal, 24)
                         .padding(.bottom, showControls ? 130 : subtitleBottomPadding)
                         .accessibilityHidden(true)
@@ -1249,7 +1710,7 @@ struct PlayerScreen: View {
             }
 
             // HUD NETFLIX ÉPURÉ (tap partout en dehors des boutons masque immédiatement les contrôles)
-            if showControls && !showNextEpisodeCard && !showEndSuggestions {
+            if showControls && !showNextEpisodeCard && !showEndSuggestions && !showAvSheet && !showSourcesSheet {
                 ZStack {
                     LinearGradient(
                         colors: [Color.black.opacity(0.78), .clear, .clear, Color.black.opacity(0.86)],
@@ -1982,9 +2443,23 @@ struct PlayerScreen: View {
                 }
                 .transition(.opacity)
             }
+            // PANNEAU INTÉGRÉ « AUDIO & SOUS-TITRES » (remplace .sheet tvOS : zéro écran noir, zéro fiche série en fond !)
+            if showAvSheet {
+                avSettingsOverlay
+                    .zIndex(40)
+                    .transition(.opacity)
+            }
+
+            // PANNEAU INTÉGRÉ « SOURCES » (remplace .sheet tvOS : la surface vidéo reste attachée en permanence !)
+            if showSourcesSheet {
+                sourcesOverlay
+                    .zIndex(45)
+                    .transition(.opacity)
+            }
         }
         #if os(tvOS)
         .onChange(of: showControls) { _, visible in
+            guard !showAvSheet && !showSourcesSheet else { return }
             if !visible {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                     hiddenRemoteFocus = true
@@ -1995,13 +2470,42 @@ struct PlayerScreen: View {
                 }
             }
         }
+        .onChange(of: showAvSheet) { _, open in
+            if open {
+                hideControlsTask?.cancel()
+            } else {
+                showControls = true
+                scheduleAutoHideControls()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    playButtonFocused = true
+                }
+            }
+        }
+        .onChange(of: showSourcesSheet) { _, open in
+            if open {
+                hideControlsTask?.cancel()
+            } else {
+                showControls = true
+                scheduleAutoHideControls()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    playButtonFocused = true
+                }
+            }
+        }
         .onPlayPauseCommand {
+            if showAvSheet || showSourcesSheet {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showAvSheet = false
+                    showSourcesSheet = false
+                }
+            }
             let nowPlaying = vlc.togglePlayPause()
             if !nowPlaying { subtitleController.stopSpeaking() }
             withAnimation(.easeInOut(duration: 0.16)) { showControls = true }
             scheduleAutoHideControls()
         }
         .onMoveCommand { direction in
+            if showAvSheet || showSourcesSheet { return }
             if !showControls {
                 switch direction {
                 case .left:
@@ -2019,7 +2523,12 @@ struct PlayerScreen: View {
             }
         }
         .onExitCommand {
-            if showNextEpisodeCard || showEndSuggestions {
+            if showSourcesSheet {
+                withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
+            } else if showAvSheet {
+                avSheetFallbackNotice = nil
+                withAnimation(.easeOut(duration: 0.16)) { showAvSheet = false }
+            } else if showNextEpisodeCard || showEndSuggestions {
                 if isEpisodeEndedScreen {
                     persistProgressNow()
                     dismiss()
@@ -2039,280 +2548,6 @@ struct PlayerScreen: View {
             }
         }
         #endif
-        .sheet(isPresented: $showSourcesSheet) {
-            NavigationStack {
-                List {
-                    if activeStreams.count > 1 {
-                        Section {
-                            Button {
-                                showSourcesSheet = false
-                                switchToNextSource(manual: true)
-                            } label: {
-                                Label("Passer au flux suivant", systemImage: "forward.end.fill")
-                                    .foregroundStyle(.red)
-                            }
-                        }
-                    }
-                    Section("Toutes les sources (\(activeStreams.count))") {
-                        ForEach(Array(activeStreams.enumerated()), id: \.element.id) { idx, stream in
-                            Button {
-                                showSourcesSheet = false
-                                playSource(at: idx, resetAttempts: true, startAt: vlc.currentTimeSeconds)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("#\(idx + 1) • \(stream.displayName)")
-                                            .font(.subheadline.bold())
-                                            .foregroundStyle(idx == currentIndex ? .red : .primary)
-                                        if !stream.displayDetails.isEmpty {
-                                            Text(stream.displayDetails)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    Spacer()
-                                    if idx == currentIndex {
-                                        Image(systemName: "play.circle.fill")
-                                            .foregroundStyle(.red)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Sources")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Fermer") { showSourcesSheet = false }
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showAvSheet) {
-            NavigationStack {
-                Form {
-                    if let notice = avSheetFallbackNotice {
-                        Section {
-                            Text(notice)
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(.orange)
-                        }
-                    }
-
-                    // Section 1 : Raccourcis rapides VF vs VOSTFR
-                    Section("Modes automatiques (VF ou VOSTFR)") {
-                        Button {
-                            avSheetFallbackNotice = nil
-                            showAvSheet = false
-                            applyPlayerLanguageMode(.vostfr, showToast: true, allowStreamFallback: true)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("VOSTFR — Version Originale + Sous-titres FR")
-                                        .font(.headline)
-                                        .foregroundStyle(activeLanguageMode == .vostfr ? .red : .primary)
-                                    Text("Vraie VO (japonais, coréen, anglais...) + sous-titres FR lus par VoiceOver")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if activeLanguageMode == .vostfr {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
-                                }
-                            }
-                        }
-
-                        Button {
-                            avSheetFallbackNotice = nil
-                            showAvSheet = false
-                            applyPlayerLanguageMode(.vf, showToast: true, allowStreamFallback: true)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("VF — Français")
-                                        .font(.headline)
-                                        .foregroundStyle(activeLanguageMode == .vf ? .red : .primary)
-                                    Text("Audio français • Sous-titres coupés automatiquement")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if activeLanguageMode == .vf {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.red)
-                                }
-                            }
-                        }
-                    }
-
-                    // Section 2 : Sélecteur manuel AUDIO style Netflix (toutes les pistes réelles du fichier)
-                    Section("Audio du flux (\(vlc.audioTracks.count))") {
-                        if vlc.audioTracks.isEmpty {
-                            Text("Chargement des pistes audio...")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(vlc.audioTracks) { track in
-                                Button {
-                                    vlc.selectAudioTrack(track.id)
-                                    avSheetFallbackNotice = nil
-                                    showAvSheet = false
-                                    presentLangToast("Audio : \(track.name)")
-                                } label: {
-                                    HStack {
-                                        Text(track.name)
-                                            .foregroundStyle(vlc.currentAudioTrackId == track.id ? .red : .primary)
-                                        Spacer()
-                                        if vlc.currentAudioTrackId == track.id {
-                                            Image(systemName: "checkmark").foregroundStyle(.red)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if activeStreams.count > 1 {
-                            Button {
-                                showAvSheet = false
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                                    showSourcesSheet = true
-                                }
-                            } label: {
-                                Label("Changer de source (\(activeStreams.count) disponibles)", systemImage: "slider.horizontal.3")
-                            }
-                        }
-                    }
-
-                    // Section 3 : Sélecteur manuel SOUS-TITRES style Netflix (Désactivés + MKV intégrés + OpenSubtitles)
-                    Section("Sous-titres (VoiceOver FR & affichage)") {
-                        Button {
-                            userManuallyPickedSubtitle = true
-                            activeSelectedSub = nil
-                            vlc.disableEmbeddedSubtitles()
-                            subtitleController.isReadingEnabled = false
-                            subtitleController.clearSubtitles()
-                            avSheetFallbackNotice = nil
-                            showAvSheet = false
-                            presentLangToast("Sous-titres désactivés")
-                        } label: {
-                            HStack {
-                                Text("Désactivés")
-                                    .foregroundStyle(subtitleController.cuesCount == 0 && vlc.currentEmbeddedSubId < 0 ? .red : .primary)
-                                Spacer()
-                                if subtitleController.cuesCount == 0 && vlc.currentEmbeddedSubId < 0 {
-                                    Image(systemName: "checkmark").foregroundStyle(.red)
-                                }
-                            }
-                        }
-
-                        ForEach(subtitleController.nativeMKVTracks) { mkvSub in
-                            Button {
-                                userManuallyPickedSubtitle = true
-                                activeSelectedSub = nil
-                                vlc.disableEmbeddedSubtitles()
-                                subtitleController.isReadingEnabled = appState.autoReadSubtitles
-                                subtitleController.selectNativeMKVTrack(mkvSub.trackNumber)
-                                avSheetFallbackNotice = nil
-                                showAvSheet = false
-                                presentLangToast("ST MKV : \(mkvSub.displayLabel)")
-                            } label: {
-                                HStack {
-                                    Text("\(mkvSub.displayLabel) (MKV intégré)")
-                                        .foregroundStyle(subtitleController.selectedNativeMKVTrackNumber == mkvSub.trackNumber ? .red : .primary)
-                                    Spacer()
-                                    if subtitleController.selectedNativeMKVTrackNumber == mkvSub.trackNumber {
-                                        Image(systemName: "checkmark").foregroundStyle(.red)
-                                    }
-                                }
-                            }
-                        }
-
-                        ForEach(Array(activeSubtitles.filter(\.isFrench).prefix(6).enumerated()), id: \.offset) { idx, extSub in
-                            Button {
-                                userManuallyPickedSubtitle = true
-                                activeSelectedSub = extSub
-                                vlc.disableEmbeddedSubtitles()
-                                subtitleController.isReadingEnabled = appState.autoReadSubtitles
-                                Task { await subtitleController.load(from: extSub.url, isGrowingVTT: extSub.id.hasPrefix("mkv_")) }
-                                avSheetFallbackNotice = nil
-                                showAvSheet = false
-                                presentLangToast("ST externe : Français #\(idx + 1)")
-                            } label: {
-                                HStack {
-                                    Text("Français #\(idx + 1) (OpenSubtitles)")
-                                        .foregroundStyle(activeSelectedSub?.url == extSub.url ? .red : .primary)
-                                    Spacer()
-                                    if activeSelectedSub?.url == extSub.url {
-                                        Image(systemName: "checkmark").foregroundStyle(.red)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Section 4 : Lecture vocale VoiceOver + décalage + taille
-                    Section("VoiceOver & Sous-titres adaptés") {
-                        if !subtitleController.statusMessage.isEmpty {
-                            Text(subtitleController.statusMessage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.green)
-                        }
-
-                        Toggle("Lire les sous-titres FR à voix haute (en VOSTFR)", isOn: $subtitleController.isReadingEnabled)
-                            .onChange(of: subtitleController.isReadingEnabled) { _, on in
-                                if !on { subtitleController.stopSpeaking() }
-                                appState.autoReadSubtitles = on
-                                appState.saveAccessibilitySettings()
-                            }
-
-                        Picker("Moteur vocal", selection: $appState.subtitleReadMode) {
-                            ForEach(SubtitleReadMode.allCases) { mode in
-                                Text(mode.label).tag(mode)
-                            }
-                        }
-                        .onChange(of: appState.subtitleReadMode) { _, newMode in
-                            subtitleController.readMode = newMode
-                            appState.saveAccessibilitySettings()
-                        }
-
-                        Button("Tester la lecture vocale maintenant") {
-                            subtitleController.testFrenchVoice()
-                        }
-
-                        HStack(spacing: 8) {
-                            Text("Décalage : \(String(format: "%+.1fs", subtitleController.timeOffset))")
-                                .font(.caption)
-                            Spacer()
-                            ForEach([-1.0, -0.5, 0.0, 0.5, 1.0], id: \.self) { delta in
-                                Button(delta == 0 ? "0" : String(format: "%+.1f", delta)) {
-                                    subtitleController.timeOffset = delta == 0 ? 0 : (subtitleController.timeOffset + delta)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(delta == 0 ? .gray : .red)
-                            }
-                        }
-
-                        Picker("Taille des sous-titres", selection: $appState.subtitleFontScale) {
-                            Text("Normal").tag(1.0)
-                            Text("Grand").tag(1.15)
-                            Text("Très grand").tag(1.35)
-                            Text("Géant (malvoyant)").tag(1.6)
-                        }
-                        .onChange(of: appState.subtitleFontScale) { _, _ in
-                            appState.saveAccessibilitySettings()
-                        }
-                    }
-                }
-                .navigationTitle("Audio et sous-titres")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Fermer") {
-                            avSheetFallbackNotice = nil
-                            showAvSheet = false
-                        }
-                    }
-                }
-            }
-        }
         .onAppear {
             activeStreams = request.streams
             activeSubtitles = request.subtitles

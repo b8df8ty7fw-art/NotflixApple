@@ -67,6 +67,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var subtitleReadMode by mutableStateOf(SubtitleReadMode.TALKBACK)
     var subtitleSpeechRate by mutableFloatStateOf(1.05f)
     var subtitleFontScale by mutableFloatStateOf(1.15f)
+    var subtitleBgOpacity by mutableFloatStateOf(0.0f)
     var globalTmdbApiKey by mutableStateOf("")
 
     // Sync Nuvio / Trakt / Simkl
@@ -133,6 +134,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         subtitleReadMode = SubtitleReadMode.fromId(prefs.getString("sub_read_mode", "talkback"))
         subtitleSpeechRate = prefs.getFloat("sub_speech_rate", 1.05f)
         subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
+        subtitleBgOpacity = prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f)
         globalTmdbApiKey = prefs.getString("global_tmdb", "") ?: ""
         traktClientId = prefs.getString("trakt_cid", "") ?: ""
         traktClientSecret = prefs.getString("trakt_csec", "") ?: ""
@@ -155,6 +157,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .putString("sub_read_mode", subtitleReadMode.id)
             .putFloat("sub_speech_rate", subtitleSpeechRate)
             .putFloat("sub_font_scale", subtitleFontScale)
+            .putFloat("sub_bg_opacity", subtitleBgOpacity)
             .apply()
     }
 
@@ -902,12 +905,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.24.0")
+                    val remoteVer = o.optString("version", "3.25.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.24.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.24.0)."
+                    updateStatus = if (remoteVer != "3.25.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.25.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.24.0 installé."
+                    updateStatus = "Pinceflix v3.25.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."

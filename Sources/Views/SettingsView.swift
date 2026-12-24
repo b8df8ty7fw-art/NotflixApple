@@ -697,6 +697,17 @@ struct SettingsView: View {
                 appState.saveAccessibilitySettings()
             }
 
+            Picker("Opacité de l'arrière-plan des sous-titres", selection: $appState.subtitleBackgroundOpacity) {
+                Text("0 % (Sans arrière-plan)").tag(0.0)
+                Text("25 % (Très léger)").tag(0.25)
+                Text("50 % (Moyen)").tag(0.50)
+                Text("75 % (Foncé)").tag(0.75)
+                Text("90 % (Opaque)").tag(0.90)
+            }
+            .onChange(of: appState.subtitleBackgroundOpacity) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
             Button("Tester la voix française maintenant") {
                 voiceTester.configure(
                     enabled: true,

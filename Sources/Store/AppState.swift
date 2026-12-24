@@ -96,6 +96,7 @@ final class AppState: ObservableObject {
     @Published var subtitleReadMode: SubtitleReadMode = .voiceOver
     @Published var subtitleSpeechRate: Float = 0.54
     @Published var subtitleFontScale: Double = 1.15
+    @Published var subtitleBackgroundOpacity: Double = 0.0
     @Published var audioDelayMs: Int = 0
     @Published var headphoneAudioMode: HeadphoneAudioMode = .auto
     @Published var showProfilePicker: Bool = true
@@ -147,6 +148,7 @@ final class AppState: ObservableObject {
     private let voMigratedV31Key = "notflix_apple_vo_migrated_v31"
     private let speechRateKey = "notflix_apple_speech_rate_v1"
     private let subScaleKey = "notflix_apple_sub_scale_v1"
+    private let subBgOpacityKey = "pinceflix_sub_bg_opacity_v1"
     private let audioDelayKey = "notflix_apple_audio_delay_ms_v1"
     private let headphoneAudioModeKey = "notflix_apple_headphone_audio_mode_v1"
 
@@ -424,6 +426,11 @@ final class AppState: ObservableObject {
         if savedScale > 0 {
             subtitleFontScale = savedScale
         }
+        if UserDefaults.standard.object(forKey: subBgOpacityKey) != nil {
+            subtitleBackgroundOpacity = min(max(UserDefaults.standard.double(forKey: subBgOpacityKey), 0.0), 1.0)
+        } else {
+            subtitleBackgroundOpacity = 0.0
+        }
         if UserDefaults.standard.object(forKey: audioDelayKey) != nil {
             audioDelayMs = UserDefaults.standard.integer(forKey: audioDelayKey)
         }
@@ -447,6 +454,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
+        UserDefaults.standard.set(subtitleBackgroundOpacity, forKey: subBgOpacityKey)
         UserDefaults.standard.set(audioDelayMs, forKey: audioDelayKey)
         UserDefaults.standard.set(headphoneAudioMode.rawValue, forKey: headphoneAudioModeKey)
     }
