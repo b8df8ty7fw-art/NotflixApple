@@ -369,7 +369,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
 
             items(seasonEpisodes, key = { it.id }) { ep ->
                 val isSelected = ep.id == selectedEpisodeId
-                val isWatched = appState.isEpisodeWatched(preview, ep.season, ep.episode, canonicalId)
+                val canonId = detail?.streamLookupId ?: preview.id
+                val isWatched = appState.isEpisodeWatched(preview, ep.season, ep.episode, canonId)
                 var showWatchedMenu by remember(ep.id) { mutableStateOf(false) }
 
                 Row(
@@ -471,8 +472,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                     selected = !isWatched,
                                     accentColor = Color(0xFF15803D),
                                     onClick = {
-                                        if (isWatched) appState.unmarkEpisodeWatched(preview, ep, canonicalId)
-                                        else appState.markEpisodeWatched(preview, ep, allEpisodes, canonicalId)
+                                        if (isWatched) appState.unmarkEpisodeWatched(preview, ep, canonId)
+                                        else appState.markEpisodeWatched(preview, ep, allEpisodes, canonId)
                                         showWatchedMenu = false
                                     }
                                 )
@@ -480,7 +481,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                     text = "Marquer tous les épisodes précédents comme vus",
                                     selected = false,
                                     onClick = {
-                                        appState.markEpisodesThroughWatched(preview, ep, allEpisodes, canonicalId)
+                                        appState.markEpisodesThroughWatched(preview, ep, allEpisodes, canonId)
                                         showWatchedMenu = false
                                     }
                                 )
@@ -489,7 +490,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                         text = "Marquer toute la saison ${ep.season} comme vue",
                                         selected = false,
                                         onClick = {
-                                            appState.markSeasonWatched(preview, ep.season, allEpisodes, canonicalId)
+                                            appState.markSeasonWatched(preview, ep.season, allEpisodes, canonId)
                                             showWatchedMenu = false
                                         }
                                     )

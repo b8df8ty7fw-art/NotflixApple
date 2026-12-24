@@ -70,7 +70,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var subtitleBgOpacity by mutableFloatStateOf(0.0f)
     var screensaverDelaySeconds by mutableIntStateOf(120)
     var showScreensaverNow by mutableStateOf(false)
-    var lastUserActivityMs by mutableLongStateOf(System.currentTimeMillis())
+    var lastUserActivityMs by mutableStateOf(System.currentTimeMillis())
     var watchedEpisodeKeys by mutableStateOf<Set<String>>(emptySet())
     var globalTmdbApiKey by mutableStateOf("")
 

@@ -1267,7 +1267,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             onClick = {
                                 val nextEp = nextEpisode
                                 if (nextEp != null) {
-                                    val curEp = request.allEpisodes.firstOrNull { it.id == activeEpisodeId }
+                                    val curEp = request.allEpisodes.firstOrNull { it.id == activeEpId }
                                     if (curEp != null) {
                                         appState.markEpisodeWatched(request.preview, curEp, request.allEpisodes, request.canonicalContentId)
                                     } else {
