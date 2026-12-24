@@ -989,7 +989,7 @@ final class AppState: ObservableObject {
             durationSeconds: 1800,
             updatedAt: Date().addingTimeInterval(-1.0)
         )
-        scrobblePlayback(action: "stop", item: canonItem, episodeId: epId, positionSeconds: 1790, durationSeconds: 1800, canonicalContentId: canonId)
+        scrobblePlayback(action: "stop", item: canonItem, episodeId: epId, position: 1790, duration: 1800, canonicalContentId: canonId)
         if nuvioEmail != nil {
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
             Task.detached(priority: .utility) {

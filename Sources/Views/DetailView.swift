@@ -511,7 +511,7 @@ struct DetailView: View {
                                                         .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
                                                         .clipShape(Circle())
 
-                                                    if appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonicalLookupId) {
+                                                    if appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: detail?.streamLookupId ?? preview.id) {
                                                         VStack {
                                                             HStack {
                                                                 Spacer()
@@ -557,26 +557,27 @@ struct DetailView: View {
                                         .buttonStyle(.plain)
                                         #endif
                                         .contextMenu {
-                                            let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonicalLookupId)
+                                            let canonId = detail?.streamLookupId ?? preview.id
+                                            let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonId)
                                             Button {
                                                 if watched {
-                                                    appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonicalLookupId)
+                                                    appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonId)
                                                 } else {
-                                                    appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                    appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
                                                 }
                                             } label: {
                                                 Label(watched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: watched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
                                             }
 
                                             Button {
-                                                appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
                                             } label: {
                                                 Label("Marquer tous les épisodes précédents comme vus", systemImage: "checklist")
                                             }
 
                                             if let sNum = ep.season {
                                                 Button {
-                                                    appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                    appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
                                                 } label: {
                                                     Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
                                                 }
@@ -2476,32 +2477,6 @@ struct PlayerScreen: View {
                                         #else
                                         .buttonStyle(.plain)
                                         #endif
-                                        .contextMenu {
-                                            let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonicalLookupId)
-                                            Button {
-                                                if watched {
-                                                    appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonicalLookupId)
-                                                } else {
-                                                    appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
-                                                }
-                                            } label: {
-                                                Label(watched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: watched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
-                                            }
-
-                                            Button {
-                                                appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
-                                            } label: {
-                                                Label("Marquer tous les épisodes précédents comme vus", systemImage: "checklist")
-                                            }
-
-                                            if let sNum = ep.season {
-                                                Button {
-                                                    appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
-                                                } label: {
-                                                    Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                                 .padding(.vertical, 8)
