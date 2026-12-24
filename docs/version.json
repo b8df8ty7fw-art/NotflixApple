@@ -1,8 +1,8 @@
 {
-  "version": "3.27.0",
-  "build": 63,
+  "version": "3.27.1",
+  "build": 64,
   "releaseDate": "2026-12-23",
-  "notes": "v3.27.0 : Audit complet multi-plateformes — normalisation IMDb canonique (zéro doublon même FR/EN dans Reprendre la lecture), onglet Ma liste en haut, À suivre automatique, menu Déjà vu (épisode/précédents/saison), écran de veille cinéma Netflix, panneau Audio/ST intégré sans écran noir + opacité fond sous-titres (0 % par défaut), Top Shelf Apple TV dynamique.",
+  "notes": "v3.27.1 : Serveur Cloud 24h/24 (pinceflix-hls.onrender.com) forcé automatiquement sur la Web App (zéro dépendance PC, zéro réglage manuel) + keep-alive automatique toutes les 10 min.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

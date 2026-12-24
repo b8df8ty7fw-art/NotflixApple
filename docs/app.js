@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.27.0";
+  const APP_VERSION = "3.27.1";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -2375,12 +2375,20 @@
     if (state.selectedSubUrl) await loadSubtitleCues(state.selectedSubUrl);
   }
 
+  const CLOUD_REMUX_URL = "https://pinceflix-hls.onrender.com";
+
+  function isLocalOrTempGateway(u) {
+    const s = String(u || "").trim().toLowerCase();
+    return !s || s.startsWith("http://") || s.includes("127.0.0.1") || s.includes("localhost") || s.includes("192.168.") || s.includes("10.") || s.includes("trycloudflare.com");
+  }
+
   function getActiveGateway() {
-    if (sameOriginGateway) return sameOriginGateway;
+    // Force systématiquement le serveur Cloud permanent 24h/24 (PC éteint), zéro gestion manuelle
     const saved = (state.settings.remuxUrl || "").trim().replace(/\/+$/, "");
-    if (!saved) return "";
-    if (window.location.protocol === "https:" && saved.startsWith("http://")) return "";
-    return saved;
+    if (saved && saved.startsWith("https://") && !isLocalOrTempGateway(saved)) {
+      return saved;
+    }
+    return CLOUD_REMUX_URL;
   }
 
   function destroyHls() {
@@ -3307,85 +3315,47 @@
     return String(str || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   }
 
-  // Auto-configuration de la passerelle Apple HLS via ?remux=..., même origine (/health), ou ./gateway.json
+  // Auto-configuration FORCÉE sur le serveur Cloud permanent 24h/24 (jamais le PC, zéro configuration manuelle)
   async function initGatewayAutoConfig() {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const qRemux = (params.get("remux") || "").trim().replace(/\/+$/, "");
-      if (qRemux && /^https?:\/\//i.test(qRemux)) {
-        state.settings.remuxUrl = qRemux;
-        saveState();
-        if (setRemux) setRemux.value = qRemux;
-        if (remuxStatus) remuxStatus.textContent = "✅ Passerelle HLS configurée automatiquement";
-      }
-    } catch {}
-    if (!/github\.io$/i.test(window.location.hostname || "")) {
-      try {
-        const res = await fetch(`${window.location.origin}/health`, { cache: "no-store" });
-        if (res.ok) {
-          const d = await res.json();
-          if (d && d.hls) {
-            sameOriginGateway = window.location.origin;
-            if (remuxStatus) remuxStatus.textContent = `✅ Moteur Apple HLS intégré actif (v${d.version || "2.1"})`;
-            return;
-          }
-        }
-      } catch {}
-    }
-    // Vérifie si ./gateway.json pointe vers un cloud permanent (ex. onrender.com) et migre les anciens tunnels temporaires
-    let gatewayJsonUrl = "";
+    let cloudUrl = CLOUD_REMUX_URL;
     try {
       const gw = await fetchJson(`./gateway.json?ts=${Date.now()}`);
-      gatewayJsonUrl = (gw.remuxUrl || "").trim().replace(/\/+$/, "");
-      if (gatewayJsonUrl && gatewayJsonUrl.startsWith("https://")) {
-        const curSaved = (state.settings.remuxUrl || "").trim();
-        if (!curSaved || curSaved.includes("trycloudflare.com") || curSaved.startsWith("http://")) {
-          state.settings.remuxUrl = gatewayJsonUrl;
-          saveState();
-          if (setRemux) setRemux.value = gatewayJsonUrl;
-        }
+      const candidate = (gw.remuxUrl || "").trim().replace(/\/+$/, "");
+      if (candidate && candidate.startsWith("https://") && !isLocalOrTempGateway(candidate)) {
+        cloudUrl = candidate;
       }
     } catch {}
 
-    // Réveille / vérifie la passerelle active en arrière-plan + keep-alive toutes les 4 min (évite tout cold start Render)
-    const startGatewayKeepAlive = (gwUrl) => {
-      if (!gwUrl || window.__pinceflixKeepAliveStarted) return;
+    // Écrase systématiquement toute ancienne URL locale/PC/tunnel temporaire par le serveur Cloud permanent
+    if (state.settings.remuxUrl !== cloudUrl) {
+      state.settings.remuxUrl = cloudUrl;
+      saveState();
+    }
+    if (setRemux) setRemux.value = cloudUrl;
+
+    // Keep-alive toutes les 4 min tant que la Web App est ouverte
+    if (!window.__pinceflixKeepAliveStarted) {
       window.__pinceflixKeepAliveStarted = true;
       setInterval(() => {
         if (document.visibilityState === "visible") {
-          fetch(`${gwUrl}/health`, { cache: "no-store" }).catch(() => {});
+          fetch(`${cloudUrl}/health`, { cache: "no-store" }).catch(() => {});
         }
       }, 240000);
-    };
-    const saved = getActiveGateway() || gatewayJsonUrl;
-    if (saved) {
-      startGatewayKeepAlive(saved);
-      try {
-        const r = await fetch(`${saved}/health`, { cache: "no-store" });
-        if (r.ok) {
-          const d = await r.json();
-          if (d && d.hls) {
-            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS active (v${d.version || "3.5.0"})`;
-            return;
-          }
-        }
-      } catch {}
     }
-    if (gatewayJsonUrl && gatewayJsonUrl !== saved) {
-      startGatewayKeepAlive(gatewayJsonUrl);
-      try {
-        const r = await fetch(`${gatewayJsonUrl}/health`, { cache: "no-store" });
-        if (r.ok) {
-          const d = await r.json();
-          if (d && d.hls) {
-            state.settings.remuxUrl = gatewayJsonUrl;
-            saveState();
-            if (setRemux) setRemux.value = gatewayJsonUrl;
-            if (remuxStatus) remuxStatus.textContent = `✅ Passerelle Cloud Apple HLS connectée (v${d.version || "3.5.0"})`;
-          }
+
+    // Réveille et vérifie immédiatement la passerelle Cloud en arrière-plan
+    if (remuxStatus) remuxStatus.textContent = "⏳ Connexion au serveur Cloud 24h/24...";
+    try {
+      const r = await fetch(`${cloudUrl}/health`, { cache: "no-store" });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.hls) {
+          if (remuxStatus) remuxStatus.textContent = `✅ Serveur Cloud 24h/24 actif automatiquement (v${d.version || "3.5.0"} • PC éteint OK)`;
+          return;
         }
-      } catch {}
-    }
+      }
+    } catch {}
+    if (remuxStatus) remuxStatus.textContent = "✅ Serveur Cloud 24h/24 configuré automatiquement (réveil à la demande)";
   }
 
   // ==================== SYNCHRONISATION COMPTE NUVIO (MULTI-APPAREILS) ====================
