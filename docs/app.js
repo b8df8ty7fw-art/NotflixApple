@@ -74,7 +74,23 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.29.2";
+  const APP_VERSION = "3.29.3";
+  // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
+  (function autoRefreshStalePwa() {
+    try {
+      const key = "pf_last_auto_reload_v";
+      fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+          if (d && d.version && d.version !== APP_VERSION && sessionStorage.getItem(key) !== d.version) {
+            sessionStorage.setItem(key, d.version);
+            const u = new URL(window.location.href);
+            u.searchParams.set("v", d.version);
+            window.location.replace(u.toString());
+          }
+        }).catch(() => {});
+    } catch {}
+  })();
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -663,10 +679,16 @@
 
   document.querySelectorAll(".nav-btn").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
 
-  async function fetchJson(url) {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+  async function fetchJson(url, timeoutMs = 14000) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs);
+    try {
+      const r = await fetch(url, { signal: ctrl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } finally {
+      clearTimeout(t);
+    }
   }
 
   function renderContinueWatchingRow() {
@@ -1729,7 +1751,7 @@
 
       listEl.innerHTML = "";
       if (!streams.length) {
-        if (shouldAutoPlay && !playerOverlay.classList.contains("hidden") && !state.activeStreams.length) {
+        if (shouldAutoPlay && !playerOverlay.classList.contains("hidden")) {
           closePlayer();
         }
         quickBtn.classList.add("hidden");
@@ -1906,9 +1928,26 @@
     embeddedSubRefreshTimers = [];
   }
 
+  let spinnerWatchdogTimer = null;
+
   function setSpinner(visible, msg = "") {
+    clearTimeout(spinnerWatchdogTimer);
     sourceStatusEl.textContent = msg;
     nfSpinner.classList.toggle("hidden", !visible);
+    if (visible) {
+      // Garde-fou absolu anti-chargement infini : au bout de 28s sans démarrage vidéo, on arrête le spinner proprement
+      spinnerWatchdogTimer = setTimeout(() => {
+        if (!playerOverlay.classList.contains("hidden") && !nfSpinner.classList.contains("hidden") && videoEl.readyState < 2) {
+          setSpinner(false, "");
+          if (state.activeStreams.length) {
+            mkvNotice.classList.remove("hidden");
+            showHud(false);
+          } else {
+            closePlayer();
+          }
+        }
+      }, 28000);
+    }
   }
 
   function realCurrentTime() {
@@ -2796,8 +2835,10 @@
 
     const remuxBase = getActiveGateway();
     const stDesc = `${st.name || ""} ${st.description || ""} ${st.title || ""} ${st.behaviorHints?.filename || ""}`;
+    const isOldBrokenRender = Boolean(cloudGatewayVersion && cloudGatewayVersion.startsWith("3.2"));
     const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl)
-      || (!opts.forceRemux && (/\.(mp4|m4v)\b/i.test(stDesc) || /\bmp4\b/i.test(stDesc)) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc));
+      || (!opts.forceRemux && (/\.(mp4|m4v)\b/i.test(stDesc) || /\bmp4\b/i.test(stDesc)) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc))
+      || (!opts.forceRemux && isOldBrokenRender);
 
     if (remuxBase && !alreadySafari) {
       currentStreamUsedRemux = true;
