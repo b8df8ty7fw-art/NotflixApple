@@ -1,8 +1,8 @@
 {
-  "version": "3.29.1",
-  "build": 67,
+  "version": "3.29.2",
+  "build": 68,
   "releaseDate": "2026-12-24",
-  "notes": "v3.29.1 : Réveil automatique du serveur Cloud dès l'ouverture de la Web App + retry anti-cold-start + démarrage HLS 3× plus rapide (single=1 sur Render Free).",
+  "notes": "v3.29.2 : Anti-boucle 502 sur ancienne image Render v3.2 + bascule directe MP4 Safari iOS + démarrage 1,5s garanti dès passage Render en v3.5.0.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

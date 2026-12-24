@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.29.1";
+  const APP_VERSION = "3.29.2";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -2797,7 +2797,7 @@
     const remuxBase = getActiveGateway();
     const stDesc = `${st.name || ""} ${st.description || ""} ${st.title || ""} ${st.behaviorHints?.filename || ""}`;
     const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl)
-      || (!opts.forceRemux && /\.(mp4|m4v)\b/i.test(stDesc) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc));
+      || (!opts.forceRemux && (/\.(mp4|m4v)\b/i.test(stDesc) || /\bmp4\b/i.test(stDesc)) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc));
 
     if (remuxBase && !alreadySafari) {
       currentStreamUsedRemux = true;
@@ -2807,6 +2807,8 @@
       const startFetchTimeout = setTimeout(() => {
         try { ctrl.abort(); } catch {}
       }, 45000);
+      let httpStatus = 0;
+      let errMsg = "";
       try {
         let qs = `url=${encodeURIComponent(streamUrl)}`;
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
@@ -2816,10 +2818,12 @@
         if (useSingle) qs += `&single=1`;
         const resp = await fetch(`${remuxBase}/hls/start?${qs}`, { signal: ctrl.signal });
         clearTimeout(startFetchTimeout);
-        const data = await resp.json();
+        httpStatus = resp.status;
+        const data = await resp.json().catch(() => ({}));
         if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
         if (!resp.ok || !data.ok || !data.playlistUrl) {
-          throw new Error(data.error || `HTTP ${resp.status}`);
+          errMsg = data.error || `HTTP ${resp.status}`;
+          throw new Error(errMsg);
         }
         state.activeAudioTracks = data.audioTracks || [];
         state.selectedAudioIdx = data.selectedAudio ?? 0;
@@ -2853,18 +2857,35 @@
             tryNextSourceOrFallback("délai dépassé");
           }
         }, 26000);
-      } catch {
+      } catch (err) {
         clearTimeout(startFetchTimeout);
         if (ctrl.signal.aborted && playerOverlay.classList.contains("hidden")) return;
         if (playerOverlay.classList.contains("hidden")) return;
-        // Retry automatique si le serveur Cloud Render sortait de veille (cold-start)
-        if (!opts._retriedColdStart) {
+        const isOldRender502 = httpStatus === 502 && /transcode-h264\(unknown/i.test(errMsg);
+        // Retry cold-start UNIQUEMENT en cas d'erreur réseau/timeout (httpStatus === 0 ou 503/504), JAMAIS sur un 502 FFmpeg
+        if (!opts._retriedColdStart && (httpStatus === 0 || httpStatus === 503 || httpStatus === 504)) {
           setSpinner(true, "Réveil du serveur Cloud…");
           nfSubline.textContent = "Réveil du serveur Cloud…";
           const awake = await wakeCloudGateway(true);
           if (awake && !playerOverlay.classList.contains("hidden")) {
             triedCount = Math.max(0, triedCount - 1);
             playStreamAtIndex(safeIdx, Object.assign({}, opts, { _retriedColdStart: true, forceSingleAudio: true }));
+            return;
+          }
+        }
+        // Si l'ancienne passerelle Render v3.2.0 renvoie 502 transcode-h264, éviter 8 min de spinner :
+        // chercher immédiatement un flux MP4/Safari natif sinon afficher les boutons VLC / Outplayer / Infuse !
+        if (isOldRender502) {
+          const mp4Idx = state.activeStreams.findIndex((s, i) => i !== safeIdx && (/\.(mp4|m4v|m3u8)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(`${s.description || ""} ${s.title || ""}`)));
+          if (mp4Idx >= 0 && triedCount < 3) {
+            playStreamAtIndex(mp4Idx);
+            return;
+          }
+          if (triedCount >= 2) {
+            setSpinner(false, "");
+            nfSubline.textContent = "Serveur Cloud v3.2 à redéployer en v3.5 (ou lecture directe VLC / Outplayer)";
+            mkvNotice.classList.remove("hidden");
+            showHud(false);
             return;
           }
         }
