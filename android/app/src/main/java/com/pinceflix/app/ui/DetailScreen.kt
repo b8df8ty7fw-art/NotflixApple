@@ -330,6 +330,14 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         text = "Sources (${streams.size})",
                         onClick = { showSources = !showSources }
                     )
+
+                    if (!appState.isTV) {
+                        PinceflixFocusIconButton(
+                            icon = Icons.Default.MoreVert,
+                            contentDescription = "Options Déjà vu",
+                            onClick = { showMediaWatchedDialog = true }
+                        )
+                    }
                 }
 
                 if (!displayMeta.description.isNullOrBlank()) {
@@ -518,11 +526,21 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                             )
                         }
                     }
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Lire (maintenir OK pour Déjà vu)",
-                        tint = if (isFocused) Color.Black else Color.White
-                    )
+                    if (appState.isTV) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = "Lire (maintenir OK pour Déjà vu)",
+                            tint = if (isFocused) Color.Black else Color.White
+                        )
+                    } else {
+                        IconButton(onClick = { showWatchedMenu = true }) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "Options Déjà vu pour ${ep.displayTitle}",
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
 
                 if (showWatchedMenu) {

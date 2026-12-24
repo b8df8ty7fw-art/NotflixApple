@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.28.1";
+  const APP_VERSION = "3.29.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -1339,6 +1339,7 @@
             <button id="btn-detail-dislike" class="detail-action-item ${getItemRating(preview) === "disliked" ? "btn-rate-dislike" : ""}" type="button" aria-label="Je n'aime pas ce titre"><span>👎</span><span>Pas aimé</span></button>
             <button id="btn-detail-toggle-sources" class="detail-action-item" type="button">${ICON_SOURCES_SVG}<span id="detail-sources-count">Sources</span></button>
             <button id="btn-detail-toggle-subs" class="detail-action-item" type="button">${ICON_SUBS_SVG}<span id="detail-subs-count">Sous-titres</span></button>
+            <button id="btn-detail-more-watched" class="detail-action-item" type="button" aria-label="Options Déjà vu"><span style="font-size:1.25rem;line-height:1;font-weight:900;">⋯</span><span>Déjà vu</span></button>
           </div>
           ${meta.description ? `
             <div class="detail-desc-wrap">
@@ -1373,6 +1374,60 @@
       });
       document.getElementById("btn-detail-toggle-subs").addEventListener("click", () => {
         document.getElementById("sub-section").classList.toggle("hidden");
+      });
+      document.getElementById("btn-detail-more-watched").addEventListener("click", () => {
+        const cid = webCanonId();
+        const ws = getWebWatchedSet();
+        const isMovie = meta.type === "movie";
+        const seen = ws.has(`${cid}:0:0`);
+        const actions = [];
+        if (isMovie) {
+          actions.push({
+            label: seen ? "Retirer ce film de « Déjà vu »" : "✓ Marquer ce film comme déjà vu",
+            primary: !seen,
+            onClick: () => {
+              if (seen) ws.delete(`${cid}:0:0`);
+              else {
+                ws.add(`${cid}:0:0`);
+                state.history = state.history.filter(h => canonicalBaseMediaId(h.item?.id) !== canonicalBaseMediaId(cid));
+                saveState();
+              }
+              saveWebWatchedSet(ws);
+            }
+          });
+        } else {
+          if (selectedSeason != null) {
+            const sEps = videos.filter(v => (v.season ?? 1) === selectedSeason);
+            const allSeasonSeen = sEps.length > 0 && sEps.every(v => ws.has(`${cid}:${selectedSeason}:${v.episode ?? 1}`));
+            actions.push({
+              label: allSeasonSeen ? `Retirer la saison ${selectedSeason} de « Déjà vu »` : `✓ Marquer toute la saison ${selectedSeason} comme vue`,
+              primary: !allSeasonSeen,
+              onClick: () => {
+                sEps.forEach(v => {
+                  const k = `${cid}:${selectedSeason}:${v.episode ?? 1}`;
+                  if (allSeasonSeen) ws.delete(k); else ws.add(k);
+                });
+                saveWebWatchedSet(ws);
+                if (!allSeasonSeen && sEps.length) {
+                  state.currentEpisodeId = sEps[sEps.length - 1].id;
+                  queueNextEpisodeWebIfAvailable();
+                }
+                renderEpisodes();
+              }
+            });
+          }
+          actions.push({
+            label: "✓ Marquer toute la série comme vue",
+            primary: false,
+            onClick: () => {
+              ws.add(`${cid}:0:0`);
+              videos.forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+              saveWebWatchedSet(ws);
+              renderEpisodes();
+            }
+          });
+        }
+        openWebWatchedMenu(meta.name, actions);
       });
       const moreBtn = document.getElementById("btn-more-desc");
       if (moreBtn) {
@@ -1445,13 +1500,9 @@
       ov.addEventListener("click", (ev) => { if (ev.target === ov) ov.remove(); });
       document.body.appendChild(ov);
     };
-    const bindLongPressOrContext = (el, handler) => {
-      let timer = null;
-      let fired = false;
+    const bindContextOnly = (el, handler) => {
+      // Sur PC : clic droit conservé ; sur tactile (iPhone/iPad/Android) : bouton ⋯ dédié sans surbrillance de texte !
       el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); handler(); });
-      el.addEventListener("touchstart", () => { fired = false; timer = setTimeout(() => { fired = true; handler(); }, 520); }, { passive: true });
-      ["touchend", "touchcancel", "touchmove"].forEach(ev => el.addEventListener(ev, () => clearTimeout(timer), { passive: true }));
-      el.addEventListener("click", (ev) => { if (fired) { ev.preventDefault(); ev.stopImmediatePropagation(); fired = false; } }, true);
     };
 
     async function renderEpisodes() {
@@ -1467,10 +1518,11 @@
         const frOverview = fr.overview || ep.overview || "";
         const thumb = fr.still || ep.thumbnail || meta.background || meta.poster || "";
         const watched = isWebEpWatched(sNum, epNum);
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "nf-ep-card" + (state.currentEpisodeId === ep.id ? " active-ep" : "");
-        b.innerHTML = `
+        const card = document.createElement("div");
+        card.setAttribute("role", "button");
+        card.tabIndex = 0;
+        card.className = "nf-ep-card" + (state.currentEpisodeId === ep.id ? " active-ep" : "");
+        card.innerHTML = `
           <div class="nf-ep-top">
             <div class="nf-ep-thumb" style="background-image:url('${escapeHtml(thumb)}')">
               <span class="nf-ep-play-dot" aria-hidden="true">▶</span>
@@ -1480,10 +1532,11 @@
               <span class="nf-ep-title">${epNum}. ${escapeHtml(frTitle)}</span>
               ${fr.runtime ? `<span class="nf-ep-runtime">${escapeHtml(fr.runtime)}</span>` : ""}
             </div>
+            <button type="button" class="nf-ep-more-btn" aria-label="Options Déjà vu pour l'épisode ${epNum}" title="Marquer comme déjà vu">⋯</button>
           </div>
           ${frOverview ? `<p class="nf-ep-overview">${escapeHtml(frOverview.slice(0, 145))}${frOverview.length > 145 ? "…" : ""}</p>` : ""}
         `;
-        bindLongPressOrContext(b, () => {
+        const openEpWatched = () => {
           const cid = webCanonId();
           const curWatched = isWebEpWatched(sNum, epNum);
           openWebWatchedMenu(`S${String(sNum).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`, [
@@ -1541,8 +1594,19 @@
               }
             }
           ]);
-        });
-        b.addEventListener("click", () => {
+        };
+        const moreBtn = card.querySelector(".nf-ep-more-btn");
+        if (moreBtn) {
+          moreBtn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openEpWatched();
+          });
+        }
+        bindContextOnly(card, openEpWatched);
+        const launchEp = () => {
+          // Déverrouillage SYNCHRONE du <video> pour Safari iOS dans le geste tactile
+          primeVideoForIOS();
           targetId = ep.id;
           state.currentEpisodeId = ep.id;
           state.currentEpisodeTitle = `S${String(ep.season ?? 1).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`;
@@ -1551,8 +1615,12 @@
             showPlayerLoadingImmediate(`${meta.name} — ${state.currentEpisodeTitle}`);
           }
           loadStreamsAndSubs(targetId, state.settings.autoPlayFirst);
+        };
+        card.addEventListener("click", launchEp);
+        card.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); launchEp(); }
         });
-        el.appendChild(b);
+        el.appendChild(card);
       });
     }
 
@@ -1669,9 +1737,9 @@
         return;
       }
 
-      // Pré-chauffage silencieux (redirection CDN + probe) des 2 premières sources dès l'arrivée des flux
-      if (hasRemux) {
-        prewarmTopStreams(streams.slice(0, 2));
+      // Pré-chauffage silencieux (1 seule source, uniquement hors auto-play) pour ne jamais saturer Render Free pendant /hls/start
+      if (hasRemux && !shouldAutoPlay) {
+        prewarmTopStreams(streams.slice(0, 1));
       }
 
       const resumeSec = getSavedResume(preview, state.currentEpisodeId);
@@ -1681,37 +1749,14 @@
       quickBtn.textContent = resumeSec > 15
         ? `▶ Reprendre (${formatShortTime(resumeSec)})`
         : "▶ Lecture";
-      quickBtn.onclick = () => openPlayerWithList(streams, 0, displayTitle, resumeSec);
+      quickBtn.onclick = () => {
+        primeVideoForIOS();
+        openPlayerWithList(streams, 0, displayTitle, resumeSec);
+      };
       if (!quickBtn.dataset.watchedBound) {
         quickBtn.dataset.watchedBound = "1";
-        bindLongPressOrContext(quickBtn, () => {
-          const cid = webCanonId();
-          const ws = getWebWatchedSet();
-          const isMovie = meta.type === "movie";
-          const seen = ws.has(`${cid}:0:0`);
-          openWebWatchedMenu(meta.name, [
-            {
-              label: isMovie
-                ? (seen ? "Retirer ce film de « Déjà vu »" : "✓ Marquer ce film comme déjà vu")
-                : "✓ Marquer toute la série comme vue",
-              primary: true,
-              onClick: () => {
-                if (isMovie) {
-                  if (seen) ws.delete(`${cid}:0:0`);
-                  else {
-                    ws.add(`${cid}:0:0`);
-                    state.history = state.history.filter(h => canonicalBaseMediaId(h.item?.id) !== canonicalBaseMediaId(cid));
-                    saveState();
-                  }
-                } else {
-                  ws.add(`${cid}:0:0`);
-                  videos.forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
-                }
-                saveWebWatchedSet(ws);
-                if (!isMovie) renderEpisodes();
-              }
-            }
-          ]);
+        bindContextOnly(quickBtn, () => {
+          document.getElementById("btn-detail-more-watched")?.click();
         });
       }
 
@@ -1726,7 +1771,10 @@
         else if (hasRemux) badgeHtml = `<span class="badge-pill badge-remux">Passerelle MKV</span>`;
 
         b.innerHTML = `<strong>#${idx + 1} • ${escapeHtml(nm)}${badgeHtml}</strong>${desc ? `<small>${escapeHtml(desc)}</small>` : ""}`;
-        b.addEventListener("click", () => openPlayerWithList(streams, idx, displayTitle, resumeSec));
+        b.addEventListener("click", () => {
+          primeVideoForIOS();
+          openPlayerWithList(streams, idx, displayTitle, resumeSec);
+        });
         listEl.appendChild(b);
       });
 
@@ -2550,6 +2598,40 @@
     return CLOUD_REMUX_URL;
   }
 
+  let iosVideoPrimed = false;
+  let awaitingUserTap = false;
+  let currentStreamUsedRemux = false;
+
+  // Déverrouillage SYNCHRONE du <video> pour Safari iPhone/iPad dans le geste tactile d'origine
+  // Empêche Safari iOS de bloquer videoEl.play() avec NotAllowedError après les requêtes async (AIOStreams + /hls/start)
+  function primeVideoForIOS() {
+    try {
+      videoEl.playsInline = true;
+      videoEl.setAttribute("playsinline", "");
+      videoEl.setAttribute("webkit-playsinline", "");
+      if (!iosVideoPrimed && !videoEl.currentSrc) {
+        isSwitchingStream = true;
+        // Mini-appel synchrone dans le geste utilisateur pour débloquer l'autoplay Safari iOS
+        videoEl.muted = true;
+        const p = videoEl.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            try { videoEl.pause(); } catch {}
+            videoEl.muted = false;
+            iosVideoPrimed = true;
+          }).catch(() => {
+            videoEl.muted = false;
+          });
+        } else {
+          videoEl.muted = false;
+        }
+        setTimeout(() => { isSwitchingStream = false; }, 120);
+      } else {
+        videoEl.muted = false;
+      }
+    } catch {}
+  }
+
   function destroyHls() {
     if (activeHlsAbort) {
       try { activeHlsAbort.abort(); } catch {}
@@ -2561,9 +2643,29 @@
     }
   }
 
+  function attemptVideoPlay() {
+    awaitingUserTap = false;
+    videoEl.muted = false;
+    const p = videoEl.play();
+    if (p && typeof p.catch === "function") {
+      p.catch((err) => {
+        if (err && err.name === "NotAllowedError") {
+          // Safari iOS demande un tap (ex: Mode économie d'énergie) : NE PAS sauter la source !
+          awaitingUserTap = true;
+          clearTimeout(playbackCheckTimer);
+          setSpinner(false, "");
+          btnPlayPause.innerHTML = ICON_PLAY_SVG;
+          showHud(false);
+          showToast("Appuyez sur ▶ pour démarrer la lecture");
+        }
+      });
+    }
+  }
+
   function attachHlsOrDirect(playUrl, isHls) {
     // Réinitialisation du <video> uniquement si une source était déjà chargée (évite un double cycle au 1er lancement)
     isSwitchingStream = true;
+    awaitingUserTap = false;
     try {
       if (videoEl.getAttribute("src") || videoEl.currentSrc) {
         videoEl.pause();
@@ -2586,16 +2688,13 @@
         videoEl.src = finalUrl;
         videoEl.load();
         releaseGuard();
-        videoEl.play().catch((err) => {
-          if (err && err.name === "NotAllowedError") {
-            setSpinner(false, "");
-            showHud(false);
-          }
-        });
+        attemptVideoPlay();
         const retryPlay = () => {
-          videoEl.removeEventListener("canplay", retryPlay);
-          videoEl.play().catch(() => {});
+          if (videoEl.paused && !awaitingUserTap && !playerOverlay.classList.contains("hidden")) {
+            attemptVideoPlay();
+          }
         };
+        videoEl.addEventListener("loadeddata", retryPlay, { once: true });
         videoEl.addEventListener("canplay", retryPlay, { once: true });
       } else if (window.Hls && window.Hls.isSupported()) {
         let netRetries = 0;
@@ -2623,7 +2722,7 @@
           if (state.multiAudioMuxed && muxPos >= 0 && activeHlsInstance.audioTracks?.length > muxPos) {
             activeHlsInstance.audioTrack = muxPos;
           }
-          videoEl.play().catch(() => {});
+          attemptVideoPlay();
         });
         activeHlsInstance.on(window.Hls.Events.ERROR, (_, data) => {
           if (!data?.fatal || !activeHlsInstance) return;
@@ -2643,13 +2742,13 @@
         videoEl.src = finalUrl;
         videoEl.load();
         releaseGuard();
-        videoEl.play().catch(() => {});
+        attemptVideoPlay();
       }
     } else {
       videoEl.src = finalUrl;
       videoEl.load();
       releaseGuard();
-      videoEl.play().catch(() => {});
+      attemptVideoPlay();
     }
   }
 
@@ -2680,12 +2779,13 @@
       || (!opts.forceRemux && /\.(mp4|m4v)\b/i.test(stDesc) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc));
 
     if (remuxBase && !alreadySafari) {
+      currentStreamUsedRemux = true;
       setSpinner(true, "Préparation du flux...");
       const ctrl = new AbortController();
       activeHlsAbort = ctrl;
       const startFetchTimeout = setTimeout(() => {
         try { ctrl.abort(); } catch {}
-      }, 32000);
+      }, 38000);
       try {
         let qs = `url=${encodeURIComponent(streamUrl)}`;
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
@@ -2725,10 +2825,11 @@
         const hlsUrl = `${remuxBase}${data.playlistUrl}`;
         attachHlsOrDirect(hlsUrl, true);
         playbackCheckTimer = setTimeout(() => {
-          if (videoEl.readyState < 2 || videoEl.error) {
+          if (awaitingUserTap) return;
+          if ((videoEl.readyState < 1 || videoEl.error) && !playerOverlay.classList.contains("hidden")) {
             tryNextSourceOrFallback("délai dépassé");
           }
-        }, 20000);
+        }, 26000);
       } catch {
         clearTimeout(startFetchTimeout);
         if (ctrl.signal.aborted && playerOverlay.classList.contains("hidden")) return;
@@ -2738,6 +2839,7 @@
       return;
     }
 
+    currentStreamUsedRemux = false;
     state.activeAudioTracks = [];
     state.embeddedSubs = [];
     state.selectedAudioIdx = null;
@@ -2746,14 +2848,15 @@
     setSpinner(true, "");
     attachHlsOrDirect(streamUrl, /\.m3u8(\?|$)/i.test(streamUrl));
     playbackCheckTimer = setTimeout(() => {
-      if (videoEl.readyState < 2 || videoEl.error) {
+      if (awaitingUserTap) return;
+      if (videoEl.readyState < 1 || videoEl.error) {
         if (remuxBase && !opts.forceRemux) {
           playStreamAtIndex(safeIdx, Object.assign({}, opts, { forceRemux: true }));
         } else {
           tryNextSourceOrFallback("délai dépassé");
         }
       }
-    }, 4500);
+    }, 8500);
   }
 
   function tryNextSourceOrFallback(reason) {
@@ -2933,6 +3036,11 @@
   videoEl.addEventListener("error", () => {
     if (isSwitchingStream || !videoEl.getAttribute("src") || playerOverlay.classList.contains("hidden")) return;
     clearTimeout(stallRecoveryTimer);
+    if (!currentStreamUsedRemux && getActiveGateway() && state.activeStreams.length) {
+      // Un flux direct MP4/M4V peut avoir un codec audio AC3/EAC3 ou HEVC non supporté par Safari iOS -> bascule immédiate sur la passerelle HLS !
+      playStreamAtIndex(state.activeStreamIdx, { forceRemux: true });
+      return;
+    }
     tryNextSourceOrFallback("format non supporté");
   });
 

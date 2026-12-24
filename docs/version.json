@@ -1,8 +1,8 @@
 {
-  "version": "3.28.1",
+  "version": "3.29.0",
   "build": 66,
   "releaseDate": "2026-12-24",
-  "notes": "v3.28.1 : Ajout de l'onglet dédié « Ma liste » dans la barre de navigation (haut & mobile) de la Web App, aligné sur Apple TV, iOS/iPadOS/macOS et Android/Android TV.",
+  "notes": "v3.29.0 : Correctif démarrage lecteur Web App sur iPhone Safari (déverrouillage tactile iOS + bascule HLS auto + anti-boucle) + bouton ⋯ ergonomique pour Déjà vu sur écrans tactiles (Web App, iPhone, iPad, Android mobile) sans surbrillance de texte.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
