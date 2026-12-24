@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.29.0";
+  const APP_VERSION = "3.29.1";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -2583,6 +2583,27 @@
   }
 
   const CLOUD_REMUX_URL = "https://pinceflix-hls.onrender.com";
+  let cloudGatewayVersion = "";
+  let cloudGatewayLastWake = 0;
+
+  // Réveil silencieux du serveur Cloud dès l'ouverture de la Web App + toutes les 4 min (évite tout cold-start 45s)
+  function wakeCloudGateway(force = false) {
+    const gw = getActiveGateway();
+    if (!gw) return Promise.resolve(false);
+    const now = Date.now();
+    if (!force && now - cloudGatewayLastWake < 120000) return Promise.resolve(true);
+    cloudGatewayLastWake = now;
+    return fetch(`${gw}/health`, { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d && d.version) cloudGatewayVersion = String(d.version);
+        return Boolean(d && d.ok);
+      })
+      .catch(() => false);
+  }
+  // Réveil immédiat au chargement de la page + ping périodique tant que l'onglet est ouvert
+  setTimeout(() => wakeCloudGateway(true), 200);
+  setInterval(() => { if (!document.hidden) wakeCloudGateway(true); }, 240000);
 
   function isLocalOrTempGateway(u) {
     const s = String(u || "").trim().toLowerCase();
@@ -2785,12 +2806,14 @@
       activeHlsAbort = ctrl;
       const startFetchTimeout = setTimeout(() => {
         try { ctrl.abort(); } catch {}
-      }, 38000);
+      }, 45000);
       try {
         let qs = `url=${encodeURIComponent(streamUrl)}`;
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
         if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
-        if (opts.forceSingleAudio) qs += `&single=1`;
+        // Si le serveur Cloud est encore en v3.2.x (Render Free), forcer single=1 pour un démarrage 3x plus rapide
+        const useSingle = Boolean(opts.forceSingleAudio) || (cloudGatewayVersion && cloudGatewayVersion.startsWith("3.2"));
+        if (useSingle) qs += `&single=1`;
         const resp = await fetch(`${remuxBase}/hls/start?${qs}`, { signal: ctrl.signal });
         clearTimeout(startFetchTimeout);
         const data = await resp.json();
@@ -2834,6 +2857,17 @@
         clearTimeout(startFetchTimeout);
         if (ctrl.signal.aborted && playerOverlay.classList.contains("hidden")) return;
         if (playerOverlay.classList.contains("hidden")) return;
+        // Retry automatique si le serveur Cloud Render sortait de veille (cold-start)
+        if (!opts._retriedColdStart) {
+          setSpinner(true, "Réveil du serveur Cloud…");
+          nfSubline.textContent = "Réveil du serveur Cloud…";
+          const awake = await wakeCloudGateway(true);
+          if (awake && !playerOverlay.classList.contains("hidden")) {
+            triedCount = Math.max(0, triedCount - 1);
+            playStreamAtIndex(safeIdx, Object.assign({}, opts, { _retriedColdStart: true, forceSingleAudio: true }));
+            return;
+          }
+        }
         tryNextSourceOrFallback("indisponible");
       }
       return;

@@ -1,8 +1,8 @@
 {
-  "version": "3.29.0",
-  "build": 66,
+  "version": "3.29.1",
+  "build": 67,
   "releaseDate": "2026-12-24",
-  "notes": "v3.29.0 : Correctif démarrage lecteur Web App sur iPhone Safari (déverrouillage tactile iOS + bascule HLS auto + anti-boucle) + bouton ⋯ ergonomique pour Déjà vu sur écrans tactiles (Web App, iPhone, iPad, Android mobile) sans surbrillance de texte.",
+  "notes": "v3.29.1 : Réveil automatique du serveur Cloud dès l'ouverture de la Web App + retry anti-cold-start + démarrage HLS 3× plus rapide (single=1 sur Render Free).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
