@@ -1,8 +1,8 @@
 {
-  "version": "3.26.0",
-  "build": 62,
+  "version": "3.27.0",
+  "build": 63,
   "releaseDate": "2026-12-23",
-  "notes": "v3.26.0 : Onglet Ma liste rétabli en haut ; épisode suivant toujours gardé dans Reprendre la lecture ; appui long OK « Déjà vu » & « Tous les épisodes précédents vus » synchronisé Notflix/Nuvio ; écran de veille cinéma Netflix (fonds HD + logos) ; panneau Audio/ST intégré sans écran noir + opacité fond sous-titres 0 % par défaut.",
+  "notes": "v3.27.0 : Audit complet multi-plateformes — normalisation IMDb canonique (zéro doublon même FR/EN dans Reprendre la lecture), onglet Ma liste en haut, À suivre automatique, menu Déjà vu (épisode/précédents/saison), écran de veille cinéma Netflix, panneau Audio/ST intégré sans écran noir + opacité fond sous-titres (0 % par défaut), Top Shelf Apple TV dynamique.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

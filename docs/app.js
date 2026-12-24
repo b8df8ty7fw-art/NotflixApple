@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.26.0";
+  const APP_VERSION = "3.27.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -3518,12 +3518,13 @@
         }
         if (tid) {
           const ep = normType === "movie" ? "movie" : "tv";
-          const d = await fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}?api_key=${encodeURIComponent(key)}&language=fr-FR`);
+          const d = await fetchJson(`https://api.themoviedb.org/3/${ep}/${tid}?api_key=${encodeURIComponent(key)}&language=fr-FR&append_to_response=external_ids`);
           const title = (d.title || d.name || "").trim();
           const poster = d.poster_path ? `https://image.tmdb.org/t/p/w500${d.poster_path}` : (d.backdrop_path ? `https://image.tmdb.org/t/p/w1280${d.backdrop_path}` : "");
+          const canonId = (String(d.external_ids?.imdb_id || d.imdb_id || "").startsWith("tt")) ? (d.external_ids?.imdb_id || d.imdb_id) : cleanId;
           if (title && poster) {
             return {
-              id: cleanId, type: normType, name: title, poster,
+              id: canonId, type: normType, name: title, poster,
               background: d.backdrop_path ? `https://image.tmdb.org/t/p/w1280${d.backdrop_path}` : "",
               description: d.overview || "", releaseInfo: (d.release_date || d.first_air_date || "").slice(0, 4),
               imdbRating: d.vote_average ? Number(d.vote_average).toFixed(1) : "",

@@ -90,8 +90,9 @@ final class StremioClient {
            let meta = try? await fetchMeta(base: base, type: normalizedType, id: cleanId),
            !MetaPreview.looksLikeRawID(meta.name, id: cleanId),
            let poster = meta.poster, !poster.isEmpty {
+            let canonId = (meta.imdb_id?.hasPrefix("tt") == true) ? meta.imdb_id! : cleanId
             return MetaPreview(
-                id: cleanId,
+                id: canonId,
                 type: normalizedType,
                 name: meta.name,
                 poster: poster,
@@ -117,8 +118,9 @@ final class StremioClient {
                !MetaPreview.looksLikeRawID(meta.name, id: cleanId) {
                 let poster = meta.poster ?? meta.background
                 if let poster, !poster.isEmpty {
+                    let canonId = (meta.imdb_id?.hasPrefix("tt") == true) ? meta.imdb_id! : cleanId
                     return MetaPreview(
-                        id: cleanId,
+                        id: canonId,
                         type: normalizedType,
                         name: meta.name,
                         poster: poster,
@@ -189,8 +191,13 @@ final class StremioClient {
         let poster = det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" }
         let bg = det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" }
         let year = String((det.release_date ?? det.first_air_date ?? "").prefix(4))
+        let canonId: String = {
+            if let ext = det.external_ids?.imdb_id, ext.hasPrefix("tt") { return ext }
+            if let direct = det.imdb_id, direct.hasPrefix("tt") { return direct }
+            return id
+        }()
         return MetaPreview(
-            id: id,
+            id: canonId,
             type: type,
             name: title,
             poster: poster ?? bg,

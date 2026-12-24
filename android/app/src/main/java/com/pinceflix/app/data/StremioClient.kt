@@ -292,7 +292,9 @@ object StremioClient {
     suspend fun resolveMetaPreview(base: String?, type: String, id: String, apiKey: String?): MetaPreview? {
         val baseMeta = fetchMeta(base, type, id) ?: MetaDetail(id = id, type = type, name = id)
         val enriched = enrichFrench(base, baseMeta, apiKey)
-        return enriched.toPreview().takeIf { !it.needsMetadataRepair || !it.poster.isNullOrBlank() }
+        val prev = enriched.toPreview().takeIf { !it.needsMetadataRepair || !it.poster.isNullOrBlank() } ?: return null
+        val canonId = enriched.streamId.takeIf { it.startsWith("tt") } ?: prev.id
+        return if (canonId != prev.id) prev.copy(id = canonId) else prev
     }
 
     suspend fun fetchStreams(base: String, type: String, id: String): List<StremioStream> {

@@ -1017,12 +1017,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.26.0")
+                    val remoteVer = o.optString("version", "3.27.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.26.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.26.0)."
+                    updateStatus = if (remoteVer != "3.27.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.27.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.26.0 installé."
+                    updateStatus = "Pinceflix v3.27.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."
