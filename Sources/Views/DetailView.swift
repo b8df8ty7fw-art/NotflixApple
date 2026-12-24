@@ -510,6 +510,23 @@ struct DetailView: View {
                                                         .background(Color.black.opacity(0.65))
                                                         .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
                                                         .clipShape(Circle())
+
+                                                    if appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonicalLookupId) {
+                                                        VStack {
+                                                            HStack {
+                                                                Spacer()
+                                                                Label("Vu", systemImage: "checkmark.circle.fill")
+                                                                    .font(.caption2.bold())
+                                                                    .padding(.horizontal, 10)
+                                                                    .padding(.vertical, 5)
+                                                                    .background(Color.green.opacity(0.88))
+                                                                    .foregroundStyle(.white)
+                                                                    .clipShape(Capsule())
+                                                                    .padding(10)
+                                                            }
+                                                            Spacer()
+                                                        }
+                                                    }
                                                 }
 
                                                 HStack {
@@ -539,6 +556,32 @@ struct DetailView: View {
                                         #else
                                         .buttonStyle(.plain)
                                         #endif
+                                        .contextMenu {
+                                            let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonicalLookupId)
+                                            Button {
+                                                if watched {
+                                                    appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonicalLookupId)
+                                                } else {
+                                                    appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                }
+                                            } label: {
+                                                Label(watched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: watched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                                            }
+
+                                            Button {
+                                                appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                            } label: {
+                                                Label("Marquer tous les épisodes précédents comme vus", systemImage: "checklist")
+                                            }
+
+                                            if let sNum = ep.season {
+                                                Button {
+                                                    appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                } label: {
+                                                    Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, 42)
@@ -2433,6 +2476,32 @@ struct PlayerScreen: View {
                                         #else
                                         .buttonStyle(.plain)
                                         #endif
+                                        .contextMenu {
+                                            let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonicalLookupId)
+                                            Button {
+                                                if watched {
+                                                    appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonicalLookupId)
+                                                } else {
+                                                    appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                }
+                                            } label: {
+                                                Label(watched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: watched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                                            }
+
+                                            Button {
+                                                appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                            } label: {
+                                                Label("Marquer tous les épisodes précédents comme vus", systemImage: "checklist")
+                                            }
+
+                                            if let sNum = ep.season {
+                                                Button {
+                                                    appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonicalLookupId)
+                                                } label: {
+                                                    Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 .padding(.vertical, 8)
@@ -2549,6 +2618,8 @@ struct PlayerScreen: View {
         }
         #endif
         .onAppear {
+            appState.isVideoPlayerActive = true
+            appState.showScreensaverNow = false
             activeStreams = request.streams
             activeSubtitles = request.subtitles
             activeSelectedSub = request.selectedSubtitle
@@ -2693,6 +2764,8 @@ struct PlayerScreen: View {
             }
         }
         .onDisappear {
+            appState.isVideoPlayerActive = false
+            appState.recordUserActivity()
             persistProgressNow()
             if vlc.bestKnownDurationSeconds > 30 {
                 appState.scrobblePlayback(
@@ -2922,8 +2995,29 @@ struct PlayerScreen: View {
     }
 
     /// Ferme le lecteur et ramène directement sur l'écran d'Accueil (zéro enchaînement involontaire).
+    /// Si l'épisode est terminé (>= 88 % ou écran de fin), place automatiquement l'épisode suivant dans « Reprendre la lecture » !
     private func returnToHomeFromPlayer() {
-        persistProgressNow()
+        let dur = max(vlc.bestKnownDurationSeconds, 1)
+        let frac = vlc.bestKnownTimeSeconds / dur
+        if let nextEp = nextEpisode, (isEpisodeEndedScreen || showNextEpisodeCard || frac >= 0.88) {
+            if let curId = activeEpisodeId,
+               let curEp = request.allEpisodes.first(where: { $0.id == curId }) {
+                appState.markEpisodeWatched(
+                    item: request.preview,
+                    episode: curEp,
+                    allEpisodes: request.allEpisodes,
+                    canonicalContentId: request.canonicalContentId
+                )
+            } else {
+                appState.queueNextEpisodeInContinueWatching(
+                    item: request.preview,
+                    nextEpisode: nextEp,
+                    canonicalContentId: request.canonicalContentId
+                )
+            }
+        } else {
+            persistProgressNow()
+        }
         cancelNextEpisodeCountdown()
         dismiss()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -2943,6 +3037,21 @@ struct PlayerScreen: View {
         // (même si l'utilisateur avait cliqué « Regarder le générique » pendant les crédits) pour éviter un écran noir !
         if forceEnd {
             if let nextEp = nextEpisode {
+                if let curId = activeEpisodeId,
+                   let curEp = request.allEpisodes.first(where: { $0.id == curId }) {
+                    appState.markEpisodeWatched(
+                        item: request.preview,
+                        episode: curEp,
+                        allEpisodes: request.allEpisodes,
+                        canonicalContentId: request.canonicalContentId
+                    )
+                } else {
+                    appState.queueNextEpisodeInContinueWatching(
+                        item: request.preview,
+                        nextEpisode: nextEp,
+                        canonicalContentId: request.canonicalContentId
+                    )
+                }
                 if showNextEpisodeCard && isEpisodeEndedScreen { return }
                 withAnimation(.easeOut(duration: 0.22)) {
                     showControls = false

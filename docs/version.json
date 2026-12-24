@@ -1,8 +1,8 @@
 {
-  "version": "3.25.0",
-  "build": 61,
+  "version": "3.26.0",
+  "build": 62,
   "releaseDate": "2026-12-23",
-  "notes": "v3.25.0 : Panneau Audio & Sous-titres intégré au lecteur Apple TV (zéro écran noir après changement de réglage, zéro fiche série en arrière-plan) + option opacité arrière-plan des sous-titres (0 % sans fond par défaut) sur toutes les plateformes.",
+  "notes": "v3.26.0 : Onglet Ma liste rétabli en haut ; épisode suivant toujours gardé dans Reprendre la lecture ; appui long OK « Déjà vu » & « Tous les épisodes précédents vus » synchronisé Notflix/Nuvio ; écran de veille cinéma Netflix (fonds HD + logos) ; panneau Audio/ST intégré sans écran noir + opacité fond sous-titres 0 % par défaut.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

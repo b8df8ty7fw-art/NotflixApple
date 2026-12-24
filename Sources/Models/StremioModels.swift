@@ -8,8 +8,10 @@ struct WatchProgress: Codable, Identifiable, Equatable {
     let positionSeconds: Double
     let durationSeconds: Double
     let updatedAt: Date
+    var isUpNext: Bool? = nil
 
     var progressFraction: Double {
+        if isUpNext == true { return 0.04 }
         guard durationSeconds > 1 else { return 0 }
         return min(max(positionSeconds / durationSeconds, 0), 1)
     }

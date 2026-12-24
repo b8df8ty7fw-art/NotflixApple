@@ -166,7 +166,7 @@ private fun SettingsSummaryBanner(appState: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(appState.activeProfile?.name ?: "Pinceflix", color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
             Spacer(Modifier.weight(1f))
-            Text("v3.25.0", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            Text("v3.26.0", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFE50914).copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 3.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -467,7 +467,7 @@ private fun CategoryDetailContent(
 
             AndroidSettingsCat.GUIDE -> {
                 SettingsCard("Mises à jour de Pinceflix Android") {
-                    Text(appState.updateStatus.ifBlank { "Version installée : v3.25.0" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    Text(appState.updateStatus.ifBlank { "Version installée : v3.26.0" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusButton(text = "Vérifier les mises à jour", primary = true, enabled = !appState.isCheckingUpdate, onClick = { appState.checkForUpdate() })
                         appState.updateDownloadUrl?.let { dl ->

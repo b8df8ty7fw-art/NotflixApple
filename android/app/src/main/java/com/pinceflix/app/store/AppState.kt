@@ -68,6 +68,10 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var subtitleSpeechRate by mutableFloatStateOf(1.05f)
     var subtitleFontScale by mutableFloatStateOf(1.15f)
     var subtitleBgOpacity by mutableFloatStateOf(0.0f)
+    var screensaverDelaySeconds by mutableIntStateOf(120)
+    var showScreensaverNow by mutableStateOf(false)
+    var lastUserActivityMs by mutableLongStateOf(System.currentTimeMillis())
+    var watchedEpisodeKeys by mutableStateOf<Set<String>>(emptySet())
     var globalTmdbApiKey by mutableStateOf("")
 
     // Sync Nuvio / Trakt / Simkl
@@ -110,8 +114,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     val continueWatchingItems: List<WatchProgress>
         get() = deduplicateWatchHistory(
-            watchHistory.filter { it.positionSeconds >= 15.0 && it.progressFraction < 0.94 }
+            watchHistory.filter { it.isUpNext || (it.positionSeconds >= 15.0 && it.progressFraction < 0.94) }
         ).filterNot { it.item.needsMetadataRepair && it.item.poster.isNullOrBlank() }
+
+    fun recordUserActivity() {
+        lastUserActivityMs = System.currentTimeMillis()
+    }
 
     init {
         loadSaved()
@@ -135,6 +143,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         subtitleSpeechRate = prefs.getFloat("sub_speech_rate", 1.05f)
         subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
         subtitleBgOpacity = prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f)
+        screensaverDelaySeconds = prefs.getInt("screensaver_delay_sec", 120)
         globalTmdbApiKey = prefs.getString("global_tmdb", "") ?: ""
         traktClientId = prefs.getString("trakt_cid", "") ?: ""
         traktClientSecret = prefs.getString("trakt_csec", "") ?: ""
@@ -158,6 +167,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .putFloat("sub_speech_rate", subtitleSpeechRate)
             .putFloat("sub_font_scale", subtitleFontScale)
             .putFloat("sub_bg_opacity", subtitleBgOpacity)
+            .putInt("screensaver_delay_sec", screensaverDelaySeconds)
             .apply()
     }
 
@@ -183,6 +193,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         watchHistory = deduplicateWatchHistory(decodeHistory(prefs.getString("hist_$k", null)))
         favorites = decodeFavorites(prefs.getString("favs_$k", null))
         contentRatings = decodeRatings(prefs.getString("ratings_$k", null))
+        watchedEpisodeKeys = prefs.getStringSet("watched_eps_$k", emptySet())?.toSet() ?: emptySet()
         // Lecture vocale des sous-titres mémorisée PAR PROFIL (d'office activée = true pour tout profil non modifié,
         // et un autre utilisateur peut la désactiver sur son profil sans toucher à celui de Yanis !)
         autoReadSubtitles = if (prefs.contains("auto_read_subs_$k")) {
@@ -203,6 +214,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .putString("hist_$k", encodeHistory(watchHistory))
             .putString("favs_$k", encodeFavorites(favorites))
             .putString("ratings_$k", encodeRatings(contentRatings))
+            .putStringSet("watched_eps_$k", watchedEpisodeKeys)
             .apply()
     }
 
@@ -488,14 +500,114 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
         val targetSE = parseSE(episodeId)
         if (episodeId != null) {
-            watchHistory.firstOrNull { it.episodeId == episodeId && it.progressFraction < 0.95 }?.let { return it.positionSeconds }
+            watchHistory.firstOrNull { it.episodeId == episodeId && it.progressFraction < 0.95 }?.let {
+                return if (it.isUpNext || it.positionSeconds <= 20.0) 0.0 else it.positionSeconds
+            }
             if (targetSE != null) {
                 watchHistory.firstOrNull {
                     matchesItem(it) && it.progressFraction < 0.95 && parseSE(it.episodeId) == targetSE
-                }?.let { return it.positionSeconds }
+                }?.let { return if (it.isUpNext || it.positionSeconds <= 20.0) 0.0 else it.positionSeconds }
             }
         }
-        return watchHistory.firstOrNull { matchesItem(it) && it.episodeId == episodeId && it.progressFraction < 0.95 }?.positionSeconds ?: 0.0
+        val m = watchHistory.firstOrNull { matchesItem(it) && it.episodeId == episodeId && it.progressFraction < 0.95 }
+        return if (m == null || m.isUpNext || m.positionSeconds <= 20.0) 0.0 else m.positionSeconds
+    }
+
+    private fun watchedKeysFor(item: MetaPreview, season: Int, episode: Int, canonicalId: String? = null): List<String> {
+        val out = mutableListOf<String>()
+        val base = canonicalBaseId(item.id)
+        if (base.isNotBlank()) out.add("$base:$season:$episode")
+        val c = canonicalId?.trim()?.takeIf { it.isNotBlank() }?.let(::canonicalBaseId)
+        if (!c.isNullOrBlank() && c != base) out.add("$c:$season:$episode")
+        val norm = cleanTitleForDedup(item.name)
+        if (norm.isNotBlank()) out.add("title:$norm:$season:$episode")
+        return out
+    }
+
+    fun isEpisodeWatched(item: MetaPreview, season: Int?, episode: Int?, canonicalId: String? = null): Boolean {
+        if (season == null || episode == null) return false
+        return watchedKeysFor(item, season, episode, canonicalId).any { watchedEpisodeKeys.contains(it) }
+    }
+
+    fun queueNextEpisodeInContinueWatching(item: MetaPreview, nextEp: VideoEpisode, canonicalContentId: String? = null) {
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val s = nextEp.season ?: 1
+        val e = nextEp.episode ?: 1
+        val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else nextEp.id
+        val epLabel = "À suivre • S%02dE%02d".format(s, e)
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val entry = WatchProgress(canonItem, epId, epLabel, 16.0, 1800.0, System.currentTimeMillis(), isUpNext = true)
+        watchHistory = deduplicateWatchHistory(listOf(entry) + watchHistory).take(25)
+        persistProfileScopedData()
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgress(idx, entry) }
+        }
+    }
+
+    fun markEpisodeWatched(item: MetaPreview, episode: VideoEpisode, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
+        val s = episode.season ?: 1
+        val e = episode.episode ?: 1
+        watchedEpisodeKeys = watchedEpisodeKeys + watchedKeysFor(item, s, e, canonicalContentId)
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else episode.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val completed = WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 1790.0, 1800.0, System.currentTimeMillis() - 1000L)
+        scrobble("stop", canonItem, epId, 1790.0, 1800.0, canonId)
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgress(idx, completed) }
+        }
+        val pos = allEpisodes.indexOfFirst { it.id == episode.id }
+        if (pos >= 0 && pos + 1 < allEpisodes.size) {
+            queueNextEpisodeInContinueWatching(item, allEpisodes[pos + 1], canonicalContentId)
+        } else {
+            persistProfileScopedData()
+        }
+    }
+
+    fun unmarkEpisodeWatched(item: MetaPreview, episode: VideoEpisode, canonicalContentId: String? = null) {
+        val s = episode.season ?: 1
+        val e = episode.episode ?: 1
+        watchedEpisodeKeys = watchedEpisodeKeys - watchedKeysFor(item, s, e, canonicalContentId).toSet()
+        persistProfileScopedData()
+    }
+
+    fun markEpisodesThroughWatched(item: MetaPreview, targetEp: VideoEpisode, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
+        val tS = targetEp.season ?: 1
+        val tE = targetEp.episode ?: 1
+        val toMark = allEpisodes.filter { ep ->
+            val s = ep.season ?: 1
+            val e = ep.episode ?: 0
+            !(s == 0 && tS > 0) && (s < tS || (s == tS && e <= tE))
+        }
+        val newKeys = watchedEpisodeKeys.toMutableSet()
+        for (ep in toMark) {
+            newKeys.addAll(watchedKeysFor(item, ep.season ?: 1, ep.episode ?: 1, canonicalContentId))
+        }
+        watchedEpisodeKeys = newKeys
+        val pos = allEpisodes.indexOfFirst { it.id == targetEp.id }
+        if (pos >= 0 && pos + 1 < allEpisodes.size) {
+            queueNextEpisodeInContinueWatching(item, allEpisodes[pos + 1], canonicalContentId)
+        } else {
+            persistProfileScopedData()
+        }
+    }
+
+    fun markSeasonWatched(item: MetaPreview, season: Int, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
+        val seasonEps = allEpisodes.filter { (it.season ?: 1) == season }
+        val lastEp = seasonEps.lastOrNull() ?: return
+        val newKeys = watchedEpisodeKeys.toMutableSet()
+        for (ep in seasonEps) {
+            newKeys.addAll(watchedKeysFor(item, ep.season ?: season, ep.episode ?: 1, canonicalContentId))
+        }
+        watchedEpisodeKeys = newKeys
+        val pos = allEpisodes.indexOfFirst { it.id == lastEp.id }
+        if (pos >= 0 && pos + 1 < allEpisodes.size) {
+            queueNextEpisodeInContinueWatching(item, allEpisodes[pos + 1], canonicalContentId)
+        } else {
+            persistProfileScopedData()
+        }
     }
 
     suspend fun refreshWatchProgressQuick() {
@@ -905,12 +1017,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.25.0")
+                    val remoteVer = o.optString("version", "3.26.0")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.25.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.25.0)."
+                    updateStatus = if (remoteVer != "3.26.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.26.0)."
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.25.0 installé."
+                    updateStatus = "Pinceflix v3.26.0 installé."
                 }
             } else {
                 updateStatus = "Impossible de vérifier les mises à jour."

@@ -130,6 +130,31 @@ private fun PinceflixRoot(appState: AppState) {
                 MainShell(appState = appState)
             }
         }
+        if (appState.showScreensaverNow && appState.activePlayback == null && !appState.showIntroNow) {
+            NetflixScreensaverOverlay(
+                appState = appState,
+                onDismiss = {
+                    appState.showScreensaverNow = false
+                    appState.recordUserActivity()
+                },
+                onOpenItem = { item ->
+                    appState.showScreensaverNow = false
+                    appState.recordUserActivity()
+                    appState.openDetail(item)
+                }
+            )
+        }
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(10_000L)
+                val d = appState.screensaverDelaySeconds
+                if (d > 0 && !appState.showScreensaverNow && appState.activePlayback == null && !appState.showIntroNow && !appState.showProfilePicker && appState.activeProfile != null) {
+                    if (System.currentTimeMillis() - appState.lastUserActivityMs >= d * 1000L) {
+                        appState.showScreensaverNow = true
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -137,14 +162,15 @@ private fun PinceflixRoot(appState: AppState) {
 private fun MainShell(appState: AppState) {
     val tabs = listOf(
         Triple(0, "Accueil", Icons.Default.Home),
-        Triple(1, "Recherche", Icons.Default.Search),
-        Triple(2, "Au hasard", Icons.Default.Shuffle),
-        Triple(3, "Mon Pinceflix", Icons.Default.Person)
+        Triple(1, "Ma liste", Icons.Default.Bookmark),
+        Triple(2, "Recherche", Icons.Default.Search),
+        Triple(3, "Au hasard", Icons.Default.Shuffle),
+        Triple(4, "Mon Pinceflix", Icons.Default.Person)
     )
 
     if (appState.isTV) {
         // Barre unique tout en haut sur Android TV / Google TV :
-        // [PINCEFLIX à gauche] — [4 onglets au centre] — [Avatar profil tout en haut à droite]
+        // [PINCEFLIX à gauche] — [5 onglets dont Ma liste au centre] — [Avatar profil tout en haut à droite]
         val firstTabFocus = remember { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(180)
@@ -156,21 +182,21 @@ private fun MainShell(appState: AppState) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF08080D))
-                    .padding(horizontal = 42.dp, vertical = 16.dp)
+                    .padding(horizontal = 36.dp, vertical = 14.dp)
             ) {
-                Text("PINCEFLIX", color = Color(0xFFE50914), fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                Text("PINCEFLIX", color = Color(0xFFE50914), fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
                 Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     tabs.forEach { (idx, title, icon) ->
                         PinceflixFocusPill(
                             text = title,
                             icon = icon,
                             selected = appState.selectedTab == idx,
-                            onClick = { appState.selectedTab = idx },
+                            onClick = { appState.recordUserActivity(); appState.selectedTab = idx },
                             modifier = if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier,
-                            fontSize = 15.sp,
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp
+                            fontSize = 14.sp,
+                            horizontalPadding = 16.dp,
+                            verticalPadding = 9.dp
                         )
                     }
                 }
@@ -180,14 +206,15 @@ private fun MainShell(appState: AppState) {
             Box(Modifier.weight(1f)) {
                 when (appState.selectedTab) {
                     0 -> HomeScreen(appState)
-                    1 -> SearchScreen(appState)
-                    2 -> RandomPickerScreen(appState)
+                    1 -> FavoritesScreen(appState)
+                    2 -> SearchScreen(appState)
+                    3 -> RandomPickerScreen(appState)
                     else -> SettingsScreen(appState)
                 }
             }
         }
     } else {
-        // Téléphone / Tablette Android : barre haute + barre basse 4 onglets Netflix
+        // Téléphone / Tablette Android : barre haute + barre basse 5 onglets Netflix
         Scaffold(
             containerColor = Color(0xFF0A0A0F),
             topBar = {
@@ -208,9 +235,9 @@ private fun MainShell(appState: AppState) {
                     tabs.forEach { (idx, title, icon) ->
                         NavigationBarItem(
                             selected = appState.selectedTab == idx,
-                            onClick = { appState.selectedTab = idx },
+                            onClick = { appState.recordUserActivity(); appState.selectedTab = idx },
                             icon = { Icon(icon, contentDescription = title) },
-                            label = { Text(title, fontSize = 11.sp) }
+                            label = { Text(title, fontSize = 10.sp, maxLines = 1) }
                         )
                     }
                 }
@@ -219,8 +246,9 @@ private fun MainShell(appState: AppState) {
             Box(Modifier.fillMaxSize().padding(inner)) {
                 when (appState.selectedTab) {
                     0 -> HomeScreen(appState)
-                    1 -> SearchScreen(appState)
-                    2 -> RandomPickerScreen(appState)
+                    1 -> FavoritesScreen(appState)
+                    2 -> SearchScreen(appState)
+                    3 -> RandomPickerScreen(appState)
                     else -> SettingsScreen(appState)
                 }
             }

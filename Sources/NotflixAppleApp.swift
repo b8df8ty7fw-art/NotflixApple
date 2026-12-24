@@ -3,6 +3,7 @@ import SwiftUI
 #if os(tvOS)
 private enum TVMainTab: String, CaseIterable, Identifiable {
     case home = "Accueil"
+    case favorites = "Ma liste"
     case search = "Recherche"
     case random = "Au hasard"
     case settings = "Mon Pinceflix"
@@ -11,6 +12,7 @@ private enum TVMainTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .home: return "house.fill"
+        case .favorites: return "bookmark.fill"
         case .search: return "magnifyingglass"
         case .random: return "shuffle"
         case .settings: return "person.crop.circle"
@@ -19,7 +21,7 @@ private enum TVMainTab: String, CaseIterable, Identifiable {
 }
 
 /// Coque principale Apple TV avec une seule barre de navigation tout en haut :
-/// [PINCEFLIX à gauche] — [Accueil | Recherche | Au hasard | Mon Pinceflix au centre] — [Icône profil à l'extrémité tout en haut à droite]
+/// [PINCEFLIX à gauche] — [Accueil | Ma liste | Recherche | Au hasard | Mon Pinceflix au centre] — [Icône profil tout en haut à droite]
 private struct TVRootShell: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedTab: TVMainTab = .home
@@ -27,39 +29,42 @@ private struct TVRootShell: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 24) {
-                    PinceflixBrandView(height: 30)
+                HStack(spacing: 18) {
+                    PinceflixBrandView(height: 28)
 
-                    Spacer(minLength: 20)
+                    Spacer(minLength: 14)
 
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
                         ForEach(TVMainTab.allCases) { tab in
                             let isSelected = (selectedTab == tab)
                             Button {
+                                appState.recordUserActivity()
                                 selectedTab = tab
                             } label: {
                                 Label(tab.rawValue, systemImage: tab.icon)
-                                    .font(.headline.bold())
+                                    .font(.callout.bold())
                             }
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 22, verticalPadding: 12))
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 18, verticalPadding: 11))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
 
-                    Spacer(minLength: 20)
+                    Spacer(minLength: 14)
 
                     // Extrémité tout en haut à droite de l'écran, juste après la ligne des onglets
                     TopBarProfileButton()
                 }
-                .padding(.horizontal, 48)
-                .padding(.top, 26)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 42)
+                .padding(.top, 24)
+                .padding(.bottom, 14)
                 .background(Color(red: 0.04, green: 0.04, blue: 0.06))
 
                 Group {
                     switch selectedTab {
                     case .home:
                         HomeView()
+                    case .favorites:
+                        FavoritesView()
                     case .search:
                         SearchView()
                     case .random:
@@ -71,11 +76,14 @@ private struct TVRootShell: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea())
+            .onMoveCommand { _ in appState.recordUserActivity() }
         }
         .onChange(of: appState.activeProfileId) { _, _ in
+            appState.recordUserActivity()
             selectedTab = .home
         }
         .onChange(of: appState.returnToHomeTrigger) { _, _ in
+            appState.recordUserActivity()
             selectedTab = .home
         }
     }
@@ -115,17 +123,24 @@ struct NotflixAppleApp: App {
                                 .tabItem { Label("Accueil", systemImage: "house.fill") }
                                 .tag(0)
 
+                            FavoritesView()
+                                .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
+                                .tag(1)
+
                             SearchView()
                                 .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
-                                .tag(1)
+                                .tag(2)
 
                             RandomPickerView()
                                 .tabItem { Label("Au hasard", systemImage: "shuffle") }
-                                .tag(2)
+                                .tag(3)
 
                             SettingsView()
                                 .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
-                                .tag(3)
+                                .tag(4)
+                        }
+                        .onChange(of: iosSelectedTab) { _, _ in
+                            appState.recordUserActivity()
                         }
                         .onChange(of: appState.returnToHomeTrigger) { _, _ in
                             iosSelectedTab = 0
@@ -148,13 +163,58 @@ struct NotflixAppleApp: App {
                     IntroView {
                         withAnimation(.easeOut(duration: 0.25)) {
                             appState.showIntroNow = false
+                            appState.recordUserActivity()
                         }
                     }
                     .transition(.opacity)
                     .zIndex(10)
                 }
+
+                // Écran de veille cinéma style Netflix (fonds HD + logos officiels basés sur vos goûts & dernières sorties)
+                if appState.showScreensaverNow && !appState.isVideoPlayerActive && !appState.showIntroNow {
+                    NetflixScreensaverView(
+                        onDismiss: {
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                appState.showScreensaverNow = false
+                                appState.recordUserActivity()
+                            }
+                        },
+                        onOpenItem: { item in
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                appState.showScreensaverNow = false
+                                appState.recordUserActivity()
+                            }
+                            appState.pendingDeepLink = DeepLinkTarget(preview: item, episodeId: nil, autoPlay: false)
+                        }
+                    )
+                    .transition(.opacity)
+                    .zIndex(20)
+                }
             }
             .animation(.easeInOut(duration: 0.2), value: appState.showProfilePicker)
+            .animation(.easeInOut(duration: 0.35), value: appState.showScreensaverNow)
+            .task {
+                // Vérification d'inactivité toutes les 10 s pour lancer l'écran de veille Netflix hors lecture vidéo
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    let delay = appState.screensaverDelaySeconds
+                    guard delay > 0,
+                          !appState.showScreensaverNow,
+                          !appState.isVideoPlayerActive,
+                          !appState.showIntroNow,
+                          !appState.showProfilePicker,
+                          appState.activeProfile != nil,
+                          scenePhase == .active else { continue }
+                    if Date().timeIntervalSince(appState.lastUserActivityAt) >= Double(delay) {
+                        await MainActor.run {
+                            withAnimation(.easeInOut(duration: 0.4)) {
+                                appState.showScreensaverNow = true
+                            }
+                        }
+                    }
+                }
+            }
             .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
             .preferredColorScheme(.dark)
             .environment(\.locale, Locale(identifier: "fr_FR"))

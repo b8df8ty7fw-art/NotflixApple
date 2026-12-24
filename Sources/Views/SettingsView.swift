@@ -657,6 +657,24 @@ struct SettingsView: View {
                 appState.saveAccessibilitySettings()
             }
         }
+
+        Section("Écran de veille cinéma (style Netflix)") {
+            Picker("Déclenchement après inactivité", selection: $appState.screensaverDelaySeconds) {
+                Text("1 minute").tag(60)
+                Text("2 minutes (recommandé)").tag(120)
+                Text("5 minutes").tag(300)
+                Text("Désactivé").tag(0)
+            }
+            .onChange(of: appState.screensaverDelaySeconds) { _, _ in
+                appState.saveAccessibilitySettings()
+            }
+
+            Button {
+                appState.showScreensaverNow = true
+            } label: {
+                Label("Lancer l'écran de veille maintenant", systemImage: "sparkles.tv")
+            }
+        }
     }
 
     // 3) ACCESSIBILITÉ & VOICEOVER

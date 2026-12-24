@@ -144,7 +144,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val dsFactory = OkHttpDataSource.Factory(StremioClient.http)
-            .setUserAgent("Pinceflix-Android/3.25.0")
+            .setUserAgent("Pinceflix-Android/3.26.0")
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -1264,7 +1264,20 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         )
                         PinceflixFocusButton(
                             text = "🏠 Revenir à l'accueil",
-                            onClick = { persistProgressNow(); appState.returnToHome() }
+                            onClick = {
+                                val nextEp = nextEpisode
+                                if (nextEp != null) {
+                                    val curEp = request.allEpisodes.firstOrNull { it.id == activeEpisodeId }
+                                    if (curEp != null) {
+                                        appState.markEpisodeWatched(request.preview, curEp, request.allEpisodes, request.canonicalContentId)
+                                    } else {
+                                        appState.queueNextEpisodeInContinueWatching(request.preview, nextEp, request.canonicalContentId)
+                                    }
+                                } else {
+                                    persistProgressNow()
+                                }
+                                appState.returnToHome()
+                            }
                         )
                     }
                     if (!isEpisodeEndedFullScreen) {

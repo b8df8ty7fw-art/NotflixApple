@@ -732,29 +732,36 @@ final class NuvioSyncService {
     }
 
     func pushWatchProgress(profileIndex: Int, progress: WatchProgress) async throws {
-        let parsed = parseSeasonEpisode(from: progress.episodeId)
-        let key: String
-        if let s = parsed.season, let e = parsed.episode {
-            key = "\(progress.item.id)_s\(s)e\(e)"
-        } else {
-            key = progress.item.id
+        try await pushWatchProgressBatch(profileIndex: profileIndex, progresses: [progress])
+    }
+
+    func pushWatchProgressBatch(profileIndex: Int, progresses: [WatchProgress]) async throws {
+        guard !progresses.isEmpty else { return }
+        let records: [NuvioWatchProgressRecord] = progresses.map { progress in
+            let parsed = parseSeasonEpisode(from: progress.episodeId)
+            let key: String
+            if let s = parsed.season, let e = parsed.episode {
+                key = "\(progress.item.id)_s\(s)e\(e)"
+            } else {
+                key = progress.item.id
+            }
+            return NuvioWatchProgressRecord(
+                contentId: progress.item.id,
+                contentType: progress.item.type,
+                videoId: progress.episodeId ?? progress.item.id,
+                season: parsed.season,
+                episode: parsed.episode,
+                position: Int64((progress.positionSeconds * 1000.0).rounded()),
+                duration: Int64((progress.durationSeconds * 1000.0).rounded()),
+                lastWatched: Int64((progress.updatedAt.timeIntervalSince1970 * 1000.0).rounded()),
+                progressKey: key
+            )
         }
-        let record = NuvioWatchProgressRecord(
-            contentId: progress.item.id,
-            contentType: progress.item.type,
-            videoId: progress.episodeId ?? progress.item.id,
-            season: parsed.season,
-            episode: parsed.episode,
-            position: Int64((progress.positionSeconds * 1000.0).rounded()),
-            duration: Int64((progress.durationSeconds * 1000.0).rounded()),
-            lastWatched: Int64((progress.updatedAt.timeIntervalSince1970 * 1000.0).rounded()),
-            progressKey: key
-        )
         struct PushPayload: Encodable {
             let p_profile_id: Int
             let p_entries: [NuvioWatchProgressRecord]
         }
-        let body = try JSONEncoder().encode(PushPayload(p_profile_id: profileIndex, p_entries: [record]))
+        let body = try JSONEncoder().encode(PushPayload(p_profile_id: profileIndex, p_entries: records))
         try await callRPCVoid("sync_push_watch_progress", bodyData: body)
     }
 

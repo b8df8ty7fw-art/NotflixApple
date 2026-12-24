@@ -191,10 +191,11 @@ data class WatchProgress(
     val episodeTitle: String? = null,
     val positionSeconds: Double,
     val durationSeconds: Double,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isUpNext: Boolean = false
 ) {
     val progressFraction: Double
-        get() = if (durationSeconds > 1.0) (positionSeconds / durationSeconds).coerceIn(0.0, 1.0) else 0.0
+        get() = if (isUpNext) 0.04 else if (durationSeconds > 1.0) (positionSeconds / durationSeconds).coerceIn(0.0, 1.0) else 0.0
 }
 
 data class RatedContentEntry(

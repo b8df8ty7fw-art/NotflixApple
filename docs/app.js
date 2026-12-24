@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.25.0";
+  const APP_VERSION = "3.26.0";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -671,7 +671,7 @@
 
   function renderContinueWatchingRow() {
     const active = deduplicateWebHistory(
-      state.history.filter(h => h.duration > 30 && h.position >= 15 && (h.position / h.duration) < 0.94)
+      state.history.filter(h => h.isUpNext || (h.duration > 30 && h.position >= 15 && (h.position / h.duration) < 0.94))
     ).filter(h => !(looksLikeRawMediaId(h.item?.name) && !h.item?.poster));
     if (!active.length) return null;
     const block = document.createElement("div");
@@ -680,7 +680,7 @@
     block.innerHTML = `<h3 class="row-title">Reprendre la lecture</h3><div class="row-scroll"></div>`;
     const scroller = block.querySelector(".row-scroll");
     active.forEach(entry => {
-      const frac = Math.min(Math.max(entry.position / entry.duration, 0.05), 1);
+      const frac = entry.isUpNext ? 0.04 : Math.min(Math.max(entry.position / entry.duration, 0.05), 1);
       scroller.appendChild(createPosterCard(entry.item, {
         progress: frac,
         subnote: entry.episodeTitle || `Reprise à ${formatShortTime(entry.position)}`,
@@ -4687,7 +4687,36 @@
     nextEpCard?.classList.add("hidden");
     btnNextEpisode.click();
   });
-  document.getElementById("btn-next-ep-home")?.addEventListener("click", () => returnToHomeWeb());
+  function queueNextEpisodeWebIfAvailable() {
+    if (!state.currentPreview || !state.currentEpisodes?.length || !state.currentEpisodeId) return;
+    const idx = state.currentEpisodes.findIndex(e => e.id === state.currentEpisodeId);
+    if (idx < 0 || idx + 1 >= state.currentEpisodes.length) return;
+    const nextEp = state.currentEpisodes[idx + 1];
+    const rawStreamId = state.currentDetail?.streamLookupId || state.currentPreview.streamLookupId || state.currentPreview.imdb_id || "";
+    const canonId = String(rawStreamId).startsWith("tt") ? rawStreamId : state.currentPreview.id;
+    const s = nextEp.season ?? 1, e = nextEp.episode ?? 1;
+    const epId = canonId.startsWith("tt") ? `${canonId}:${s}:${e}` : nextEp.id;
+    const epLabel = `À suivre • S${String(s).padStart(2, "0")}E${String(e).padStart(2, "0")}`;
+    const canonItem = (canonId !== state.currentPreview.id) ? Object.assign({}, state.currentPreview, { id: canonId }) : state.currentPreview;
+    const entry = {
+      key: `${canonItem.type}:${canonItem.id}`,
+      item: canonItem,
+      episodeId: epId,
+      episodeTitle: epLabel,
+      position: 16,
+      duration: 1800,
+      updatedAt: Date.now(),
+      isUpNext: true
+    };
+    state.history = deduplicateWebHistory([entry, ...state.history]).slice(0, 25);
+    saveState();
+    nuvioPushProgress(entry).catch(() => {});
+  }
+
+  document.getElementById("btn-next-ep-home")?.addEventListener("click", () => {
+    queueNextEpisodeWebIfAvailable();
+    returnToHomeWeb();
+  });
   document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
     cancelWebNextEpCountdown();
     webEndDismissed = true;
@@ -4701,8 +4730,77 @@
   document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
   document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
   videoEl.addEventListener("ended", () => {
+    queueNextEpisodeWebIfAvailable();
     evaluateWebSkipAndEndOverlays(realDuration(), Math.max(realDuration(), 180), true);
   });
+
+  // Écran de veille cinéma style Netflix (Web App : fonds HD + logos officiels Metahub après 2 min d'inactivité hors lecture)
+  let lastWebActivity = Date.now();
+  let webScreensaverEl = null;
+  let webScreensaverTimer = null;
+  const resetWebActivity = () => { lastWebActivity = Date.now(); };
+  ["mousemove", "keydown", "touchstart", "click", "scroll"].forEach(ev => window.addEventListener(ev, resetWebActivity, { passive: true }));
+
+  function closeWebScreensaver() {
+    clearInterval(webScreensaverTimer);
+    webScreensaverTimer = null;
+    if (webScreensaverEl) { webScreensaverEl.remove(); webScreensaverEl = null; }
+    resetWebActivity();
+  }
+
+  function openWebScreensaver() {
+    if (webScreensaverEl || !playerOverlay.classList.contains("hidden") || !state.allCatalogItems?.length) return;
+    const pool = [];
+    const seen = new Set();
+    const addSlide = (it, badge) => {
+      if (!it || !it.id) return;
+      const k = `${it.type}:${it.id}`;
+      if (seen.has(k) || !(it.background || it.poster)) return;
+      seen.add(k);
+      pool.push({ item: it, badge, logo: String(it.id).startsWith("tt") ? `https://images.metahub.space/logo/medium/${it.id}/img` : null });
+    };
+    (state.allCatalogItems || []).slice(0, 20).forEach(it => addSlide(it, it.type === "movie" ? "DERNIÈRE SORTIE • FILM" : "DERNIÈRE SORTIE • SÉRIE"));
+    if (!pool.length) return;
+
+    let idx = 0;
+    const ov = document.createElement("div");
+    ov.style.cssText = "position:fixed;inset:0;z-index:9999;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:40px;background-size:cover;background-position:center;transition:background-image .8s ease;";
+    ov.innerHTML = `<div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.45),rgba(0,0,0,.15) 40%,rgba(0,0,0,.92));pointer-events:none;"></div>
+      <div style="position:relative;z-index:2;max-width:720px;display:flex;flex-direction:column;gap:12px;">
+        <span id="ss-badge" style="align-self:flex-start;background:#e50914;padding:4px 12px;border-radius:999px;font-size:11px;font-weight:900;letter-spacing:1.4px;"></span>
+        <div id="ss-logo-wrap"></div>
+        <p id="ss-desc" style="margin:0;color:rgba(255,255,255,.82);font-size:14px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"></p>
+        <div style="display:flex;gap:12px;margin-top:6px;">
+          <button id="ss-open" class="btn-primary" type="button">▶ Voir la fiche</button>
+          <button id="ss-close" class="btn-secondary" type="button">Quitter la veille</button>
+        </div>
+      </div>`;
+    document.body.appendChild(ov);
+    webScreensaverEl = ov;
+
+    const renderSlide = () => {
+      const s = pool[idx % pool.length];
+      ov.style.backgroundImage = `url("${s.item.background || s.item.poster}")`;
+      ov.querySelector("#ss-badge").textContent = s.badge;
+      const lw = ov.querySelector("#ss-logo-wrap");
+      if (s.logo) {
+        lw.innerHTML = `<img src="${s.logo}" alt="${escapeHtml(s.item.name)}" style="max-height:110px;max-width:360px;object-fit:contain;filter:drop-shadow(0 4px 14px rgba(0,0,0,.9));" onerror="this.outerHTML='<h1 style=margin:0;font-size:38px;font-weight:900>${escapeHtml(s.item.name)}</h1>'">`;
+      } else {
+        lw.innerHTML = `<h1 style="margin:0;font-size:38px;font-weight:900;">${escapeHtml(s.item.name)}</h1>`;
+      }
+      ov.querySelector("#ss-desc").textContent = s.item.description || "";
+      ov.querySelector("#ss-open").onclick = (ev) => { ev.stopPropagation(); closeWebScreensaver(); openDetail(s.item); };
+    };
+    renderSlide();
+    ov.querySelector("#ss-close").onclick = (ev) => { ev.stopPropagation(); closeWebScreensaver(); };
+    ov.addEventListener("click", closeWebScreensaver);
+    webScreensaverTimer = setInterval(() => { idx = (idx + 1) % pool.length; renderSlide(); }, 10000);
+  }
+  setInterval(() => {
+    if (!webScreensaverEl && playerOverlay.classList.contains("hidden") && !document.getElementById("app-shell")?.classList.contains("hidden")) {
+      if (Date.now() - lastWebActivity >= 120000) openWebScreensaver();
+    }
+  }, 15000);
 
   applySubtitleBannerSize();
   updateVoiceOverSeekButtons();
