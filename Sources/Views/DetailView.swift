@@ -675,7 +675,7 @@ struct DetailView: View {
         let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
         let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
         let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
-        let canonId = detail?.streamLookupId ?? preview.id
+        let canonId = detail?.imdb_id ?? detail?.id ?? preview.id
         let isWatched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonId)
 
         Button {
@@ -757,7 +757,7 @@ struct DetailView: View {
 
     @ViewBuilder
     private func episodeContextMenu(_ ep: VideoEpisode) -> some View {
-        let canonId = detail?.streamLookupId ?? preview.id
+        let canonId = detail?.imdb_id ?? detail?.id ?? preview.id
         let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonId)
         Button {
             if watched {
