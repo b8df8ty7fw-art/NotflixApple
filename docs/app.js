@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.28.0";
+  const APP_VERSION = "3.28.1";
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -653,7 +653,7 @@
     const target = document.getElementById("tab-" + tab);
     if (target) target.classList.remove("hidden");
     document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-    if (tab === "settings") renderMyList();
+    if (tab === "settings" || tab === "mylist") renderMyList();
     if (tab === "random" && !document.querySelector("#random-stage .random-card")) {
       rollRandom();
     }
@@ -1219,14 +1219,30 @@
     if (removed) state.favs = state.favs.filter(f => !(f.id === item.id && f.type === item.type));
     else state.favs.unshift(item);
     saveState();
+    renderMyList();
     trackerPushWatchlist(item, removed).catch(() => {});
   }
   function renderMyList() {
     const grid = document.getElementById("mylist-grid");
     const empty = document.getElementById("mylist-empty");
-    grid.innerHTML = "";
-    empty.classList.toggle("hidden", state.favs.length > 0);
-    state.favs.forEach(item => grid.appendChild(createPosterCard(item)));
+    if (grid) {
+      grid.innerHTML = "";
+      state.favs.forEach(item => grid.appendChild(createPosterCard(item)));
+    }
+    if (empty) empty.classList.toggle("hidden", state.favs.length > 0);
+
+    const tabGrid = document.getElementById("mylist-tab-grid");
+    const tabEmpty = document.getElementById("mylist-tab-empty");
+    const tabCount = document.getElementById("mylist-tab-count");
+    if (tabGrid) {
+      tabGrid.innerHTML = "";
+      state.favs.forEach(item => tabGrid.appendChild(createPosterCard(item)));
+    }
+    if (tabEmpty) tabEmpty.classList.toggle("hidden", state.favs.length > 0);
+    if (tabCount) {
+      const n = state.favs.length;
+      tabCount.textContent = n > 0 ? `${n} titre${n > 1 ? "s" : ""}` : "";
+    }
   }
 
   // ==================== DÉTAIL, AUTO-PLAY & CHOIX DE FLUX ====================

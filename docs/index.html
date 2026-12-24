@@ -11,15 +11,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.28.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.28.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.28.0" />
-  <link rel="stylesheet" href="styles.css?v=3.28.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.28.1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.28.1" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.28.1" />
+  <link rel="stylesheet" href="styles.css?v=3.28.1" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
   <div id="vo-live" lang="fr" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.28.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.28.1" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -84,6 +84,7 @@
       <div class="brand-logo" aria-label="Pinceflix"><img class="brand-claw" src="pince-claw.png" alt="" aria-hidden="true" /><span>INCEFLIX</span></div>
       <nav class="top-nav" aria-label="Navigation principale">
         <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
+        <button class="nav-btn" data-tab="mylist" type="button">Ma liste</button>
         <button class="nav-btn" data-tab="search" type="button">Recherche</button>
         <button class="nav-btn" data-tab="random" type="button">Au hasard</button>
         <button class="nav-btn" data-tab="settings" type="button">Mon Pinceflix</button>
@@ -107,6 +108,16 @@
           <div id="hero-dots" class="hero-dots" role="tablist" aria-label="Sélectionner une sortie"></div>
         </div>
         <div id="home-rows" class="rows-container"></div>
+      </section>
+
+      <!-- ONGLET MA LISTE -->
+      <section id="tab-mylist" class="tab-panel hidden">
+        <div class="mylist-header">
+          <h2 class="section-heading" style="margin:0">Ma liste</h2>
+          <span id="mylist-tab-count" class="status-text" style="padding:0"></span>
+        </div>
+        <div id="mylist-tab-empty" class="status-text" style="padding:24px 16px">Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.</div>
+        <div id="mylist-tab-grid" class="poster-grid"></div>
       </section>
 
       <!-- ONGLET RECHERCHE -->
@@ -148,7 +159,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.28.0</span>
+            <span class="settings-ver-badge">v3.28.1</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -356,7 +367,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.28.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.28.1</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -374,11 +385,15 @@
       </section>
     </main>
 
-    <!-- BARRE DE NAVIGATION BASSE ÉPURÉE STYLE NETFLIX (4 ONGLETS UTILES) -->
+    <!-- BARRE DE NAVIGATION BASSE ÉPURÉE STYLE NETFLIX (5 ONGLETS UTILES) -->
     <nav class="bottom-nav" aria-label="Navigation mobile">
       <button class="nav-btn active" data-tab="home" type="button">
         <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
         <span>Accueil</span>
+      </button>
+      <button class="nav-btn" data-tab="mylist" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        <span>Ma liste</span>
       </button>
       <button class="nav-btn" data-tab="search" type="button">
         <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -587,6 +602,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.28.0"></script>
+  <script src="app.js?v=3.28.1"></script>
 </body>
 </html>

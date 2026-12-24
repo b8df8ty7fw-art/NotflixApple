@@ -1,8 +1,8 @@
 {
-  "version": "3.28.0",
-  "build": 65,
-  "releaseDate": "2026-12-23",
-  "notes": "v3.28.0 : Maintenir OK / appui long unifié partout (Apple TV, Android TV/Chromecast, iOS, Web App) pour marquer Épisode, Épisodes précédents, Saison, Série ou Film comme Déjà vu + Web App 100 % Cloud 24h/24.",
+  "version": "3.28.1",
+  "build": 66,
+  "releaseDate": "2026-12-24",
+  "notes": "v3.28.1 : Ajout de l'onglet dédié « Ma liste » dans la barre de navigation (haut & mobile) de la Web App, aligné sur Apple TV, iOS/iPadOS/macOS et Android/Android TV.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
