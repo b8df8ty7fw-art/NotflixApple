@@ -478,111 +478,7 @@ struct DetailView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(alignment: .top, spacing: 28) {
                                     ForEach(seasonVideos) { ep in
-                                        let fr = ep.episode.flatMap { frenchEpisodes[$0] }
-                                        let epNum = ep.episode ?? 0
-                                        let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
-                                        let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
-                                        let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
-
-                                        Button {
-                                            selectedEpisodeId = ep.id
-                                            Task {
-                                                await loadStreamsAndSubtitles(
-                                                    for: ep.id,
-                                                    season: ep.season,
-                                                    episode: ep.episode,
-                                                    autoPlay: appState.autoPlayFirstStream
-                                                )
-                                            }
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 10) {
-                                                ZStack {
-                                                    CachedAsyncImage(urlString: thumb) {
-                                                        Rectangle().fill(Color.white.opacity(0.1))
-                                                    }
-                                                    .frame(width: 340, height: 192)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                                                    Image(systemName: "play.fill")
-                                                        .font(.title3.bold())
-                                                        .foregroundStyle(.white)
-                                                        .frame(width: 52, height: 52)
-                                                        .background(Color.black.opacity(0.65))
-                                                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-                                                        .clipShape(Circle())
-
-                                                    if appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: detail?.streamLookupId ?? preview.id) {
-                                                        VStack {
-                                                            HStack {
-                                                                Spacer()
-                                                                Label("Vu", systemImage: "checkmark.circle.fill")
-                                                                    .font(.caption2.bold())
-                                                                    .padding(.horizontal, 10)
-                                                                    .padding(.vertical, 5)
-                                                                    .background(Color.green.opacity(0.88))
-                                                                    .foregroundStyle(.white)
-                                                                    .clipShape(Capsule())
-                                                                    .padding(10)
-                                                            }
-                                                            Spacer()
-                                                        }
-                                                    }
-                                                }
-
-                                                HStack {
-                                                    Text("\(epNum). \(epTitle)")
-                                                        .font(.headline)
-                                                        .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
-                                                        .lineLimit(1)
-                                                    Spacer()
-                                                    if let rt = fr?.runtime, rt > 0 {
-                                                        Text("\(rt) min")
-                                                            .font(.caption)
-                                                            .foregroundStyle(.secondary)
-                                                    }
-                                                }
-
-                                                if let overview = epOverview, !overview.isEmpty {
-                                                    Text(overview)
-                                                        .font(.caption)
-                                                        .foregroundStyle(.secondary)
-                                                        .lineLimit(2)
-                                                }
-                                            }
-                                            .frame(width: 340, alignment: .leading)
-                                        }
-                                        #if os(tvOS)
-                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
-                                        #else
-                                        .buttonStyle(.plain)
-                                        #endif
-                                        .contextMenu {
-                                            let canonId = detail?.streamLookupId ?? preview.id
-                                            let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonId)
-                                            Button {
-                                                if watched {
-                                                    appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonId)
-                                                } else {
-                                                    appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
-                                                }
-                                            } label: {
-                                                Label(watched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: watched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
-                                            }
-
-                                            Button {
-                                                appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
-                                            } label: {
-                                                Label("Marquer tous les épisodes précédents comme vus", systemImage: "checklist")
-                                            }
-
-                                            if let sNum = ep.season {
-                                                Button {
-                                                    appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
-                                                } label: {
-                                                    Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
-                                                }
-                                            }
-                                        }
+                                        tvEpisodeCard(ep)
                                     }
                                 }
                                 .padding(.horizontal, 42)
@@ -770,6 +666,122 @@ struct DetailView: View {
         #else
         return 74
         #endif
+    }
+
+    @ViewBuilder
+    private func tvEpisodeCard(_ ep: VideoEpisode) -> some View {
+        let fr = ep.episode.flatMap { frenchEpisodes[$0] }
+        let epNum = ep.episode ?? 0
+        let epTitle = fr?.name ?? ep.title ?? ep.name ?? "Épisode \(epNum)"
+        let epOverview = (fr?.overview?.isEmpty == false ? fr?.overview : nil) ?? ep.overview
+        let thumb = fr?.stillURL ?? ep.thumbnail ?? detail?.background ?? preview.background
+        let canonId = detail?.streamLookupId ?? preview.id
+        let isWatched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonId)
+
+        Button {
+            selectedEpisodeId = ep.id
+            Task {
+                await loadStreamsAndSubtitles(
+                    for: ep.id,
+                    season: ep.season,
+                    episode: ep.episode,
+                    autoPlay: appState.autoPlayFirstStream
+                )
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
+                    CachedAsyncImage(urlString: thumb) {
+                        Rectangle().fill(Color.white.opacity(0.1))
+                    }
+                    .frame(width: 340, height: 192)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    Image(systemName: "play.fill")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(Color.black.opacity(0.65))
+                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+                        .clipShape(Circle())
+
+                    if isWatched {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                Label("Vu", systemImage: "checkmark.circle.fill")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.green.opacity(0.88))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                                    .padding(10)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("\(epNum). \(epTitle)")
+                        .font(.headline)
+                        .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
+                        .lineLimit(1)
+                    Spacer()
+                    if let rt = fr?.runtime, rt > 0 {
+                        Text("\(rt) min")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let overview = epOverview, !overview.isEmpty {
+                    Text(overview)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            .frame(width: 340, alignment: .leading)
+        }
+        #if os(tvOS)
+        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .contextMenu {
+            episodeContextMenu(ep)
+        }
+    }
+
+    @ViewBuilder
+    private func episodeContextMenu(_ ep: VideoEpisode) -> some View {
+        let canonId = detail?.streamLookupId ?? preview.id
+        let watched = appState.isEpisodeWatched(item: preview, season: ep.season, episode: ep.episode, canonicalId: canonId)
+        Button {
+            if watched {
+                appState.unmarkEpisodeWatched(item: preview, episode: ep, canonicalContentId: canonId)
+            } else {
+                appState.markEpisodeWatched(item: preview, episode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+            }
+        } label: {
+            Label(watched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: watched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+        }
+
+        Button {
+            appState.markEpisodesThroughWatched(item: preview, targetEpisode: ep, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+        } label: {
+            Label("Marquer tous les épisodes précédents comme vus", systemImage: "checklist")
+        }
+
+        if let sNum = ep.season {
+            Button {
+                appState.markSeasonWatched(item: preview, season: sNum, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+            } label: {
+                Label("Marquer toute la saison \(sNum) comme vue", systemImage: "checkmark.seal.fill")
+            }
+        }
     }
 
     private func loadFrenchSeason(_ season: Int) async {
