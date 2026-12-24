@@ -1132,36 +1132,36 @@ struct PlayerScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if isPlayerTV {
-                    HStack(alignment: .top, spacing: 36) {
-                        ScrollView {
-                            avAudioColumn
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 10)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .focusSection()
-
-                        ScrollView {
-                            avSubtitlesColumn
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 10)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .focusSection()
-                    }
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 32)
-                } else {
+                #if os(tvOS)
+                HStack(alignment: .top, spacing: 36) {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            avAudioColumn
-                            avSubtitlesColumn
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 28)
+                        avAudioColumn
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 10)
                     }
+                    .frame(maxWidth: .infinity)
+                    .focusSection()
+
+                    ScrollView {
+                        avSubtitlesColumn
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 10)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .focusSection()
                 }
+                .padding(.horizontal, 40)
+                .padding(.bottom, 32)
+                #else
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        avAudioColumn
+                        avSubtitlesColumn
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 28)
+                }
+                #endif
             }
         }
     }
