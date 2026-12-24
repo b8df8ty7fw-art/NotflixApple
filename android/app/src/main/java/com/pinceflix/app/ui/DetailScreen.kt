@@ -369,7 +369,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
 
             items(seasonEpisodes, key = { it.id }) { ep ->
                 val isSelected = ep.id == selectedEpisodeId
-                val canonId = detail?.streamLookupId ?: preview.id
+                val canonId = detail?.id ?: preview.id
                 val isWatched = appState.isEpisodeWatched(preview, ep.season, ep.episode, canonId)
                 var showWatchedMenu by remember(ep.id) { mutableStateOf(false) }
 
