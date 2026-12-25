@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.0";
+  const APP_VERSION = "3.31.1";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -1978,8 +1978,9 @@
     nfSpinner.classList.toggle("hidden", !visible);
     if (visible) {
       // Garde-fou absolu anti-chargement infini : au bout de 28s sans démarrage vidéo, on arrête le spinner proprement
+      // (NE JAMAIS afficher mkvNotice si la vidéo est déjà en train de jouer !)
       spinnerWatchdogTimer = setTimeout(() => {
-        if (!playerOverlay.classList.contains("hidden") && !nfSpinner.classList.contains("hidden") && videoEl.readyState < 2) {
+        if (!playerOverlay.classList.contains("hidden") && !nfSpinner.classList.contains("hidden") && videoEl.readyState < 2 && (videoEl.currentTime || 0) < 0.5) {
           setSpinner(false, "");
           if (state.activeStreams.length) {
             mkvNotice.classList.remove("hidden");
@@ -2362,8 +2363,23 @@
     }
     return pool.find(t => !isFrenchAudioLabel(t.label)) || null;
   }
+  function updateLangToggleButton() {
+    const btn = document.getElementById("btn-player-lang-toggle");
+    const lbl = document.getElementById("btn-player-lang-label");
+    const isVostfr = (state.activeLangMode || "vf") === "vostfr";
+    if (lbl) lbl.textContent = isVostfr ? "VOSTFR" : "VF";
+    if (btn) btn.classList.toggle("is-active", isVostfr);
+  }
+  document.getElementById("btn-player-lang-toggle")?.addEventListener("click", () => {
+    unlockSafariSpeech();
+    const nextMode = (state.activeLangMode || "vf") === "vf" ? "vostfr" : "vf";
+    applyWebLanguageMode(nextMode, true);
+    scheduleHudHide();
+  });
+
   async function applyWebLanguageMode(mode, allowStreamSwitch = true) {
     state.activeLangMode = mode;
+    updateLangToggleButton();
     const tracks = state.activeAudioTracks || [];
     const frTrack = pickBestFrenchWebAudio(tracks);
     const voTrack = pickTrueVoAudioTrack(tracks);
@@ -2648,6 +2664,7 @@
     document.getElementById("player-title").textContent = title;
     nfSubline.textContent = "";
     updateVoiceButton();
+    updateLangToggleButton();
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
     sourcesDrawer.classList.add("hidden");
     avDrawer.classList.add("hidden");
@@ -3023,15 +3040,68 @@
   let singleTapHudTimer = null;
   let seekAccumDelta = 0;
   let seekFlashTimer = null;
+  let remoteSeekDebounceTimer = null;
+  let pendingRemoteSeekTarget = null;
+
+  function seekToRealSeconds(targetReal) {
+    const totalDur = realDuration();
+    const clamped = Math.max(0, totalDur > 1 ? Math.min(totalDur - 1, targetReal) : targetReal);
+    const offset = state.hlsStartOffset || 0;
+    const localTarget = clamped - offset;
+    const localDur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+
+    if (localTarget >= 0 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
+      try { videoEl.currentTime = localTarget; } catch {}
+      nfTimeCur.textContent = formatShortTime(clamped);
+      nfSeek.value = clamped;
+      return;
+    }
+
+    // Si l'utilisateur recule AVANT le point de reprise (hlsStartOffset) ou saute hors tampon :
+    // relancer la session HLS serveur à la seconde exacte demandée (y compris 0:00 !)
+    if (getActiveGateway() && state.activeStreams.length) {
+      state.pendingResumeSeconds = 0;
+      triedCount = 0;
+      mkvNotice.classList.add("hidden");
+      nfTimeCur.textContent = formatShortTime(clamped);
+      nfSeek.value = clamped;
+      playStreamAtIndex(state.activeStreamIdx, {
+        audioIdx: state.selectedAudioIdx,
+        startSec: Math.floor(clamped),
+        isExplicitSeek: true
+      });
+    } else {
+      try { videoEl.currentTime = Math.max(0, localTarget); } catch {}
+    }
+  }
 
   function triggerDoubleTapSeek(delta) {
-    const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : Infinity;
-    videoEl.currentTime = Math.max(0, Math.min(dur, (videoEl.currentTime || 0) + delta));
     if ((delta < 0 && seekAccumDelta < 0) || (delta > 0 && seekAccumDelta > 0)) {
       seekAccumDelta += delta;
     } else {
       seekAccumDelta = delta;
     }
+    const baseReal = pendingRemoteSeekTarget != null ? pendingRemoteSeekTarget : realCurrentTime();
+    const targetReal = Math.max(0, baseReal + delta);
+    const offset = state.hlsStartOffset || 0;
+    const localTarget = targetReal - offset;
+    const localDur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+
+    if (localTarget >= 0 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
+      pendingRemoteSeekTarget = null;
+      clearTimeout(remoteSeekDebounceTimer);
+      try { videoEl.currentTime = localTarget; } catch {}
+    } else {
+      // Hors tampon (ex : retour en arrière avant le point de reprise 13:18) -> debounce 420ms pour grouper plusieurs taps rapides
+      pendingRemoteSeekTarget = targetReal;
+      clearTimeout(remoteSeekDebounceTimer);
+      remoteSeekDebounceTimer = setTimeout(() => {
+        const dest = pendingRemoteSeekTarget;
+        pendingRemoteSeekTarget = null;
+        if (dest != null) seekToRealSeconds(dest);
+      }, 420);
+    }
+
     clearTimeout(seekFlashTimer);
     const el = delta < 0 ? seekFlashLeft : seekFlashRight;
     const other = delta < 0 ? seekFlashRight : seekFlashLeft;
@@ -3097,27 +3167,27 @@
     }
   });
   btnSeekBack.addEventListener("click", () => {
-    videoEl.currentTime = Math.max(0, (videoEl.currentTime || 0) - 10);
+    seekToRealSeconds(realCurrentTime() - 10);
     scheduleHudHide();
   });
   btnSeekFwd.addEventListener("click", () => {
-    videoEl.currentTime = (videoEl.currentTime || 0) + 10;
+    seekToRealSeconds(realCurrentTime() + 10);
     scheduleHudHide();
   });
 
-  nfSeek.addEventListener("input", () => { isSeekingSlider = true; });
+  nfSeek.addEventListener("input", () => {
+    isSeekingSlider = true;
+    nfTimeCur.textContent = formatShortTime(Number(nfSeek.value));
+  });
   nfSeek.addEventListener("change", () => {
     isSeekingSlider = false;
-    const targetReal = Number(nfSeek.value);
-    const localTarget = targetReal - (state.hlsStartOffset || 0);
-    if (localTarget >= 0 && Number.isFinite(videoEl.duration) && localTarget <= videoEl.duration) {
-      videoEl.currentTime = localTarget;
-    } else if (getActiveGateway() && state.activeStreams.length) {
-      // Seek précis via HLS si on saute en dehors du tampon courant
-      triedCount = 0;
-      playStreamAtIndex(state.activeStreamIdx, { audioIdx: state.selectedAudioIdx, startSec: targetReal });
-    }
+    seekToRealSeconds(Number(nfSeek.value));
     scheduleHudHide();
+  });
+
+  videoEl.addEventListener("canplay", () => {
+    mkvNotice.classList.add("hidden");
+    setSpinner(false, "");
   });
 
   videoEl.addEventListener("loadedmetadata", () => {

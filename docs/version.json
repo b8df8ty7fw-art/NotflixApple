@@ -1,8 +1,8 @@
 {
-  "version": "3.31.0",
-  "build": 71,
+  "version": "3.31.1",
+  "build": 72,
   "releaseDate": "2026-12-25",
-  "notes": "v3.31.0 : Synchronisation Nuvio 100 % bidirectionnelle des états « Déjà vu » (épisode, épisodes précédents, saison, série, film, ajout & retrait) sur tous les appareils (Apple TV, iPhone, iPad, Android TV/Chromecast, Web App).",
+  "notes": "v3.31.1 : Bouton rapide VF/VOSTFR dans la barre du lecteur Web App + retour arrière fluide avant le point de reprise (barre de défilement & double-tap -10s) + suppression du faux message d'erreur par-dessus la vidéo + synchro Nuvio bidirectionnelle Déjà vu.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

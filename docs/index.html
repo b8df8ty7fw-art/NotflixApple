@@ -11,15 +11,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.31.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.31.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.31.0" />
-  <link rel="stylesheet" href="styles.css?v=3.31.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.31.1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.31.1" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.31.1" />
+  <link rel="stylesheet" href="styles.css?v=3.31.1" />
 </head>
 <body>
   <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
   <div id="vo-live" lang="fr" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.31.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.31.1" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -159,7 +159,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.31.0</span>
+            <span class="settings-ver-badge">v3.31.1</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -367,7 +367,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.31.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.31.1</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -484,6 +484,10 @@
             <span id="nf-time-dur" class="nf-time">0:00</span>
           </div>
           <div class="nf-actions-row">
+            <button id="btn-player-lang-toggle" class="nf-action-btn" type="button" aria-label="Basculer entre VF et VOSTFR">
+              <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>
+              <span id="btn-player-lang-label">VF</span>
+            </button>
             <button id="btn-player-voice-toggle" class="nf-action-btn" type="button" aria-label="Activer ou couper la lecture vocale des sous-titres sur ce profil">
               <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
               <span id="btn-player-voice-label">Voix ST : ON</span>
@@ -602,6 +606,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.31.0"></script>
+  <script src="app.js?v=3.31.1"></script>
 </body>
 </html>
