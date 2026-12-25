@@ -5,9 +5,9 @@ struct FavoritesView: View {
 
     private var columns: [GridItem] {
         #if os(tvOS)
-        return [GridItem(.adaptive(minimum: 220), spacing: 30)]
+        return [GridItem(.adaptive(minimum: appState.posterCardSize.tvWidth), spacing: 26)]
         #else
-        return [GridItem(.adaptive(minimum: 124), spacing: 14)]
+        return [GridItem(.adaptive(minimum: appState.posterCardSize.iphoneWidth), spacing: 14)]
         #endif
     }
 
@@ -688,6 +688,17 @@ struct SettingsView: View {
                 appState.showScreensaverNow = true
             } label: {
                 Label("Lancer l'écran de veille maintenant", systemImage: "sparkles.tv")
+            }
+        }
+
+        Section("Taille des affiches") {
+            Picker("Format des fiches (Accueil, Recherche & Ma liste)", selection: $appState.posterCardSize) {
+                ForEach(PosterCardSize.allCases) { sz in
+                    Text(sz.label).tag(sz)
+                }
+            }
+            .onChange(of: appState.posterCardSize) { _, _ in
+                appState.saveAccessibilitySettings()
             }
         }
     }

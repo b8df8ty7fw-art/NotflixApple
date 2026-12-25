@@ -370,6 +370,29 @@ private fun CategoryDetailContent(
                         onClick = { appState.showScreensaverNow = true }
                     )
                 }
+
+                SettingsCard("Taille des affiches (Accueil, Recherche & Ma liste)") {
+                    Text(
+                        "Par défaut réglé sur Standard (format Netflix / Disney+ / Prime Video). Agrandissez ou réduisez selon votre écran.",
+                        color = Color.White.copy(alpha = 0.74f),
+                        fontSize = 12.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PosterCardSize.entries.forEach { sz ->
+                            PinceflixFocusPill(
+                                text = if (sz == PosterCardSize.STANDARD) "${sz.label} (défaut)" else sz.label,
+                                selected = appState.posterCardSize == sz,
+                                onClick = {
+                                    appState.posterCardSize = sz
+                                    appState.saveSettings()
+                                },
+                                fontSize = 14.sp,
+                                horizontalPadding = 16.dp,
+                                verticalPadding = 9.dp
+                            )
+                        }
+                    }
+                }
             }
 
             AndroidSettingsCat.ACCOUNTS -> {
@@ -601,7 +624,7 @@ private fun CategoryDetailContent(
                     if (!isTvProf && appState.favorites.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(appState.favorites, key = { it.uniqueKey }) { m ->
-                                PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                                PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
                             }
                         }
                     }

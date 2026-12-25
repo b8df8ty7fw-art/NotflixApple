@@ -1812,7 +1812,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(endSuggestions, key = { it.uniqueKey }) { sug ->
-                            PosterCard(item = sug, isTV = appState.isTV, onClick = {
+                            PosterCard(item = sug, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = {
                                 persistProgressNow()
                                 appState.activePlayback = null
                                 appState.openDetail(sug)

@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.47.0";
+  const APP_VERSION = "3.48.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -244,7 +244,8 @@
         rate: 1.0,
         subSize: "large",
         subBgOpacity: 0,
-        screensaverDelaySeconds: 300
+        screensaverDelaySeconds: 300,
+        posterCardSize: "standard"
       },
       loadJSON(STORAGE.settings, {})
     ),
@@ -6003,11 +6004,20 @@
   const setSubSize = document.getElementById("set-sub-size");
   const setSubBgOpacity = document.getElementById("set-sub-bg-opacity");
   const setScreensaverDelay = document.getElementById("set-screensaver-delay");
+  const setPosterSize = document.getElementById("set-poster-size");
   const remuxStatus = document.getElementById("remux-status");
+
+  function applyPosterCardSize() {
+    const raw = String(state.settings.posterCardSize || "standard");
+    const sz = (raw === "compact" || raw === "large") ? raw : "standard";
+    document.documentElement.dataset.posterSize = sz;
+    if (setPosterSize) setPosterSize.value = sz;
+  }
 
   setIntro.checked = state.settings.playIntro;
   setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
   if (setScreensaverDelay) setScreensaverDelay.value = String(state.settings.screensaverDelaySeconds ?? 300);
+  applyPosterCardSize();
   setAutoPlay.checked = state.settings.autoPlayFirst;
   if (setAutoNextEp) setAutoNextEp.checked = !!state.settings.autoPlayNextEpisode;
   if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
@@ -6025,6 +6035,7 @@
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
   if (setScreensaverDelay) setScreensaverDelay.addEventListener("change", () => { state.settings.screensaverDelaySeconds = Number(setScreensaverDelay.value); saveState(); resetWebActivity(); });
+  if (setPosterSize) setPosterSize.addEventListener("change", () => { state.settings.posterCardSize = setPosterSize.value; saveState(); applyPosterCardSize(); });
   document.getElementById("btn-launch-screensaver")?.addEventListener("click", () => openWebScreensaver());
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   if (setAutoNextEp) setAutoNextEp.addEventListener("change", () => { state.settings.autoPlayNextEpisode = setAutoNextEp.checked; saveState(); });

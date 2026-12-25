@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PosterCardView: View {
+    @EnvironmentObject var appState: AppState
     let item: MetaPreview
     var progress: Double? = nil
     var subtitleNote: String? = nil
@@ -82,18 +83,14 @@ struct PosterCardView: View {
 
     private var posterWidth: CGFloat {
         #if os(tvOS)
-        return 220
+        return appState.posterCardSize.tvWidth
         #else
-        return hSizeClass == .regular ? 156 : 124
+        return hSizeClass == .regular ? appState.posterCardSize.ipadWidth : appState.posterCardSize.iphoneWidth
         #endif
     }
 
     private var posterHeight: CGFloat {
-        #if os(tvOS)
-        return 330
-        #else
-        return hSizeClass == .regular ? 234 : 186
-        #endif
+        posterWidth * 1.5
     }
 }
 

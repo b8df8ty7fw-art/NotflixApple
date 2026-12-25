@@ -64,6 +64,46 @@ struct DeepLinkTarget: Identifiable {
     let autoPlay: Bool
 }
 
+enum PosterCardSize: String, CaseIterable, Identifiable {
+    case compact
+    case standard
+    case large
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .compact: return "Réduit"
+        case .standard: return "Standard (défaut)"
+        case .large: return "Grand"
+        }
+    }
+
+    var tvWidth: CGFloat {
+        switch self {
+        case .compact: return 156
+        case .standard: return 184
+        case .large: return 216
+        }
+    }
+
+    var ipadWidth: CGFloat {
+        switch self {
+        case .compact: return 118
+        case .standard: return 136
+        case .large: return 160
+        }
+    }
+
+    var iphoneWidth: CGFloat {
+        switch self {
+        case .compact: return 94
+        case .standard: return 110
+        case .large: return 130
+        }
+    }
+}
+
 struct HomeRow: Identifiable {
     let id: String
     let title: String
@@ -102,6 +142,7 @@ final class AppState: ObservableObject {
     @Published var subtitleBackgroundOpacity: Double = 0.0
     @Published var screensaverDelaySeconds: Int = 300
     @Published var showScreensaverNow: Bool = false
+    @Published var posterCardSize: PosterCardSize = .standard
     @Published var isVideoPlayerActive: Bool = false
 
     // Détection automatique de mise à jour dès l'ouverture (affichée directement sur l'Accueil)
@@ -180,6 +221,7 @@ final class AppState: ObservableObject {
     private let subScaleKey = "notflix_apple_sub_scale_v1"
     private let subBgOpacityKey = "pinceflix_sub_bg_opacity_v1"
     private let screensaverDelayKey = "pinceflix_screensaver_delay_v1"
+    private let posterCardSizeKey = "pinceflix_poster_card_size_v1"
     private let watchedEpsKey = "pinceflix_watched_eps_v1"
     private let audioDelayKey = "notflix_apple_audio_delay_ms_v1"
     private let headphoneAudioModeKey = "notflix_apple_headphone_audio_mode_v1"
@@ -731,6 +773,12 @@ final class AppState: ObservableObject {
         } else {
             screensaverDelaySeconds = 300
         }
+        if let rawPS = UserDefaults.standard.string(forKey: posterCardSizeKey),
+           let ps = PosterCardSize(rawValue: rawPS) {
+            posterCardSize = ps
+        } else {
+            posterCardSize = .standard
+        }
         if UserDefaults.standard.object(forKey: audioDelayKey) != nil {
             audioDelayMs = UserDefaults.standard.integer(forKey: audioDelayKey)
         }
@@ -759,6 +807,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
         UserDefaults.standard.set(subtitleBackgroundOpacity, forKey: subBgOpacityKey)
         UserDefaults.standard.set(screensaverDelaySeconds, forKey: screensaverDelayKey)
+        UserDefaults.standard.set(posterCardSize.rawValue, forKey: posterCardSizeKey)
         UserDefaults.standard.set(audioDelayMs, forKey: audioDelayKey)
         UserDefaults.standard.set(headphoneAudioMode.rawValue, forKey: headphoneAudioModeKey)
     }

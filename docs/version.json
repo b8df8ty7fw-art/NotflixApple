@@ -1,8 +1,8 @@
 {
-  "version": "3.47.0",
-  "build": 101,
+  "version": "3.48.0",
+  "build": 102,
   "releaseDate": "2026-12-25",
-  "notes": "v3.47.0 : Réglage du délai de l'écran de veille (Désactivé, 2, 5, 10, 15 ou 30 min — 5 min par défaut), suppression du bouton « Passer » sur l'écran de lancement, lignes de plateformes et thèmes intégrées de base sur l'Accueil (Tendances, Netflix, Prime Video, Disney+, Apple TV+, Max, Canal+, Paramount+, Action, Comédie, Sci-Fi, Thriller, Horreur, Drame, Animation, Documentaires) et retrait des lignes inutiles (« VF Coréen… »).",
+  "notes": "v3.48.0 : Tailles des affiches recalibrées au format standard des plateformes mainstream (Netflix / Disney+ / Prime Video / Apple TV+) par défaut pour une lisibilité optimale, avec réglage Réduit / Standard / Grand dans les Réglages (Android/Chromecast, Apple TV/iOS/iPadOS & Web App).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -55,16 +55,18 @@ fun FavoritesScreen(appState: AppState) {
                 )
             }
         } else {
+            val minColDp = ((if (appState.isTV) appState.posterCardSize.tvWidthDp else appState.posterCardSize.mobileWidthDp) + 6).dp
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (appState.isTV) 170.dp else 118.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 22.dp else 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (appState.isTV) 24.dp else 14.dp),
+                columns = GridCells.Adaptive(minSize = minColDp),
+                horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (appState.isTV) 20.dp else 14.dp),
                 contentPadding = PaddingValues(bottom = 48.dp)
             ) {
                 items(appState.favorites, key = { it.uniqueKey }) { item ->
                     PosterCard(
                         item = item,
                         isTV = appState.isTV,
+                        posterSize = appState.posterCardSize,
                         onClick = { appState.openDetail(item) }
                     )
                 }

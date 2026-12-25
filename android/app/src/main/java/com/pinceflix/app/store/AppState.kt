@@ -84,6 +84,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var subtitleBgOpacity by mutableFloatStateOf(0.0f)
     var screensaverDelaySeconds by mutableIntStateOf(300)
     var showScreensaverNow by mutableStateOf(false)
+    var posterCardSize by mutableStateOf(PosterCardSize.STANDARD)
     var lastUserActivityMs by mutableStateOf(System.currentTimeMillis())
     var watchedEpisodeKeys by mutableStateOf<Set<String>>(emptySet())
     var globalTmdbApiKey by mutableStateOf("")
@@ -284,6 +285,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
         subtitleBgOpacity = prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f)
         screensaverDelaySeconds = prefs.getInt("screensaver_delay_sec", 300)
+        posterCardSize = PosterCardSize.fromId(prefs.getString("poster_card_size", PosterCardSize.STANDARD.id))
         globalTmdbApiKey = prefs.getString("global_tmdb", "") ?: ""
         traktClientId = prefs.getString("trakt_cid", "") ?: ""
         traktClientSecret = prefs.getString("trakt_csec", "") ?: ""
@@ -311,6 +313,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .putFloat("sub_font_scale", subtitleFontScale)
             .putFloat("sub_bg_opacity", subtitleBgOpacity)
             .putInt("screensaver_delay_sec", screensaverDelaySeconds)
+            .putString("poster_card_size", posterCardSize.id)
             .apply()
     }
 

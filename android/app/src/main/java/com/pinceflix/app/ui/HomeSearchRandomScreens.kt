@@ -100,6 +100,7 @@ fun OfficialTitleLogo(
 fun PosterCard(
     item: MetaPreview,
     isTV: Boolean,
+    posterSize: PosterCardSize = PosterCardSize.STANDARD,
     progress: Double? = null,
     subtitleNote: String? = null,
     onClick: () -> Unit
@@ -111,8 +112,9 @@ fun PosterCard(
         animationSpec = tween(durationMillis = 85),
         label = "posterFocusScale"
     )
-    val w = if (isTV) 168.dp else 118.dp
-    val h = if (isTV) 252.dp else 177.dp
+    val baseW = if (isTV) posterSize.tvWidthDp else posterSize.mobileWidthDp
+    val w = baseW.dp
+    val h = (baseW * 3 / 2).dp
 
     Column(
         modifier = Modifier
@@ -421,6 +423,7 @@ fun HomeScreen(appState: AppState) {
                             PosterCard(
                                 item = entry.item,
                                 isTV = appState.isTV,
+                                posterSize = appState.posterCardSize,
                                 progress = entry.progressFraction,
                                 subtitleNote = entry.episodeTitle,
                                 onClick = { appState.openDetail(entry.item, entry.episodeId) }
@@ -448,7 +451,7 @@ fun HomeScreen(appState: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
                     ) {
                         items(appState.recommendedForYou, key = { it.uniqueKey }) { m ->
-                            PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
                         }
                     }
                 }
@@ -473,7 +476,7 @@ fun HomeScreen(appState: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
                     ) {
                         items(visible, key = { it.uniqueKey }) { m ->
-                            PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
                         }
                     }
                 }
@@ -534,14 +537,15 @@ fun SearchScreen(appState: AppState) {
                 Text("Tapez un titre puis validez pour lancer la recherche.", color = Color.White.copy(alpha = 0.6f))
             }
         } else {
+            val minColDp = ((if (appState.isTV) appState.posterCardSize.tvWidthDp else appState.posterCardSize.mobileWidthDp) + 6).dp
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(if (appState.isTV) 175.dp else 120.dp),
+                columns = GridCells.Adaptive(minColDp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
                 contentPadding = PaddingValues(bottom = 32.dp)
             ) {
                 items(results, key = { it.uniqueKey }) { m ->
-                    PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
+                    PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
                 }
             }
         }

@@ -277,6 +277,22 @@ data class QRLoginSession(
     val expiresAtMs: Long = System.currentTimeMillis() + 600_000L
 )
 
+enum class PosterCardSize(
+    val id: String,
+    val label: String,
+    val tvWidthDp: Int,
+    val mobileWidthDp: Int
+) {
+    COMPACT("compact", "Réduit", 104, 94),
+    STANDARD("standard", "Standard", 124, 108),
+    LARGE("large", "Grand", 148, 128);
+
+    companion object {
+        fun fromId(raw: String?): PosterCardSize =
+            entries.firstOrNull { it.id == raw } ?: STANDARD
+    }
+}
+
 data class PlaybackRequest(
     val preview: MetaPreview,
     val streams: List<StremioStream>,
