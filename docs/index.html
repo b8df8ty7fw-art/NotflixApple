@@ -11,15 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.31.2" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.31.2" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.31.2" />
-  <link rel="stylesheet" href="styles.css?v=3.31.2" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.31.3" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.31.3" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.31.3" />
+  <link rel="stylesheet" href="styles.css?v=3.31.3" />
 </head>
 <body>
-  <!-- Zone VoiceOver live pour annonces de sous-titres forcée en français -->
-  <div id="vo-live" lang="fr" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.31.2" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.31.3" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -159,7 +157,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.31.2</span>
+            <span class="settings-ver-badge">v3.31.3</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -300,8 +298,9 @@
 
             <label class="field-label" for="set-mode">Moteur de lecture vocale</label>
             <select id="set-mode" class="input">
-              <option value="voiceover">VoiceOver Apple (votre voix, ne coupe pas le son — recommandé)</option>
-              <option value="speech">Synthèse vocale Safari (secours, coupe le son sur iOS)</option>
+              <option value="auto">Automatique : VoiceOver si actif, sinon Synthèse FR (recommandé)</option>
+              <option value="voiceover">VoiceOver Apple uniquement (votre voix, ne coupe pas le son)</option>
+              <option value="speech">Synthèse vocale Safari uniquement (sans activer VoiceOver)</option>
             </select>
 
             <label class="field-label" for="set-rate">Vitesse de lecture vocale</label>
@@ -367,7 +366,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.31.2</div>
+            <div id="update-status" class="status-text">Version installée : v3.31.3</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -427,6 +426,8 @@
 
       <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; en plein écran natif, la piste WebVTT native prend le relais) -->
       <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
+      <!-- Zone VoiceOver live PLACÉE À L'INTÉRIEUR de la modale aria-modal="true" du lecteur (sinon iPadOS/iOS l'ignore !) -->
+      <div id="vo-live" lang="fr" role="status" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
 
       <!-- Feedback visuel discret double-tap gauche/droite (-10s / +10s) -->
       <div id="seek-flash-left" class="seek-flash seek-flash-left hidden" aria-hidden="true">
@@ -606,6 +607,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.31.2"></script>
+  <script src="app.js?v=3.31.3"></script>
 </body>
 </html>

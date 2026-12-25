@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.2";
+  const APP_VERSION = "3.31.3";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -188,10 +188,10 @@
     localStorage.setItem(STORAGE.settings, JSON.stringify(state.settings));
   }
 
-  // Migration v3.1 : passe sur le vrai VoiceOver Apple par défaut (votre voix, ne coupe jamais l'audio)
-  if (!state.settings.voMigratedV31) {
-    state.settings.mode = "voiceover";
-    state.settings.voMigratedV31 = true;
+  // Migration v3.31.3 : mode "auto" par défaut (VoiceOver Apple s'il est actif, sinon Synthèse FR automatique sans activer VoiceOver)
+  if (!state.settings.voMigratedV331) {
+    state.settings.mode = "auto";
+    state.settings.voMigratedV331 = true;
     saveState();
   }
 
@@ -1669,8 +1669,9 @@
         }
         bindContextOnly(card, openEpWatched);
         const launchEp = () => {
-          // Déverrouillage SYNCHRONE du <video> pour Safari iOS dans le geste tactile
+          // Déverrouillage SYNCHRONE du <video> et de la voix pour Safari iOS/iPadOS dans le geste tactile
           primeVideoForIOS();
+          unlockSafariSpeech();
           targetId = ep.id;
           state.currentEpisodeId = ep.id;
           state.currentEpisodeTitle = `S${String(ep.season ?? 1).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`;
@@ -1815,6 +1816,7 @@
         : "▶ Lecture";
       quickBtn.onclick = () => {
         primeVideoForIOS();
+        unlockSafariSpeech();
         openPlayerWithList(streams, 0, displayTitle, resumeSec);
       };
       if (!quickBtn.dataset.watchedBound) {
@@ -2012,11 +2014,12 @@
   }
 
   function unlockSafariSpeech() {
-    // Ne jamais toucher à speechSynthesis en mode VoiceOver Apple (sinon iOS coupe l'audio vidéo !)
-    if (state.settings.mode !== "speech" || voiceOverDetected) return;
+    // Ne jamais toucher à speechSynthesis quand VoiceOver Apple est actif (sinon iOS coupe l'audio vidéo !)
+    const mode = state.settings.mode || "auto";
+    if (mode === "voiceover" || voiceOverDetected) return;
     try {
       if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
         const silent = new SpeechSynthesisUtterance(" ");
         silent.volume = 0;
         silent.lang = "fr-FR";
@@ -3564,15 +3567,27 @@
   }
 
   let lastWebSpokenAt = 0;
+  function pickBestFrenchWebVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    const all = window.speechSynthesis.getVoices() || [];
+    const fr = all.filter(v => (v.lang || "").toLowerCase().startsWith("fr"));
+    if (!fr.length) return null;
+    const preferred = fr.find(v => /audrey|thomas|am[ée]lie|marie|aurelie/i.test(v.name || "") && (v.lang || "").toLowerCase().startsWith("fr-fr"))
+      || fr.find(v => (v.lang || "").toLowerCase().startsWith("fr-fr"))
+      || fr[0];
+    return preferred || null;
+  }
   function speakLine(text) {
     const cleanTxt = String(text || "").trim();
     if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
+    const mode = state.settings.mode || "auto";
+    const useVoiceOverLive = (mode === "voiceover") || (mode === "auto" && voiceOverDetected);
     const nowMs = Date.now();
-    if ((state.settings.mode === "voiceover" || voiceOverDetected) && nowMs - lastWebSpokenAt < 250) return;
+    if (useVoiceOverLive && nowMs - lastWebSpokenAt < 250) return;
     lastWebSpokenAt = nowMs;
     text = cleanTxt;
-    if (state.settings.mode === "voiceover" || voiceOverDetected) {
-      // Vrai VoiceOver Apple via aria-live : utilise VOTRE voix système sans jamais couper le son de l'anime !
+    if (useVoiceOverLive) {
+      // Vrai VoiceOver Apple via aria-live (à l'intérieur de #player-overlay) : VOTRE voix système sans jamais couper le son !
       voAnnounceToggle = !voAnnounceToggle;
       const payload = voAnnounceToggle ? text : `${text}\u200B`;
       voLive.textContent = "";
@@ -3580,13 +3595,16 @@
       return;
     }
     if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "fr-FR";
-    u.rate = Number(state.settings.rate) || 1.0;
-    const voices = window.speechSynthesis.getVoices().filter(v => (v.lang || "").toLowerCase().startsWith("fr"));
-    if (voices.length) u.voice = voices[0];
-    window.speechSynthesis.speak(u);
+    try {
+      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "fr-FR";
+      u.rate = Number(state.settings.rate) || 1.05;
+      const bestVoice = pickBestFrenchWebVoice();
+      if (bestVoice) u.voice = bestVoice;
+      window.speechSynthesis.speak(u);
+    } catch {}
   }
 
   function stopSpeech() {

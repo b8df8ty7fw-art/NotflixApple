@@ -1,8 +1,8 @@
 {
-  "version": "3.31.2",
-  "build": 73,
+  "version": "3.31.3",
+  "build": 74,
   "releaseDate": "2026-12-25",
-  "notes": "v3.31.2 : Correctif définitif du retour arrière iPad/iPhone (zéro 404 / zéro faux cadre d'erreur lors du seek) + vrai changement audio garanti VF ↔ VOSTFR (piste audio exacte muxée en dur sur Render v3.5.0, y compris sur les flux MP4 directs).",
+  "notes": "v3.31.3 : Correctif majeur lecture vocale des sous-titres sur iPad/iPhone Web App — zone VoiceOver déplacée dans le lecteur (aria-modal) + mode Automatique (lit automatiquement en français même si VoiceOver est éteint, et passe sur ton vrai VoiceOver sans coupure audio dès qu'il est activé).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
