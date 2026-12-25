@@ -1,8 +1,8 @@
 {
-  "version": "3.33.0",
-  "build": 81,
+  "version": "3.33.1",
+  "build": 82,
   "releaseDate": "2026-12-25",
-  "notes": "v3.33.0 : Refonte complète du moteur VoiceOver sous-titres Web App à l'identique de l'Apple TV (#vo-live/#vo-live-b persistants hors display:none, inertage complet de #detail-overlay aria-modal pendant la lecture, suppression des conflits aria-live/track/nfSeek, fusion des répliques ASS simultanées et horloge haute précision 120ms).",
+  "notes": "v3.33.1 : Suppression totale du trait blanc VoiceOver aux bords de l'iPad (focus parqué hors-écran + suppression aria-label global), pause/reprise 100% fiable (ticker sur play+playing, délai anti-collision 350ms, masquage HUD propre) et anneau VoiceOver 3 pistes aria-live=\"polite\" + spinner aria-hidden sans aucune coupure de phrase.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

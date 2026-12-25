@@ -25,6 +25,17 @@ html, body {
   position: absolute; width: 1px; height: 1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
 }
+.vo-focus-park {
+  position: fixed;
+  left: -200px;
+  top: -200px;
+  width: 1px;
+  height: 1px;
+  opacity: 0.001;
+  pointer-events: none;
+  outline: none !important;
+  border: 0;
+}
 .vo-announcer {
   position: fixed;
   left: -9999px;

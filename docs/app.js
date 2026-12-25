@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.33.0";
+  const APP_VERSION = "3.33.1";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -103,12 +103,14 @@
   let isSwitchingStream = false;
   let heroAutoTimer = null;
   let toastHideTimer = null;
-  let voAnnounceToggle = false;
+  let voAnnounceIdx = 0;
   let subTickerTimer = null;
   let subLoadGen = 0;
   let lastSpokenCueKey = "";
   let lastSpokenVoAt = 0;
   let lastSpokenVoText = "";
+  let resumeSpeakGateUntil = 0;
+  let waitingSpinnerTimer = null;
 
   const ICON_PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   const ICON_PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
@@ -1886,8 +1888,11 @@
   const nfTimeDur = document.getElementById("nf-time-dur");
   const mkvNotice = document.getElementById("mkv-notice");
   const subBanner = document.getElementById("subtitle-banner");
+  const voFocusPark = document.getElementById("vo-focus-park");
   const voLive = document.getElementById("vo-live");
   const voLiveB = document.getElementById("vo-live-b");
+  const voLiveC = document.getElementById("vo-live-c");
+  const voLivePool = [voLive, voLiveB, voLiveC].filter(Boolean);
   const avVoiceToggle = document.getElementById("av-voice-toggle");
   const btnNextEpisode = document.getElementById("btn-next-episode");
   const sourceStatusEl = document.getElementById("player-source-status");
@@ -2007,18 +2012,27 @@
     if (autoHide) scheduleHudHide();
   }
 
+  function parkVoiceOverFocusOffscreen() {
+    if (voFocusPark) {
+      try { voFocusPark.focus({ preventScroll: true }); return; } catch {}
+    }
+    if (document.activeElement && (nfHud.contains(document.activeElement) || document.activeElement === videoEl)) {
+      try { document.activeElement.blur(); } catch {}
+    }
+  }
+
   function hideHud(force = false) {
     clearTimeout(hudHideTimer);
     if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) return;
     if (!force && videoEl.paused) return;
+    const alreadyHidden = nfHud.classList.contains("hud-hidden");
     nfHud.classList.add("hud-hidden");
-    // Retire le HUD de l'arbre d'accessibilité + coupe le focus quand il est masqué :
-    // supprime totalement le cercle/trait blanc VoiceOver sur Play/Pause et l'écran pendant la lecture,
-    // tout en laissant #vo-live / #vo-live-b lire 100 % des sous-titres !
+    // Retire le HUD de l'arbre d'accessibilité + parque le focus sur #vo-focus-park (-200px hors-écran) :
+    // supprime à 100 % le cercle blanc Play/Pause ET le trait blanc aux extrémités de l'écran iPad !
     nfHud.setAttribute("aria-hidden", "true");
     nfHud.inert = true;
-    if (document.activeElement && (nfHud.contains(document.activeElement) || document.activeElement === videoEl)) {
-      try { document.activeElement.blur(); } catch {}
+    if (!alreadyHidden || (document.activeElement && nfHud.contains(document.activeElement))) {
+      parkVoiceOverFocusOffscreen();
     }
     playerOverlay.classList.remove("hud-visible");
   }
@@ -2236,6 +2250,7 @@
       if (subBanner.classList.contains("hidden")) subBanner.classList.remove("hidden");
     }
     if (allowSpeak && state.voiceStActive && !videoEl.paused) {
+      if (Date.now() < resumeSpeakGateUntil) return;
       const cueKey = `${Math.round(cue.start * 5)}|${cue.text}`;
       if (lastSpokenCueKey !== cueKey) {
         lastSpokenCueKey = cueKey;
@@ -3307,15 +3322,27 @@
     }, delay);
   });
 
-  // Contrôles centraux style Netflix : mise à jour visuelle instantanée + arrêt vocal immédiat sur Pause
+  // Contrôles centraux style Netflix : mise à jour visuelle instantanée + reprise fluide sans conflit VoiceOver
   btnPlayPause.addEventListener("click", () => {
     unlockSafariSpeech();
     if (videoEl.paused) {
       btnPlayPause.innerHTML = ICON_PAUSE_SVG;
+      // Laisse VoiceOver terminer le clic du bouton + masque le HUD tout de suite (avant la 1re phrase)
+      // pour éviter toute coupure 3s plus tard lors du masquage auto !
+      resumeSpeakGateUntil = Date.now() + 380;
+      lastSpokenCueKey = "";
+      lastSpokenVoText = "";
       videoEl.play().catch(() => {});
-      scheduleHudHide();
+      startSubtitleTicker();
+      clearTimeout(hudHideTimer);
+      hudHideTimer = setTimeout(() => {
+        if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
+          hideHud(true);
+        }
+      }, 140);
     } else {
       btnPlayPause.innerHTML = ICON_PLAY_SVG;
+      stopSubtitleTicker();
       stopSpeech();
       videoEl.pause();
       showHud(false);
@@ -3379,6 +3406,7 @@
   });
 
   videoEl.addEventListener("canplay", () => {
+    clearTimeout(waitingSpinnerTimer);
     isRemoteSeeking = false;
     mkvNotice.classList.add("hidden");
     setSpinner(false, "");
@@ -3397,13 +3425,16 @@
   videoEl.addEventListener("playing", () => {
     clearTimeout(playbackCheckTimer);
     clearTimeout(stallRecoveryTimer);
+    clearTimeout(waitingSpinnerTimer);
     stallRecoveries = 0;
     setSpinner(false, "");
     mkvNotice.classList.add("hidden");
     btnPlayPause.innerHTML = ICON_PAUSE_SVG;
     startSubtitleTicker();
     evaluateSubtitlesNow(true);
-    scheduleHudHide();
+    if (!nfHud.classList.contains("hud-hidden")) {
+      scheduleHudHide();
+    }
   });
   function scheduleStallRecovery() {
     clearTimeout(stallRecoveryTimer);
@@ -3428,7 +3459,13 @@
   }
   videoEl.addEventListener("waiting", () => {
     if (!playerOverlay.classList.contains("hidden")) {
-      setSpinner(true, "");
+      clearTimeout(waitingSpinnerTimer);
+      // Débounce 650ms : les micro-transitions entre segments HLS (50-200ms) ne mutent plus le DOM du tout !
+      waitingSpinnerTimer = setTimeout(() => {
+        if (!playerOverlay.classList.contains("hidden") && !videoEl.paused && videoEl.readyState < 3) {
+          setSpinner(true, "");
+        }
+      }, 650);
       scheduleStallRecovery();
     }
   });
@@ -3626,6 +3663,7 @@
     stopSubtitleTicker();
     clearTimeout(playbackCheckTimer);
     clearTimeout(hudHideTimer);
+    clearTimeout(waitingSpinnerTimer);
     clearEmbeddedSubTimers();
     subLoadGen++;
     destroyHls();
@@ -3667,6 +3705,8 @@
   });
 
   videoEl.addEventListener("play", () => {
+    btnPlayPause.innerHTML = ICON_PAUSE_SVG;
+    startSubtitleTicker();
     trackerScrobble("start", realCurrentTime(), realDuration()).catch(() => {});
   });
 
@@ -3732,13 +3772,13 @@
 
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
-      // Moteur VoiceOver Apple identique à l'Apple TV (UIAccessibility.post .announcement queueAnnouncement:false) :
-      // - 2 régions aria-live="assertive" persistantes à la racine de <body> (jamais dans display:none ni aria-modal)
-      // - 1 seule mutation atomique directe sur la région active (JAMAIS de vidage textContent="" qui coupe la phrase !)
-      // - Zéro autre aria-live actif pendant la lecture (avLiveStatus & nfToast silencieux)
-      voAnnounceToggle = !voAnnounceToggle;
-      const target = (voAnnounceToggle ? voLive : voLiveB) || voLive || voLiveB;
-      if (!target) return;
+      // Anneau VoiceOver 3 pistes persistantes en aria-live="polite" à la racine de <body> :
+      // - Ne coupe JAMAIS la phrase en cours quand la suivante arrive 0,5s plus tôt (contrairement à assertive)
+      // - Chaque piste utilisée reste intacte le temps que VoiceOver finisse de la lire (zéro mutation sur le nœud actif)
+      // - Zéro vidage textContent="" pendant la lecture, zéro conflit aria-modal / avLiveStatus / spinner
+      if (!voLivePool.length) return;
+      voAnnounceIdx = (voAnnounceIdx + 1) % voLivePool.length;
+      const target = voLivePool[voAnnounceIdx];
       const payload = (target.textContent === cleanTxt) ? `${cleanTxt}\u200B` : cleanTxt;
       target.textContent = payload;
       return;

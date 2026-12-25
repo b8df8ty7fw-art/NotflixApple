@@ -11,16 +11,19 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.33.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.33.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.33.0" />
-  <link rel="stylesheet" href="styles.css?v=3.33.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.33.1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.33.1" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.33.1" />
+  <link rel="stylesheet" href="styles.css?v=3.33.1" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.33.0" preload="auto"></audio>
-  <!-- Moteur VoiceOver Apple persistant (toujours monté à la racine hors display:none et hors aria-modal) -->
-  <div id="vo-live" lang="fr" class="vo-announcer" aria-live="assertive" aria-atomic="true"></div>
-  <div id="vo-live-b" lang="fr" class="vo-announcer" aria-live="assertive" aria-atomic="true"></div>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.33.1" preload="auto"></audio>
+  <!-- Ancre de focus silencieuse hors-écran : empêche VoiceOver de dessiner le trait blanc autour de l'écran iPad -->
+  <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
+  <!-- Moteur VoiceOver Apple 3 pistes persistantes en aria-live="polite" (zéro coupure de phrase, jamais dans display:none ni aria-modal) -->
+  <div id="vo-live" lang="fr" class="vo-announcer" aria-live="polite" aria-atomic="true"></div>
+  <div id="vo-live-b" lang="fr" class="vo-announcer" aria-live="polite" aria-atomic="true"></div>
+  <div id="vo-live-c" lang="fr" class="vo-announcer" aria-live="polite" aria-atomic="true"></div>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -160,7 +163,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.33.0</span>
+            <span class="settings-ver-badge">v3.33.1</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -368,7 +371,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.33.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.33.1</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -421,8 +424,8 @@
     </div>
   </div>
 
-  <!-- LECTEUR VIDÉO PLEIN ÉCRAN STYLE NETFLIX + PLEIN ÉCRAN NATIF APPLE + AUDIO/ST/VOICEOVER -->
-  <div id="player-overlay" class="player-overlay hidden" aria-label="Lecteur vidéo">
+  <!-- LECTEUR VIDÉO PLEIN ÉCRAN STYLE NETFLIX (sans aria-label global -> zéro trait blanc VoiceOver autour de l'écran iPad) -->
+  <div id="player-overlay" class="player-overlay hidden">
     <div class="player-stage" id="player-stage">
       <video id="video-el" playsinline webkit-playsinline preload="auto" aria-hidden="true" tabindex="-1"></video>
 
@@ -442,8 +445,8 @@
       <!-- Toast visuel discret (aria-hidden pour ne jamais couper la lecture VoiceOver des sous-titres) -->
       <div id="nf-toast" class="nf-toast hidden" aria-hidden="true"></div>
 
-      <!-- Indicateur de chargement épuré style Netflix (sans texte technique) -->
-      <div id="nf-spinner" class="nf-spinner hidden" aria-label="Chargement en cours">
+      <!-- Indicateur de chargement purement visuel (aria-hidden pour ne jamais couper VoiceOver lors d'un micro-buffer HLS) -->
+      <div id="nf-spinner" class="nf-spinner hidden" aria-hidden="true">
         <div class="nf-ring"></div>
         <span id="player-source-status" class="sr-only"></span>
       </div>
@@ -607,6 +610,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.33.0"></script>
+  <script src="app.js?v=3.33.1"></script>
 </body>
 </html>
