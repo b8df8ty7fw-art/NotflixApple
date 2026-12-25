@@ -8,6 +8,7 @@ import android.widget.TextView
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -187,13 +189,26 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     val replayFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val forwardFocus = remember { FocusRequester() }
+    val timelineFocus = remember { FocusRequester() }
     val langBtnFocus = remember { FocusRequester() }
+    val adBtnFocus = remember { FocusRequester() }
+    val voiceBtnFocus = remember { FocusRequester() }
+    val avBtnFocus = remember { FocusRequester() }
+    val nextBtnFocus = remember { FocusRequester() }
+    val sourcesBtnFocus = remember { FocusRequester() }
     val hiddenPlayerFocus = remember { FocusRequester() }
     val nextEpFocus = remember { FocusRequester() }
+    val endSuggestionsFocus = remember { FocusRequester() }
     val audioSubModalFocus = remember { FocusRequester() }
     val sourcesModalFocus = remember { FocusRequester() }
     val skipBtnFocus = remember { FocusRequester() }
     var lastBackHandledMs by remember { mutableLongStateOf(0L) }
+    var ignoreNextCenterUp by remember { mutableStateOf(false) }
+    var hudInitialFocusTarget by remember { mutableStateOf("play") }
+    var avModalTab by remember { mutableIntStateOf(0) } // 0 = Audio & AD, 1 = Sous-titres, 2 = Voix HD & Vitesse
+    var isTimelineFocused by remember { mutableStateOf(false) }
+    var lastTimelineSeekMs by remember { mutableLongStateOf(0L) }
+    var timelineSeekBurst by remember { mutableIntStateOf(0) }
 
     val exoPlayer = remember {
         // Libérer la RAM du cache d'affiches avant d'ouvrir le décodeur 4K (crucial sur Chromecast 4K / Thomson 2 Go RAM !)
@@ -913,8 +928,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 persistProgressNow()
             }
 
-            // Masquage automatique HUD après 6,5 s d'inactivité (laisse largement le temps de naviguer à la télécommande)
-            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 6500L) {
+            // Masquage automatique HUD après 7,5 s d'inactivité (réinitialisé à chaque mouvement D-Pad !)
+            if (showControls && exoPlayer.isPlaying && !showSourcesModal && !showAudioSubModal && !showNextEpOverlay && !showEndSuggestions && now - lastInteractionMs >= 7500L) {
                 showControls = false
             }
 
@@ -965,20 +980,33 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
     // Focus télécommande GARANTI dès l'ouverture ou fermeture du HUD et des modales (bulle blanche mobile immédiate !)
     LaunchedEffect(showControls, showAudioSubModal, showSourcesModal, showNextEpOverlay, showEndSuggestions) {
-        if (showControls && !showAudioSubModal && !showSourcesModal && !showNextEpOverlay && !showEndSuggestions) {
+        if (showAudioSubModal) {
+            delay(80)
+            try { audioSubModalFocus.requestFocus() } catch (_: Exception) {}
+        } else if (showSourcesModal) {
+            delay(80)
+            try { sourcesModalFocus.requestFocus() } catch (_: Exception) {}
+        } else if (showEndSuggestions) {
+            delay(80)
+            try { endSuggestionsFocus.requestFocus() } catch (_: Exception) {}
+        } else if (showControls && !showNextEpOverlay) {
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             val d = exoPlayer.duration
             if (d > 0L) durationMs = d
-            delay(70)
-            try { playFocus.requestFocus() } catch (_: Exception) {}
-        } else if (showAudioSubModal) {
-            delay(70)
-            try { audioSubModalFocus.requestFocus() } catch (_: Exception) {}
-        } else if (showSourcesModal) {
-            delay(70)
-            try { sourcesModalFocus.requestFocus() } catch (_: Exception) {}
-        } else if (!showControls && !showNextEpOverlay && !showEndSuggestions && activeSkipSegment == null) {
-            delay(70)
+            delay(80)
+            val target = when (hudInitialFocusTarget) {
+                "bottom" -> langBtnFocus
+                "av" -> avBtnFocus
+                "sources" -> if (activeStreams.size > 1) sourcesBtnFocus else playFocus
+                "timeline" -> if (durationMs > 1000L) timelineFocus else playFocus
+                else -> playFocus
+            }
+            hudInitialFocusTarget = "play"
+            try { target.requestFocus() } catch (_: Exception) {
+                try { playFocus.requestFocus() } catch (_: Exception) {}
+            }
+        } else if (!showControls && !showNextEpOverlay && activeSkipSegment == null) {
+            delay(80)
             try { hiddenPlayerFocus.requestFocus() } catch (_: Exception) {}
         }
     }
@@ -991,14 +1019,23 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     }
 
     // Gestion unifiée du bouton Retour (télécommande TV + geste système) :
-    // 1er appui lorsque le HUD est visible -> masque l'interface ; 2e appui lorsque le HUD est masqué -> quitte l'épisode !
+    // Ferme d'abord les modales -> puis masque le HUD -> puis quitte l'épisode !
     fun handleBackAction() {
         val now = System.currentTimeMillis()
         if (now - lastBackHandledMs < 220L) return
         lastBackHandledMs = now
         when {
-            showAudioSubModal -> { showAudioSubModal = false; audioSubFallbackNotice = null }
-            showSourcesModal -> { showSourcesModal = false }
+            showAudioSubModal -> {
+                showAudioSubModal = false
+                audioSubFallbackNotice = null
+                hudInitialFocusTarget = "av"
+                showControls = true
+            }
+            showSourcesModal -> {
+                showSourcesModal = false
+                hudInitialFocusTarget = "sources"
+                showControls = true
+            }
             showNextEpOverlay && !isEpisodeEndedFullScreen -> { dismissedEndCard = true; showNextEpOverlay = false }
             showEndSuggestions -> { dismissedEndCard = true; showEndSuggestions = false }
             showControls -> { showControls = false }
@@ -1015,32 +1052,68 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { ev ->
-                if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                val code = ev.nativeKeyEvent.keyCode
+                val act = ev.nativeKeyEvent.action
+                // CRITIQUE Chromecast 4K / Google TV : avaler le ACTION_UP du bouton OK qui a réveillé le HUD
+                // pour éviter qu'il ne clique immédiatement sur Pause !
+                if (act == KeyEvent.ACTION_UP && ignoreNextCenterUp && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+                    ignoreNextCenterUp = false
+                    return@onPreviewKeyEvent true
+                }
+                if (act == KeyEvent.ACTION_DOWN) {
                     lastInteractionMs = System.currentTimeMillis()
-                    when (ev.nativeKeyEvent.keyCode) {
+                    val noOverlayOpen = !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal
+                    when (code) {
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            hudInitialFocusTarget = "play"
                             showControls = true
                             return@onPreviewKeyEvent true
                         }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                            showToast("-10 s")
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            val target = (exoPlayer.currentPosition + 15_000L).coerceAtMost((exoPlayer.duration - 1000L).coerceAtLeast(0L))
+                            exoPlayer.seekTo(target)
+                            currentPosMs = target
+                            showToast("+15 s (${formatMs(target)})")
                             return@onPreviewKeyEvent true
                         }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
-                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
-                            showToast("+10 s")
+                        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            val target = (exoPlayer.currentPosition - 15_000L).coerceAtLeast(0L)
+                            exoPlayer.seekTo(target)
+                            currentPosMs = target
+                            showToast("-15 s (${formatMs(target)})")
                             return@onPreviewKeyEvent true
                         }
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal) {
-                                showControls = true
-                                return@onPreviewKeyEvent true
-                            }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && noOverlayOpen) {
+                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                            exoPlayer.seekTo(target)
+                            currentPosMs = target
+                            showToast("-10 s (${formatMs(target)})")
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (!showControls && noOverlayOpen) {
+                            val maxPos = if (exoPlayer.duration > 1000L) exoPlayer.duration - 1000L else exoPlayer.currentPosition + 10_000L
+                            val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxPos)
+                            exoPlayer.seekTo(target)
+                            currentPosMs = target
+                            showToast("+10 s (${formatMs(target)})")
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> if (!showControls && noOverlayOpen) {
+                            // 1 clic Flèche Bas quand HUD masqué -> ouvre directement le HUD sur la barre du bas (VF/VOSTFR, AD, Audio & ST) comme sur Apple TV !
+                            hudInitialFocusTarget = "bottom"
+                            showControls = true
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP -> if (!showControls && noOverlayOpen) {
+                            hudInitialFocusTarget = "play"
+                            showControls = true
+                            return@onPreviewKeyEvent true
                         }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                            if (!showControls && !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal && activeSkipSegment == null) {
+                            if (!showControls && noOverlayOpen && activeSkipSegment == null) {
+                                ignoreNextCenterUp = true
+                                hudInitialFocusTarget = "play"
                                 showControls = true
                                 return@onPreviewKeyEvent true
                             }
@@ -1169,43 +1242,65 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             )
         }
 
-        // HUD NETFLIX ÉPURÉ (Unique bouton VF ↔ VOSTFR + auto-hide 4,5 s)
-        if (showControls && !showNextEpOverlay && !showEndSuggestions) {
+        // HUD NETFLIX / APPLE TV : STRICTEMENT MASQUÉ quand une modale est ouverte (zéro vol de focus derrière !)
+        if (showControls && !showAudioSubModal && !showSourcesModal && !showNextEpOverlay && !showEndSuggestions) {
+            val hasTimeline = durationMs > 1000L
+            val hasVoiceBtn = activeLangMode == PlaybackLanguageMode.VOSTFR
+            val hasNextBtn = nextEpisode != null
+            val hasSourcesBtn = activeStreams.size > 1
+            val downFromCenter = if (hasTimeline) timelineFocus else langBtnFocus
+            val upFromBottom = if (hasTimeline) timelineFocus else playFocus
+            val touchHud = { lastInteractionMs = System.currentTimeMillis() }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent, Color.Black.copy(alpha = 0.88f))))
             ) {
-                // Barre haute
+                // Barre haute (Niveau 1)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .padding(horizontal = 24.dp, vertical = 18.dp)
                 ) {
                     PinceflixFocusIconButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Quitter le lecteur",
-                        unfocusedBg = Color.Black.copy(alpha = 0.55f),
+                        unfocusedBg = Color.Black.copy(alpha = 0.62f),
                         onClick = { persistProgressNow(); onExit() },
+                        onFocused = touchHud,
                         modifier = Modifier
                             .focusRequester(backBtnFocus)
-                            .focusProperties { down = playFocus }
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = playFocus
+                            }
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(activeTitle, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(activeTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (appState.isTV) 20.sp else 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val voiceLabel = when (appState.subtitleReadMode) {
+                            SubtitleReadMode.NEURAL -> "Voix HD FR"
+                            SubtitleReadMode.TALKBACK -> "TalkBack FR"
+                            SubtitleReadMode.TTS_FR -> "Synthèse FR"
+                        }
                         val subInfo = buildString {
-                            append(activeLangMode.shortLabel)
-                            append(if (activeLangMode == PlaybackLanguageMode.VF) " • Français (ST coupés)" else " • VO + ST FR TalkBack")
+                            if (activeAdMode) append("Audiodescription FR (AD)")
+                            else {
+                                append(activeLangMode.shortLabel)
+                                append(if (activeLangMode == PlaybackLanguageMode.VF) " • Français (ST coupés)" else " • VO + $voiceLabel")
+                            }
                             if (isHeadphones) append(" • Casque optimisé")
                         }
-                        Text(subInfo, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                        Text(subInfo, color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
                     }
                 }
 
-                // Contrôles centraux (bulle blanche mobile au focus + liaisons D-Pad explicites Haut/Bas/Gauche/Droite)
+                // Contrôles centraux (Niveau 2 : -10s <-> Play/Pause <-> +10s)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1216,26 +1311,43 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         contentDescription = "Reculer de 10 secondes",
                         size = 58.dp,
                         iconSize = 28.dp,
-                        unfocusedBg = Color.Black.copy(alpha = 0.55f),
-                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                        unfocusedBg = Color.Black.copy(alpha = 0.62f),
+                        onClick = {
+                            touchHud()
+                            val t = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                            exoPlayer.seekTo(t)
+                            currentPosMs = t
+                        },
+                        onFocused = touchHud,
                         modifier = Modifier
                             .focusRequester(replayFocus)
-                            .focusProperties { up = backBtnFocus; down = langBtnFocus; right = playFocus }
+                            .focusProperties {
+                                up = backBtnFocus
+                                down = downFromCenter
+                                left = FocusRequester.Cancel
+                                right = playFocus
+                            }
                     )
 
                     PinceflixFocusIconButton(
                         icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Lecture",
-                        size = 76.dp,
-                        iconSize = 38.dp,
+                        size = 78.dp,
+                        iconSize = 40.dp,
                         activeColor = Color(0xFFE50914),
                         onClick = {
-                            lastInteractionMs = System.currentTimeMillis()
+                            touchHud()
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         },
+                        onFocused = touchHud,
                         modifier = Modifier
                             .focusRequester(playFocus)
-                            .focusProperties { up = backBtnFocus; down = langBtnFocus; left = replayFocus; right = forwardFocus }
+                            .focusProperties {
+                                up = backBtnFocus
+                                down = downFromCenter
+                                left = replayFocus
+                                right = forwardFocus
+                            }
                     )
 
                     PinceflixFocusIconButton(
@@ -1243,32 +1355,99 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         contentDescription = "Avancer de 10 secondes",
                         size = 58.dp,
                         iconSize = 28.dp,
-                        unfocusedBg = Color.Black.copy(alpha = 0.55f),
-                        onClick = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                        unfocusedBg = Color.Black.copy(alpha = 0.62f),
+                        onClick = {
+                            touchHud()
+                            val maxPos = if (exoPlayer.duration > 1000L) exoPlayer.duration - 1000L else exoPlayer.currentPosition + 10_000L
+                            val t = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxPos)
+                            exoPlayer.seekTo(t)
+                            currentPosMs = t
+                        },
+                        onFocused = touchHud,
                         modifier = Modifier
                             .focusRequester(forwardFocus)
-                            .focusProperties { up = backBtnFocus; down = langBtnFocus; left = playFocus }
+                            .focusProperties {
+                                up = backBtnFocus
+                                down = downFromCenter
+                                left = playFocus
+                                right = FocusRequester.Cancel
+                            }
                     )
                 }
 
-                // Barre basse : timeline TV non-bloquante + barre d'actions scrollable à la télécommande
+                // Barre basse : Niveau 3 (Timeline TV navigable à la télécommande) + Niveau 4 (Actions principales)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 28.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (durationMs > 1000L) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(formatMs(currentPosMs), color = Color.White, fontSize = 12.sp)
-                            if (appState.isTV) {
-                                // Sur Android TV : barre de progression rouge Netflix NON focalisable (zéro piège de focus D-Pad !)
-                                val frac = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    if (hasTimeline) {
+                        val frac = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        if (appState.isTV) {
+                            // Timeline TV navigable style Apple TV : Gauche/Droite = -10s/+10s (-30s/+30s en rafale), OK = Pause/Lecture, Bas = boutons d'action !
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isTimelineFocused) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                    .border(
+                                        width = if (isTimelineFocused) 3.dp else 0.dp,
+                                        color = if (isTimelineFocused) Color.White else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .focusRequester(timelineFocus)
+                                    .focusProperties {
+                                        up = playFocus
+                                        down = langBtnFocus
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                    }
+                                    .onFocusChanged {
+                                        val f = it.isFocused || it.hasFocus
+                                        if (f && !isTimelineFocused) touchHud()
+                                        isTimelineFocused = f
+                                    }
+                                    .onPreviewKeyEvent { kev ->
+                                        if (kev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                            val kc = kev.nativeKeyEvent.keyCode
+                                            if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                                touchHud()
+                                                val now = System.currentTimeMillis()
+                                                timelineSeekBurst = if (now - lastTimelineSeekMs < 450L) (timelineSeekBurst + 1).coerceAtMost(10) else 0
+                                                lastTimelineSeekMs = now
+                                                val stepMs = if (timelineSeekBurst >= 4) 30_000L else 10_000L
+                                                val delta = if (kc == KeyEvent.KEYCODE_DPAD_LEFT) -stepMs else stepMs
+                                                val target = (exoPlayer.currentPosition + delta).coerceIn(0L, (durationMs - 1000L).coerceAtLeast(0L))
+                                                exoPlayer.seekTo(target)
+                                                currentPosMs = target
+                                                showToast("${if (delta > 0) "+" else ""}${delta / 1000}s • ${formatMs(target)}")
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) {
+                                                touchHud()
+                                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        }
+                                        false
+                                    }
+                                    .focusable()
+                            ) {
+                                Text(
+                                    formatMs(currentPosMs),
+                                    color = if (isTimelineFocused) Color.White else Color.White.copy(alpha = 0.9f),
+                                    fontWeight = if (isTimelineFocused) FontWeight.Black else FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(6.dp)
+                                        .height(if (isTimelineFocused) 10.dp else 6.dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(Color.White.copy(alpha = 0.28f))
                                 ) {
@@ -1276,74 +1455,56 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                         modifier = Modifier
                                             .fillMaxHeight()
                                             .fillMaxWidth(frac)
-                                            .background(Color(0xFFE50914))
+                                            .background(if (isTimelineFocused) Color.White else Color(0xFFE50914))
                                     )
                                 }
-                            } else {
+                                Text(
+                                    formatMs(durationMs),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 13.sp
+                                )
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(formatMs(currentPosMs), color = Color.White, fontSize = 12.sp)
                                 Slider(
                                     value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                                    onValueChange = { lastInteractionMs = System.currentTimeMillis(); exoPlayer.seekTo(it.toLong()) },
+                                    onValueChange = { touchHud(); exoPlayer.seekTo(it.toLong()); currentPosMs = it.toLong() },
                                     valueRange = 0f..durationMs.toFloat(),
                                     colors = SliderDefaults.colors(thumbColor = Color(0xFFE50914), activeTrackColor = Color(0xFFE50914)),
                                     modifier = Modifier.weight(1f)
                                 )
+                                Text(formatMs(durationMs), color = Color.White, fontSize = 12.sp)
                             }
-                            Text(formatMs(durationMs), color = Color.White, fontSize = 12.sp)
                         }
                     }
 
-                    if (showSubOffsetBar) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                        ) {
-                            Text("Décalage ST : %+.1fs".format(subOffsetSec), color = Color.White, fontSize = 12.sp)
-                            listOf(-1.0f, -0.5f, 0f, 0.5f, 1.0f).forEach { d ->
-                                PinceflixFocusPill(
-                                    text = if (d == 0f) "0" else "%+.1f".format(d),
-                                    fontSize = 12.sp,
-                                    horizontalPadding = 12.dp,
-                                    verticalPadding = 7.dp,
-                                    onClick = {
-                                        subOffsetSec = if (d == 0f) 0f else (subOffsetSec + d)
-                                        subEngine.offsetMs = (subOffsetSec * 1000f).toLong()
-                                        lastInteractionMs = System.currentTimeMillis()
-                                    }
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Text("Fond ST :", color = Color.White, fontSize = 12.sp)
-                            listOf(0f to "0%", 0.25f to "25%", 0.5f to "50%", 0.75f to "75%", 0.9f to "90%").forEach { (op, lbl) ->
-                                PinceflixFocusPill(
-                                    text = lbl,
-                                    selected = kotlin.math.abs(appState.subtitleBgOpacity - op) < 0.05f,
-                                    fontSize = 12.sp,
-                                    horizontalPadding = 12.dp,
-                                    verticalPadding = 7.dp,
-                                    onClick = {
-                                        appState.subtitleBgOpacity = op
-                                        appState.saveSettings()
-                                        lastInteractionMs = System.currentTimeMillis()
-                                    }
-                                )
-                            }
-                        }
+                    // Niveau 4 : Barre d'actions compacte avec liaisons D-Pad 100 % explicites (zéro saut aléatoire !)
+                    val rightOfAd = if (hasVoiceBtn) voiceBtnFocus else avBtnFocus
+                    val leftOfAv = if (hasVoiceBtn) voiceBtnFocus else adBtnFocus
+                    val rightOfAv = when {
+                        hasNextBtn -> nextBtnFocus
+                        hasSourcesBtn -> sourcesBtnFocus
+                        else -> FocusRequester.Cancel
                     }
+                    val leftOfSources = if (hasNextBtn) nextBtnFocus else avBtnFocus
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 2.dp)
                     ) {
                         PinceflixFocusButton(
                             text = if (activeLangMode == PlaybackLanguageMode.VF) "VF → VOSTFR" else "VOSTFR → VF",
                             primary = true,
+                            fontSize = 13.sp,
+                            horizontalPadding = 15.dp,
+                            verticalPadding = 10.dp,
+                            onFocused = touchHud,
                             onClick = {
-                                lastInteractionMs = System.currentTimeMillis()
+                                touchHud()
                                 val next = if (activeLangMode == PlaybackLanguageMode.VF) PlaybackLanguageMode.VOSTFR else PlaybackLanguageMode.VF
                                 if (activeAdMode) {
                                     activeAdMode = false
@@ -1355,7 +1516,12 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             },
                             modifier = Modifier
                                 .focusRequester(langBtnFocus)
-                                .focusProperties { up = playFocus }
+                                .focusProperties {
+                                    up = upFromBottom
+                                    down = FocusRequester.Cancel
+                                    left = FocusRequester.Cancel
+                                    right = adBtnFocus
+                                }
                         )
 
                         PinceflixFocusPill(
@@ -1363,70 +1529,116 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             icon = Icons.Default.Hearing,
                             selected = activeAdMode,
                             accentColor = Color(0xFF2563EB),
-                            fontSize = 14.sp,
-                            horizontalPadding = 16.dp,
-                            verticalPadding = 11.dp,
+                            fontSize = 13.sp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 10.dp,
+                            onFocused = touchHud,
                             onClick = {
-                                lastInteractionMs = System.currentTimeMillis()
+                                touchHud()
                                 toggleAudioDescriptionMode()
                             },
-                            modifier = Modifier.focusProperties { up = playFocus }
+                            modifier = Modifier
+                                .focusRequester(adBtnFocus)
+                                .focusProperties {
+                                    up = upFromBottom
+                                    down = FocusRequester.Cancel
+                                    left = langBtnFocus
+                                    right = rightOfAd
+                                }
                         )
 
-                        // Bouton 1 clic « Voix : ON / OFF » mémorisé par profil (d'office ON pour Yanis, coupable en 1 clic pour un proche !)
-                        if (activeLangMode == PlaybackLanguageMode.VOSTFR) {
+                        if (hasVoiceBtn) {
                             PinceflixFocusPill(
                                 text = if (isVoiceReadingOn) "Voix ST : ON" else "Voix ST : OFF",
                                 icon = if (isVoiceReadingOn) Icons.Default.RecordVoiceOver else Icons.Default.VoiceOverOff,
                                 selected = isVoiceReadingOn,
                                 accentColor = Color(0xFF9333EA),
-                                fontSize = 14.sp,
-                                horizontalPadding = 16.dp,
-                                verticalPadding = 11.dp,
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 10.dp,
+                                onFocused = touchHud,
                                 onClick = {
-                                    lastInteractionMs = System.currentTimeMillis()
+                                    touchHud()
                                     isVoiceReadingOn = !isVoiceReadingOn
                                     subEngine.isReadingEnabled = isVoiceReadingOn
                                     if (isVoiceReadingOn) subEngine.resetSpokenTracking() else subEngine.stopSpeaking()
                                     appState.autoReadSubtitles = isVoiceReadingOn
                                     appState.saveSettings()
-                                    showToast(if (isVoiceReadingOn) "Lecture vocale activée (mémorisée sur ce profil)" else "Lecture vocale coupée (ST écrits conservés)")
+                                    showToast(if (isVoiceReadingOn) "Voix ST activée" else "Voix ST coupée")
                                 },
-                                modifier = Modifier.focusProperties { up = playFocus }
+                                modifier = Modifier
+                                    .focusRequester(voiceBtnFocus)
+                                    .focusProperties {
+                                        up = upFromBottom
+                                        down = FocusRequester.Cancel
+                                        left = adBtnFocus
+                                        right = avBtnFocus
+                                    }
                             )
                         }
 
                         PinceflixFocusButton(
                             text = "Audio & ST",
+                            icon = Icons.Default.Subtitles,
+                            fontSize = 13.sp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 10.dp,
+                            onFocused = touchHud,
                             onClick = {
-                                lastInteractionMs = System.currentTimeMillis()
+                                touchHud()
                                 audioSubFallbackNotice = null
+                                avModalTab = 0
                                 showAudioSubModal = true
                             },
-                            modifier = Modifier.focusProperties { up = playFocus }
+                            modifier = Modifier
+                                .focusRequester(avBtnFocus)
+                                .focusProperties {
+                                    up = upFromBottom
+                                    down = FocusRequester.Cancel
+                                    left = leftOfAv
+                                    right = rightOfAv
+                                }
                         )
 
-                        if (nextEpisode != null) {
+                        if (hasNextBtn) {
                             PinceflixFocusButton(
                                 text = "Suivant",
-                                onClick = { loadNextEpisodeNow(nextEpisode) },
-                                modifier = Modifier.focusProperties { up = playFocus }
+                                icon = Icons.Default.SkipNext,
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 10.dp,
+                                onFocused = touchHud,
+                                onClick = { loadNextEpisodeNow(nextEpisode!!) },
+                                modifier = Modifier
+                                    .focusRequester(nextBtnFocus)
+                                    .focusProperties {
+                                        up = upFromBottom
+                                        down = FocusRequester.Cancel
+                                        left = avBtnFocus
+                                        right = if (hasSourcesBtn) sourcesBtnFocus else FocusRequester.Cancel
+                                    }
                             )
                         }
 
-                        if (activeStreams.size > 1) {
+                        if (hasSourcesBtn) {
                             PinceflixFocusButton(
                                 text = "Sources (${activeStreams.size})",
-                                onClick = { showSourcesModal = true },
-                                modifier = Modifier.focusProperties { up = playFocus }
+                                icon = Icons.Default.Tune,
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 10.dp,
+                                onFocused = touchHud,
+                                onClick = { touchHud(); showSourcesModal = true },
+                                modifier = Modifier
+                                    .focusRequester(sourcesBtnFocus)
+                                    .focusProperties {
+                                        up = upFromBottom
+                                        down = FocusRequester.Cancel
+                                        left = leftOfSources
+                                        right = FocusRequester.Cancel
+                                    }
                             )
                         }
-
-                        PinceflixFocusButton(
-                            text = "Synchro ST",
-                            onClick = { showSubOffsetBar = !showSubOffsetBar; lastInteractionMs = System.currentTimeMillis() },
-                            modifier = Modifier.focusProperties { up = playFocus }
-                        )
                     }
                 }
             }
@@ -1528,7 +1740,12 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             onClick = { appState.setRating(ContentRating.DISLIKED, request.preview) }
                         )
                         PinceflixFocusButton(text = "Générique", onClick = { dismissedEndCard = true; showEndSuggestions = false })
-                        PinceflixFocusButton(text = "🏠 Accueil", primary = true, onClick = { persistProgressNow(); appState.returnToHome() })
+                        PinceflixFocusButton(
+                            text = "🏠 Accueil",
+                            primary = true,
+                            onClick = { persistProgressNow(); appState.returnToHome() },
+                            modifier = Modifier.focusRequester(endSuggestionsFocus)
+                        )
                     }
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1544,18 +1761,21 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
         }
 
-        // Modale style Netflix : Audio & Sous-titres (2 colonnes : Audio à gauche, Sous-titres à droite)
+        // Modale style Apple TV / Web App : Audio, Sous-titres & Voix HD en 3 onglets ultra-clairs à la télécommande TV !
         if (showAudioSubModal) {
             val _rev = tracksRevision
             val curTracks = exoPlayer.currentTracks
             val audioGroups = curTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
             val textGroups = curTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            val adDetectRe = Regex("(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description|descriptive|dvs|malvoyant)\\b|\\[\\s*ad\\s*\\])")
             val audioEntries = audioGroups.flatMapIndexed { gi, g ->
                 (0 until g.length).map { i ->
                     val f = g.getTrackFormat(i)
-                    val lbl = friendlyLangLabel(f.language, f.label, i)
+                    val baseLbl = friendlyLangLabel(f.language, f.label, i)
+                    val isAdTr = ((f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) || adDetectRe.containsMatchIn(f.label ?: "")
+                    val adTag = if (isAdTr && !baseLbl.contains("AD", ignoreCase = true) && !baseLbl.contains("desc", ignoreCase = true)) " — Audiodescription (AD)" else ""
                     val ch = if (f.channelCount > 0) " • ${f.channelCount}.0" else ""
-                    Triple("$gi:$i", "$lbl$ch", gi to i)
+                    Triple("$gi:$i", "$baseLbl$adTag$ch", gi to i)
                 }
             }
             val embSubEntries = textGroups.flatMapIndexed { gi, g ->
@@ -1570,27 +1790,73 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f))
-                    .padding(if (appState.isTV) 36.dp else 16.dp),
+                    .background(Color.Black.copy(alpha = 0.90f))
+                    .padding(if (appState.isTV) 32.dp else 14.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 760.dp)
+                        .widthIn(max = 820.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xFF14141F))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
                         .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Audio et sous-titres", color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                    // En-tête + onglets 100 % D-Pad
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PinceflixFocusPill(
+                            text = "Audio & AD",
+                            icon = Icons.Default.VolumeUp,
+                            selected = avModalTab == 0,
+                            onClick = { avModalTab = 0 },
+                            fontSize = 13.sp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 9.dp,
+                            modifier = Modifier.focusRequester(audioSubModalFocus)
+                        )
+                        PinceflixFocusPill(
+                            text = "Sous-titres",
+                            icon = Icons.Default.Subtitles,
+                            selected = avModalTab == 1,
+                            onClick = { avModalTab = 1 },
+                            fontSize = 13.sp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 9.dp
+                        )
+                        PinceflixFocusPill(
+                            text = "Voix HD & Vitesse",
+                            icon = Icons.Default.RecordVoiceOver,
+                            selected = avModalTab == 2,
+                            accentColor = Color(0xFF9333EA),
+                            onClick = { avModalTab = 2 },
+                            fontSize = 13.sp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 9.dp
+                        )
                         Spacer(Modifier.weight(1f))
                         if (activeStreams.size > 1) {
-                            PinceflixFocusButton(text = "Changer de source", fontSize = 12.sp, onClick = { showAudioSubModal = false; showSourcesModal = true })
-                            Spacer(Modifier.width(8.dp))
+                            PinceflixFocusButton(
+                                text = "Sources",
+                                fontSize = 12.sp,
+                                horizontalPadding = 12.dp,
+                                verticalPadding = 8.dp,
+                                onClick = { showAudioSubModal = false; showSourcesModal = true }
+                            )
                         }
-                        PinceflixFocusButton(text = "Fermer", fontSize = 13.sp, onClick = { showAudioSubModal = false; audioSubFallbackNotice = null })
+                        PinceflixFocusButton(
+                            text = "Fermer",
+                            fontSize = 12.sp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 8.dp,
+                            onClick = {
+                                showAudioSubModal = false
+                                audioSubFallbackNotice = null
+                                hudInitialFocusTarget = "av"
+                                showControls = true
+                            }
+                        )
                     }
 
                     audioSubFallbackNotice?.let { notice ->
@@ -1606,114 +1872,58 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         )
                     }
 
-                    // Raccourcis rapides VF / VOSTFR + Voix ST ON/OFF (par profil)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PinceflixFocusPill(
-                            text = "Auto VOSTFR (VO + ST FR)",
-                            selected = activeLangMode == PlaybackLanguageMode.VOSTFR,
-                            onClick = {
-                                showAudioSubModal = false
-                                audioSubFallbackNotice = null
-                                applyLanguageMode(PlaybackLanguageMode.VOSTFR, announceToast = true, allowStreamFallback = true)
-                            },
-                            fontSize = 14.sp,
-                            modifier = Modifier.focusRequester(audioSubModalFocus)
-                        )
-                        PinceflixFocusPill(
-                            text = "Auto VF (Français)",
-                            selected = activeLangMode == PlaybackLanguageMode.VF,
-                            onClick = {
-                                showAudioSubModal = false
-                                audioSubFallbackNotice = null
-                                applyLanguageMode(PlaybackLanguageMode.VF, announceToast = true, allowStreamFallback = true)
-                            },
-                            fontSize = 14.sp
-                        )
-                        PinceflixFocusPill(
-                            text = if (isVoiceReadingOn) "Voix ST : ON" else "Voix ST : OFF",
-                            icon = if (isVoiceReadingOn) Icons.Default.RecordVoiceOver else Icons.Default.VoiceOverOff,
-                            selected = isVoiceReadingOn,
-                            accentColor = Color(0xFF9333EA),
-                            onClick = {
-                                isVoiceReadingOn = !isVoiceReadingOn
-                                subEngine.isReadingEnabled = isVoiceReadingOn && activeLangMode == PlaybackLanguageMode.VOSTFR
-                                if (isVoiceReadingOn) subEngine.resetSpokenTracking() else subEngine.stopSpeaking()
-                                appState.autoReadSubtitles = isVoiceReadingOn
-                                appState.saveSettings()
-                                showToast(if (isVoiceReadingOn) "Lecture vocale activée sur ce profil" else "Lecture vocale coupée sur ce profil")
-                            },
-                            fontSize = 14.sp
-                        )
-                    }
-
-                    if (appState.subtitleReadMode == SubtitleReadMode.NEURAL) {
-                        val curVoice = NEURAL_FRENCH_VOICES.firstOrNull { it.id == appState.neuralTtsVoice } ?: NEURAL_FRENCH_VOICES.first()
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                        ) {
-                            PinceflixFocusPill(
-                                text = "Voix : ${curVoice.label.substringBefore("—").trim()} ›",
-                                selected = true,
-                                accentColor = Color(0xFF9333EA),
-                                fontSize = 12.sp,
-                                horizontalPadding = 12.dp,
-                                verticalPadding = 7.dp,
-                                onClick = {
-                                    val idx = NEURAL_FRENCH_VOICES.indexOfFirst { it.id == appState.neuralTtsVoice }.coerceAtLeast(0)
-                                    val nextOpt = NEURAL_FRENCH_VOICES[(idx + 1) % NEURAL_FRENCH_VOICES.size]
-                                    appState.neuralTtsVoice = nextOpt.id
-                                    appState.saveSettings()
-                                    subEngine.neuralVoiceId = nextOpt.id
-                                    subEngine.clearNeuralCache()
-                                    showToast("Voix HD : ${nextOpt.label.substringBefore("—").trim()}")
-                                }
-                            )
-                            Text("Vol :", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                            listOf(0.30f, 0.50f, 0.65f, 0.85f, 1.00f, 1.25f).forEach { v ->
+                    when (avModalTab) {
+                        0 -> {
+                            // ONGLET 1 : AUDIO & AUDIODESCRIPTION
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 PinceflixFocusPill(
-                                    text = "${(v * 100).toInt()}%",
-                                    selected = kotlin.math.abs(appState.neuralTtsVolume - v) < 0.04f,
-                                    fontSize = 12.sp,
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 7.dp,
+                                    text = "Auto VOSTFR (VO + ST FR)",
+                                    selected = activeLangMode == PlaybackLanguageMode.VOSTFR && !activeAdMode,
                                     onClick = {
-                                        appState.neuralTtsVolume = v
-                                        appState.saveSettings()
-                                        subEngine.applyNeuralVolume(v)
-                                        showToast("Volume voix : ${(v * 100).toInt()} %")
-                                    }
+                                        if (activeAdMode) {
+                                            activeAdMode = false
+                                            appState.setPreferredAudioDesc(request.preview, false, request.canonicalContentId)
+                                        }
+                                        appState.setPreferredLanguageMode(request.preview, PlaybackLanguageMode.VOSTFR, request.canonicalContentId)
+                                        showAudioSubModal = false
+                                        audioSubFallbackNotice = null
+                                        applyLanguageMode(PlaybackLanguageMode.VOSTFR, announceToast = true, allowStreamFallback = true)
+                                    },
+                                    fontSize = 13.sp
+                                )
+                                PinceflixFocusPill(
+                                    text = "Auto VF (Français)",
+                                    selected = activeLangMode == PlaybackLanguageMode.VF && !activeAdMode,
+                                    onClick = {
+                                        if (activeAdMode) {
+                                            activeAdMode = false
+                                            appState.setPreferredAudioDesc(request.preview, false, request.canonicalContentId)
+                                        }
+                                        appState.setPreferredLanguageMode(request.preview, PlaybackLanguageMode.VF, request.canonicalContentId)
+                                        showAudioSubModal = false
+                                        audioSubFallbackNotice = null
+                                        applyLanguageMode(PlaybackLanguageMode.VF, announceToast = true, allowStreamFallback = true)
+                                    },
+                                    fontSize = 13.sp
+                                )
+                                PinceflixFocusPill(
+                                    text = if (isSearchingAd) "AD : Recherche…" else if (activeAdMode) "AD FR : ON" else "AD FR : OFF",
+                                    icon = Icons.Default.Hearing,
+                                    selected = activeAdMode,
+                                    accentColor = Color(0xFF2563EB),
+                                    onClick = {
+                                        showAudioSubModal = false
+                                        toggleAudioDescriptionMode()
+                                    },
+                                    fontSize = 13.sp
                                 )
                             }
-                            Text("Vit :", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                            listOf(0.85f, 1.00f, 1.15f, 1.30f, 1.50f).forEach { r ->
-                                PinceflixFocusPill(
-                                    text = "%.2fx".format(r),
-                                    selected = kotlin.math.abs(appState.neuralTtsRate - r) < 0.03f,
-                                    fontSize = 12.sp,
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 7.dp,
-                                    onClick = {
-                                        appState.neuralTtsRate = r
-                                        appState.saveSettings()
-                                        subEngine.neuralRate = r
-                                        subEngine.clearNeuralCache()
-                                        showToast("Vitesse voix : %.2fx".format(r))
-                                    }
-                                )
-                            }
-                        }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        // Colonne gauche : AUDIO
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("AUDIO (${audioEntries.size})", color = Color(0xFFE50914), fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("PISTES AUDIO DU FLUX (${audioEntries.size})", color = Color(0xFFE50914), fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 if (audioEntries.isEmpty()) {
                                     item { Text("Aucune piste audio détectée", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp) }
                                 }
@@ -1727,6 +1937,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                             selectManualAudioTrack(entry.third.first, entry.third.second, entry.second)
                                             showAudioSubModal = false
                                             audioSubFallbackNotice = null
+                                            hudInitialFocusTarget = "av"
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) { isFocused ->
@@ -1741,10 +1952,43 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             }
                         }
 
-                        // Colonne droite : SOUS-TITRES
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("SOUS-TITRES", color = Color(0xFFE50914), fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        1 -> {
+                            // ONGLET 2 : SOUS-TITRES + SYNCHRO + FOND
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Décalage : %+.1fs".format(subOffsetSec), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                listOf(-1.0f, -0.5f, 0f, 0.5f, 1.0f).forEach { d ->
+                                    PinceflixFocusPill(
+                                        text = if (d == 0f) "0s" else "%+.1fs".format(d),
+                                        fontSize = 12.sp,
+                                        horizontalPadding = 10.dp,
+                                        verticalPadding = 6.dp,
+                                        onClick = {
+                                            subOffsetSec = if (d == 0f) 0f else (subOffsetSec + d)
+                                            subEngine.offsetMs = (subOffsetSec * 1000f).toLong()
+                                        }
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text("Fond :", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                listOf(0f to "0%", 0.25f to "25%", 0.5f to "50%", 0.75f to "75%").forEach { (op, lbl) ->
+                                    PinceflixFocusPill(
+                                        text = lbl,
+                                        selected = kotlin.math.abs(appState.subtitleBgOpacity - op) < 0.05f,
+                                        fontSize = 12.sp,
+                                        horizontalPadding = 10.dp,
+                                        verticalPadding = 6.dp,
+                                        onClick = {
+                                            appState.subtitleBgOpacity = op
+                                            appState.saveSettings()
+                                        }
+                                    )
+                                }
+                            }
+
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 item {
                                     val isOff = selectedSubKey == "off"
                                     PinceflixFocusRow(
@@ -1754,7 +1998,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                         onClick = {
                                             selectManualSubtitleOff()
                                             showAudioSubModal = false
-                                            audioSubFallbackNotice = null
+                                            hudInitialFocusTarget = "av"
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) { isFocused ->
@@ -1775,7 +2019,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                         onClick = {
                                             selectManualEmbeddedSubtitle(entry.third.first, entry.third.second, entry.second)
                                             showAudioSubModal = false
-                                            audioSubFallbackNotice = null
+                                            hudInitialFocusTarget = "av"
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) { isFocused ->
@@ -1797,7 +2041,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                         onClick = {
                                             selectManualExternalSubtitle(idx, sub)
                                             showAudioSubModal = false
-                                            audioSubFallbackNotice = null
+                                            hudInitialFocusTarget = "av"
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) { isFocused ->
@@ -1807,6 +2051,116 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                             fontWeight = if (isFocused || isSel) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            // ONGLET 3 : VOIX HD, VOLUME & VITESSE (identique à la Web App !)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PinceflixFocusPill(
+                                    text = if (isVoiceReadingOn) "Voix ST : ON" else "Voix ST : OFF",
+                                    icon = if (isVoiceReadingOn) Icons.Default.RecordVoiceOver else Icons.Default.VoiceOverOff,
+                                    selected = isVoiceReadingOn,
+                                    accentColor = Color(0xFF9333EA),
+                                    fontSize = 13.sp,
+                                    onClick = {
+                                        isVoiceReadingOn = !isVoiceReadingOn
+                                        subEngine.isReadingEnabled = isVoiceReadingOn && activeLangMode == PlaybackLanguageMode.VOSTFR
+                                        if (isVoiceReadingOn) subEngine.resetSpokenTracking() else subEngine.stopSpeaking()
+                                        appState.autoReadSubtitles = isVoiceReadingOn
+                                        appState.saveSettings()
+                                    }
+                                )
+                                SubtitleReadMode.entries.forEach { m ->
+                                    PinceflixFocusPill(
+                                        text = when (m) {
+                                            SubtitleReadMode.NEURAL -> "Voix HD"
+                                            SubtitleReadMode.TALKBACK -> "TalkBack"
+                                            SubtitleReadMode.TTS_FR -> "Synthèse"
+                                        },
+                                        selected = appState.subtitleReadMode == m,
+                                        fontSize = 12.sp,
+                                        horizontalPadding = 12.dp,
+                                        verticalPadding = 8.dp,
+                                        onClick = {
+                                            appState.subtitleReadMode = m
+                                            appState.saveSettings()
+                                            subEngine.readMode = m
+                                            subEngine.resetSpokenTracking()
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (appState.subtitleReadMode == SubtitleReadMode.NEURAL) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Volume voix : ${(appState.neuralTtsVolume * 100).toInt()} %", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    listOf(0.30f, 0.50f, 0.65f, 0.85f, 1.00f, 1.25f, 1.50f).forEach { v ->
+                                        PinceflixFocusPill(
+                                            text = "${(v * 100).toInt()}%",
+                                            selected = kotlin.math.abs(appState.neuralTtsVolume - v) < 0.04f,
+                                            fontSize = 12.sp,
+                                            horizontalPadding = 10.dp,
+                                            verticalPadding = 6.dp,
+                                            onClick = {
+                                                appState.neuralTtsVolume = v
+                                                appState.saveSettings()
+                                                subEngine.applyNeuralVolume(v)
+                                                showToast("Volume voix : ${(v * 100).toInt()} %")
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Vitesse : %.2fx".format(appState.neuralTtsRate), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    listOf(0.75f, 0.85f, 1.00f, 1.15f, 1.30f, 1.50f).forEach { r ->
+                                        PinceflixFocusPill(
+                                            text = "%.2fx".format(r),
+                                            selected = kotlin.math.abs(appState.neuralTtsRate - r) < 0.03f,
+                                            fontSize = 12.sp,
+                                            horizontalPadding = 10.dp,
+                                            verticalPadding = 6.dp,
+                                            onClick = {
+                                                appState.neuralTtsRate = r
+                                                appState.saveSettings()
+                                                subEngine.neuralRate = r
+                                                subEngine.clearNeuralCache()
+                                                showToast("Vitesse voix : %.2fx".format(r))
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Text("CHOIX DE LA VOIX FRANÇAISE HD (13 VOIX)", color = Color(0xFF9333EA), fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 195.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(NEURAL_FRENCH_VOICES, key = { it.id }) { opt ->
+                                        val isSel = appState.neuralTtsVoice == opt.id
+                                        PinceflixFocusRow(
+                                            selected = isSel,
+                                            unfocusedBg = Color(0xFF1E1E2B),
+                                            selectedBg = Color(0xFF28173A),
+                                            onClick = {
+                                                appState.neuralTtsVoice = opt.id
+                                                appState.saveSettings()
+                                                subEngine.neuralVoiceId = opt.id
+                                                subEngine.clearNeuralCache()
+                                                showToast("Voix HD : ${opt.label.substringBefore("—").trim()}")
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { isFocused ->
+                                            Text(
+                                                (if (isSel) "✓ " else "") + opt.label,
+                                                color = when { isFocused -> Color.Black; isSel -> Color(0xFFC084FC); else -> Color.White },
+                                                fontWeight = if (isFocused || isSel) FontWeight.Bold else FontWeight.Normal,
+                                                fontSize = 14.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1839,7 +2193,11 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         PinceflixFocusButton(
                             text = "Fermer",
                             fontSize = 13.sp,
-                            onClick = { showSourcesModal = false },
+                            onClick = {
+                                showSourcesModal = false
+                                hudInitialFocusTarget = "sources"
+                                showControls = true
+                            },
                             modifier = Modifier.focusRequester(sourcesModalFocus)
                         )
                     }

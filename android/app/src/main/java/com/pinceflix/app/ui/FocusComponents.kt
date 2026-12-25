@@ -56,7 +56,8 @@ fun PinceflixFocusPill(
     fontSize: TextUnit = 15.sp,
     horizontalPadding: Dp = 18.dp,
     verticalPadding: Dp = 10.dp,
-    shape: Shape = RoundedCornerShape(999.dp)
+    shape: Shape = RoundedCornerShape(999.dp),
+    onFocused: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     var isFocused by remember { mutableStateOf(false) }
@@ -92,7 +93,11 @@ fun PinceflixFocusPill(
             .clip(shape)
             .background(bg)
             .border(borderStroke, shape)
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .onFocusChanged {
+                val f = it.isFocused || it.hasFocus
+                if (f && !isFocused) onFocused?.invoke()
+                isFocused = f
+            }
             .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -136,7 +141,8 @@ fun PinceflixFocusButton(
     enabled: Boolean = true,
     fontSize: TextUnit = 14.sp,
     horizontalPadding: Dp = 18.dp,
-    verticalPadding: Dp = 11.dp
+    verticalPadding: Dp = 11.dp,
+    onFocused: (() -> Unit)? = null
 ) {
     PinceflixFocusPill(
         text = text,
@@ -151,7 +157,8 @@ fun PinceflixFocusButton(
         enabled = enabled,
         fontSize = fontSize,
         horizontalPadding = horizontalPadding,
-        verticalPadding = verticalPadding
+        verticalPadding = verticalPadding,
+        onFocused = onFocused
     )
 }
 
@@ -168,7 +175,8 @@ fun PinceflixFocusIconButton(
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
     activeColor: Color? = null,
-    unfocusedBg: Color = Color(0xFF1E1E2B)
+    unfocusedBg: Color = Color(0xFF1E1E2B),
+    onFocused: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     var isFocused by remember { mutableStateOf(false) }
@@ -198,7 +206,11 @@ fun PinceflixFocusIconButton(
                 color = if (isFocused) Color.White else Color.White.copy(alpha = 0.24f),
                 shape = CircleShape
             )
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .onFocusChanged {
+                val f = it.isFocused || it.hasFocus
+                if (f && !isFocused) onFocused?.invoke()
+                isFocused = f
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -229,6 +241,7 @@ fun PinceflixFocusRow(
     unfocusedBg: Color = Color(0xFF171722),
     selectedBg: Color = Color(0xFF2E1218),
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    onFocused: (() -> Unit)? = null,
     content: @Composable RowScope.(isFocused: Boolean) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -256,7 +269,11 @@ fun PinceflixFocusRow(
                 color = if (isFocused) Color.White else if (selected) PinceflixRed else Color.White.copy(alpha = 0.14f),
                 shape = shape
             )
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .onFocusChanged {
+                val f = it.isFocused || it.hasFocus
+                if (f && !isFocused) onFocused?.invoke()
+                isFocused = f
+            }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
