@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.37.0";
+  const APP_VERSION = "3.37.1";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -139,6 +139,7 @@
         autoRead: true,
         mode: "neural",
         ttsVoice: "fr-FR-HenriNeural",
+        ttsVolume: 0.65,
         voMigratedV31: false,
         voMigratedV337: false,
         rate: 1.0,
@@ -2165,6 +2166,11 @@
   const ttsInFlight = new Map();
   const TTS_CLIENT_CACHE_MAX = 80;
 
+  function getEffectiveTtsVolume() {
+    const v = Number(state.settings.ttsVolume);
+    return Number.isFinite(v) ? Math.max(0.1, Math.min(1.5, v)) : 0.65;
+  }
+
   function unlockTtsAudioContext() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -2172,8 +2178,10 @@
       if (!ttsAudioCtx) {
         ttsAudioCtx = new AC();
         ttsGainNode = ttsAudioCtx.createGain();
-        ttsGainNode.gain.value = 1.22;
+        ttsGainNode.gain.value = getEffectiveTtsVolume();
         ttsGainNode.connect(ttsAudioCtx.destination);
+      } else if (ttsGainNode) {
+        ttsGainNode.gain.value = getEffectiveTtsVolume();
       }
       if (ttsAudioCtx.state === "suspended") {
         ttsAudioCtx.resume().catch(() => {});
@@ -2187,6 +2195,48 @@
         ttsUnlocked = true;
       }
     } catch {}
+  }
+
+  function applyTtsVolumePct(pct, save = true) {
+    const clampedPct = Math.max(10, Math.min(150, Math.round(Number(pct) || 65)));
+    const gainVal = Number((clampedPct / 100).toFixed(2));
+    state.settings.ttsVolume = gainVal;
+    if (ttsGainNode) {
+      try { ttsGainNode.gain.value = gainVal; } catch {}
+    }
+    const setSl = document.getElementById("set-tts-volume");
+    const avSl = document.getElementById("av-tts-volume");
+    const setLb = document.getElementById("set-tts-volume-label");
+    const avLb = document.getElementById("av-tts-volume-label");
+    if (setSl && String(setSl.value) !== String(clampedPct)) setSl.value = String(clampedPct);
+    if (avSl && String(avSl.value) !== String(clampedPct)) avSl.value = String(clampedPct);
+    if (setLb) setLb.textContent = `${clampedPct} %`;
+    if (avLb) avLb.textContent = `${clampedPct} %`;
+    document.querySelectorAll(".tts-vol-preset").forEach(b => {
+      b.classList.toggle("active", Number(b.dataset.vol) === clampedPct);
+    });
+    if (save) saveState();
+  }
+
+  function applyTtsVoiceSelection(voiceId, showFeedback = false) {
+    const cleanVoice = String(voiceId || "fr-FR-HenriNeural").trim();
+    state.settings.ttsVoice = cleanVoice;
+    ttsBufferCache.clear();
+    saveState();
+    const setSel = document.getElementById("set-tts-voice");
+    const avSel = document.getElementById("av-tts-voice");
+    if (setSel && setSel.value !== cleanVoice) setSel.value = cleanVoice;
+    if (avSel && avSel.value !== cleanVoice) avSel.value = cleanVoice;
+    if (!playerOverlay.classList.contains("hidden") && state.cues.length) {
+      const curT = (state.selectedSubIsEmbedded && !state.embeddedSubsAbsolute)
+        ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
+        : realCurrentTime();
+      prefetchUpcomingTtsAtTime(curT + (state.subOffset || 0));
+    }
+    if (showFeedback) {
+      const opt = (avSel || setSel)?.selectedOptions?.[0];
+      showToast(`Voix : ${(opt?.textContent || cleanVoice).split("—")[0].trim()}`);
+    }
   }
 
   function stopTtsAudio() {
@@ -2802,6 +2852,9 @@
   function renderPlayerAvDrawer() {
     subOffsetLabel.textContent = `${state.subOffset >= 0 ? "+" : ""}${state.subOffset.toFixed(1)}s`;
     if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
+    const avSel = document.getElementById("av-tts-voice");
+    if (avSel) avSel.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
+    applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
     updatePlayerStatusLine();
 
     const curMode = state.activeLangMode || state.settings.langMode || "vf";
@@ -4334,6 +4387,9 @@
   const setAutoRead = document.getElementById("set-autoread");
   const setMode = document.getElementById("set-mode");
   const setTtsVoice = document.getElementById("set-tts-voice");
+  const avTtsVoice = document.getElementById("av-tts-voice");
+  const setTtsVolume = document.getElementById("set-tts-volume");
+  const avTtsVolume = document.getElementById("av-tts-volume");
   const setRate = document.getElementById("set-rate");
   const setSubSize = document.getElementById("set-sub-size");
   const setSubBgOpacity = document.getElementById("set-sub-bg-opacity");
@@ -4349,6 +4405,8 @@
   setAutoRead.checked = state.settings.autoRead;
   setMode.value = state.settings.mode || "neural";
   if (setTtsVoice) setTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
+  if (avTtsVoice) avTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
+  applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
   setRate.value = String(state.settings.rate);
   if (setSubSize) setSubSize.value = state.settings.subSize || "large";
   if (setSubBgOpacity) setSubBgOpacity.value = String(state.settings.subBgOpacity ?? 0);
@@ -4380,7 +4438,17 @@
   if (setRemux) setRemux.addEventListener("change", () => { state.settings.remuxUrl = setRemux.value.trim(); saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); updateVoiceOverSeekButtons(); });
-  if (setTtsVoice) setTtsVoice.addEventListener("change", () => { state.settings.ttsVoice = setTtsVoice.value; ttsBufferCache.clear(); saveState(); });
+  if (setTtsVoice) setTtsVoice.addEventListener("change", () => { applyTtsVoiceSelection(setTtsVoice.value, false); unlockTtsAudioContext(); speakLine("Voici la nouvelle voix sélectionnée.", true); });
+  if (avTtsVoice) avTtsVoice.addEventListener("change", () => { applyTtsVoiceSelection(avTtsVoice.value, true); });
+  if (setTtsVolume) setTtsVolume.addEventListener("input", () => applyTtsVolumePct(setTtsVolume.value, true));
+  if (avTtsVolume) avTtsVolume.addEventListener("input", () => applyTtsVolumePct(avTtsVolume.value, true));
+  document.querySelectorAll(".tts-vol-preset").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyTtsVolumePct(btn.dataset.vol, true);
+      if (!playerOverlay.classList.contains("hidden")) showToast(`Volume voix : ${btn.dataset.vol} %`);
+    });
+  });
   setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); ttsBufferCache.clear(); saveState(); });
   if (setSubSize) setSubSize.addEventListener("change", () => { state.settings.subSize = setSubSize.value; saveState(); applySubtitleBannerSize(); });
   if (setSubBgOpacity) setSubBgOpacity.addEventListener("change", () => { state.settings.subBgOpacity = Number(setSubBgOpacity.value); saveState(); applySubtitleBannerSize(); });

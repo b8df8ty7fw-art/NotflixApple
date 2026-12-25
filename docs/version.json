@@ -1,8 +1,8 @@
 {
-  "version": "3.37.0",
-  "build": 88,
+  "version": "3.37.1",
+  "build": 89,
   "releaseDate": "2026-12-25",
-  "notes": "v3.37.0 / Cloud v4.0.0 : Nouveau moteur Voix Française HD intégrée par Web Audio API (AudioContext + /tts Microsoft Neural FR + repli gTTS, pré-bufférisé 4 répliques d'avance) -> 0 ms de latence, ne coupe JAMAIS le son de l'animé/film, ne s'estompe JAMAIS sur 3h de lecture, et fonctionne même VoiceOver désactivé sur iPad (zéro trait/cercle blanc !).",
+  "notes": "v3.37.1 / Cloud v4.0.1 : Choix parmi 13 voix françaises HD naturelles (Henri, Denise, Rémy, Vivienne, Éloïse, Yves, Yvette, Belgique, Suisse, Québec) et curseur de volume voix par rapport à l'animé/film (10 % à 150 %, défaut 65 % équilibré) accessible en direct dans Audio & ST du lecteur ET dans Mon Pinceflix.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.37.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.37.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.37.0" />
-  <link rel="stylesheet" href="styles.css?v=3.37.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.37.1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.37.1" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.37.1" />
+  <link rel="stylesheet" href="styles.css?v=3.37.1" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.37.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.37.1" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -163,7 +163,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.37.0</span>
+            <span class="settings-ver-badge">v3.37.1</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -311,11 +311,31 @@
 
             <label class="field-label" for="set-tts-voice">Voix française HD intégrée</label>
             <select id="set-tts-voice" class="input">
-              <option value="fr-FR-HenriNeural">Henri (Masculin naturel HD — par défaut)</option>
-              <option value="fr-FR-DeniseNeural">Denise (Féminin naturel HD)</option>
-              <option value="fr-FR-RemyMultilingualNeural">Rémy (Dynamique HD)</option>
-              <option value="fr-FR-EloiseNeural">Éloïse (Doux HD)</option>
+              <option value="fr-FR-HenriNeural">Henri — France (Masculin naturel — défaut)</option>
+              <option value="fr-FR-DeniseNeural">Denise — France (Féminin naturel)</option>
+              <option value="fr-FR-RemyMultilingualNeural">Rémy — France (Masculin dynamique)</option>
+              <option value="fr-FR-VivienneMultilingualNeural">Vivienne — France (Féminin chaleureux)</option>
+              <option value="fr-FR-EloiseNeural">Éloïse — France (Féminin doux)</option>
+              <option value="fr-FR-YvesNeural">Yves — France (Masculin posé)</option>
+              <option value="fr-FR-YvetteNeural">Yvette — France (Féminin clair)</option>
+              <option value="fr-BE-GerardNeural">Gérard — Belgique (Masculin)</option>
+              <option value="fr-BE-CharlineNeural">Charline — Belgique (Féminin)</option>
+              <option value="fr-CH-FabriceNeural">Fabrice — Suisse (Masculin)</option>
+              <option value="fr-CH-ArianeNeural">Ariane — Suisse (Féminin)</option>
+              <option value="fr-CA-AntoineNeural">Antoine — Québec (Masculin)</option>
+              <option value="fr-CA-SylvieNeural">Sylvie — Québec (Féminin)</option>
             </select>
+
+            <label class="field-label" for="set-tts-volume">Volume de la voix par rapport à l'animé / film : <strong id="set-tts-volume-label">65 %</strong></label>
+            <input id="set-tts-volume" type="range" min="10" max="150" step="5" value="65" style="width:100%;height:34px;accent-color:#e50914;margin:4px 0 8px" />
+            <div class="pill-row" style="margin-bottom:12px">
+              <button class="pill-btn tts-vol-preset" data-vol="30" type="button">30 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="50" type="button">50 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="65" type="button">65 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="85" type="button">85 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="100" type="button">100 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="125" type="button">125 %</button>
+            </div>
 
             <label class="field-label" for="set-rate">Vitesse de lecture vocale</label>
             <select id="set-rate" class="input">
@@ -380,7 +400,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.37.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.37.1</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -581,6 +601,31 @@
               <span>Lire les sous-titres à voix haute</span>
               <input id="av-voice-toggle" type="checkbox" checked />
             </label>
+            <label class="field-label" for="av-tts-voice" style="margin-top:4px">Voix française HD</label>
+            <select id="av-tts-voice" class="input" style="margin-bottom:10px">
+              <option value="fr-FR-HenriNeural">Henri — France (Masculin naturel)</option>
+              <option value="fr-FR-DeniseNeural">Denise — France (Féminin naturel)</option>
+              <option value="fr-FR-RemyMultilingualNeural">Rémy — France (Masculin dynamique)</option>
+              <option value="fr-FR-VivienneMultilingualNeural">Vivienne — France (Féminin chaleureux)</option>
+              <option value="fr-FR-EloiseNeural">Éloïse — France (Féminin doux)</option>
+              <option value="fr-FR-YvesNeural">Yves — France (Masculin posé)</option>
+              <option value="fr-FR-YvetteNeural">Yvette — France (Féminin clair)</option>
+              <option value="fr-BE-GerardNeural">Gérard — Belgique (Masculin)</option>
+              <option value="fr-BE-CharlineNeural">Charline — Belgique (Féminin)</option>
+              <option value="fr-CH-FabriceNeural">Fabrice — Suisse (Masculin)</option>
+              <option value="fr-CH-ArianeNeural">Ariane — Suisse (Féminin)</option>
+              <option value="fr-CA-AntoineNeural">Antoine — Québec (Masculin)</option>
+              <option value="fr-CA-SylvieNeural">Sylvie — Québec (Féminin)</option>
+            </select>
+            <div class="field-label">Volume voix / animé : <strong id="av-tts-volume-label">65 %</strong></div>
+            <input id="av-tts-volume" type="range" min="10" max="150" step="5" value="65" style="width:100%;height:34px;accent-color:#e50914;margin:2px 0 6px" />
+            <div class="pill-row" style="margin-bottom:10px">
+              <button class="pill-btn tts-vol-preset" data-vol="30" type="button">30 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="50" type="button">50 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="65" type="button">65 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="85" type="button">85 %</button>
+              <button class="pill-btn tts-vol-preset" data-vol="100" type="button">100 %</button>
+            </div>
             <div class="field-label">Décalage : <span id="sub-offset-label">0.0s</span></div>
             <div class="pill-row" style="margin-bottom:10px">
               <button class="pill-btn sub-offset-btn" data-delta="-1" type="button">-1s</button>
@@ -623,6 +668,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.37.0"></script>
+  <script src="app.js?v=3.37.1"></script>
 </body>
 </html>

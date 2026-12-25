@@ -57,8 +57,17 @@ TTS_MAX_CACHE = 260
 ALLOWED_TTS_VOICES = {
     "fr-FR-HenriNeural",
     "fr-FR-DeniseNeural",
-    "fr-FR-EloiseNeural",
     "fr-FR-RemyMultilingualNeural",
+    "fr-FR-VivienneMultilingualNeural",
+    "fr-FR-EloiseNeural",
+    "fr-FR-YvesNeural",
+    "fr-FR-YvetteNeural",
+    "fr-BE-GerardNeural",
+    "fr-BE-CharlineNeural",
+    "fr-CH-FabriceNeural",
+    "fr-CH-ArianeNeural",
+    "fr-CA-AntoineNeural",
+    "fr-CA-SylvieNeural",
 }
 
 
@@ -1091,7 +1100,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "4.0.0",
+                "version": "4.0.1",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
