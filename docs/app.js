@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.29.3";
+  const APP_VERSION = "3.30.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -2621,7 +2621,7 @@
     if (state.selectedSubUrl) await loadSubtitleCues(state.selectedSubUrl);
   }
 
-  const CLOUD_REMUX_URL = "https://pinceflix-hls.onrender.com";
+  const CLOUD_REMUX_URL = "https://pinceflix-hls-v3.onrender.com";
   let cloudGatewayVersion = "";
   let cloudGatewayLastWake = 0;
 
@@ -2646,7 +2646,7 @@
 
   function isLocalOrTempGateway(u) {
     const s = String(u || "").trim().toLowerCase();
-    return !s || s.startsWith("http://") || s.includes("127.0.0.1") || s.includes("localhost") || s.includes("192.168.") || s.includes("10.") || s.includes("trycloudflare.com");
+    return !s || s.startsWith("http://") || s.includes("127.0.0.1") || s.includes("localhost") || s.includes("192.168.") || s.includes("10.") || s.includes("trycloudflare.com") || s.includes("pinceflix-hls.onrender.com");
   }
 
   function getActiveGateway() {

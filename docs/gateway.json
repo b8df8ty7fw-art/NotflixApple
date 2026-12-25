@@ -1,6 +1,6 @@
 {
-  "remuxUrl": "https://pinceflix-hls.onrender.com",
-  "updatedAt": "2026-12-20T19:50:00+01:00",
-  "provider": "render-free-frankfurt",
-  "note": "Passerelle Apple HLS Multi-Audio PINCEFLIX permanente 24h/24 (PC éteint)"
+  "remuxUrl": "https://pinceflix-hls-v3.onrender.com",
+  "updatedAt": "2026-12-25T01:05:00+01:00",
+  "provider": "render-free-v3.5",
+  "note": "Passerelle Apple HLS Multi-Audio PINCEFLIX v3.5.0 (ffprobe + copy 0% CPU) permanente 24h/24 (PC éteint)"
 }

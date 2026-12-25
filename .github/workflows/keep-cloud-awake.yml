@@ -12,5 +12,5 @@ jobs:
     steps:
       - name: Ping Pinceflix Cloud HLS Gateway
         run: |
-          curl -fsS --max-time 60 https://pinceflix-hls.onrender.com/health | head -c 300
+          curl -fsS --max-time 60 https://pinceflix-hls-v3.onrender.com/health | head -c 300
           echo ""
