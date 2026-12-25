@@ -46,6 +46,7 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.pinceflix.app.data.ContentRating
 import com.pinceflix.app.data.MetaPreview
+import com.pinceflix.app.data.PosterCardSize
 import com.pinceflix.app.data.StremioClient
 import com.pinceflix.app.store.AppState
 import kotlinx.coroutines.delay
