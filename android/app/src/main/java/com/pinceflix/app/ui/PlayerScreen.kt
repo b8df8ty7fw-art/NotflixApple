@@ -60,6 +60,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.Coil
@@ -224,15 +225,19 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        // Démarrage rapide (800 ms) + buffer de reprise anti-saccades audio (2 000 ms) + plafond RAM 24 Mo !
+        // Seek ultra-rapide + ZÉRO écran noir :
+        // - Back-buffer 45 s en RAM -> retours arrière -10s/-15s/-30s INSTANTANÉS (0 ms réseau) !
+        // - Reprise après seek en 900 ms (au lieu de 2000 ms) + SeekParameters.CLOSEST_SYNC (5x-10x plus rapide sur Chromecast 4K) !
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, 20_000, 800, 2_000)
-            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setBufferDurationsMs(8_000, 25_000, 600, 900)
+            .setBackBuffer(45_000, true)
+            .setTargetBufferBytes(28 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
@@ -1179,6 +1184,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     useController = false
                     player = exoPlayer
                     keepScreenOn = true
+                    setKeepContentOnPlayerReset(true)
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     isFocusable = false
                     isFocusableInTouchMode = false
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

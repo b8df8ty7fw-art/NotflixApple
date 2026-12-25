@@ -591,11 +591,31 @@ button, a.btn-secondary {
 .player-stage video {
   width: 100%; height: 100%; object-fit: contain; background: #000;
 }
+.video-freeze-canvas,
+.video-freeze-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 1;
+  transition: opacity 0.14s ease;
+}
+.video-freeze-backdrop {
+  object-fit: cover;
+  filter: brightness(0.72);
+}
+.video-freeze-canvas.fading,
+.video-freeze-backdrop.fading {
+  opacity: 0;
+}
 
 .nf-spinner {
   position: absolute; z-index: 7; inset: 0; pointer-events: none;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-  background: rgba(0, 0, 0, 0.35);
+  background: transparent;
 }
 .nf-ring {
   width: 48px; height: 48px; border-radius: 50%;

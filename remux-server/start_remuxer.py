@@ -938,7 +938,7 @@ def build_master_playlist(sess: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0, single_audio: bool = False, lang_mode: str = "", orig_lang: str = "", is_anim: bool = False) -> dict:
+def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0, single_audio: bool = False, lang_mode: str = "", orig_lang: str = "", is_anim: bool = False, skip_subs: bool = False) -> dict:
     direct_url = resolve_direct_url(url)
     info = probe_media(direct_url)
     tracks = info["audio_tracks"]
@@ -982,13 +982,14 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         or v_codec in ("hevc", "h265")
     )
 
+    is_fast_seek = start_sec >= 2.0 and will_copy_video
     cmd = [
         FFMPEG_EXE,
         "-hide_banner",
         "-loglevel", "warning",
-        "-probesize", "1500000",
-        "-analyzeduration", "1000000",
-        "-fflags", "+discardcorrupt",
+        "-probesize", "262144" if is_fast_seek else "1000000",
+        "-analyzeduration", "300000" if is_fast_seek else "800000",
+        "-fflags", "+discardcorrupt+nobuffer+fastseek" if is_fast_seek else "+discardcorrupt",
         "-copyts",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
@@ -1111,20 +1112,21 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
                 "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
             ]
 
-    # Extraction simultanée des pistes texte intégrées au MKV (4 pistes même sur Cloud : ~0 % CPU, garantit la vraie piste FR complète)
+    # Extraction simultanée des pistes texte intégrées au MKV (ignorée sur seek rapide si le client possède déjà les sous-titres !)
     extracted_subs = []
-    max_subs = 4
-    for st in sub_tracks[:max_subs]:
-        sub_fname = f"sub_{st['index']}.vtt"
-        cmd += ["-map", f"0:s:{st['index']}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", sub_fname]
-        extracted_subs.append({
-            "index": st["index"],
-            "lang": st["lang"],
-            "label": st["label"],
-            "isFrench": st["isFrench"],
-            "isForced": st["isForced"],
-            "url": f"/hls/{sid}/{sub_fname}",
-        })
+    if not skip_subs:
+        max_subs = 4
+        for st in sub_tracks[:max_subs]:
+            sub_fname = f"sub_{st['index']}.vtt"
+            cmd += ["-map", f"0:s:{st['index']}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", sub_fname]
+            extracted_subs.append({
+                "index": st["index"],
+                "lang": st["lang"],
+                "label": st["label"],
+                "isFrench": st["isFrench"],
+                "isForced": st["isForced"],
+                "url": f"/hls/{sid}/{sub_fname}",
+            })
 
     log(f"[HLS] Session {sid} | mode={mode} | defAudio=#{chosen_audio} | mux={len(mux_tracks)} | subs={len(extracted_subs)} | ss={start_sec:.1f}s")
     log_path = sdir / "ffmpeg.log"
@@ -1172,7 +1174,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
                     break
         if proc.poll() is not None:
             break
-        time.sleep(0.05)
+        time.sleep(0.025)
 
     if not ready:
         err_tail = ""
@@ -1411,7 +1413,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "4.2.0",
+                "version": "4.3.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
@@ -1425,6 +1427,7 @@ class HLSHandler(BaseHTTPRequestHandler):
                 "audioDescFinder": True,
                 "fastAdPrewarm": True,
                 "directLangStart": True,
+                "fastSeek": True,
             })
             return
 
@@ -1512,6 +1515,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             lang_mode = (qs.get("lang") or [""])[0]
             orig_lang = (qs.get("orig") or [""])[0]
             is_anim = (qs.get("anim") or ["0"])[0] == "1"
+            skip_subs = (qs.get("skip_subs") or ["0"])[0] == "1"
             t_raw = (qs.get("t") or ["0"])[0]
             try:
                 start_sec = max(0.0, float(t_raw))
@@ -1526,6 +1530,7 @@ class HLSHandler(BaseHTTPRequestHandler):
                     lang_mode=lang_mode,
                     orig_lang=orig_lang,
                     is_anim=is_anim,
+                    skip_subs=skip_subs,
                 )
                 mux_tracks = sess.get("mux_audio_tracks") or []
                 self.send_json({

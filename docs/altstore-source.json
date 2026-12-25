@@ -18,9 +18,9 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.43.0",
+          "version": "3.44.0",
           "date": "2026-12-25",
-          "localizedDescription": "v3.43.0 : Mode TV en direct type Freebox activable indépendamment par profil (zéro film/série sur le profil TV), support multi-addons Nuvio et épuration AIOStreams.",
+          "localizedDescription": "v3.44.0 : Zéro écran noir et chargement ultra-rapide lors des avances/retours rapides (Web App, Cloud v4.3.0, Chromecast 4K & Apple TV/iOS/iPadOS).",
           "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
           "size": 49917812
         },
@@ -65,9 +65,9 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "3.43.0",
+      "version": "3.44.0",
       "versionDate": "2026-12-25",
-      "versionDescription": "v3.43.0 : Mode TV en direct type Freebox activable indépendamment par profil (zéro film/série sur le profil TV), support multi-addons Nuvio et épuration AIOStreams.",
+      "versionDescription": "v3.44.0 : Zéro écran noir et chargement ultra-rapide lors des avances/retours rapides (Web App, Cloud v4.3.0, Chromecast 4K & Apple TV/iOS/iPadOS).",
       "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
       "size": 49917812
     }

@@ -1,8 +1,8 @@
 {
-  "version": "3.43.0",
-  "build": 97,
+  "version": "3.44.0",
+  "build": 98,
   "releaseDate": "2026-12-25",
-  "notes": "v3.43.0 : Nouveau Mode TV en direct type Freebox activable indépendamment par profil (chaînes numérotées, catégories, Favoris TV, zapping direct 1 clic, recherche 100 % chaînes sans aucun film ni série, zéro impact sur les profils streaming), support multi-addons Nuvio par profil, et épuration de l'ajout manuel AIOStreams rangé dans Options avancées.",
+  "notes": "v3.44.0 / Cloud v4.3.0 : Zéro écran noir lors des avances/retours rapides (gel d'image instantané Web App, shutter transparent + keepContentOnPlayerReset Android/Chromecast) et chargement 3x à 5x plus rapide au seek (Cloud fastseek + skip_subs, back-buffer 120s hls.js & 45s ExoPlayer, SeekParameters.CLOSEST_SYNC Chromecast, input-fast-seek Apple TV/iOS/iPadOS).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

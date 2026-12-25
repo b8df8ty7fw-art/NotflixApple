@@ -81,7 +81,7 @@
   const tmdbSeasonCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.43.0";
+  const APP_VERSION = "3.44.0";
   let pendingUpdateVersion = null;
   let updateDismissedForSession = false;
 
@@ -4122,12 +4122,95 @@
     }
   }
 
+  const videoFreezeCanvas = document.getElementById("video-freeze-canvas");
+  const videoFreezeBackdrop = document.getElementById("video-freeze-backdrop");
+  let freezeClearTimer = null;
+
+  function captureVideoFreezeFrame() {
+    clearTimeout(freezeClearTimer);
+    let capturedCanvas = false;
+    try {
+      if (videoFreezeCanvas && videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+        const vw = videoEl.videoWidth;
+        const vh = videoEl.videoHeight;
+        if (videoFreezeCanvas.width !== vw || videoFreezeCanvas.height !== vh) {
+          videoFreezeCanvas.width = vw;
+          videoFreezeCanvas.height = vh;
+        }
+        const ctx = videoFreezeCanvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(videoEl, 0, 0, vw, vh);
+          // Vérifier que le plan matériel Safari n'a pas renvoyé un canvas totalement noir/vide
+          let hasNonBlackPixel = false;
+          try {
+            const pts = [
+              [Math.floor(vw * 0.5), Math.floor(vh * 0.5)],
+              [Math.floor(vw * 0.25), Math.floor(vh * 0.35)],
+              [Math.floor(vw * 0.75), Math.floor(vh * 0.35)],
+              [Math.floor(vw * 0.35), Math.floor(vh * 0.7)],
+              [Math.floor(vw * 0.65), Math.floor(vh * 0.7)]
+            ];
+            for (const [px, py] of pts) {
+              const d = ctx.getImageData(px, py, 1, 1).data;
+              if (d[3] > 10 && (d[0] > 8 || d[1] > 8 || d[2] > 8)) {
+                hasNonBlackPixel = true;
+                break;
+              }
+            }
+          } catch {
+            // Canvas tainté mais dessiné visuellement à l'écran -> ok !
+            hasNonBlackPixel = true;
+          }
+          if (hasNonBlackPixel) {
+            videoFreezeCanvas.classList.remove("hidden", "fading");
+            if (videoFreezeBackdrop) videoFreezeBackdrop.classList.add("hidden");
+            capturedCanvas = true;
+          }
+        }
+      }
+    } catch {
+      capturedCanvas = false;
+    }
+    if (!capturedCanvas && videoFreezeBackdrop) {
+      const bg = state.currentDetail?.background || state.currentPreview?.background || state.currentDetail?.poster || state.currentPreview?.poster || "";
+      if (bg) {
+        videoFreezeBackdrop.src = bg;
+        videoFreezeBackdrop.classList.remove("hidden", "fading");
+      }
+    }
+  }
+
+  function clearVideoFreezeFrame(immediate = false) {
+    clearTimeout(freezeClearTimer);
+    if (immediate) {
+      videoFreezeCanvas?.classList.add("hidden");
+      videoFreezeCanvas?.classList.remove("fading");
+      videoFreezeBackdrop?.classList.add("hidden");
+      videoFreezeBackdrop?.classList.remove("fading");
+      return;
+    }
+    videoFreezeCanvas?.classList.add("fading");
+    videoFreezeBackdrop?.classList.add("fading");
+    freezeClearTimer = setTimeout(() => {
+      videoFreezeCanvas?.classList.add("hidden");
+      videoFreezeCanvas?.classList.remove("fading");
+      videoFreezeBackdrop?.classList.add("hidden");
+      videoFreezeBackdrop?.classList.remove("fading");
+    }, 150);
+  }
+
   function attachHlsOrDirect(playUrl, isHls) {
-    // Réinitialisation du <video> uniquement si une source était déjà chargée (évite un double cycle au 1er lancement)
+    // Capture l'image actuelle avant de changer la source : ZÉRO écran noir !
     isSwitchingStream = true;
     awaitingUserTap = false;
+    const canNativeHls = isHls && videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
     try {
-      if (videoEl.getAttribute("src") || videoEl.currentSrc) {
+      if (isHls) {
+        videoEl.crossOrigin = "anonymous";
+      } else {
+        videoEl.removeAttribute("crossorigin");
+      }
+      if (!canNativeHls && (videoEl.getAttribute("src") || videoEl.currentSrc)) {
         videoEl.pause();
         videoEl.removeAttribute("src");
         videoEl.load();
@@ -4139,14 +4222,12 @@
       : playUrl;
 
     const releaseGuard = () => {
-      setTimeout(() => { isSwitchingStream = false; }, 180);
+      setTimeout(() => { isSwitchingStream = false; }, 140);
     };
 
     if (isHls) {
-      const canNativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
       if (canNativeHls) {
         videoEl.src = finalUrl;
-        videoEl.load();
         releaseGuard();
         attemptVideoPlay();
         const retryPlay = () => {
@@ -4161,6 +4242,7 @@
         let mediaRetries = 0;
         activeHlsInstance = new window.Hls({
           lowLatencyMode: false,
+          backBufferLength: 120,
           maxBufferLength: 60,
           maxMaxBufferLength: 120,
           maxBufferHole: 1.0,
@@ -4249,9 +4331,9 @@
 
     if (remuxBase && !alreadySafari) {
       currentStreamUsedRemux = true;
-      // CRITIQUE : couper proprement l'ancienne session <video> AVANT d'appeler /hls/start !
-      // Sinon cleanup_old_sessions() sur Render fait un 404 sur l'ancien segment pendant le fetch,
-      // ce qui déclenchait videoEl.error -> tryNextSourceOrFallback -> faux cadre mkvNotice !
+      // Geler immédiatement la dernière frame visible (ZÉRO écran noir pendant le chargement du seek !)
+      captureVideoFreezeFrame();
+      // Couper proprement l'ancienne session <video> derrière le gel d'image AVANT /hls/start (évite 404 Render -> faux mkvNotice)
       isSwitchingStream = true;
       clearTimeout(stallRecoveryTimer);
       try {
@@ -4262,7 +4344,7 @@
         }
       } catch {}
 
-      setSpinner(true, "Préparation du flux...");
+      setSpinner(true, opts.isExplicitSeek ? "" : "Préparation du flux...");
       const ctrl = new AbortController();
       activeHlsAbort = ctrl;
       const startFetchTimeout = setTimeout(() => {
@@ -4275,6 +4357,7 @@
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
         if (opts.isExplicitSeek && opts.startSec != null) qs += `&t=${Math.max(0, Math.floor(opts.startSec))}`;
         else if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
+        if (opts.isExplicitSeek && state.cues && state.cues.length > 0) qs += `&skip_subs=1`;
         const origIso = inferWebOriginalLanguage(state.currentPreview?.originalLanguage, state.currentPreview?.country, state.currentPreview?.language, state.currentPreview?.id) || "";
         const isAnimNow = state.currentPreview?.type === "anime"
           || String(state.currentPreview?.id || "").toLowerCase().startsWith("kitsu:")
@@ -4311,7 +4394,11 @@
             nfTimeCur.textContent = formatShortTime(initCur);
           }
         }
-        state.embeddedSubs = (data.subtitleTracks || []).map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
+        if (Array.isArray(data.subtitleTracks) && data.subtitleTracks.length > 0) {
+          state.embeddedSubs = data.subtitleTracks.map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
+        } else if (!opts.isExplicitSeek) {
+          state.embeddedSubs = [];
+        }
 
         // Si aucune piste précise n'était imposée (1er lancement ou bascule VF/VOSTFR/AD), vérifier que la piste audio
         // sélectionnée par le serveur correspond BIEN au mode voulu (AD, VF ou VOSTFR/VO) !
@@ -4511,9 +4598,9 @@
     if (localTarget < 0 || videoEl.readyState < 1) return false;
     const { start, end } = getLocalSeekableBounds();
     if (currentStreamUsedRemux) {
-      // Sur HLS Cloud EVENT (duration=Infinity), n'autoriser le seek local QUE dans la fenêtre déjà réellement remuxée !
+      // Sur HLS Cloud EVENT (duration=Infinity), autoriser le seek local instantané dans toute la fenêtre remuxée !
       if (end <= start + 0.5) return false;
-      return localTarget >= start + 0.25 && localTarget <= end - 1.5;
+      return localTarget >= start + 0.05 && localTarget <= end - 0.6;
     }
     return end <= 0 || localTarget <= end - 0.5;
   }
@@ -4584,7 +4671,7 @@
       nfTimeCur.textContent = formatShortTime(targetReal);
       nfSeek.value = String(targetReal);
     } else {
-      // Hors tampon (avant OU après la fenêtre remuxée) -> debounce court 320ms pour cumuler -20s/-30s/+20s/+30s
+      // Hors tampon -> debounce court 220ms pour cumuler -20s/-30s/+20s/+30s sans ralentir
       pendingRemoteSeekTarget = targetReal;
       nfTimeCur.textContent = formatShortTime(targetReal);
       nfSeek.value = String(targetReal);
@@ -4593,7 +4680,7 @@
         const dest = pendingRemoteSeekTarget;
         pendingRemoteSeekTarget = null;
         if (dest != null) seekToRealSeconds(dest);
-      }, 320);
+      }, 220);
     }
 
     clearTimeout(seekFlashTimer);
@@ -4739,6 +4826,9 @@
     applyPendingDirectResumeIfNeeded();
     mkvNotice.classList.add("hidden");
     setSpinner(false, "");
+    if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+      clearVideoFreezeFrame(false);
+    }
   });
 
   videoEl.addEventListener("loadedmetadata", () => {
@@ -4754,6 +4844,7 @@
     clearTimeout(waitingSpinnerTimer);
     stallRecoveries = 0;
     setSpinner(false, "");
+    clearVideoFreezeFrame(false);
     mkvNotice.classList.add("hidden");
     syncPlayPauseButtonUi(false);
     unlockTtsAudioContext();
@@ -5068,6 +5159,7 @@
     clearEmbeddedSubTimers();
     subLoadGen++;
     destroyHls();
+    clearVideoFreezeFrame(true);
     playerOverlay.classList.add("hidden");
     setBackgroundInertForPlayer(false);
     state.activeStreams = [];
