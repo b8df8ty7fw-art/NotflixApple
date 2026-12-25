@@ -92,10 +92,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PinceflixRoot(appState: AppState) {
-    BackHandler(enabled = appState.activePlayback != null || appState.activeDetailPreview != null) {
+    BackHandler(enabled = appState.activePlayback != null || appState.activeDetailPreview != null || appState.activePerson != null) {
         when {
             appState.activePlayback != null -> appState.activePlayback = null
             appState.activeDetailPreview != null -> appState.closeDetail()
+            appState.activePerson != null -> appState.closePerson()
         }
     }
 
@@ -125,6 +126,12 @@ private fun PinceflixRoot(appState: AppState) {
                     appState = appState,
                     preview = appState.activeDetailPreview!!,
                     autoResumeEpId = appState.activeDetailResumeEpId
+                )
+            }
+            appState.activePerson != null -> {
+                PersonDetailScreen(
+                    appState = appState,
+                    person = appState.activePerson!!
                 )
             }
             else -> {

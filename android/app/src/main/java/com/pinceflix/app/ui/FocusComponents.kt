@@ -24,6 +24,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.composed
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -33,6 +39,45 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 
 val PinceflixRed = Color(0xFFE50914)
+
+/**
+ * Détecteur fiable d'appui long OK / Entrée sur télécommande Android TV / Chromecast / Google TV :
+ * déclenche [onLongClick] dès que OK est maintenu (~450ms / repeatCount >= 3 / isLongPress) et absorbe
+ * le KeyUp correspondant pour ne jamais lancer le clic normal par accident !
+ */
+fun Modifier.onDpadLongPress(onLongClick: (() -> Unit)?): Modifier {
+    if (onLongClick == null) return this
+    return composed {
+        var longPressHandled by remember { mutableStateOf(false) }
+        this.onPreviewKeyEvent { ev ->
+            val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
+            if (!isOk) return@onPreviewKeyEvent false
+            when (ev.type) {
+                KeyEventType.KeyDown -> {
+                    val native = ev.nativeKeyEvent
+                    if (!longPressHandled && (native.isLongPress || native.repeatCount >= 3)) {
+                        longPressHandled = true
+                        onLongClick()
+                        true
+                    } else if (longPressHandled) {
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyEventType.KeyUp -> {
+                    if (longPressHandled) {
+                        longPressHandled = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+}
 
 /**
  * Bulle de focus BLANCHE MOBILE haute-visibilité (accessibilité déficience visuelle & télécommande Android TV / Chromecast / Thomson) :
@@ -101,6 +146,7 @@ fun PinceflixFocusPill(
                 if (f && !rawFocused) onFocused?.invoke()
                 rawFocused = f
             }
+            .onDpadLongPress(onLongClick)
             .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -281,6 +327,7 @@ fun PinceflixFocusRow(
                 if (f && !rawFocused) onFocused?.invoke()
                 rawFocused = f
             }
+            .onDpadLongPress(onLongClick)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,

@@ -203,8 +203,10 @@ class TalkBackSubtitleEngine(private val context: Context) {
     @Volatile
     private var mkvMaxEndMs: Long = 0L
 
+    private val speakDedupLock = Any()
     private var lastSpokenKey: String = ""
     private var lastSpokenNormalized: String = ""
+    private var lastSpokenStartMs: Long = -10_000L
     private var lastSpokenAtMs: Long = 0L
     private var announceView: TextView? = null
 
@@ -277,9 +279,18 @@ class TalkBackSubtitleEngine(private val context: Context) {
     }
 
     fun resetSpokenTracking() {
-        lastSpokenKey = ""
-        lastSpokenNormalized = ""
-        lastSpokenAtMs = 0L
+        synchronized(speakDedupLock) {
+            lastSpokenKey = ""
+            lastSpokenNormalized = ""
+            lastSpokenStartMs = -10_000L
+            lastSpokenAtMs = 0L
+        }
+    }
+
+    private fun normalizeForDedup(raw: String): String {
+        return raw.lowercase(Locale.FRANCE)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
     }
 
     init {
@@ -438,7 +449,7 @@ class TalkBackSubtitleEngine(private val context: Context) {
 
         if (speakCue != null && isReadingEnabled) {
             val prefix = if (useExternal) "ext" else "mkv"
-            speakUnique(key = "${prefix}_${speakCue.id}", text = speakCue.text)
+            speakUnique(key = "${prefix}_${speakCue.id}", text = speakCue.text, cueStartMs = speakCue.startMs)
         }
 
         return (visCue?.text ?: "") to true
@@ -946,16 +957,27 @@ class TalkBackSubtitleEngine(private val context: Context) {
         }
     }
 
-    private fun speakUnique(key: String, text: String) {
-        val now = System.currentTimeMillis()
-        val norm = text.trim().lowercase()
-        if (!norm.any { it.isLetterOrDigit() }) return
-        if ((key == lastSpokenKey || norm == lastSpokenNormalized) && (now - lastSpokenAtMs) < 4000L) return
-        if (readMode == SubtitleReadMode.TALKBACK && (now - lastSpokenAtMs) < 250L) return
-        lastSpokenKey = key
-        lastSpokenNormalized = norm
-        lastSpokenAtMs = now
-        speakNow(text, force = false)
+    private fun speakUnique(key: String, text: String, cueStartMs: Long = -1L) {
+        val shouldSpeak = synchronized(speakDedupLock) {
+            val now = System.currentTimeMillis()
+            val norm = normalizeForDedup(text)
+            if (norm.isEmpty()) return@synchronized false
+            // Empêche la Voix HD de relire deux fois d'affilée la même réplique (chevauchement ASS, bascule ExoPlayer->MKV ou long sous-titre)
+            if (norm == lastSpokenNormalized && (now - lastSpokenAtMs) < 15_000L) return@synchronized false
+            if (key == lastSpokenKey && (now - lastSpokenAtMs) < 15_000L) return@synchronized false
+            if (cueStartMs >= 0L && lastSpokenStartMs >= 0L && kotlin.math.abs(cueStartMs - lastSpokenStartMs) < 2200L && norm == lastSpokenNormalized) {
+                return@synchronized false
+            }
+            if (readMode == SubtitleReadMode.TALKBACK && (now - lastSpokenAtMs) < 250L) return@synchronized false
+            lastSpokenKey = key
+            lastSpokenNormalized = norm
+            if (cueStartMs >= 0L) lastSpokenStartMs = cueStartMs
+            lastSpokenAtMs = now
+            true
+        }
+        if (shouldSpeak) {
+            speakNow(text, force = false)
+        }
     }
 
     @Suppress("DEPRECATION")

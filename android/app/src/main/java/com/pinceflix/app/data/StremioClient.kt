@@ -75,13 +75,13 @@ object StremioClient {
         return if (clean.endsWith("/manifest.json")) clean.removeSuffix("/manifest.json") else clean.trimEnd('/')
     }
 
-    suspend fun getString(url: String): String? = withContext(Dispatchers.IO) {
+    suspend fun getString(url: String, headers: Map<String, String> = emptyMap()): String? = withContext(Dispatchers.IO) {
         try {
-            val req = Request.Builder()
+            val builder = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Pinceflix-Android/3.11.0")
-                .build()
-            http.newCall(req).execute().use { resp ->
+                .header("User-Agent", "Pinceflix-Android/3.54.0")
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            http.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
                 resp.body?.string()
             }
@@ -366,13 +366,18 @@ object StremioClient {
             }
         }
 
+        // Garantit que le synopsis du film/série est toujours en français (traduction auto si source EN uniquement)
+        val finalDesc = if (!desc.isNullOrBlank() && needsFrenchTranslation(desc)) {
+            translateToFrench(desc)
+        } else desc
+
         MetaDetail(
             id = meta.id,
             type = meta.type,
             name = name,
             poster = poster,
             background = bg,
-            description = desc,
+            description = finalDesc,
             releaseInfo = release,
             imdbRating = rating,
             genres = genres,
@@ -1089,6 +1094,582 @@ object StremioClient {
             }
             out
         } catch (_: Exception) { emptyList() }
+    }
+
+    // ==================== TRADUCTION FRANÇAISE AUTOMATIQUE (SYNOPSIS, ÉPISODES, BIOGRAPHIES) ====================
+
+    private val frTranslationCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun needsFrenchTranslation(text: String?): Boolean {
+        val t = text?.trim() ?: return false
+        if (t.length < 3) return false
+        val low = " ${t.lowercase()} "
+        val hasFrAccents = t.any { it in "éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ" }
+        val frWords = listOf(" le ", " la ", " les ", " des ", " une ", " dans ", " pour ", " avec ", " qui ", " est ", " sont ", " son ", " ses ", " mais ", " sur ", " aux ", " par ", " l'", " d'", " qu'", " n'", " c'")
+        val enWords = listOf(" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part ")
+        val frHits = frWords.count { low.contains(it) }
+        val enHits = enWords.count { low.contains(it) }
+        if (enHits >= 2 && frHits == 0 && !hasFrAccents) return true
+        if (enHits >= 1 && frHits == 0 && !hasFrAccents && t.length <= 90) return true
+        if (t.length <= 60 && !hasFrAccents && frHits == 0 && t.any { it in 'a'..'z' || it in 'A'..'Z' }) {
+            // Titre court d'épisode sans accent ni mot français -> vérifier traduction
+            val looksGeneric = Regex("^(Episode|Épisode|S\\d+E\\d+)\\s*\\d*$", RegexOption.IGNORE_CASE).matches(t)
+            if (!looksGeneric) return true
+        }
+        return false
+    }
+
+    suspend fun translateToFrench(text: String): String {
+        val clean = text.trim()
+        if (clean.isEmpty()) return clean
+        frTranslationCache[clean]?.let { return it }
+        val q = URLEncoder.encode(clean.take(1400), "UTF-8")
+        // 1) Google dict-chrome-ex (ultra-rapide, fiable, sans clé API)
+        val gTxt = getString("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=fr&q=$q")
+        if (!gTxt.isNullOrBlank()) {
+            val parsed = parseGoogleTranslateT(gTxt)
+            if (!parsed.isNullOrBlank()) {
+                frTranslationCache[clean] = parsed
+                return parsed
+            }
+        }
+        // 2) Secours MyMemory
+        val mmTxt = getString("https://api.mymemory.translated.net/get?q=${URLEncoder.encode(clean.take(480), "UTF-8")}&langpair=en|fr")
+        if (!mmTxt.isNullOrBlank()) {
+            try {
+                val tr = JSONObject(mmTxt).optJSONObject("responseData")?.optString("translatedText")?.trim()
+                if (!tr.isNullOrBlank() && !tr.contains("MYMEMORY WARNING", true)) {
+                    frTranslationCache[clean] = tr
+                    return tr
+                }
+            } catch (_: Exception) {}
+        }
+        return clean
+    }
+
+    private fun parseGoogleTranslateT(raw: String): String? {
+        return try {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                val v = obj.optJSONArray("value")
+                v?.optString(0)?.takeIf { it.isNotBlank() }
+            } else if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                val first = arr.opt(0)
+                when (first) {
+                    is String -> first.takeIf { it.isNotBlank() }
+                    is JSONArray -> first.optString(0).takeIf { it.isNotBlank() }
+                    else -> null
+                }
+            } else null
+        } catch (_: Exception) { null }
+    }
+
+    suspend fun translateEpisodesToFrench(episodes: List<VideoEpisode>): List<VideoEpisode> = coroutineScope {
+        if (episodes.isEmpty()) return@coroutineScope episodes
+        val titlesToTr = mutableMapOf<Int, String>()
+        val overviewsToTr = mutableMapOf<Int, String>()
+        episodes.forEachIndexed { idx, ep ->
+            val rawT = ep.title?.trim()
+            if (!rawT.isNullOrBlank() && needsFrenchTranslation(rawT)) {
+                titlesToTr[idx] = rawT
+            }
+            val rawO = ep.overview?.trim()
+            if (!rawO.isNullOrBlank() && needsFrenchTranslation(rawO)) {
+                overviewsToTr[idx] = rawO
+            }
+        }
+        if (titlesToTr.isEmpty() && overviewsToTr.isEmpty()) return@coroutineScope episodes
+
+        val trTitles = mutableMapOf<Int, String>()
+        val trOverviews = mutableMapOf<Int, String>()
+
+        // Traduction par lots de 10 titres en 1 seule requête HTTP (~150 ms par saison !)
+        titlesToTr.entries.chunked(10).map { chunk ->
+            async {
+                val joined = chunk.joinToString("\n") { it.value.replace("\n", " ") }
+                val translated = translateToFrench(joined)
+                val parts = translated.split("\n").map { it.trim() }
+                if (parts.size == chunk.size) {
+                    chunk.forEachIndexed { i, entry ->
+                        synchronized(trTitles) { trTitles[entry.key] = parts[i].ifBlank { entry.value } }
+                    }
+                } else {
+                    chunk.forEach { entry ->
+                        val single = translateToFrench(entry.value)
+                        synchronized(trTitles) { trTitles[entry.key] = single }
+                    }
+                }
+            }
+        }.awaitAll()
+
+        overviewsToTr.entries.take(24).chunked(4).map { chunk ->
+            async {
+                chunk.forEach { entry ->
+                    val single = translateToFrench(entry.value)
+                    synchronized(trOverviews) { trOverviews[entry.key] = single }
+                }
+            }
+        }.awaitAll()
+
+        episodes.mapIndexed { idx, ep ->
+            val nt = trTitles[idx]
+            val no = trOverviews[idx]
+            if (nt != null || no != null) ep.copy(title = nt ?: ep.title, overview = no ?: ep.overview) else ep
+        }
+    }
+
+    // ==================== CASTING, ÉQUIPE & PAGE PERSONNALITÉ / FILMOGRAPHIE FR ====================
+
+    private fun translateJobToFrench(job: String?): String {
+        val j = job?.trim()?.lowercase() ?: return "Acteur"
+        return when {
+            j.contains("director") && !j.contains("art") -> "Réalisateur"
+            j.contains("creator") || j.contains("showrunner") -> "Créateur"
+            j.contains("writer") || j.contains("screenplay") || j.contains("story") -> "Scénariste"
+            j.contains("voice") || j.contains("seiy") || j.contains("doubl") -> "Doubleur / Voix"
+            j.contains("producer") -> "Producteur"
+            j.contains("composer") || j.contains("music") -> "Compositeur"
+            j.contains("actress") -> "Actrice"
+            j.contains("acting") || j.contains("actor") || j.contains("cast") -> "Acteur"
+            else -> job.trim()
+        }
+    }
+
+    suspend fun fetchCredits(item: MetaPreview, apiKey: String?, canonicalId: String? = null): List<CastMember> = coroutineScope {
+        val isMovie = item.type == "movie"
+        val endpoint = if (isMovie) "movie" else "tv"
+        val targetId = canonicalId?.takeIf { it.startsWith("tt") || it.startsWith("tmdb:") } ?: item.id
+        val out = mutableListOf<CastMember>()
+        val seenNames = HashSet<String>()
+
+        fun addMember(m: CastMember) {
+            val k = m.name.trim().lowercase()
+            if (k.isBlank() || !seenNames.add(k)) return
+            out.add(m)
+        }
+
+        // 1) TMDB API directe (si clé profil configurée) : acteurs, doubleurs, réalisateurs, créateurs, scénaristes
+        val key = apiKey?.trim()
+        if (!key.isNullOrEmpty()) {
+            var tmdbId: Int? = if (targetId.startsWith("tmdb:", true)) targetId.drop(5).substringBefore(":").toIntOrNull() else null
+            if (tmdbId == null && targetId.startsWith("tt")) {
+                val findTxt = getString("https://api.themoviedb.org/3/find/$targetId?api_key=$key&external_source=imdb_id&language=fr-FR")
+                if (findTxt != null) {
+                    val fObj = JSONObject(findTxt)
+                    tmdbId = fObj.optJSONArray(if (isMovie) "movie_results" else "tv_results")?.optJSONObject(0)?.optInt("id")?.takeIf { it > 0 }
+                }
+            }
+            if (tmdbId != null) {
+                val cUrl = if (isMovie) {
+                    "https://api.themoviedb.org/3/movie/$tmdbId/credits?api_key=$key&language=fr-FR"
+                } else {
+                    "https://api.themoviedb.org/3/tv/$tmdbId/aggregate_credits?api_key=$key&language=fr-FR"
+                }
+                val cTxt = getString(cUrl)
+                if (!cTxt.isNullOrBlank()) {
+                    try {
+                        val obj = JSONObject(cTxt)
+                        val crew = obj.optJSONArray("crew")
+                        if (crew != null) {
+                            for (i in 0 until crew.length()) {
+                                val c = crew.optJSONObject(i) ?: continue
+                                val rawJob = c.optString("job").ifBlank {
+                                    c.optJSONArray("jobs")?.optJSONObject(0)?.optString("job") ?: ""
+                                }
+                                if (rawJob.equals("Director", true) || rawJob.equals("Creator", true) || rawJob.equals("Screenplay", true) || rawJob.equals("Writer", true)) {
+                                    val nm = c.optString("name").trim()
+                                    val pid = c.optInt("id", 0).takeIf { it > 0 }
+                                    val photo = c.optString("profile_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w300$it" }
+                                    addMember(CastMember(id = "tmdb_${pid ?: nm}", name = nm, roleFr = translateJobToFrench(rawJob), photoUrl = photo, tmdbPersonId = pid))
+                                }
+                                if (out.size >= 5) break
+                            }
+                        }
+                        val cast = obj.optJSONArray("cast")
+                        if (cast != null) {
+                            for (i in 0 until minOf(cast.length(), 22)) {
+                                val c = cast.optJSONObject(i) ?: continue
+                                val nm = c.optString("name").trim()
+                                val pid = c.optInt("id", 0).takeIf { it > 0 }
+                                val charName = c.optString("character").ifBlank {
+                                    c.optJSONArray("roles")?.optJSONObject(0)?.optString("character") ?: ""
+                                }.trim().takeIf { it.isNotBlank() }
+                                val photo = c.optString("profile_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w300$it" }
+                                val isVoice = charName?.contains("voice", true) == true || item.genres.any { it.contains("Anim", true) }
+                                val role = if (isVoice) "Doubleur / Voix" else "Acteur"
+                                addMember(CastMember(id = "tmdb_${pid ?: nm}", name = nm, roleFr = role, character = charName?.replace(Regex("\\s*\\(voice\\)", RegexOption.IGNORE_CASE), "")?.trim(), photoUrl = photo, tmdbPersonId = pid))
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        // 2) Source gratuite TMDB FR publique (tmdb.elfhosted.com) : app_extras.cast (avec photos HD!) + director + writer
+        if (out.isEmpty() && (targetId.startsWith("tt") || targetId.startsWith("tmdb:"))) {
+            val encId = URLEncoder.encode(targetId, "UTF-8").replace("+", "%20")
+            val txt = getString("$PUBLIC_TMDB_FR_BASE/meta/${item.type}/$encId.json")
+            if (!txt.isNullOrBlank()) {
+                try {
+                    val m = JSONObject(txt).optJSONObject("meta")
+                    val dirs = m?.optJSONArray("director")
+                    if (dirs != null) {
+                        for (i in 0 until minOf(dirs.length(), 3)) {
+                            val nm = dirs.optString(i).trim()
+                            if (nm.isNotBlank()) addMember(CastMember(id = "dir_$nm", name = nm, roleFr = "Réalisateur"))
+                        }
+                    }
+                    val writers = m?.optJSONArray("writer")
+                    if (writers != null) {
+                        for (i in 0 until minOf(writers.length(), 2)) {
+                            val nm = writers.optString(i).trim()
+                            if (nm.isNotBlank()) addMember(CastMember(id = "wr_$nm", name = nm, roleFr = "Scénariste"))
+                        }
+                    }
+                    val extrasCast = m?.optJSONObject("app_extras")?.optJSONArray("cast")
+                    val isAnim = item.genres.any { it.contains("Anim", true) }
+                    if (extrasCast != null) {
+                        for (i in 0 until minOf(extrasCast.length(), 20)) {
+                            val c = extrasCast.optJSONObject(i) ?: continue
+                            val nm = c.optString("name").trim()
+                            val ch = c.optString("character").trim().takeIf { it.isNotBlank() }
+                            val photo = c.optString("photo").takeIf { it.startsWith("http") }
+                            val isVoice = isAnim || ch?.contains("voice", true) == true
+                            addMember(CastMember(id = "cast_$nm", name = nm, roleFr = if (isVoice) "Doubleur / Voix" else "Acteur", character = ch?.replace(Regex("\\s*\\(voice\\)", RegexOption.IGNORE_CASE), "")?.trim(), photoUrl = photo))
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 3) Secours TVMaze (séries/animés) + Cinemeta
+        if (out.isEmpty() && !isMovie && targetId.startsWith("tt")) {
+            val tvLookup = getString("https://api.tvmaze.com/lookup/shows?imdb=$targetId")
+            val showId = try { tvLookup?.let { JSONObject(it).optInt("id", 0) } ?: 0 } catch (_: Exception) { 0 }
+            if (showId > 0) {
+                val cTxt = getString("https://api.tvmaze.com/shows/$showId/cast")
+                if (!cTxt.isNullOrBlank()) {
+                    try {
+                        val arr = JSONArray(cTxt)
+                        val isAnim = item.genres.any { it.contains("Anim", true) }
+                        for (i in 0 until minOf(arr.length(), 18)) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val p = o.optJSONObject("person") ?: continue
+                            val nm = p.optString("name").trim()
+                            val ch = o.optJSONObject("character")?.optString("name")?.trim()?.takeIf { it.isNotBlank() }
+                            val photo = p.optJSONObject("image")?.optString("medium")?.takeIf { it.startsWith("http") }
+                            addMember(CastMember(id = "tvm_$nm", name = nm, roleFr = if (isAnim) "Doubleur / Voix" else "Acteur", character = ch, photoUrl = photo))
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        if (out.isEmpty() && targetId.startsWith("tt")) {
+            val cmTxt = getString("https://v3-cinemeta.strem.io/meta/${item.type}/$targetId.json")
+            if (!cmTxt.isNullOrBlank()) {
+                try {
+                    val m = JSONObject(cmTxt).optJSONObject("meta")
+                    m?.optJSONArray("director")?.let { arr ->
+                        for (i in 0 until minOf(arr.length(), 3)) {
+                            val nm = arr.optString(i).trim()
+                            if (nm.isNotBlank()) addMember(CastMember(id = "cm_d_$nm", name = nm, roleFr = "Réalisateur"))
+                        }
+                    }
+                    m?.optJSONArray("cast")?.let { arr ->
+                        for (i in 0 until minOf(arr.length(), 14)) {
+                            val nm = arr.optString(i).trim()
+                            if (nm.isNotBlank()) addMember(CastMember(id = "cm_c_$nm", name = nm, roleFr = "Acteur"))
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        out
+    }
+
+    suspend fun searchPeople(query: String, apiKey: String?): List<CastMember> = coroutineScope {
+        val clean = query.trim()
+        if (clean.length < 2) return@coroutineScope emptyList()
+        val out = mutableListOf<CastMember>()
+        val seen = HashSet<String>()
+        val enc = URLEncoder.encode(clean, "UTF-8")
+
+        // 1) TMDB Person Search si clé disponible
+        val key = apiKey?.trim()
+        if (!key.isNullOrEmpty()) {
+            val txt = getString("https://api.themoviedb.org/3/search/person?api_key=$key&language=fr-FR&query=$enc&include_adult=false")
+            if (!txt.isNullOrBlank()) {
+                try {
+                    val arr = JSONObject(txt).optJSONArray("results")
+                    if (arr != null) {
+                        for (i in 0 until minOf(arr.length(), 10)) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val nm = o.optString("name").trim()
+                            val pid = o.optInt("id", 0).takeIf { it > 0 }
+                            val dept = translateJobToFrench(o.optString("known_for_department"))
+                            val photo = o.optString("profile_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w300$it" }
+                            if (nm.isNotBlank() && seen.add(nm.lowercase())) {
+                                out.add(CastMember(id = "tmdb_p_${pid ?: nm}", name = nm, roleFr = dept, photoUrl = photo, tmdbPersonId = pid))
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 2) Wikipedia FR (zéro clé requise — couvre acteurs, réalisateurs, doubleurs VF et seiyū !)
+        if (out.isEmpty()) {
+            val wUrl = "https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$enc&gsrlimit=8&prop=pageimages|pageprops|description&ppprop=wikibase_item&piprop=thumbnail&pithumbsize=300&format=json"
+            val wTxt = getString(wUrl)
+            if (!wTxt.isNullOrBlank()) {
+                try {
+                    val pages = JSONObject(wTxt).optJSONObject("query")?.optJSONObject("pages")
+                    if (pages != null) {
+                        val list = mutableListOf<Pair<Int, JSONObject>>()
+                        val keys = pages.keys()
+                        while (keys.hasNext()) {
+                            val pObj = pages.optJSONObject(keys.next()) ?: continue
+                            list.add(pObj.optInt("index", 99) to pObj)
+                        }
+                        list.sortBy { it.first }
+                        val cinemaKw = listOf("acteur", "actrice", "comédien", "comédienne", "réalisateur", "réalisatrice", "cinéaste", "doubleur", "doubleuse", "doublage", "seiyū", "seiyu", "scénariste", "producteur", "productrice", "animateur", "humoriste", "voix")
+                        for ((_, pObj) in list) {
+                            val title = pObj.optString("title").trim()
+                            val desc = pObj.optString("description").trim()
+                            val lowDesc = desc.lowercase()
+                            if (cinemaKw.none { lowDesc.contains(it) }) continue
+                            val qid = pObj.optJSONObject("pageprops")?.optString("wikibase_item")?.takeIf { it.startsWith("Q") }
+                            val photo = pObj.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.startsWith("http") }
+                            if (title.isNotBlank() && seen.add(title.lowercase())) {
+                                out.add(
+                                    CastMember(
+                                        id = "wd_${qid ?: title}",
+                                        name = title,
+                                        roleFr = desc.replaceFirstChar { it.uppercase() }.ifBlank { "Personnalité" },
+                                        photoUrl = photo,
+                                        wikidataId = qid
+                                    )
+                                )
+                            }
+                            if (out.size >= 8) break
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        out
+    }
+
+    suspend fun fetchPersonDetail(person: CastMember, apiKey: String?): PersonProfile = coroutineScope {
+        val key = apiKey?.trim()
+        var name = person.name
+        var photo = person.photoUrl
+        var professionFr: String? = person.roleFr
+        var birthInfoFr: String? = null
+        var bioFr: String? = null
+        val credits = mutableListOf<PersonCredit>()
+        val seenIds = HashSet<String>()
+
+        // 1) TMDB Person + combined_credits si clé profil présente
+        if (!key.isNullOrEmpty()) {
+            var pid = person.tmdbPersonId
+            if (pid == null) {
+                val enc = URLEncoder.encode(person.name, "UTF-8")
+                val sTxt = getString("https://api.themoviedb.org/3/search/person?api_key=$key&language=fr-FR&query=$enc")
+                pid = try { sTxt?.let { JSONObject(it).optJSONArray("results")?.optJSONObject(0)?.optInt("id", 0) }?.takeIf { it > 0 } } catch (_: Exception) { null }
+            }
+            if (pid != null) {
+                val dTxt = getString("https://api.themoviedb.org/3/person/$pid?api_key=$key&language=fr-FR&append_to_response=combined_credits")
+                if (!dTxt.isNullOrBlank()) {
+                    try {
+                        val d = JSONObject(dTxt)
+                        d.optString("name").takeIf { it.isNotBlank() }?.let { name = it }
+                        d.optString("profile_path").takeIf { it.isNotBlank() }?.let { photo = "https://image.tmdb.org/t/p/w300$it" }
+                        d.optString("known_for_department").takeIf { it.isNotBlank() }?.let { professionFr = translateJobToFrench(it) }
+                        val bday = formatFrenchDate(d.optString("birthday"))
+                        val place = d.optString("place_of_birth").trim().takeIf { it.isNotBlank() }
+                        birthInfoFr = listOfNotNull(bday?.let { "Né(e) le $it" }, place).joinToString(" • ").takeIf { it.isNotBlank() }
+                        val rawBio = d.optString("biography").trim()
+                        if (rawBio.isNotBlank()) bioFr = rawBio
+
+                        val comb = d.optJSONObject("combined_credits")
+                        val rawList = mutableListOf<Pair<Double, PersonCredit>>()
+                        fun collect(arr: JSONArray?, isCrew: Boolean) {
+                            if (arr == null) return
+                            for (i in 0 until arr.length()) {
+                                val c = arr.optJSONObject(i) ?: continue
+                                val mt = c.optString("media_type")
+                                if (mt != "movie" && mt != "tv") continue
+                                val cid = c.optInt("id", 0)
+                                if (cid <= 0) continue
+                                val pType = if (mt == "movie") "movie" else "series"
+                                val keyStr = "$pType:tmdb:$cid"
+                                if (!seenIds.add(keyStr)) continue
+                                val title = c.optString(if (mt == "movie") "title" else "name").trim()
+                                if (title.isBlank()) continue
+                                val poster = c.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+                                val bg = c.optString("backdrop_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" }
+                                val relRaw = c.optString(if (mt == "movie") "release_date" else "first_air_date").trim()
+                                val yr = relRaw.take(4).takeIf { it.length == 4 }
+                                val vote = c.optDouble("vote_average", 0.0)
+                                val pop = c.optDouble("popularity", 0.0) + (if (poster != null) 20.0 else 0.0)
+                                val role = if (isCrew) translateJobToFrench(c.optString("job")) else c.optString("character").trim().takeIf { it.isNotBlank() } ?: "Acteur"
+                                rawList.add(
+                                    pop to PersonCredit(
+                                        preview = MetaPreview(
+                                            id = "tmdb:$cid",
+                                            type = pType,
+                                            name = title,
+                                            poster = poster,
+                                            background = bg,
+                                            releaseInfo = formatFrenchDate(relRaw) ?: yr,
+                                            imdbRating = if (vote > 0) "%.1f".format(vote) else null
+                                        ),
+                                        roleFr = role,
+                                        year = yr
+                                    )
+                                )
+                            }
+                        }
+                        collect(comb?.optJSONArray("cast"), false)
+                        collect(comb?.optJSONArray("crew"), true)
+                        rawList.sortedByDescending { it.first }.take(60).forEach { credits.add(it.second) }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        // 2) Wikipedia FR (biographie & carrière authentiques en français + photo + Wikidata QID)
+        var qid = person.wikidataId
+        if (bioFr.isNullOrBlank() || needsFrenchTranslation(bioFr) || qid == null || photo.isNullOrBlank()) {
+            val enc = URLEncoder.encode(person.name, "UTF-8")
+            val wUrl = "https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$enc&gsrlimit=3&prop=pageimages|pageprops|description|extracts&ppprop=wikibase_item&exintro=1&explaintext=1&exsentences=6&piprop=thumbnail&pithumbsize=320&format=json"
+            val wTxt = getString(wUrl)
+            if (!wTxt.isNullOrBlank()) {
+                try {
+                    val pages = JSONObject(wTxt).optJSONObject("query")?.optJSONObject("pages")
+                    if (pages != null) {
+                        var best: JSONObject? = null
+                        var bestIdx = 999
+                        val keys = pages.keys()
+                        while (keys.hasNext()) {
+                            val pObj = pages.optJSONObject(keys.next()) ?: continue
+                            val idx = pObj.optInt("index", 99)
+                            if (idx < bestIdx) { bestIdx = idx; best = pObj }
+                        }
+                        if (best != null) {
+                            if (photo.isNullOrBlank()) photo = best.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.startsWith("http") }
+                            val wDesc = best.optString("description").trim()
+                            if (wDesc.isNotBlank() && (professionFr.isNullOrBlank() || professionFr == "Acteur")) {
+                                professionFr = wDesc.replaceFirstChar { it.uppercase() }
+                            }
+                            val extract = best.optString("extract").trim()
+                            if (extract.isNotBlank() && (bioFr.isNullOrBlank() || needsFrenchTranslation(bioFr))) {
+                                bioFr = extract
+                            }
+                            if (qid == null) {
+                                qid = best.optJSONObject("pageprops")?.optString("wikibase_item")?.takeIf { it.startsWith("Q") }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        if (!bioFr.isNullOrBlank() && needsFrenchTranslation(bioFr)) {
+            bioFr = translateToFrench(bioFr!!)
+        }
+
+        // 3) Filmographie complète gratuite via Wikidata SPARQL (acteurs, réalisateurs, doubleurs, scénaristes)
+        if (credits.isEmpty() && !qid.isNullOrBlank()) {
+            val sparql = """
+                SELECT DISTINCT ?imdb ?itemLabel ?year ?isSeries ?role WHERE {
+                  { ?item wdt:P161 wd:$qid . BIND("Acteur" AS ?role) }
+                  UNION { ?item wdt:P57 wd:$qid . BIND("Réalisateur" AS ?role) }
+                  UNION { ?item wdt:P725 wd:$qid . BIND("Doubleur / Voix" AS ?role) }
+                  UNION { ?item wdt:P58 wd:$qid . BIND("Scénariste" AS ?role) }
+                  ?item wdt:P345 ?imdb .
+                  FILTER(STRSTARTS(?imdb, "tt"))
+                  OPTIONAL { ?item wdt:P577 ?d . BIND(YEAR(?d) AS ?year) }
+                  OPTIONAL { ?item wdt:P31 ?t . FILTER(?t IN (wd:Q5398426, wd:Q581714, wd:Q63952888, wd:Q1107)) . BIND("1" AS ?isSeries) }
+                  SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
+                } ORDER BY DESC(?year) LIMIT 60
+            """.trimIndent()
+            val spUrl = "https://query.wikidata.org/sparql?format=json&query=${URLEncoder.encode(sparql, "UTF-8")}"
+            val spTxt = getString(spUrl, mapOf("Accept" to "application/sparql-results+json"))
+            if (!spTxt.isNullOrBlank()) {
+                try {
+                    val bindings = JSONObject(spTxt).optJSONObject("results")?.optJSONArray("bindings")
+                    if (bindings != null) {
+                        for (i in 0 until bindings.length()) {
+                            val b = bindings.optJSONObject(i) ?: continue
+                            val imdb = b.optJSONObject("imdb")?.optString("value")?.trim() ?: continue
+                            val label = b.optJSONObject("itemLabel")?.optString("value")?.trim() ?: continue
+                            if (Regex("^Q\\d+$").matches(label)) continue
+                            val isSer = b.optJSONObject("isSeries")?.optString("value") == "1"
+                            val pType = if (isSer) "series" else "movie"
+                            if (!seenIds.add(imdb)) continue
+                            val yr = b.optJSONObject("year")?.optString("value")?.take(4)
+                            val role = b.optJSONObject("role")?.optString("value") ?: professionFr
+                            credits.add(
+                                PersonCredit(
+                                    preview = MetaPreview(
+                                        id = imdb,
+                                        type = pType,
+                                        name = label,
+                                        poster = "https://images.metahub.space/poster/medium/$imdb/img",
+                                        background = "https://images.metahub.space/background/medium/$imdb/img",
+                                        releaseInfo = yr
+                                    ),
+                                    roleFr = role,
+                                    year = yr
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 4) Secours TVMaze pour séries TV si filmographie encore maigre
+        if (credits.size < 6) {
+            val tvSearch = getString("https://api.tvmaze.com/search/people?q=${URLEncoder.encode(person.name, "UTF-8")}")
+            val tvPid = try { tvSearch?.let { JSONArray(it).optJSONObject(0)?.optJSONObject("person")?.optInt("id", 0) } ?: 0 } catch (_: Exception) { 0 }
+            if (tvPid > 0) {
+                val cTxt = getString("https://api.tvmaze.com/people/$tvPid/castcredits?embed=show")
+                if (!cTxt.isNullOrBlank()) {
+                    try {
+                        val arr = JSONArray(cTxt)
+                        for (i in 0 until minOf(arr.length(), 25)) {
+                            val show = arr.optJSONObject(i)?.optJSONObject("_embedded")?.optJSONObject("show") ?: continue
+                            val imdb = show.optJSONObject("externals")?.optString("imdb")?.takeIf { it.startsWith("tt") } ?: continue
+                            if (!seenIds.add(imdb)) continue
+                            val title = show.optString("name").trim()
+                            val poster = show.optJSONObject("image")?.optString("medium")?.takeIf { it.startsWith("http") }
+                                ?: "https://images.metahub.space/poster/medium/$imdb/img"
+                            val yr = show.optString("premiered").take(4).takeIf { it.length == 4 }
+                            credits.add(
+                                PersonCredit(
+                                    preview = MetaPreview(id = imdb, type = "series", name = title, poster = poster, releaseInfo = yr),
+                                    roleFr = "Série TV",
+                                    year = yr
+                                )
+                            )
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        PersonProfile(
+            name = name,
+            photoUrl = photo,
+            professionFr = professionFr,
+            birthInfoFr = birthInfoFr,
+            biographyFr = bioFr,
+            filmography = credits
+        )
     }
 
     private fun parseTmdbList(jsonText: String?, type: String): List<MetaPreview> {

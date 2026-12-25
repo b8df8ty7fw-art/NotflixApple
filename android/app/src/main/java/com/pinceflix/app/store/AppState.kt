@@ -67,7 +67,16 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var selectedTab by mutableIntStateOf(0) // 0=Accueil, 1=Recherche, 2=Au hasard, 3=Mon Pinceflix
     var activeDetailPreview by mutableStateOf<MetaPreview?>(null)
     var activeDetailResumeEpId by mutableStateOf<String?>(null)
+    var activePerson by mutableStateOf<CastMember?>(null)
     var activePlayback by mutableStateOf<PlaybackRequest?>(null)
+
+    // Recherche persistante (jamais réinitialisée au retour d'une fiche !) + historique + filtres + personnalités
+    var searchQuery by mutableStateOf("")
+    var searchResults by mutableStateOf<List<MetaPreview>>(emptyList())
+    var searchPeopleResults by mutableStateOf<List<CastMember>>(emptyList())
+    var searchFilter by mutableStateOf("all") // "all", "movie", "series"
+    var isSearching by mutableStateOf(false)
+    var recentSearches by mutableStateOf<List<String>>(emptyList())
 
     // Réglages (alignés à 100 % sur Pinceflix Apple v3.11.0)
     var playIntroOnLaunch by mutableStateOf(true)
@@ -395,6 +404,13 @@ class AppState(application: Application) : AndroidViewModel(application) {
         recommendedMoviesForYou = emptyList()
         recommendedSeriesForYou = emptyList()
         val profObj = profiles.firstOrNull { it.id == profileId }
+        recentSearches = try {
+            val raw = prefs.getString("recent_searches_$k", null)
+            if (raw.isNullOrBlank()) emptyList() else {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+            }
+        } catch (_: Exception) { emptyList() }
         loadTvScopedData(profObj)
     }
 
@@ -471,11 +487,56 @@ class AppState(application: Application) : AndroidViewModel(application) {
         activeDetailResumeEpId = null
     }
 
+    fun openPerson(person: CastMember) {
+        activeDetailPreview = null
+        activeDetailResumeEpId = null
+        activePerson = person
+    }
+
+    fun closePerson() {
+        activePerson = null
+    }
+
     fun returnToHome() {
         activePlayback = null
         activeDetailPreview = null
         activeDetailResumeEpId = null
+        activePerson = null
         selectedTab = 0
+    }
+
+    fun addRecentSearch(term: String) {
+        val clean = term.trim()
+        if (clean.length < 2) return
+        val updated = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(10)
+        recentSearches = updated
+        val k = activeProfileId ?: "default"
+        prefs.edit().putString("recent_searches_$k", JSONArray(updated).toString()).apply()
+    }
+
+    fun clearRecentSearches() {
+        recentSearches = emptyList()
+        val k = activeProfileId ?: "default"
+        prefs.edit().remove("recent_searches_$k").apply()
+    }
+
+    fun runSearch(explicitQuery: String? = null) {
+        val q = (explicitQuery ?: searchQuery).trim()
+        if (explicitQuery != null) searchQuery = q
+        val base = activeBaseURL ?: return
+        if (q.length < 2) return
+        addRecentSearch(q)
+        viewModelScope.launch {
+            isSearching = true
+            try {
+                val mediaJob = async { StremioClient.search(base, manifest, q) }
+                val peopleJob = async { StremioClient.searchPeople(q, effectiveTmdbApiKey) }
+                searchResults = mediaJob.await()
+                searchPeopleResults = peopleJob.await()
+            } finally {
+                isSearching = false
+            }
+        }
     }
 
     // MARK: - Profils
@@ -883,6 +944,56 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
             val reset = WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 0.0, 1800.0, System.currentTimeMillis())
             viewModelScope.launch { nuvio.pushWatchProgress(idx, reset) }
+        }
+    }
+
+    fun isInWatchHistory(item: MetaPreview): Boolean {
+        val targetBase = canonicalBaseId(item.id)
+        return watchHistory.any { canonicalBaseId(it.item.id) == targetBase }
+    }
+
+    fun removeFromWatchHistory(item: MetaPreview) {
+        val targetBase = canonicalBaseId(item.id)
+        val removedEntries = watchHistory.filter { canonicalBaseId(it.item.id) == targetBase }
+        watchHistory = watchHistory.filterNot { canonicalBaseId(it.item.id) == targetBase }
+        persistProfileScopedData()
+        if (nuvioEmail != null && removedEntries.isNotEmpty()) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            val resets = removedEntries.map { entry ->
+                entry.copy(positionSeconds = 0.0, durationSeconds = maxOf(entry.durationSeconds, 1800.0), updatedAtMs = System.currentTimeMillis(), isUpNext = false)
+            }
+            viewModelScope.launch { nuvio.pushWatchProgressBatch(idx, resets) }
+        }
+    }
+
+    fun markSeasonsThroughWatched(item: MetaPreview, targetSeason: Int, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
+        val toMark = allEpisodes.filter { ep ->
+            val s = ep.season ?: 1
+            !(s == 0 && targetSeason > 0) && s <= targetSeason
+        }
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val newKeys = watchedEpisodeKeys.toMutableSet()
+        val batch = mutableListOf<WatchProgress>()
+        val baseMs = System.currentTimeMillis() - (toMark.size + 2) * 1000L
+        toMark.forEachIndexed { offset, ep ->
+            val s = ep.season ?: 1
+            val e = ep.episode ?: 1
+            newKeys.addAll(watchedKeysFor(item, s, e, canonicalContentId))
+            val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else ep.id
+            batch.add(WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 1790.0, 1800.0, baseMs + offset * 1000L))
+        }
+        watchedEpisodeKeys = newKeys
+        if (nuvioEmail != null && batch.isNotEmpty()) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgressBatch(idx, batch) }
+        }
+        val nextEp = allEpisodes.firstOrNull { (it.season ?: 0) > targetSeason }
+        if (nextEp != null) {
+            queueNextEpisodeInContinueWatching(item, nextEp, canonicalContentId)
+        } else {
+            watchHistory = watchHistory.filterNot { canonicalBaseId(it.item.id) == canonicalBaseId(canonId) }
+            persistProfileScopedData()
         }
     }
 

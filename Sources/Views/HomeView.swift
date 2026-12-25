@@ -1,5 +1,60 @@
 import SwiftUI
 
+/// Texte à défilement continu lent et fluide (gauche <-> droite) dès que le titre dépasse la largeur de l'affiche.
+struct MarqueeText: View {
+    let text: String
+    let font: Font
+    let color: Color
+    let containerWidth: CGFloat
+
+    @State private var textWidth: CGFloat = 0
+    @State private var animate = false
+
+    private var overflow: CGFloat {
+        max(0, textWidth - containerWidth)
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text(text)
+                .font(font)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { updateWidth(geo.size.width) }
+                            .onChange(of: text) { _, _ in updateWidth(geo.size.width) }
+                    }
+                )
+                .offset(x: animate && overflow > 2 ? -(overflow + 8) : 0)
+                .animation(
+                    overflow > 2
+                        ? Animation.linear(duration: max(3.0, Double(overflow) / 24.0))
+                            .delay(1.1)
+                            .repeatForever(autoreverses: true)
+                        : .default,
+                    value: animate
+                )
+        }
+        .frame(width: containerWidth, alignment: .leading)
+        .clipped()
+    }
+
+    private func updateWidth(_ w: CGFloat) {
+        textWidth = w
+        if w > containerWidth + 2 {
+            animate = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                animate = true
+            }
+        } else {
+            animate = false
+        }
+    }
+}
+
 struct PosterCardView: View {
     @EnvironmentObject var appState: AppState
     let item: MetaPreview
@@ -54,11 +109,12 @@ struct PosterCardView: View {
                 }
             }
 
-            Text(item.name)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .frame(width: posterWidth, alignment: .leading)
+            MarqueeText(
+                text: item.name,
+                font: .caption.weight(.semibold),
+                color: .white,
+                containerWidth: posterWidth
+            )
 
             let effectiveNote = (subtitleNote?.isEmpty == false)
                 ? subtitleNote
@@ -69,6 +125,32 @@ struct PosterCardView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(width: posterWidth, alignment: .leading)
+            }
+        }
+        .contextMenu {
+            let isFav = appState.isFavorite(item)
+            let isWatched = appState.isMediaWatched(item)
+            let inContinue = appState.isInWatchHistory(item)
+            Button {
+                appState.toggleFavorite(item)
+            } label: {
+                Label(isFav ? "Retirer de Ma liste" : "Ajouter à Ma liste", systemImage: isFav ? "bookmark.slash" : "bookmark.fill")
+            }
+            Button {
+                if isWatched {
+                    appState.unmarkMovieWatched(item: item)
+                } else {
+                    appState.markMovieWatched(item: item)
+                }
+            } label: {
+                Label(isWatched ? "Retirer de « Déjà vu »" : "Marquer comme déjà vu", systemImage: isWatched ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+            }
+            if inContinue {
+                Button(role: .destructive) {
+                    appState.removeFromWatchHistory(item)
+                } label: {
+                    Label("Supprimer de « Reprendre la lecture »", systemImage: "trash")
+                }
             }
         }
         .accessibilityElement(children: .combine)

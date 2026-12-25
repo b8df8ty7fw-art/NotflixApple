@@ -308,3 +308,28 @@ data class PlaybackRequest(
     val startAtSeconds: Double,
     val canonicalContentId: String? = null
 )
+
+data class CastMember(
+    val id: String,
+    val name: String,
+    val roleFr: String,
+    val character: String? = null,
+    val photoUrl: String? = null,
+    val tmdbPersonId: Int? = null,
+    val wikidataId: String? = null
+)
+
+data class PersonCredit(
+    val preview: MetaPreview,
+    val roleFr: String? = null,
+    val year: String? = null
+)
+
+data class PersonProfile(
+    val name: String,
+    val photoUrl: String? = null,
+    val professionFr: String? = null,
+    val birthInfoFr: String? = null,
+    val biographyFr: String? = null,
+    val filmography: List<PersonCredit> = emptyList()
+)

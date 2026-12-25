@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.54.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.54.0 : Menu appui long sur toutes les fiches (Ma liste / Déjà vu / Supprimer de Reprendre la lecture), épisodes & synopsis 100 % FR, casting & filmographies FR, recherche instantanée persistante (historique, filtres Films/Séries, personnalités), titres longs défilants en continu et correctif double lecture Voix HD.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.53.0",
           "date": "2026-12-25",
           "localizedDescription": "v3.53.0 : Isolation stricte de la clé API TMDB par profil — chaque profil possède sa propre clé TMDB indépendante sans jamais mélanger ni partager entre profils.",

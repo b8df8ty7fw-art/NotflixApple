@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.53.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.53.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.53.0" />
-  <link rel="stylesheet" href="styles.css?v=3.53.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.54.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.54.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.54.0" />
+  <link rel="stylesheet" href="styles.css?v=3.54.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.53.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.54.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -148,10 +148,17 @@
       <!-- ONGLET RECHERCHE -->
       <section id="tab-search" class="tab-panel hidden">
         <form id="search-form" class="search-bar" role="search">
-          <input id="search-input" class="input" type="search" placeholder="Rechercher un film, une série ou un ID tt..." aria-label="Rechercher un titre ou un identifiant IMDb" />
+          <input id="search-input" class="input" type="search" enterkeyhint="search" placeholder="Film, série, animé ou acteur / réalisateur / doubleur..." aria-label="Rechercher un titre, un acteur, un réalisateur ou un ID IMDb" />
+          <button id="btn-clear-search" class="btn-ghost hidden" type="button" aria-label="Effacer la recherche">✕</button>
           <button class="btn-primary" type="submit">Chercher</button>
         </form>
+        <div id="search-history-row" class="search-history-row hidden" aria-label="Historique de recherche"></div>
+        <div id="search-filter-row" class="pill-row search-filter-row hidden" role="group" aria-label="Filtrer par type"></div>
         <div id="search-status" class="status-text"></div>
+        <div id="search-people-section" class="hidden">
+          <h3 class="section-heading" style="margin:6px 16px 8px;font-size:1rem">Personnalités</h3>
+          <div id="search-people-row" class="cast-row"></div>
+        </div>
         <div id="search-results" class="poster-grid"></div>
       </section>
 
@@ -185,7 +192,7 @@
             <div class="settings-summary-card">
               <div class="settings-summary-top">
                 <strong id="settings-profile-info">Pinceflix</strong>
-                <span class="settings-ver-badge">v3.53.0</span>
+                <span class="settings-ver-badge">v3.54.0</span>
               </div>
               <div class="settings-pills-row">
                 <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -491,7 +498,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.53.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.54.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -543,6 +550,16 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
       <div id="detail-content"></div>
+    </div>
+  </div>
+
+  <!-- FICHE PERSONNALITÉ & FILMOGRAPHIE COMPLÈTE FR -->
+  <div id="person-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Personnalité et filmographie">
+    <div class="detail-sheet">
+      <button id="btn-close-person" class="btn-close-floating" type="button" aria-label="Fermer la fiche personnalité">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div id="person-content"></div>
     </div>
   </div>
 
@@ -781,6 +798,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.53.0"></script>
+  <script src="app.js?v=3.54.0"></script>
 </body>
 </html>

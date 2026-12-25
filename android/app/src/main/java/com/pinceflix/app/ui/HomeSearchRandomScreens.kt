@@ -5,9 +5,13 @@ import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -21,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -42,14 +48,17 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.pinceflix.app.data.CastMember
 import com.pinceflix.app.data.ContentRating
 import com.pinceflix.app.data.MetaPreview
 import com.pinceflix.app.data.PosterCardSize
@@ -103,6 +112,7 @@ fun OfficialTitleLogo(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     item: MetaPreview,
@@ -110,7 +120,8 @@ fun PosterCard(
     posterSize: PosterCardSize = PosterCardSize.STANDARD,
     progress: Double? = null,
     subtitleNote: String? = null,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
@@ -129,7 +140,13 @@ fun PosterCard(
             .scale(scale)
             .width(w)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .onDpadLongPress(onLongClick)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .clearAndSetSemantics {
                 contentDescription = buildString {
                     append(item.name)
@@ -197,12 +214,19 @@ fun PosterCard(
             fontSize = if (isTV) 14.sp else 12.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (focused) Color.White else Color.Transparent)
                 .padding(horizontal = if (focused) 8.dp else 0.dp, vertical = if (focused) 3.dp else 0.dp)
+                .basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    animationMode = MarqueeAnimationMode.Immediately,
+                    initialDelayMillis = 1200,
+                    repeatDelayMillis = 1500,
+                    velocity = 28.dp
+                )
         )
         val effectiveNote = subtitleNote?.takeIf { it.isNotBlank() }
             ?: StremioClient.formatFrenchDate(item.releaseInfo)
@@ -273,6 +297,7 @@ fun HomeScreen(appState: AppState) {
     }
 
     val hPad = if (appState.isTV) 42.dp else 16.dp
+    var posterMenuTarget by remember { mutableStateOf<MetaPreview?>(null) }
     val listState = rememberLazyListState()
     val heroPlayFocus = remember { FocusRequester() }
     val cw = appState.continueWatchingItems
@@ -477,7 +502,8 @@ fun HomeScreen(appState: AppState) {
                                 posterSize = appState.posterCardSize,
                                 progress = entry.progressFraction,
                                 subtitleNote = entry.episodeTitle,
-                                onClick = { appState.openDetail(entry.item, entry.episodeId) }
+                                onClick = { appState.openDetail(entry.item, entry.episodeId) },
+                                onLongClick = { posterMenuTarget = entry.item }
                             )
                         }
                     }
@@ -502,7 +528,7 @@ fun HomeScreen(appState: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
                     ) {
                         items(appState.recommendedMoviesForYou, key = { "rec_m_${it.uniqueKey}" }) { m ->
-                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
+                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) }, onLongClick = { posterMenuTarget = m })
                         }
                     }
                 }
@@ -524,7 +550,7 @@ fun HomeScreen(appState: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
                     ) {
                         items(appState.recommendedSeriesForYou, key = { "rec_s_${it.uniqueKey}" }) { m ->
-                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
+                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) }, onLongClick = { posterMenuTarget = m })
                         }
                     }
                 }
@@ -549,30 +575,175 @@ fun HomeScreen(appState: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
                     ) {
                         items(visible, key = { it.uniqueKey }) { m ->
-                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
+                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) }, onLongClick = { posterMenuTarget = m })
                         }
                     }
                 }
             }
         }
     }
+    posterMenuTarget?.let { target ->
+        PosterCardActionDialog(appState = appState, item = target, onDismiss = { posterMenuTarget = null })
+    }
+}
+
+@Composable
+fun PosterCardActionDialog(
+    appState: AppState,
+    item: MetaPreview,
+    onDismiss: () -> Unit
+) {
+    val isFav = appState.isFavorite(item)
+    val isWatched = appState.isMediaWatched(item)
+    val inContinue = appState.isInWatchHistory(item)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF14141D),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text(item.name, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PinceflixFocusPill(
+                    text = if (isFav) "Retirer de Ma liste" else "+ Ajouter à Ma liste",
+                    icon = if (isFav) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+                    selected = !isFav,
+                    accentColor = Color(0xFFE50914),
+                    onClick = {
+                        appState.toggleFavorite(item)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                PinceflixFocusPill(
+                    text = if (isWatched) "Retirer de « Déjà vu »" else "✓ Marquer comme déjà vu",
+                    icon = Icons.Default.CheckCircle,
+                    selected = false,
+                    accentColor = Color(0xFF15803D),
+                    onClick = {
+                        if (isWatched) appState.unmarkMovieWatched(item)
+                        else appState.markMovieWatched(item)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (inContinue) {
+                    PinceflixFocusPill(
+                        text = "Supprimer de « Reprendre la lecture »",
+                        icon = Icons.Default.DeleteOutline,
+                        selected = false,
+                        accentColor = Color(0xFF991B1B),
+                        onClick = {
+                            appState.removeFromWatchHistory(item)
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            PinceflixFocusPill(text = "Fermer", onClick = onDismiss)
+        }
+    )
+}
+
+@Composable
+fun CastAvatarChip(
+    member: CastMember,
+    isTV: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.07f else 1.0f,
+        animationSpec = tween(durationMillis = 85),
+        label = "castFocusScale"
+    )
+    val imgSize = if (isTV) 96.dp else 74.dp
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .zIndex(if (focused) 10f else 0f)
+            .scale(scale)
+            .width(if (isTV) 118.dp else 88.dp)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(imgSize)
+                .then(if (focused) Modifier.shadow(14.dp, CircleShape, ambientColor = Color.White, spotColor = Color.White) else Modifier)
+                .clip(CircleShape)
+                .background(Color(0xFF20202C))
+                .border(
+                    width = if (focused) 4.dp else 1.5.dp,
+                    color = if (focused) Color.White else Color.White.copy(alpha = 0.22f),
+                    shape = CircleShape
+                )
+        ) {
+            if (!member.photoUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = member.photoUrl,
+                    contentDescription = member.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    member.name.take(1).uppercase(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = if (isTV) 30.sp else 22.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            member.name,
+            color = if (focused) Color.Black else Color.White,
+            fontSize = if (isTV) 13.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (focused) Color.White else Color.Transparent)
+                .padding(horizontal = if (focused) 6.dp else 0.dp, vertical = if (focused) 2.dp else 0.dp)
+        )
+        val sub = member.character?.takeIf { it.isNotBlank() } ?: member.roleFr
+        if (sub.isNotBlank()) {
+            Text(
+                sub,
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 @Composable
 fun SearchScreen(appState: AppState) {
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<MetaPreview>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var menuItem by remember { mutableStateOf<MetaPreview?>(null) }
 
-    fun doSearch() {
-        val q = query.trim()
-        val base = appState.activeBaseURL ?: return
-        if (q.length < 2) return
-        scope.launch {
-            searching = true
-            results = StremioClient.search(base, appState.manifest, q)
-            searching = false
+    fun triggerSearch(custom: String? = null) {
+        keyboardController?.hide()
+        appState.runSearch(custom)
+    }
+
+    val allResults = appState.searchResults
+    val movieCount = remember(allResults) { allResults.count { it.type == "movie" } }
+    val seriesCount = remember(allResults) { allResults.count { it.type != "movie" } }
+    val filteredResults = remember(allResults, appState.searchFilter) {
+        when (appState.searchFilter) {
+            "movie" -> allResults.filter { it.type == "movie" }
+            "series" -> allResults.filter { it.type != "movie" }
+            else -> allResults
         }
     }
 
@@ -587,27 +758,117 @@ fun SearchScreen(appState: AppState) {
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Rechercher un film, une série ou un animé...") },
+                value = appState.searchQuery,
+                onValueChange = { appState.searchQuery = it },
+                label = { Text("Film, série, animé ou acteur / réalisateur / doubleur...") },
                 singleLine = true,
-                modifier = Modifier.weight(1f)
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                            triggerSearch()
+                            true
+                        } else false
+                    }
             )
+            if (appState.searchQuery.isNotEmpty()) {
+                PinceflixFocusIconButton(
+                    icon = Icons.Default.Close,
+                    contentDescription = "Effacer la recherche",
+                    onClick = {
+                        appState.searchQuery = ""
+                        appState.searchResults = emptyList()
+                        appState.searchPeopleResults = emptyList()
+                        appState.searchFilter = "all"
+                    }
+                )
+            }
             PinceflixFocusButton(
                 text = "Chercher",
                 icon = Icons.Default.Search,
                 primary = true,
-                onClick = { doSearch() }
+                onClick = { triggerSearch() }
             )
         }
-        Spacer(Modifier.height(16.dp))
-        if (searching) {
+
+        // Historique des recherches (cliquable pour relancer instantanément)
+        if (appState.recentSearches.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Text("Historique :", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                items(appState.recentSearches, key = { "hist_$it" }) { term ->
+                    PinceflixFocusPill(
+                        text = term,
+                        icon = Icons.Default.History,
+                        onClick = { triggerSearch(term) },
+                        fontSize = 12.sp,
+                        horizontalPadding = 12.dp,
+                        verticalPadding = 6.dp
+                    )
+                }
+                item {
+                    PinceflixFocusPill(
+                        text = "Effacer",
+                        icon = Icons.Default.DeleteOutline,
+                        onClick = { appState.clearRecentSearches() },
+                        fontSize = 12.sp,
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 6.dp
+                    )
+                }
+            }
+        }
+
+        // Filtres Tout / Films / Séries dès qu'il y a des résultats
+        if (allResults.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PinceflixFocusPill(
+                    text = "Tout (${allResults.size})",
+                    selected = appState.searchFilter == "all",
+                    onClick = { appState.searchFilter = "all" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp
+                )
+                PinceflixFocusPill(
+                    text = "Films ($movieCount)",
+                    selected = appState.searchFilter == "movie",
+                    onClick = { appState.searchFilter = "movie" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp
+                )
+                PinceflixFocusPill(
+                    text = "Séries ($seriesCount)",
+                    selected = appState.searchFilter == "series",
+                    onClick = { appState.searchFilter = "series" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        if (appState.isSearching) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFFE50914))
             }
-        } else if (results.isEmpty()) {
+        } else if (filteredResults.isEmpty() && appState.searchPeopleResults.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Tapez un titre puis validez pour lancer la recherche.", color = Color.White.copy(alpha = 0.6f))
+                Text(
+                    if (appState.searchQuery.isBlank()) "Tapez un titre ou le nom d'un acteur, doubleur ou réalisateur puis appuyez sur Rechercher."
+                    else "Aucun résultat trouvé pour ce filtre.",
+                    color = Color.White.copy(alpha = 0.65f)
+                )
             }
         } else {
             val minColDp = ((if (appState.isTV) appState.posterCardSize.tvWidthDp else appState.posterCardSize.mobileWidthDp) + 6).dp
@@ -615,13 +876,52 @@ fun SearchScreen(appState: AppState) {
                 columns = GridCells.Adaptive(minColDp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
-                contentPadding = PaddingValues(bottom = 32.dp)
+                contentPadding = PaddingValues(bottom = 36.dp)
             ) {
-                items(results, key = { it.uniqueKey }) { m ->
-                    PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
+                if (appState.searchPeopleResults.isNotEmpty()) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Personnalités (${appState.searchPeopleResults.size})",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (appState.isTV) 18.sp else 15.sp
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                items(appState.searchPeopleResults, key = { it.id }) { person ->
+                                    CastAvatarChip(
+                                        member = person,
+                                        isTV = appState.isTV,
+                                        onClick = { appState.openPerson(person) }
+                                    )
+                                }
+                            }
+                            if (filteredResults.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Films & Séries (${filteredResults.size})",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (appState.isTV) 18.sp else 15.sp
+                                )
+                            }
+                        }
+                    }
+                }
+                items(filteredResults, key = { it.uniqueKey }) { m ->
+                    PosterCard(
+                        item = m,
+                        isTV = appState.isTV,
+                        posterSize = appState.posterCardSize,
+                        onClick = { appState.openDetail(m) },
+                        onLongClick = { menuItem = m }
+                    )
                 }
             }
         }
+    }
+    menuItem?.let { target ->
+        PosterCardActionDialog(appState = appState, item = target, onDismiss = { menuItem = null })
     }
 }
 

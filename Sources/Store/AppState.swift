@@ -124,6 +124,11 @@ final class AppState: ObservableObject {
     @Published var favorites: [MetaPreview] = []
     @Published var watchHistory: [WatchProgress] = []
     @Published var recentSearches: [String] = []
+    @Published var searchQuery: String = ""
+    @Published var searchResults: [MetaPreview] = []
+    @Published var searchPeopleResults: [CastMember] = []
+    @Published var searchFilter: String = "all"
+    @Published var isSearchingCatalog: Bool = false
     @Published var contentRatings: [String: RatedContentEntry] = [:]
     @Published var recommendedForYou: [MetaPreview] = []
     @Published var recommendedMoviesForYou: [MetaPreview] = []
@@ -1587,6 +1592,91 @@ final class AppState: ObservableObject {
         }
     }
 
+    func isInWatchHistory(_ item: MetaPreview) -> Bool {
+        let targetBase = Self.canonicalBaseId(item.id)
+        return watchHistory.contains { Self.canonicalBaseId($0.item.id) == targetBase }
+    }
+
+    func removeFromWatchHistory(_ item: MetaPreview) {
+        let targetBase = Self.canonicalBaseId(item.id)
+        let removed = watchHistory.filter { Self.canonicalBaseId($0.item.id) == targetBase }
+        watchHistory.removeAll { Self.canonicalBaseId($0.item.id) == targetBase }
+        persist()
+        syncTopShelfCache()
+        if nuvioEmail != nil && !removed.isEmpty {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let resets = removed.map { entry in
+                WatchProgress(
+                    item: entry.item,
+                    episodeId: entry.episodeId,
+                    episodeTitle: entry.episodeTitle,
+                    positionSeconds: 0,
+                    durationSeconds: max(entry.durationSeconds, 1800),
+                    updatedAt: Date(),
+                    isUpNext: false
+                )
+            }
+            Task.detached(priority: .utility) {
+                try? await NuvioSyncService.shared.pushWatchProgressBatch(profileIndex: profIdx, progresses: resets)
+            }
+        }
+    }
+
+    func markSeasonsThroughWatched(
+        item: MetaPreview,
+        targetSeason: Int,
+        allEpisodes: [VideoEpisode],
+        canonicalContentId: String? = nil
+    ) {
+        let toMark = allEpisodes.filter { ep in
+            let s = ep.season ?? 1
+            if s == 0 && targetSeason > 0 { return false }
+            return s <= targetSeason
+        }
+        guard !toMark.isEmpty else { return }
+        let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+        let canonItem = (canonId != item.id) ? MetaPreview(
+            id: canonId, type: item.type, name: item.name, poster: item.poster,
+            background: item.background, description: item.description,
+            releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres
+        ) : item
+
+        var batchToPush: [WatchProgress] = []
+        let baseDate = Date().addingTimeInterval(-Double(toMark.count + 2))
+        for (offset, ep) in toMark.enumerated() {
+            let s = ep.season ?? 1
+            let e = ep.episode ?? 1
+            for k in watchedKeysFor(item: item, season: s, episode: e, canonicalId: canonicalContentId) {
+                watchedEpisodeKeys.insert(k)
+            }
+            let epId = canonId.hasPrefix("tt") ? "\(canonId):\(s):\(e)" : ep.id
+            batchToPush.append(WatchProgress(
+                item: canonItem,
+                episodeId: epId,
+                episodeTitle: String(format: "S%02dE%02d", s, e),
+                positionSeconds: 1790,
+                durationSeconds: 1800,
+                updatedAt: baseDate.addingTimeInterval(Double(offset))
+            ))
+        }
+        if nuvioEmail != nil && !batchToPush.isEmpty {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let chunks = stride(from: 0, to: batchToPush.count, by: 50).map { Array(batchToPush[$0..<min($0 + 50, batchToPush.count)]) }
+            Task.detached(priority: .utility) {
+                for chunk in chunks {
+                    try? await NuvioSyncService.shared.pushWatchProgressBatch(profileIndex: profIdx, progresses: chunk)
+                }
+            }
+        }
+        if let nextEp = allEpisodes.first(where: { ($0.season ?? 0) > targetSeason }) {
+            queueNextEpisodeInContinueWatching(item: item, nextEpisode: nextEp, canonicalContentId: canonicalContentId)
+        } else {
+            watchHistory.removeAll { Self.canonicalBaseId($0.item.id) == Self.canonicalBaseId(canonId) }
+            persist()
+            syncTopShelfCache()
+        }
+    }
+
     func markSeasonWatched(
         item: MetaPreview,
         season: Int,
@@ -1988,9 +2078,14 @@ final class AppState: ObservableObject {
         guard !clean.isEmpty else { return }
         recentSearches.removeAll { $0.caseInsensitiveCompare(clean) == .orderedSame }
         recentSearches.insert(clean, at: 0)
-        if recentSearches.count > 8 {
-            recentSearches = Array(recentSearches.prefix(8))
+        if recentSearches.count > 10 {
+            recentSearches = Array(recentSearches.prefix(10))
         }
+        persist()
+    }
+
+    func clearRecentSearches() {
+        recentSearches = []
         persist()
     }
 

@@ -442,6 +442,7 @@ html[data-poster-size="large"] { --poster-w: 132px; }
   flex: 0 0 var(--poster-w); width: var(--poster-w); background: transparent; padding: 0;
   display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px;
   text-align: left; color: #fff; min-height: auto; scroll-snap-align: start;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 
 .poster-img-wrap {
@@ -463,8 +464,59 @@ html[data-poster-size="large"] { --poster-w: 132px; }
 }
 .poster-title {
   display: block; font-size: 0.84rem; font-weight: 600; line-height: 1.25; height: 1.25em;
-  width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  width: 100%; overflow: hidden; white-space: nowrap; position: relative;
 }
+.poster-title-inner {
+  display: inline-block; white-space: nowrap; will-change: transform;
+}
+.poster-title-inner.is-marquee {
+  animation: pfMarqueeSlide var(--marquee-dur, 7s) linear infinite alternate;
+}
+@keyframes pfMarqueeSlide {
+  0%, 14% { transform: translateX(0); }
+  86%, 100% { transform: translateX(var(--marquee-dist, -40px)); }
+}
+
+.search-history-row {
+  display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 4px 16px 8px;
+  scrollbar-width: none;
+}
+.search-history-row::-webkit-scrollbar { display: none; }
+.search-filter-row { padding: 2px 16px 8px; }
+
+.cast-row {
+  display: flex; gap: 14px; overflow-x: auto; padding: 6px 16px 12px;
+  scrollbar-width: none;
+}
+.cast-row::-webkit-scrollbar { display: none; }
+.cast-chip {
+  flex: 0 0 88px; width: 88px; background: transparent; border: 0; padding: 4px 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff;
+  text-align: center; cursor: pointer;
+}
+.cast-photo {
+  width: 74px; height: 74px; border-radius: 50%; overflow: hidden;
+  background: #1f1f2b; border: 1.5px solid rgba(255,255,255,0.22);
+  display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 1.35rem;
+}
+.cast-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cast-name { font-size: 0.78rem; font-weight: 700; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cast-role { font-size: 0.68rem; color: var(--muted); width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.person-header {
+  display: flex; gap: 18px; align-items: flex-start; padding: 22px 18px 14px; flex-wrap: wrap;
+}
+.person-photo-lg {
+  width: 112px; height: 112px; border-radius: 16px; overflow: hidden; flex-shrink: 0;
+  background: #1f1f2b; display: flex; align-items: center; justify-content: center;
+  font-size: 2.2rem; font-weight: 900; color: #fff; border: 1.5px solid rgba(255,255,255,0.2);
+}
+.person-photo-lg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.person-bio-col { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 6px; }
+.person-name { margin: 0; font-size: 1.5rem; font-weight: 900; }
+.person-prof { color: #e50914; font-size: 0.88rem; font-weight: 700; }
+.person-birth { color: var(--muted); font-size: 0.8rem; }
+.person-bio { margin: 4px 0 0; font-size: 0.9rem; line-height: 1.48; color: rgba(255,255,255,0.88); }
 .poster-subnote {
   display: block; font-size: 0.72rem; line-height: 1.2; height: 1.2em; color: var(--muted); width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

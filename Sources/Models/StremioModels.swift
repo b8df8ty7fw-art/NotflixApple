@@ -270,3 +270,29 @@ struct StremioSubtitle: Codable, Identifiable, Hashable {
     }
 }
 
+struct CastMember: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let roleFr: String
+    let character: String?
+    let photoUrl: String?
+    let tmdbPersonId: Int?
+    let wikidataId: String?
+}
+
+struct PersonCredit: Identifiable, Hashable {
+    var id: String { "\(preview.uniqueKey)_\(year ?? "")" }
+    let preview: MetaPreview
+    let roleFr: String?
+    let year: String?
+}
+
+struct PersonProfile {
+    let name: String
+    let photoUrl: String?
+    let professionFr: String?
+    let birthInfoFr: String?
+    let biographyFr: String?
+    let filmography: [PersonCredit]
+}
+

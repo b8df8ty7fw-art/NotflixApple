@@ -197,8 +197,10 @@ final class SubtitleVoiceController: ObservableObject {
     private var nativeMKVCuesByTrack: [Int: [SubtitleCue]] = [:]
     private let mkvStreamer = MKVSubtitleStreamer()
     private var lastSpokenCueId: Int?
+    private var lastSpokenCueStart: Double = -1000
     private var lastSpokenAt: Date = .distantPast
     private var lastSpokenText: String = ""
+    private var lastSpokenNormText: String = ""
     private var hasConfiguredAudioSession: Bool = false
     private let synthesizer = AVSpeechSynthesizer()
     private var neuralAudioPlayer: AVAudioPlayer?
@@ -425,7 +427,17 @@ final class SubtitleVoiceController: ObservableObject {
 
     func resetSpokenTracking() {
         lastSpokenCueId = nil
+        lastSpokenCueStart = -1000
         lastSpokenText = ""
+        lastSpokenNormText = ""
+    }
+
+    private func normalizeForDedup(_ raw: String) -> String {
+        let folded = raw
+            .lowercased()
+            .replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return folded
     }
 
     func updateExternalTime(seconds: Double, isPlaying: Bool) {
@@ -480,8 +492,12 @@ final class SubtitleVoiceController: ObservableObject {
             if currentText != cue.text {
                 currentText = cue.text
             }
-            if isReadingEnabled && lastSpokenCueId != cue.id {
+            let norm = normalizeForDedup(cue.text)
+            let isSameCueTime = abs(cue.startTime - lastSpokenCueStart) < 2.2
+            let isRecentSameText = !norm.isEmpty && norm == lastSpokenNormText && Date().timeIntervalSince(lastSpokenAt) < 15.0
+            if isReadingEnabled && lastSpokenCueId != cue.id && !isRecentSameText && !(isSameCueTime && norm == lastSpokenNormText) {
                 lastSpokenCueId = cue.id
+                lastSpokenCueStart = cue.startTime
                 speak(cue.text)
             }
         } else {
@@ -615,9 +631,11 @@ final class SubtitleVoiceController: ObservableObject {
     private func speak(_ text: String, force: Bool = false) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, cleaned.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        let norm = normalizeForDedup(cleaned)
+        guard !norm.isEmpty else { return }
         let now = Date()
         if !force {
-            if cleaned == lastSpokenText && now.timeIntervalSince(lastSpokenAt) < 3.0 {
+            if norm == lastSpokenNormText && now.timeIntervalSince(lastSpokenAt) < 15.0 {
                 return
             }
             if readMode == .voiceOver && now.timeIntervalSince(lastSpokenAt) < 0.25 {
@@ -626,6 +644,7 @@ final class SubtitleVoiceController: ObservableObject {
         }
         lastSpokenAt = now
         lastSpokenText = cleaned
+        lastSpokenNormText = norm
 
         switch readMode {
         case .neural:

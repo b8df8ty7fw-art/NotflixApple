@@ -47,6 +47,7 @@ struct DetailView: View {
     @State private var unavailableLangMessage: String?
     @State private var showUnavailableAlert = false
     @State private var pendingLaunchAfterLoad = false
+    @State private var credits: [CastMember] = []
     @FocusState private var isPlayButtonFocused: Bool
 
     private var playableStreams: [StremioStream] {
@@ -525,6 +526,33 @@ struct DetailView: View {
                         .padding(.horizontal, isTV ? 42 : 16)
                     }
 
+                    // Distribution & Équipe (Acteurs, Doubleurs, Réalisateurs...) — accès direct à la filmographie complète FR
+                    if !credits.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Distribution & Équipe")
+                                .font(isTV ? .title3.bold() : .headline.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, isTV ? 42 : 16)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: isTV ? 22 : 14) {
+                                    ForEach(credits) { member in
+                                        NavigationLink(destination: PersonDetailView(person: member)) {
+                                            CastAvatarCardView(member: member, isTV: isTV)
+                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 16))
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
+                                    }
+                                }
+                                .padding(.horizontal, isTV ? 42 : 16)
+                                .padding(.vertical, 6)
+                            }
+                        }
+                    }
+
                     // Sources selector (collapsible pour garder l'interface épurée façon Netflix)
                     if showSourcesSection {
                         VStack(alignment: .leading, spacing: 10) {
@@ -595,6 +623,13 @@ struct DetailView: View {
                                                 }
                                             } label: {
                                                 Label(allDone ? "Retirer la saison \(season) de « Déjà vu »" : "Marquer toute la saison \(season) comme vue", systemImage: allDone ? "arrow.uturn.backward.circle" : "checkmark.seal.fill")
+                                            }
+                                            if season > 1 {
+                                                Button {
+                                                    appState.markSeasonsThroughWatched(item: preview, targetSeason: season, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
+                                                } label: {
+                                                    Label("Marquer cette saison et les précédentes comme vues", systemImage: "checkmark.rectangle.stack.fill")
+                                                }
                                             }
                                             Button {
                                                 appState.markSeriesWatched(item: preview, allEpisodes: sortedAllEpisodes, canonicalContentId: canonId)
@@ -1022,12 +1057,22 @@ struct DetailView: View {
     }
 
     private func loadFrenchSeason(_ season: Int) async {
-        guard let tid = resolvedTmdbId else { return }
-        frenchEpisodes = await StremioClient.shared.fetchSeasonFrench(
-            tmdbId: tid,
-            season: season,
-            apiKey: appState.effectiveTmdbApiKey
-        )
+        var baseMap: [Int: TMDBFrenchEpisode] = [:]
+        if let tid = resolvedTmdbId {
+            baseMap = await StremioClient.shared.fetchSeasonFrench(
+                tmdbId: tid,
+                season: season,
+                apiKey: appState.effectiveTmdbApiKey
+            )
+        }
+        frenchEpisodes = baseMap
+        let seasonEps = sortedAllEpisodes.filter { ($0.season ?? 1) == season }
+        if !seasonEps.isEmpty {
+            let translated = await StremioClient.shared.translateSeasonEpisodesToFrench(episodes: seasonEps, existing: baseMap)
+            if selectedSeason == season {
+                frenchEpisodes = translated
+            }
+        }
     }
 
     private func formatShortTime(_ secs: Double) -> String {
@@ -1148,6 +1193,14 @@ struct DetailView: View {
         streamLookupId = enriched.streamId
         resolvedStreamBaseId = enriched.streamId
         appState.updateHistoryItemPreview(enrichedPreview)
+
+        let creditsItem = enrichedPreview
+        let creditsApiKey = appState.effectiveTmdbApiKey
+        let creditsCanon = enriched.streamId
+        Task {
+            let loaded = await StremioClient.shared.fetchCredits(for: creditsItem, apiKey: creditsApiKey, canonicalId: creditsCanon)
+            await MainActor.run { self.credits = loaded }
+        }
 
         let resumeSE = AppState.extractSeasonEpisode(from: autoResumeEpisodeId)
 
@@ -3974,3 +4027,209 @@ private struct TVRemoteHiddenCatcher: UIViewControllerRepresentable {
     }
 }
 #endif
+
+// MARK: - Carte Distribution & Page Personnalité / Filmographie complète FR
+
+struct CastAvatarCardView: View {
+    let member: CastMember
+    let isTV: Bool
+
+    private var imgSize: CGFloat { isTV ? 110 : 76 }
+    private var cardW: CGFloat { isTV ? 132 : 90 }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: imgSize, height: imgSize)
+
+                if let urlStr = member.photoUrl, !urlStr.isEmpty {
+                    CachedAsyncImage(urlString: urlStr) {
+                        Text(String(member.name.prefix(1)).uppercased())
+                            .font(isTV ? .title.bold() : .headline.bold())
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: imgSize, height: imgSize)
+                    .clipShape(Circle())
+                } else {
+                    Text(String(member.name.prefix(1)).uppercased())
+                        .font(isTV ? .title.bold() : .headline.bold())
+                        .foregroundStyle(.white)
+                }
+            }
+            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1.5))
+
+            Text(member.name)
+                .font(isTV ? .caption.bold() : .caption2.bold())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(width: cardW)
+
+            let sub = (member.character?.isEmpty == false ? member.character! : member.roleFr)
+            if !sub.isEmpty {
+                Text(sub)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(width: cardW)
+            }
+        }
+        .padding(4)
+    }
+}
+
+struct PersonDetailView: View {
+    @EnvironmentObject var appState: AppState
+    let person: CastMember
+
+    @State private var profile: PersonProfile?
+    @State private var isLoading = true
+    @State private var filter: String = "all"
+
+    private var isTV: Bool {
+        #if os(tvOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    private var columns: [GridItem] {
+        #if os(tvOS)
+        return [GridItem(.adaptive(minimum: appState.posterCardSize.tvWidth), spacing: 26)]
+        #else
+        return [GridItem(.adaptive(minimum: appState.posterCardSize.iphoneWidth), spacing: 14)]
+        #endif
+    }
+
+    private var allCredits: [PersonCredit] { profile?.filmography ?? [] }
+    private var movieCount: Int { allCredits.filter { $0.preview.type == "movie" }.count }
+    private var seriesCount: Int { allCredits.filter { $0.preview.type != "movie" }.count }
+    private var visibleCredits: [PersonCredit] {
+        switch filter {
+        case "movie": return allCredits.filter { $0.preview.type == "movie" }
+        case "series": return allCredits.filter { $0.preview.type != "movie" }
+        default: return allCredits
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .top, spacing: isTV ? 28 : 16) {
+                        let photoSize: CGFloat = isTV ? 170 : 104
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 18)
+                                .fill(Color.white.opacity(0.10))
+                                .frame(width: photoSize, height: photoSize)
+                            if let photo = profile?.photoUrl ?? person.photoUrl, !photo.isEmpty {
+                                CachedAsyncImage(urlString: photo) {
+                                    Text(String(person.name.prefix(1)).uppercased())
+                                        .font(.largeTitle.bold())
+                                        .foregroundStyle(.white)
+                                }
+                                .frame(width: photoSize, height: photoSize)
+                                .clipShape(RoundedRectangle(cornerRadius: 18))
+                            } else {
+                                Text(String(person.name.prefix(1)).uppercased())
+                                    .font(.largeTitle.bold())
+                                    .foregroundStyle(.white)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(profile?.name ?? person.name)
+                                .font(isTV ? .largeTitle.bold() : .title2.bold())
+                                .foregroundStyle(.white)
+
+                            let roleTxt = profile?.professionFr ?? person.roleFr
+                            if !roleTxt.isEmpty {
+                                Text(roleTxt)
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                            }
+
+                            if let birth = profile?.birthInfoFr, !birth.isEmpty {
+                                Text(birth)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if let bio = profile?.biographyFr, !bio.isEmpty {
+                                Text(bio)
+                                    .font(isTV ? .callout : .subheadline)
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .lineSpacing(3)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, isTV ? 42 : 16)
+                    .padding(.top, 16)
+
+                    if isLoading {
+                        HStack(spacing: 12) {
+                            ProgressView().tint(.red)
+                            Text("Chargement de la biographie et filmographie en français...")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, isTV ? 42 : 16)
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Filmographie complète (\(allCredits.count))")
+                                .font(isTV ? .title2.bold() : .headline.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, isTV ? 42 : 16)
+
+                            if !allCredits.isEmpty {
+                                HStack(spacing: 10) {
+                                    Button("Tout (\(allCredits.count))") { filter = "all" }
+                                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: filter == "all", horizontalPadding: 16, verticalPadding: 8))
+                                    Button("Films (\(movieCount))") { filter = "movie" }
+                                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: filter == "movie", horizontalPadding: 16, verticalPadding: 8))
+                                    Button("Séries (\(seriesCount))") { filter = "series" }
+                                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: filter == "series", horizontalPadding: 16, verticalPadding: 8))
+                                }
+                                .padding(.horizontal, isTV ? 42 : 16)
+
+                                LazyVGrid(columns: columns, spacing: 20) {
+                                    ForEach(visibleCredits) { credit in
+                                        let note = [credit.year, credit.roleFr].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " • ")
+                                        NavigationLink(destination: DetailView(preview: credit.preview)) {
+                                            PosterCardView(item: credit.preview, subtitleNote: note.isEmpty ? nil : note)
+                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
+                                    }
+                                }
+                                .padding(.horizontal, isTV ? 42 : 16)
+                                .padding(.bottom, 40)
+                            } else {
+                                Text("Aucune œuvre trouvée pour cette personnalité.")
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, isTV ? 42 : 16)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #if os(iOS)
+        .navigationTitle(profile?.name ?? person.name)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task(id: person.id) {
+            isLoading = true
+            profile = await StremioClient.shared.fetchPersonDetail(for: person, apiKey: appState.effectiveTmdbApiKey)
+            isLoading = false
+        }
+    }
+}

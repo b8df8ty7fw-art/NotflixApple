@@ -2,10 +2,15 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject var appState: AppState
-    @State private var query = ""
-    @State private var results: [MetaPreview] = []
-    @State private var isSearching = false
     @State private var searchError: String?
+
+    private var isTV: Bool {
+        #if os(tvOS)
+        return true
+        #else
+        return false
+        #endif
+    }
 
     private var columns: [GridItem] {
         #if os(tvOS)
@@ -13,6 +18,22 @@ struct SearchView: View {
         #else
         return [GridItem(.adaptive(minimum: appState.posterCardSize.iphoneWidth), spacing: 14)]
         #endif
+    }
+
+    private var movieCount: Int {
+        appState.searchResults.filter { $0.type == "movie" }.count
+    }
+
+    private var seriesCount: Int {
+        appState.searchResults.filter { $0.type != "movie" }.count
+    }
+
+    private var filteredResults: [MetaPreview] {
+        switch appState.searchFilter {
+        case "movie": return appState.searchResults.filter { $0.type == "movie" }
+        case "series": return appState.searchResults.filter { $0.type != "movie" }
+        default: return appState.searchResults
+        }
     }
 
     var body: some View {
@@ -35,105 +56,169 @@ struct SearchView: View {
         ZStack {
             Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 HStack(spacing: 10) {
-                        TextField("Rechercher un film, une série ou un ID tt...", text: $query)
-                            #if os(iOS)
-                            .textFieldStyle(.roundedBorder)
-                            #endif
-                            .onSubmit {
-                                Task { await runSearch() }
-                            }
-
-                        if !query.isEmpty {
-                            Button {
-                                query = ""
-                                results = []
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .accessibilityLabel("Effacer la recherche")
-                        }
-
-                        Button {
+                    TextField("Film, série, animé ou acteur / réalisateur / doubleur...", text: $appState.searchQuery)
+                        #if os(iOS)
+                        .textFieldStyle(.roundedBorder)
+                        #endif
+                        .submitLabel(.search)
+                        .onSubmit {
                             Task { await runSearch() }
-                        } label: {
-                            Text("Chercher")
-                                .font(.headline.bold())
                         }
-                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 22, verticalPadding: 12))
+
+                    if !appState.searchQuery.isEmpty {
+                        Button {
+                            appState.searchQuery = ""
+                            appState.searchResults = []
+                            appState.searchPeopleResults = []
+                            appState.searchFilter = "all"
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityLabel("Effacer la recherche")
+                    }
+
+                    Button {
+                        Task { await runSearch() }
+                    } label: {
+                        Text("Chercher")
+                            .font(.headline.bold())
+                    }
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 22, verticalPadding: 12))
+                }
+                .padding(.horizontal)
+                .padding(.top, 10)
+
+                // Historique de recherche toujours accessible
+                if !appState.recentSearches.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Text("Historique :")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                            ForEach(appState.recentSearches, id: \.self) { term in
+                                Button {
+                                    appState.searchQuery = term
+                                    Task { await runSearch() }
+                                } label: {
+                                    Label(term, systemImage: "clock.arrow.circlepath")
+                                        .font(.caption.bold())
+                                }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 14, verticalPadding: 8))
+                            }
+                            Button {
+                                appState.clearRecentSearches()
+                            } label: {
+                                Label("Effacer", systemImage: "trash")
+                                    .font(.caption.bold())
+                            }
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 12, verticalPadding: 8))
+                        }
+                        .padding(.horizontal)
+                    }
+                }
+
+                // Filtres Tout / Films / Séries dès que des résultats sont présents
+                if !appState.searchResults.isEmpty {
+                    HStack(spacing: 10) {
+                        Button("Tout (\(appState.searchResults.count))") { appState.searchFilter = "all" }
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "all", horizontalPadding: 16, verticalPadding: 8))
+                        Button("Films (\(movieCount))") { appState.searchFilter = "movie" }
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "movie", horizontalPadding: 16, verticalPadding: 8))
+                        Button("Séries (\(seriesCount))") { appState.searchFilter = "series" }
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "series", horizontalPadding: 16, verticalPadding: 8))
+                        Spacer()
                     }
                     .padding(.horizontal)
-                    .padding(.top, 10)
+                }
 
-                    if query.isEmpty && !appState.recentSearches.isEmpty && results.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(appState.recentSearches, id: \.self) { term in
-                                    Button {
-                                        query = term
-                                        Task { await runSearch() }
-                                    } label: {
-                                        Text(term)
-                                            .font(.subheadline.bold())
+                if appState.isSearchingCatalog {
+                    Spacer()
+                    ProgressView("Recherche en cours...")
+                        .tint(.red)
+                        .foregroundStyle(.white)
+                    Spacer()
+                } else if let searchError {
+                    Spacer()
+                    Text(searchError)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                } else if filteredResults.isEmpty && appState.searchPeopleResults.isEmpty {
+                    Spacer()
+                    Text(appState.searchQuery.isEmpty
+                         ? "Tapez un titre ou le nom d'un acteur, doubleur ou réalisateur puis appuyez sur Rechercher."
+                         : "Aucun résultat trouvé pour ce filtre.")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if !appState.searchPeopleResults.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Personnalités (\(appState.searchPeopleResults.count))")
+                                        .font(.headline.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal)
+
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        LazyHStack(alignment: .top, spacing: isTV ? 22 : 14) {
+                                            ForEach(appState.searchPeopleResults) { person in
+                                                NavigationLink(destination: PersonDetailView(person: person)) {
+                                                    CastAvatarCardView(member: person, isTV: isTV)
+                                                }
+                                                #if os(tvOS)
+                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 16))
+                                                #else
+                                                .buttonStyle(.plain)
+                                                #endif
+                                            }
+                                        }
+                                        .padding(.horizontal)
                                     }
-                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 16, verticalPadding: 9))
                                 }
                             }
-                            .padding(.horizontal)
-                        }
-                    }
 
-                    if isSearching {
-                        Spacer()
-                        ProgressView("Recherche parallèle en cours...")
-                            .tint(.red)
-                            .foregroundStyle(.white)
-                        Spacer()
-                    } else if let searchError {
-                        Spacer()
-                        Text(searchError)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    } else if results.isEmpty {
-                        Spacer()
-                        Text(query.isEmpty ? "Tapez un titre ou un identifiant IMDb (ex. tt0101420)." : "Aucun résultat trouvé.")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: columns, spacing: 20) {
-                                ForEach(results, id: \.uniqueKey) { item in
-                                    NavigationLink(destination: DetailView(preview: item)) {
-                                        PosterCardView(item: item)
+                            if !filteredResults.isEmpty {
+                                LazyVGrid(columns: columns, spacing: 20) {
+                                    ForEach(filteredResults, id: \.uniqueKey) { item in
+                                        NavigationLink(destination: DetailView(preview: item)) {
+                                            PosterCardView(item: item)
+                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
                                     }
-                                    #if os(tvOS)
-                                    .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
-                                    #else
-                                    .buttonStyle(.plain)
-                                    #endif
                                 }
+                                .padding(.horizontal)
+                                .padding(.bottom, 32)
                             }
-                            .padding()
                         }
+                        .padding(.top, 4)
                     }
                 }
             }
+        }
     }
 
     private func runSearch() async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = appState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let base = appState.activeBaseURL else { return }
-        isSearching = true
+        appState.isSearchingCatalog = true
         searchError = nil
         appState.addRecentSearch(q)
-        defer { isSearching = false }
+        defer { appState.isSearchingCatalog = false }
+
+        async let peopleTask = StremioClient.shared.searchPeople(query: q, apiKey: appState.effectiveTmdbApiKey)
 
         var found: [MetaPreview] = []
         var seen = Set<String>()
 
-        // Support direct IMDb ID lookup (tt...)
         let lower = q.lowercased()
         if lower.hasPrefix("tt"), lower.dropFirst(2).allSatisfy(\.isNumber) {
             for type in ["movie", "series"] {
@@ -159,7 +244,6 @@ struct SearchView: View {
         let searchableCatalogs = (appState.manifest?.catalogs ?? [])
             .filter { $0.isSearchable && ($0.type == "movie" || $0.type == "series" || $0.type == "anime") }
 
-        // Recherche parallèle sur tous les catalogues (beaucoup plus rapide)
         let batches: [[MetaPreview]] = await withTaskGroup(of: [MetaPreview].self) { group in
             for cat in searchableCatalogs {
                 group.addTask {
@@ -179,6 +263,7 @@ struct SearchView: View {
             }
         }
 
-        results = found
+        appState.searchResults = found
+        appState.searchPeopleResults = await peopleTask
     }
 }

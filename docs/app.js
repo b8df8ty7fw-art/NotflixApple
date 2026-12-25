@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.53.0";
+  const APP_VERSION = "3.54.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -798,6 +798,9 @@
               }
             } catch {}
           }
+          if (patch.description && needsWebFrenchTranslation(patch.description)) {
+            patch.description = await translateWebToFrench(patch.description);
+          }
           tmdbCache.set(cacheKey, patch);
           return Object.assign({}, meta, patch, {
             videos: mergedVids
@@ -806,7 +809,343 @@
       } catch {}
     }
 
-    return Object.assign({}, meta, { genres: translateGenres(meta.genres) });
+    const baseOut = Object.assign({}, meta, { genres: translateGenres(meta.genres) });
+    if (baseOut.description && needsWebFrenchTranslation(baseOut.description)) {
+      baseOut.description = await translateWebToFrench(baseOut.description);
+    }
+    return baseOut;
+  }
+
+  // ==================== TRADUCTION FR AUTO, CASTING & PERSONNALITÉS (WEB APP) ====================
+  const webFrTranslationCache = new Map();
+  function needsWebFrenchTranslation(text) {
+    const t = String(text || "").trim();
+    if (t.length < 3) return false;
+    const low = ` ${t.toLowerCase()} `;
+    const hasFrAccents = /[éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ]/.test(t);
+    const frWords = [" le ", " la ", " les ", " des ", " une ", " dans ", " pour ", " avec ", " qui ", " est ", " sont ", " son ", " ses ", " mais ", " sur ", " aux ", " par ", " l'", " d'", " qu'", " n'", " c'"];
+    const enWords = [" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part "];
+    const frHits = frWords.filter(w => low.includes(w)).length;
+    const enHits = enWords.filter(w => low.includes(w)).length;
+    if (enHits >= 2 && frHits === 0 && !hasFrAccents) return true;
+    if (enHits >= 1 && frHits === 0 && !hasFrAccents && t.length <= 90) return true;
+    if (t.length <= 60 && !hasFrAccents && frHits === 0 && /[A-Za-z]/.test(t)) {
+      if (!/^(Episode|Épisode|S\d+E\d+)\s*\d*$/i.test(t)) return true;
+    }
+    return false;
+  }
+  async function translateWebToFrench(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return clean;
+    if (webFrTranslationCache.has(clean)) return webFrTranslationCache.get(clean);
+    try {
+      const mm = await fetchJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|fr`, 8000);
+      const tr = String(mm?.responseData?.translatedText || "").trim();
+      if (tr && !/MYMEMORY WARNING/i.test(tr)) {
+        webFrTranslationCache.set(clean, tr);
+        return tr;
+      }
+    } catch {}
+    return clean;
+  }
+  function translateWebJobToFr(job) {
+    const j = String(job || "").trim().toLowerCase();
+    if (!j) return "Acteur";
+    if (j.includes("director") && !j.includes("art")) return "Réalisateur";
+    if (j.includes("creator") || j.includes("showrunner")) return "Créateur";
+    if (j.includes("writer") || j.includes("screenplay") || j.includes("story")) return "Scénariste";
+    if (j.includes("voice") || j.includes("seiy") || j.includes("doubl")) return "Doubleur / Voix";
+    if (j.includes("producer")) return "Producteur";
+    if (j.includes("composer") || j.includes("music")) return "Compositeur";
+    if (j.includes("actress")) return "Actrice";
+    if (j.includes("acting") || j.includes("actor") || j.includes("cast")) return "Acteur";
+    return String(job).trim();
+  }
+  async function fetchWebCredits(meta, preview) {
+    const isMovie = (meta?.type || preview?.type) === "movie";
+    const targetId = String(meta?.streamLookupId || meta?.imdb_id || preview?.id || "");
+    const key = (activeProfile()?.tmdbKey || "").trim();
+    const out = [];
+    const seen = new Set();
+    const addM = (m) => {
+      const k = String(m?.name || "").trim().toLowerCase();
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      out.push(m);
+    };
+    const isAnim = (meta?.genres || preview?.genres || []).some(g => /anim/i.test(String(g)));
+
+    if (key) {
+      try {
+        let tid = meta?.tmdbId || (targetId.toLowerCase().startsWith("tmdb:") ? Number(targetId.slice(5)) : null);
+        if (!tid && targetId.startsWith("tt")) {
+          const f = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(targetId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`);
+          tid = (isMovie ? f?.movie_results?.[0]?.id : f?.tv_results?.[0]?.id) || null;
+        }
+        if (tid) {
+          const cUrl = isMovie
+            ? `https://api.themoviedb.org/3/movie/${tid}/credits?api_key=${encodeURIComponent(key)}&language=fr-FR`
+            : `https://api.themoviedb.org/3/tv/${tid}/aggregate_credits?api_key=${encodeURIComponent(key)}&language=fr-FR`;
+          const c = await fetchJson(cUrl);
+          for (const cr of (c?.crew || [])) {
+            const rawJob = cr.job || cr.jobs?.[0]?.job || "";
+            if (/^(director|creator|screenplay|writer)$/i.test(rawJob)) {
+              addM({ id: `tmdb_${cr.id || cr.name}`, name: cr.name, roleFr: translateWebJobToFr(rawJob), character: "", photoUrl: cr.profile_path ? `https://image.tmdb.org/t/p/w300${cr.profile_path}` : "", tmdbPersonId: cr.id || null, wikidataId: null });
+            }
+            if (out.length >= 5) break;
+          }
+          for (const ca of (c?.cast || []).slice(0, 22)) {
+            const rawCh = ca.character || ca.roles?.[0]?.character || "";
+            const isVoice = isAnim || /voice/i.test(rawCh);
+            addM({ id: `tmdb_${ca.id || ca.name}`, name: ca.name, roleFr: isVoice ? "Doubleur / Voix" : "Acteur", character: rawCh.replace(/\s*\(voice\)/gi, "").trim(), photoUrl: ca.profile_path ? `https://image.tmdb.org/t/p/w300${ca.profile_path}` : "", tmdbPersonId: ca.id || null, wikidataId: null });
+          }
+        }
+      } catch {}
+    }
+    if (!out.length && (targetId.startsWith("tt") || targetId.startsWith("tmdb:"))) {
+      try {
+        const d = await fetchJson(`https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D/meta/${isMovie ? "movie" : "series"}/${encodeURIComponent(targetId)}.json`, 8000);
+        const m = d?.meta;
+        for (const nm of (m?.director || []).slice(0, 3)) addM({ id: `dir_${nm}`, name: nm, roleFr: "Réalisateur", character: "", photoUrl: "" });
+        for (const nm of (m?.writer || []).slice(0, 2)) addM({ id: `wr_${nm}`, name: nm, roleFr: "Scénariste", character: "", photoUrl: "" });
+        for (const ca of (m?.app_extras?.cast || []).slice(0, 20)) {
+          const ch = String(ca.character || "").trim();
+          const isVoice = isAnim || /voice/i.test(ch);
+          addM({ id: `cast_${ca.name}`, name: ca.name, roleFr: isVoice ? "Doubleur / Voix" : "Acteur", character: ch.replace(/\s*\(voice\)/gi, "").trim(), photoUrl: ca.photo || "" });
+        }
+      } catch {}
+    }
+    if (!out.length && !isMovie && targetId.startsWith("tt")) {
+      try {
+        const sh = await fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(targetId)}`, 6000);
+        if (sh?.id) {
+          const arr = await fetchJson(`https://api.tvmaze.com/shows/${sh.id}/cast`, 6000);
+          for (const row of (arr || []).slice(0, 18)) {
+            if (!row?.person?.name) continue;
+            addM({ id: `tvm_${row.person.name}`, name: row.person.name, roleFr: isAnim ? "Doubleur / Voix" : "Acteur", character: row.character?.name || "", photoUrl: row.person?.image?.medium || "" });
+          }
+        }
+      } catch {}
+    }
+    return out;
+  }
+  async function searchWebPeople(query) {
+    const clean = String(query || "").trim();
+    if (clean.length < 2) return [];
+    const key = (activeProfile()?.tmdbKey || "").trim();
+    const out = [];
+    const seen = new Set();
+    if (key) {
+      try {
+        const d = await fetchJson(`https://api.themoviedb.org/3/search/person?api_key=${encodeURIComponent(key)}&language=fr-FR&query=${encodeURIComponent(clean)}&include_adult=false`, 8000);
+        for (const o of (d?.results || []).slice(0, 10)) {
+          const nm = String(o.name || "").trim();
+          if (!nm || seen.has(nm.toLowerCase())) continue;
+          seen.add(nm.toLowerCase());
+          out.push({ id: `tmdb_p_${o.id || nm}`, name: nm, roleFr: translateWebJobToFr(o.known_for_department), photoUrl: o.profile_path ? `https://image.tmdb.org/t/p/w300${o.profile_path}` : "", tmdbPersonId: o.id || null, wikidataId: null });
+        }
+      } catch {}
+    }
+    if (!out.length) {
+      try {
+        const w = await fetchJson(`https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(clean)}&gsrlimit=8&prop=pageimages|pageprops|description&ppprop=wikibase_item&piprop=thumbnail&pithumbsize=300&format=json&origin=*`, 8000);
+        const pages = Object.values(w?.query?.pages || {}).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+        const kw = ["acteur", "actrice", "comédien", "comédienne", "réalisateur", "réalisatrice", "cinéaste", "doubleur", "doubleuse", "doublage", "seiyū", "seiyu", "scénariste", "producteur", "productrice", "animateur", "humoriste", "voix"];
+        for (const p of pages) {
+          const title = String(p.title || "").trim();
+          const desc = String(p.description || "").trim();
+          if (!title || !kw.some(k => desc.toLowerCase().includes(k)) || seen.has(title.toLowerCase())) continue;
+          seen.add(title.toLowerCase());
+          const qid = p.pageprops?.wikibase_item || null;
+          out.push({ id: `wd_${qid || title}`, name: title, roleFr: desc ? desc[0].toUpperCase() + desc.slice(1) : "Personnalité", photoUrl: p.thumbnail?.source || "", tmdbPersonId: null, wikidataId: qid });
+          if (out.length >= 8) break;
+        }
+      } catch {}
+    }
+    return out;
+  }
+  async function fetchWebPersonDetail(person) {
+    const key = (activeProfile()?.tmdbKey || "").trim();
+    let name = person.name;
+    let photoUrl = person.photoUrl || "";
+    let professionFr = person.roleFr || "";
+    let birthInfoFr = "";
+    let biographyFr = "";
+    let credits = [];
+    const seen = new Set();
+
+    if (key) {
+      try {
+        let pid = person.tmdbPersonId || null;
+        if (!pid) {
+          const sr = await fetchJson(`https://api.themoviedb.org/3/search/person?api_key=${encodeURIComponent(key)}&language=fr-FR&query=${encodeURIComponent(person.name)}`, 8000);
+          pid = sr?.results?.[0]?.id || null;
+        }
+        if (pid) {
+          const d = await fetchJson(`https://api.themoviedb.org/3/person/${pid}?api_key=${encodeURIComponent(key)}&language=fr-FR&append_to_response=combined_credits`, 10000);
+          if (d?.name) name = d.name;
+          if (d?.profile_path) photoUrl = `https://image.tmdb.org/t/p/w300${d.profile_path}`;
+          if (d?.known_for_department) professionFr = translateWebJobToFr(d.known_for_department);
+          const bday = formatFrenchDateWeb(d?.birthday);
+          birthInfoFr = [bday ? `Né(e) le ${bday}` : "", d?.place_of_birth || ""].filter(Boolean).join(" • ");
+          if (d?.biography) biographyFr = String(d.biography).trim();
+          const scored = [];
+          const collect = (arr, isCrew) => {
+            for (const c of (arr || [])) {
+              if (c.media_type !== "movie" && c.media_type !== "tv") continue;
+              const pType = c.media_type === "movie" ? "movie" : "series";
+              const k = `${pType}:tmdb:${c.id}`;
+              if (!c.id || seen.has(k)) continue;
+              const title = String(c.title || c.name || "").trim();
+              if (!title) continue;
+              seen.add(k);
+              const poster = c.poster_path ? `https://image.tmdb.org/t/p/w500${c.poster_path}` : "";
+              const rel = String(c.release_date || c.first_air_date || "");
+              const yr = rel.slice(0, 4);
+              const pop = (Number(c.popularity) || 0) + (poster ? 20 : 0);
+              scored.push([pop, {
+                preview: { id: `tmdb:${c.id}`, type: pType, name: title, poster, background: c.backdrop_path ? `https://image.tmdb.org/t/p/w1280${c.backdrop_path}` : "", releaseInfo: formatFrenchDateWeb(rel) || yr, imdbRating: c.vote_average ? Number(c.vote_average).toFixed(1) : "" },
+                roleFr: isCrew ? translateWebJobToFr(c.job) : (String(c.character || "").trim() || "Acteur"),
+                year: yr
+              }]);
+            }
+          };
+          collect(d?.combined_credits?.cast, false);
+          collect(d?.combined_credits?.crew, true);
+          credits = scored.sort((a, b) => b[0] - a[0]).slice(0, 60).map(x => x[1]);
+        }
+      } catch {}
+    }
+
+    let qid = person.wikidataId || null;
+    if (!biographyFr || needsWebFrenchTranslation(biographyFr) || !qid || !photoUrl) {
+      try {
+        const w = await fetchJson(`https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(person.name)}&gsrlimit=3&prop=pageimages|pageprops|description|extracts&ppprop=wikibase_item&exintro=1&explaintext=1&exsentences=6&piprop=thumbnail&pithumbsize=320&format=json&origin=*`, 8000);
+        const best = Object.values(w?.query?.pages || {}).sort((a, b) => (a.index ?? 99) - (b.index ?? 99))[0];
+        if (best) {
+          if (!photoUrl && best.thumbnail?.source) photoUrl = best.thumbnail.source;
+          if (best.description && (!professionFr || professionFr === "Acteur")) professionFr = best.description[0].toUpperCase() + best.description.slice(1);
+          if (best.extract && (!biographyFr || needsWebFrenchTranslation(biographyFr))) biographyFr = best.extract.trim();
+          if (!qid && best.pageprops?.wikibase_item) qid = best.pageprops.wikibase_item;
+        }
+      } catch {}
+    }
+    if (biographyFr && needsWebFrenchTranslation(biographyFr)) {
+      biographyFr = await translateWebToFrench(biographyFr);
+    }
+    if (!credits.length && qid && /^Q\d+$/.test(qid)) {
+      try {
+        const sparql = `SELECT DISTINCT ?imdb ?itemLabel ?year ?isSeries ?role WHERE { { ?item wdt:P161 wd:${qid} . BIND("Acteur" AS ?role) } UNION { ?item wdt:P57 wd:${qid} . BIND("Réalisateur" AS ?role) } UNION { ?item wdt:P725 wd:${qid} . BIND("Doubleur / Voix" AS ?role) } UNION { ?item wdt:P58 wd:${qid} . BIND("Scénariste" AS ?role) } ?item wdt:P345 ?imdb . FILTER(STRSTARTS(?imdb, "tt")) OPTIONAL { ?item wdt:P577 ?d . BIND(YEAR(?d) AS ?year) } OPTIONAL { ?item wdt:P31 ?t . FILTER(?t IN (wd:Q5398426, wd:Q581714, wd:Q63952888, wd:Q1107)) . BIND("1" AS ?isSeries) } SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". } } ORDER BY DESC(?year) LIMIT 60`;
+        const r = await fetch(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`, { headers: { Accept: "application/sparql-results+json" } });
+        if (r.ok) {
+          const sp = await r.json();
+          for (const b of (sp?.results?.bindings || [])) {
+            const imdb = b.imdb?.value;
+            const label = b.itemLabel?.value;
+            if (!imdb || !label || /^Q\d+$/.test(label) || seen.has(imdb)) continue;
+            seen.add(imdb);
+            const isSer = b.isSeries?.value === "1";
+            const yr = String(b.year?.value || "").slice(0, 4);
+            credits.push({
+              preview: { id: imdb, type: isSer ? "series" : "movie", name: label, poster: `https://images.metahub.space/poster/medium/${imdb}/img`, background: `https://images.metahub.space/background/medium/${imdb}/img`, releaseInfo: yr },
+              roleFr: b.role?.value || professionFr,
+              year: yr
+            });
+          }
+        }
+      } catch {}
+    }
+    if (credits.length < 6) {
+      try {
+        const s = await fetchJson(`https://api.tvmaze.com/search/people?q=${encodeURIComponent(person.name)}`, 6000);
+        const tvPid = s?.[0]?.person?.id;
+        if (tvPid) {
+          const cc = await fetchJson(`https://api.tvmaze.com/people/${tvPid}/castcredits?embed=show`, 6000);
+          for (const row of (cc || []).slice(0, 25)) {
+            const sh = row?._embedded?.show;
+            const imdb = sh?.externals?.imdb;
+            if (!imdb || !imdb.startsWith("tt") || seen.has(imdb)) continue;
+            seen.add(imdb);
+            const yr = String(sh.premiered || "").slice(0, 4);
+            credits.push({
+              preview: { id: imdb, type: "series", name: sh.name || imdb, poster: sh.image?.medium || `https://images.metahub.space/poster/medium/${imdb}/img`, releaseInfo: yr },
+              roleFr: "Série TV",
+              year: yr
+            });
+          }
+        }
+      } catch {}
+    }
+    return { name, photoUrl, professionFr, birthInfoFr, biographyFr, filmography: credits };
+  }
+  function createCastChipEl(member) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cast-chip";
+    const sub = member.character || member.roleFr || "";
+    b.innerHTML = `
+      <div class="cast-photo">${member.photoUrl ? `<img src="${escapeHtml(member.photoUrl)}" alt="${escapeHtml(member.name)}" loading="lazy" />` : escapeHtml((member.name || "?").slice(0, 1).toUpperCase())}</div>
+      <span class="cast-name">${escapeHtml(member.name)}</span>
+      ${sub ? `<span class="cast-role">${escapeHtml(sub)}</span>` : ""}
+    `;
+    b.addEventListener("click", () => openPersonOverlay(member));
+    return b;
+  }
+  const personOverlay = document.getElementById("person-overlay");
+  const personContent = document.getElementById("person-content");
+  document.getElementById("btn-close-person")?.addEventListener("click", () => personOverlay?.classList.add("hidden"));
+  personOverlay?.addEventListener("click", (ev) => { if (ev.target === personOverlay) personOverlay.classList.add("hidden"); });
+
+  async function openPersonOverlay(person) {
+    if (!personOverlay || !personContent) return;
+    detailOverlay.classList.add("hidden");
+    personOverlay.classList.remove("hidden");
+    personContent.innerHTML = `
+      <div class="person-header">
+        <div class="person-photo-lg">${person.photoUrl ? `<img src="${escapeHtml(person.photoUrl)}" alt="${escapeHtml(person.name)}" />` : escapeHtml((person.name || "?").slice(0, 1).toUpperCase())}</div>
+        <div class="person-bio-col">
+          <h2 class="person-name">${escapeHtml(person.name)}</h2>
+          <div class="person-prof">${escapeHtml(person.roleFr || "Personnalité")}</div>
+          <div class="status-text" style="padding:4px 0">Chargement de la biographie et filmographie en français...</div>
+        </div>
+      </div>
+    `;
+    const prof = await fetchWebPersonDetail(person);
+    let filter = "all";
+    const renderPerson = () => {
+      const all = prof.filmography || [];
+      const movC = all.filter(x => x.preview.type === "movie").length;
+      const serC = all.filter(x => x.preview.type !== "movie").length;
+      const vis = filter === "movie" ? all.filter(x => x.preview.type === "movie") : (filter === "series" ? all.filter(x => x.preview.type !== "movie") : all);
+      personContent.innerHTML = `
+        <div class="person-header">
+          <div class="person-photo-lg">${prof.photoUrl ? `<img src="${escapeHtml(prof.photoUrl)}" alt="${escapeHtml(prof.name)}" />` : escapeHtml((prof.name || "?").slice(0, 1).toUpperCase())}</div>
+          <div class="person-bio-col">
+            <h2 class="person-name">${escapeHtml(prof.name)}</h2>
+            ${prof.professionFr ? `<div class="person-prof">${escapeHtml(prof.professionFr)}</div>` : ""}
+            ${prof.birthInfoFr ? `<div class="person-birth">${escapeHtml(prof.birthInfoFr)}</div>` : ""}
+            ${prof.biographyFr ? `<p class="person-bio">${escapeHtml(prof.biographyFr)}</p>` : ""}
+          </div>
+        </div>
+        <div style="padding:0 18px 24px">
+          <h3 class="section-heading" style="margin:6px 0 10px">Filmographie complète (${all.length})</h3>
+          ${all.length ? `<div class="pill-row" id="person-filter-pills" style="margin-bottom:14px">
+            <button type="button" class="pill-btn ${filter === "all" ? "active" : ""}" data-pf="all">Tout (${all.length})</button>
+            <button type="button" class="pill-btn ${filter === "movie" ? "active" : ""}" data-pf="movie">Films (${movC})</button>
+            <button type="button" class="pill-btn ${filter === "series" ? "active" : ""}" data-pf="series">Séries (${serC})</button>
+          </div><div id="person-filmog-grid" class="poster-grid"></div>` : `<div class="status-text">Aucune œuvre répertoriée pour cette personnalité.</div>`}
+        </div>
+      `;
+      personContent.querySelectorAll("[data-pf]").forEach(b => b.addEventListener("click", () => { filter = b.dataset.pf; renderPerson(); }));
+      const grid = personContent.querySelector("#person-filmog-grid");
+      if (grid) {
+        vis.forEach(c => {
+          const note = [c.year, c.roleFr].filter(Boolean).join(" • ");
+          grid.appendChild(createPosterCard(c.preview, { subnote: note }));
+        });
+      }
+    };
+    renderPerson();
   }
 
   async function fetchTmdbSeasonFrench(tmdbId, seasonNum) {
@@ -2016,6 +2355,134 @@
     return block;
   }
 
+  function isInWebWatchHistory(item) {
+    const base = canonicalBaseMediaId(item?.id);
+    return (state.history || []).some(h => canonicalBaseMediaId(h.item?.id) === base);
+  }
+  function removeFromWebWatchHistory(item) {
+    const base = canonicalBaseMediaId(item?.id);
+    const removed = (state.history || []).filter(h => canonicalBaseMediaId(h.item?.id) === base);
+    state.history = (state.history || []).filter(h => canonicalBaseMediaId(h.item?.id) !== base);
+    saveState();
+    if (removed.length) {
+      const resets = removed.map(h => ({ item: h.item, episodeId: h.episodeId || null, position: 0, duration: Math.max(h.duration || 1800, 1800), updatedAt: Date.now() }));
+      nuvioPushProgressBatch(resets).catch(() => {});
+    }
+    const oldRow = document.getElementById("continue-watching-row");
+    const newRow = renderContinueWatchingRow();
+    if (oldRow) {
+      if (newRow) oldRow.replaceWith(newRow);
+      else oldRow.remove();
+    }
+  }
+  function openGlobalWebActionSheet(title, actions) {
+    document.getElementById("pf-watched-modal")?.remove();
+    const ov = document.createElement("div");
+    ov.id = "pf-watched-modal";
+    ov.style.cssText = "position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:20px;";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#14141d;border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:20px;max-width:420px;width:100%;display:flex;flex-direction:column;gap:10px;color:#fff;";
+    box.innerHTML = `<h3 style="margin:0 0 6px;font-size:17px;">${escapeHtml(title)}</h3>`;
+    actions.forEach(act => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = act.primary ? "btn-primary" : "btn-secondary";
+      btn.style.cssText = "width:100%;text-align:left;padding:12px 14px;border-radius:10px;font-weight:700;";
+      btn.textContent = act.label;
+      btn.addEventListener("click", () => { act.onClick(); ov.remove(); });
+      box.appendChild(btn);
+    });
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn-secondary";
+    closeBtn.style.cssText = "margin-top:4px;";
+    closeBtn.textContent = "Fermer";
+    closeBtn.addEventListener("click", () => ov.remove());
+    box.appendChild(closeBtn);
+    ov.appendChild(box);
+    ov.addEventListener("click", (ev) => { if (ev.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
+  }
+  function openPosterCardMenu(item) {
+    const fav = isFav(item);
+    const wsKey = `pf_watched_${state.activeId || "default"}`;
+    let ws;
+    try { ws = new Set(JSON.parse(localStorage.getItem(wsKey) || "[]")); } catch { ws = new Set(); }
+    const cid = String(item.id || "");
+    const seen = ws.has(`${cid}:0:0`);
+    const actions = [
+      {
+        label: fav ? "Retirer de Ma liste" : "+ Ajouter à Ma liste",
+        primary: !fav,
+        onClick: () => { toggleFav(item); renderMyList(); }
+      },
+      {
+        label: seen ? "Retirer de « Déjà vu »" : "✓ Marquer comme déjà vu",
+        primary: false,
+        onClick: () => {
+          if (seen) {
+            ws.delete(`${cid}:0:0`);
+            nuvioPushProgressBatch([{ item, episodeId: null, position: 0, duration: 6600, updatedAt: Date.now() }]).catch(() => {});
+          } else {
+            ws.add(`${cid}:0:0`);
+            removeFromWebWatchHistory(item);
+            nuvioPushProgressBatch([{ item, episodeId: null, position: 6500, duration: 6600, updatedAt: Date.now() }]).catch(() => {});
+          }
+          try { localStorage.setItem(wsKey, JSON.stringify([...ws])); } catch {}
+        }
+      }
+    ];
+    if (isInWebWatchHistory(item)) {
+      actions.push({
+        label: "🗑 Supprimer de « Reprendre la lecture »",
+        primary: false,
+        onClick: () => removeFromWebWatchHistory(item)
+      });
+    }
+    openGlobalWebActionSheet(item.name || "Options", actions);
+  }
+  function bindLongPressGesture(el, onLongPress) {
+    let timer = null;
+    let fired = false;
+    let sx = 0, sy = 0;
+    const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    el.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 1) return;
+      fired = false;
+      sx = ev.touches[0].clientX;
+      sy = ev.touches[0].clientY;
+      cancel();
+      timer = setTimeout(() => {
+        fired = true;
+        onLongPress();
+      }, 520);
+    }, { passive: true });
+    el.addEventListener("touchmove", (ev) => {
+      if (!timer || !ev.touches.length) return;
+      if (Math.hypot(ev.touches[0].clientX - sx, ev.touches[0].clientY - sy) > 12) cancel();
+    }, { passive: true });
+    el.addEventListener("touchend", cancel, { passive: true });
+    el.addEventListener("touchcancel", cancel, { passive: true });
+    el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); onLongPress(); });
+    el.addEventListener("click", (ev) => {
+      if (fired) { ev.preventDefault(); ev.stopImmediatePropagation(); fired = false; }
+    }, true);
+  }
+  function schedulePosterMarquee(btn) {
+    requestAnimationFrame(() => {
+      const box = btn.querySelector(".poster-title");
+      const inner = btn.querySelector(".poster-title-inner");
+      if (!box || !inner) return;
+      const diff = inner.scrollWidth - box.clientWidth;
+      if (diff > 3) {
+        const dur = Math.max(4.5, (diff / 26) * 2 + 2.2);
+        inner.style.setProperty("--marquee-dist", `-${diff + 6}px`);
+        inner.style.setProperty("--marquee-dur", `${dur.toFixed(1)}s`);
+        inner.classList.add("is-marquee");
+      }
+    });
+  }
+
   function createPosterCard(item, opts = {}) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2031,20 +2498,136 @@
         ${item.imdbRating ? `<span class="poster-badge">IMDb ${escapeHtml(item.imdbRating)}</span>` : ""}
         ${progHtml}
       </div>
-      <span class="poster-title">${escapeHtml(item.name)}</span>
+      <span class="poster-title"><span class="poster-title-inner">${escapeHtml(item.name)}</span></span>
       ${(opts.subnote || formatFrenchDateWeb(item.releaseInfo)) ? `<span class="poster-subnote">${escapeHtml(opts.subnote || formatFrenchDateWeb(item.releaseInfo))}</span>` : ""}
     `;
+    bindLongPressGesture(btn, () => openPosterCardMenu(item));
     // Ne jamais lancer automatiquement un épisode au clic sur une affiche : on ouvre d'abord la fiche !
     btn.addEventListener("click", () => openDetail(item, false, opts.resumeEpisodeId || null));
+    schedulePosterMarquee(btn);
     return btn;
   }
 
-  // ==================== RECHERCHE PARALLÈLE ====================
-  document.getElementById("search-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const q = document.getElementById("search-input").value.trim();
+  // ==================== RECHERCHE PARALLÈLE PERSISTANTE (HISTORIQUE + FILTRES + PERSONNALITÉS) ====================
+  const SEARCH_HISTORY_KEY = "pinceflix_web_search_history_v1";
+  let webSearchAllResults = [];
+  let webSearchPeopleResults = [];
+  let webSearchFilter = "all";
+
+  function loadWebSearchHistory() {
+    try { return JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]") || []; } catch { return []; }
+  }
+  function saveWebSearchHistory(list) {
+    try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list.slice(0, 10))); } catch {}
+  }
+  function addWebSearchHistory(term) {
+    const clean = String(term || "").trim();
+    if (clean.length < 2) return;
+    const list = [clean, ...loadWebSearchHistory().filter(x => x.toLowerCase() !== clean.toLowerCase())].slice(0, 10);
+    saveWebSearchHistory(list);
+    renderWebSearchHistory();
+  }
+  function renderWebSearchHistory() {
+    const row = document.getElementById("search-history-row");
+    if (!row) return;
+    const list = loadWebSearchHistory();
+    if (!list.length) { row.classList.add("hidden"); row.innerHTML = ""; return; }
+    row.classList.remove("hidden");
+    row.innerHTML = `<span style="font-size:0.78rem;color:var(--muted);font-weight:700;flex-shrink:0">Historique :</span>`;
+    list.forEach(term => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pill-btn";
+      b.textContent = term;
+      b.addEventListener("click", () => {
+        const inp = document.getElementById("search-input");
+        if (inp) inp.value = term;
+        runWebSearch(term);
+      });
+      row.appendChild(b);
+    });
+    const clr = document.createElement("button");
+    clr.type = "button";
+    clr.className = "pill-btn";
+    clr.textContent = "Effacer";
+    clr.addEventListener("click", () => { saveWebSearchHistory([]); renderWebSearchHistory(); });
+    row.appendChild(clr);
+  }
+  function renderWebSearchResultsView() {
+    const grid = document.getElementById("search-results");
+    const filterRow = document.getElementById("search-filter-row");
+    const peopleSec = document.getElementById("search-people-section");
+    const peopleRow = document.getElementById("search-people-row");
+    const status = document.getElementById("search-status");
+    if (!grid) return;
+
+    const all = webSearchAllResults || [];
+    const people = webSearchPeopleResults || [];
+    const movC = all.filter(x => x.type === "movie").length;
+    const serC = all.filter(x => x.type !== "movie").length;
+    const vis = webSearchFilter === "movie" ? all.filter(x => x.type === "movie") : (webSearchFilter === "series" ? all.filter(x => x.type !== "movie") : all);
+
+    if (filterRow) {
+      if (all.length) {
+        filterRow.classList.remove("hidden");
+        filterRow.innerHTML = `
+          <button type="button" class="pill-btn ${webSearchFilter === "all" ? "active" : ""}" data-sf="all">Tout (${all.length})</button>
+          <button type="button" class="pill-btn ${webSearchFilter === "movie" ? "active" : ""}" data-sf="movie">Films (${movC})</button>
+          <button type="button" class="pill-btn ${webSearchFilter === "series" ? "active" : ""}" data-sf="series">Séries (${serC})</button>
+        `;
+        filterRow.querySelectorAll("[data-sf]").forEach(b => b.addEventListener("click", () => { webSearchFilter = b.dataset.sf; renderWebSearchResultsView(); }));
+      } else {
+        filterRow.classList.add("hidden");
+        filterRow.innerHTML = "";
+      }
+    }
+    if (peopleSec && peopleRow) {
+      if (people.length) {
+        peopleSec.classList.remove("hidden");
+        peopleRow.innerHTML = "";
+        people.forEach(p => peopleRow.appendChild(createCastChipEl(p)));
+      } else {
+        peopleSec.classList.add("hidden");
+        peopleRow.innerHTML = "";
+      }
+    }
+    grid.className = "poster-grid";
+    grid.style.padding = "";
+    grid.innerHTML = "";
+    vis.forEach(item => grid.appendChild(createPosterCard(item)));
+    if (status) {
+      status.textContent = (vis.length || people.length)
+        ? `${vis.length} film(s)/série(s)${people.length ? ` • ${people.length} personnalité(s)` : ""}`
+        : "Aucun résultat trouvé pour ce filtre.";
+    }
+  }
+
+  document.getElementById("btn-clear-search")?.addEventListener("click", () => {
+    const inp = document.getElementById("search-input");
+    if (inp) inp.value = "";
+    document.getElementById("btn-clear-search")?.classList.add("hidden");
+    webSearchAllResults = [];
+    webSearchPeopleResults = [];
+    webSearchFilter = "all";
+    document.getElementById("search-filter-row")?.classList.add("hidden");
+    document.getElementById("search-people-section")?.classList.add("hidden");
+    const grid = document.getElementById("search-results");
+    if (grid) grid.innerHTML = "";
+    const status = document.getElementById("search-status");
+    if (status) status.textContent = "";
+  });
+  document.getElementById("search-input")?.addEventListener("input", (ev) => {
+    document.getElementById("btn-clear-search")?.classList.toggle("hidden", !ev.target.value.trim());
+  });
+  renderWebSearchHistory();
+
+  async function runWebSearch(explicitQ) {
+    const inp = document.getElementById("search-input");
+    const q = String(explicitQ ?? inp?.value ?? "").trim();
     const p = activeProfile();
     if (!q || !p) return;
+    inp?.blur();
+    document.getElementById("btn-clear-search")?.classList.remove("hidden");
 
     const status = document.getElementById("search-status");
     const grid = document.getElementById("search-results");
@@ -2053,6 +2636,8 @@
 
     // MODE TV ISOLÉ : recherche 100 % chaînes TV uniquement (aucun film ni série Cinemeta/TMDB !)
     if (isProfileTvMode(p)) {
+      document.getElementById("search-filter-row")?.classList.add("hidden");
+      document.getElementById("search-people-section")?.classList.add("hidden");
       const qLow = q.toLowerCase();
       const seen = new Set();
       const matched = [];
@@ -2108,8 +2693,8 @@
       return;
     }
 
-    grid.className = "poster-grid";
-    grid.style.padding = "";
+    addWebSearchHistory(q);
+    const peoplePromise = searchWebPeople(q);
     const base = baseUrl(p.manifestUrl);
     const seen = new Set();
     const found = [];
@@ -2146,8 +2731,15 @@
       }
     }
 
-    status.textContent = found.length ? `${found.length} résultat(s)` : "Aucun résultat trouvé.";
-    found.forEach(item => grid.appendChild(createPosterCard(item)));
+    webSearchAllResults = found;
+    webSearchPeopleResults = await peoplePromise;
+    webSearchFilter = "all";
+    renderWebSearchResultsView();
+  }
+
+  document.getElementById("search-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    runWebSearch();
   });
 
   // ==================== AU HASARD (VRAIE DÉCOUVERTE HORS BULLE : FILMS & SÉRIES DU MONDE ENTIER) ====================
@@ -2485,6 +3077,10 @@
               <p id="detail-desc-text" class="detail-desc clamped">${escapeHtml(meta.description)}</p>
               <button id="btn-more-desc" class="btn-more-desc" type="button">Voir plus</button>
             </div>` : ""}
+          <div id="detail-cast-section" class="hidden" style="margin:6px 0 10px">
+            <h3 class="section-heading" style="margin:0 0 8px;font-size:1rem">Distribution &amp; Équipe</h3>
+            <div id="detail-cast-row" class="cast-row" style="padding:4px 0"></div>
+          </div>
           <div id="sub-section" class="hidden"></div>
           <div id="sources-section" class="hidden">
             <div id="streams-list"><div class="status-text">Recherche des flux...</div></div>
@@ -2503,6 +3099,18 @@
           }
         }).catch(() => {});
       }
+
+      // Charge la distribution (acteurs, doubleurs, réalisateurs) en arrière-plan
+      fetchWebCredits(meta, preview).then((castList) => {
+        if (!castList.length || state.currentDetail !== meta) return;
+        const sec = document.getElementById("detail-cast-section");
+        const row = document.getElementById("detail-cast-row");
+        if (sec && row) {
+          row.innerHTML = "";
+          castList.forEach(m => row.appendChild(createCastChipEl(m)));
+          sec.classList.remove("hidden");
+        }
+      }).catch(() => {});
 
       document.getElementById("btn-detail-fav").addEventListener("click", () => {
         toggleFav(preview);
@@ -2619,6 +3227,50 @@
             pills.querySelectorAll(".pill-btn").forEach(x => x.classList.remove("active"));
             b.classList.add("active");
           });
+          bindLongPressGesture(b, () => {
+            const cid = webCanonId();
+            const ws = getWebWatchedSet();
+            const canonItem = Object.assign({}, preview, { id: cid });
+            const sEps = videos.filter(v => (v.season ?? 1) === s);
+            const allSeasonSeen = sEps.length > 0 && sEps.every(v => ws.has(`${cid}:${s}:${v.episode ?? 1}`));
+            const sActions = [
+              {
+                label: allSeasonSeen ? `Retirer la saison ${s} de « Déjà vu »` : `✓ Marquer toute la saison ${s} comme vue`,
+                primary: !allSeasonSeen,
+                onClick: () => {
+                  const baseTs = Date.now() - (sEps.length + 2) * 1000;
+                  const batch = sEps.map((v, idx) => {
+                    const ve = v.episode ?? 1;
+                    if (allSeasonSeen) ws.delete(`${cid}:${s}:${ve}`); else ws.add(`${cid}:${s}:${ve}`);
+                    return { item: canonItem, episodeId: `${cid}:${s}:${ve}`, position: allSeasonSeen ? 0 : 1790, duration: 1800, updatedAt: baseTs + idx * 1000 };
+                  });
+                  saveWebWatchedSet(ws);
+                  nuvioPushProgressBatch(batch).catch(() => {});
+                  if (!allSeasonSeen && sEps.length) { state.currentEpisodeId = sEps[sEps.length - 1].id; queueNextEpisodeWebIfAvailable(); }
+                  renderEpisodes();
+                }
+              }
+            ];
+            if (s > 1) {
+              sActions.push({
+                label: "Marquer cette saison et les précédentes comme vues",
+                onClick: () => {
+                  const toMark = videos.filter(v => { const vs = v.season ?? 1; return !(vs === 0 && s > 0) && vs <= s; });
+                  const baseTs = Date.now() - (toMark.length + 2) * 1000;
+                  const batch = toMark.map((v, idx) => {
+                    const vs = v.season ?? 1, ve = v.episode ?? 1;
+                    ws.add(`${cid}:${vs}:${ve}`);
+                    return { item: canonItem, episodeId: `${cid}:${vs}:${ve}`, position: 1790, duration: 1800, updatedAt: baseTs + idx * 1000 };
+                  });
+                  saveWebWatchedSet(ws);
+                  nuvioPushProgressBatch(batch).catch(() => {});
+                  if (toMark.length) { state.currentEpisodeId = toMark[toMark.length - 1].id; queueNextEpisodeWebIfAvailable(); }
+                  renderEpisodes();
+                }
+              });
+            }
+            openWebWatchedMenu(s === 0 ? "Spéciaux" : `Saison ${s}`, sActions);
+          });
           pills.appendChild(b);
         });
         await renderEpisodes();
@@ -2677,8 +3329,24 @@
       const el = document.getElementById("episode-list");
       if (!el) return;
       const frMap = await fetchTmdbSeasonFrench(meta.tmdbId, selectedSeason);
+      const seasonList = videos.filter(v => (v.season ?? 1) === selectedSeason);
+      // Traduit en français tout titre ou résumé d'épisode encore en anglais
+      await Promise.allSettled(seasonList.slice(0, 24).map(async (ep) => {
+        const epNum = ep.episode || 0;
+        const cur = frMap[epNum] || {};
+        const rawT = cur.name || ep.title || ep.name || "";
+        const rawO = cur.overview || ep.overview || "";
+        if (rawT && needsWebFrenchTranslation(rawT)) {
+          const trT = await translateWebToFrench(rawT);
+          frMap[epNum] = Object.assign({}, cur, { name: trT });
+        }
+        if (rawO && needsWebFrenchTranslation(rawO)) {
+          const trO = await translateWebToFrench(rawO);
+          frMap[epNum] = Object.assign({}, frMap[epNum] || cur, { overview: trO });
+        }
+      }));
       el.innerHTML = "";
-      videos.filter(v => (v.season ?? 1) === selectedSeason).forEach(ep => {
+      seasonList.forEach(ep => {
         const fr = frMap[ep.episode] || {};
         const epNum = ep.episode || 0;
         const sNum = ep.season ?? 1;
@@ -3128,8 +3796,6 @@
     if (videoEl.paused) {
       syncPlayPauseButtonUi(false);
       resumeSpeakGateUntil = Date.now() + 380;
-      lastSpokenCueKey = "";
-      lastSpokenVoText = "";
       videoEl.play().catch(() => {});
       startSubtitleTicker();
       clearTimeout(hudHideTimer);
@@ -6000,15 +6666,21 @@
     lastSpokenVoText = cleanTxt;
   }
 
+  function normalizeSpeechDedup(raw) {
+    return String(raw || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  }
+
   function speakLine(text, force = false) {
     const cleanTxt = String(text || "").replace(/\s+/g, " ").trim();
-    if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return true;
+    const normTxt = normalizeSpeechDedup(cleanTxt);
+    if (!cleanTxt || !normTxt) return true;
     const nowMs = Date.now();
-    // 100 % IDENTIQUE à l'Apple TV (SubtitleEngine.swift) :
-    // - Zéro file d'attente artificielle -> réactivité instantanée
-    // - Retourne false si différé par l'anti-flood (220ms) pour qu'evaluateSubtitlesNow retente au tick suivant (80ms) !
+    // Anti-doublon strict (15 s) sur texte normalisé : empêche la Voix HD de lire deux fois la même réplique d'affilée
     if (!force) {
-      if (cleanTxt === lastSpokenVoText && (nowMs - lastSpokenVoAt) < 3000) return true;
+      if (normTxt === normalizeSpeechDedup(lastSpokenVoText) && (nowMs - lastSpokenVoAt) < 15000) return true;
       if ((nowMs - lastSpokenVoAt) < 220) return false;
     }
 
@@ -6058,8 +6730,8 @@
       if (!txt) continue;
       const prev = merged[merged.length - 1];
       if (prev) {
-        // 1) Déduplique les calques ASS/VTT identiques superposés ou collés (< 0.4s)
-        if (prev.text === txt && c.start <= prev.end + 0.4) {
+        // 1) Déduplique les calques ASS/VTT identiques superposés ou collés (< 1.2s) sur texte normalisé
+        if ((prev.text === txt || normalizeSpeechDedup(prev.text) === normalizeSpeechDedup(txt)) && c.start <= prev.end + 1.2) {
           prev.end = Math.max(prev.end, c.end);
           continue;
         }

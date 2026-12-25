@@ -420,13 +420,20 @@ final class StremioClient {
                         }
                     }
 
+                    let rawDesc = (det.overview?.isEmpty == false ? det.overview : nil) ?? baseDetail.description
+                    let frDesc: String? = if let d = rawDesc, Self.needsFrenchTranslation(d) {
+                        await translateToFrench(d)
+                    } else {
+                        rawDesc
+                    }
+
                     let frDetail = MetaDetail(
                         id: meta.id,
                         type: meta.type,
                         name: det.title ?? det.name ?? baseDetail.name,
                         poster: det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? baseDetail.poster,
                         background: det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" } ?? baseDetail.background,
-                        description: (det.overview?.isEmpty == false ? det.overview : nil) ?? baseDetail.description,
+                        description: frDesc,
                         releaseInfo: Self.formatFrenchDate(rawRel) ?? baseDetail.releaseInfo,
                         imdbRating: baseDetail.imdbRating,
                         genres: (det.genres?.isEmpty == false ? det.genres?.map(\.name) : nil) ?? translatedGenres,
@@ -462,13 +469,19 @@ final class StremioClient {
                         mergedVideos = Self.mergeFrenchEpisodes(base: mergedVideos, french: cmVids)
                     }
                 }
+                let rawPubDesc = (pub.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? pub.description : nil) ?? baseDetail.description
+                let frPubDesc: String? = if let d = rawPubDesc, Self.needsFrenchTranslation(d) {
+                    await translateToFrench(d)
+                } else {
+                    rawPubDesc
+                }
                 let merged = MetaDetail(
                     id: meta.id,
                     type: meta.type,
                     name: MetaPreview.looksLikeRawID(pub.name, id: meta.id) ? baseDetail.name : pub.name,
                     poster: pub.poster ?? baseDetail.poster,
                     background: pub.background ?? baseDetail.background,
-                    description: (pub.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? pub.description : nil) ?? baseDetail.description,
+                    description: frPubDesc,
                     releaseInfo: Self.formatFrenchDate(pub.releaseInfo) ?? pub.releaseInfo ?? baseDetail.releaseInfo,
                     imdbRating: baseDetail.imdbRating ?? pub.imdbRating,
                     genres: (pub.genres?.isEmpty == false ? Self.translateGenres(pub.genres) : nil) ?? translatedGenres,
@@ -487,6 +500,28 @@ final class StremioClient {
                 let tmdbNum = meta.id.hasPrefix("tmdb:") ? Int(meta.id.dropFirst(5)) : nil
                 return (merged, streamId, tmdbNum)
             }
+        }
+
+        if let rawBaseDesc = baseDetail.description, Self.needsFrenchTranslation(rawBaseDesc) {
+            let tr = await translateToFrench(rawBaseDesc)
+            let translatedBase = MetaDetail(
+                id: baseDetail.id,
+                type: baseDetail.type,
+                name: baseDetail.name,
+                poster: baseDetail.poster,
+                background: baseDetail.background,
+                description: tr,
+                releaseInfo: baseDetail.releaseInfo,
+                imdbRating: baseDetail.imdbRating,
+                genres: baseDetail.genres,
+                runtime: baseDetail.runtime,
+                videos: baseDetail.videos,
+                imdb_id: baseDetail.imdb_id,
+                original_language: baseDetail.original_language,
+                country: baseDetail.country,
+                language: baseDetail.language
+            )
+            return (translatedBase, meta.imdb_id ?? meta.id, nil)
         }
 
         return (baseDetail, meta.imdb_id ?? meta.id, nil)
@@ -1343,4 +1378,509 @@ private struct GatewaySubTrack: Codable {
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+// MARK: - Traduction FR auto, Casting, Personnalités & Filmographie complète FR
+
+private actor FrenchTranslationStore {
+    private var cache: [String: String] = [:]
+    func get(_ key: String) -> String? { cache[key] }
+    func set(_ key: String, value: String) {
+        cache[key] = value
+        if cache.count > 1200 { cache.removeAll() }
+    }
+}
+
+extension StremioClient {
+    private static let frTrStore = FrenchTranslationStore()
+
+    static func needsFrenchTranslation(_ text: String?) -> Bool {
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 3 else { return false }
+        let low = " \(t.lowercased()) "
+        let frAccents = CharacterSet(charactersIn: "éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ")
+        let hasFrAccents = t.unicodeScalars.contains { frAccents.contains($0) }
+        let frWords = [" le ", " la ", " les ", " des ", " une ", " dans ", " pour ", " avec ", " qui ", " est ", " sont ", " son ", " ses ", " mais ", " sur ", " aux ", " par ", " l'", " d'", " qu'", " n'", " c'"]
+        let enWords = [" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part "]
+        let frHits = frWords.filter { low.contains($0) }.count
+        let enHits = enWords.filter { low.contains($0) }.count
+        if enHits >= 2 && frHits == 0 && !hasFrAccents { return true }
+        if enHits >= 1 && frHits == 0 && !hasFrAccents && t.count <= 90 { return true }
+        if t.count <= 60 && !hasFrAccents && frHits == 0 && t.range(of: #"[A-Za-z]"#, options: .regularExpression) != nil {
+            if t.range(of: #"^(Episode|Épisode|S\d+E\d+)\s*\d*$"#, options: [.regularExpression, .caseInsensitive]) == nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    func fetchRawString(_ urlString: String, headers: [String: String] = [:]) async -> String? {
+        guard let url = URL(string: urlString) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        req.setValue("Pinceflix-Apple/3.54.0", forHTTPHeaderField: "User-Agent")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+
+    func translateToFrench(_ text: String) async -> String {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return clean }
+        if let cached = await Self.frTrStore.get(clean) { return cached }
+        let clipped = String(clean.prefix(1400))
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=?/")
+        let q = clipped.addingPercentEncoding(withAllowedCharacters: allowed) ?? clipped
+
+        // 1) Google dict-chrome-ex (rapide, gratuit, sans clé API)
+        if let gTxt = await fetchRawString("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=fr&q=\(q)"),
+           let data = gTxt.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) {
+            var translated: String?
+            if let dict = json as? [String: Any], let arr = dict["value"] as? [Any], let first = arr.first as? String {
+                translated = first
+            } else if let arr = json as? [Any] {
+                if let s = arr.first as? String { translated = s }
+                else if let sub = arr.first as? [Any], let s = sub.first as? String { translated = s }
+            }
+            if let tr = translated?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+                await Self.frTrStore.set(clean, value: tr)
+                return tr
+            }
+        }
+
+        // 2) Secours MyMemory
+        let qShort = String(clean.prefix(480)).addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        if let mmTxt = await fetchRawString("https://api.mymemory.translated.net/get?q=\(qShort)&langpair=en|fr"),
+           let data = mmTxt.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let respData = obj["responseData"] as? [String: Any],
+           let tr = (respData["translatedText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !tr.isEmpty, !tr.uppercased().contains("MYMEMORY WARNING") {
+            await Self.frTrStore.set(clean, value: tr)
+            return tr
+        }
+        return clean
+    }
+
+    func translateSeasonEpisodesToFrench(episodes: [VideoEpisode], existing: [Int: TMDBFrenchEpisode]) async -> [Int: TMDBFrenchEpisode] {
+        var result = existing
+        var titlesToTranslate: [(Int, String)] = []
+        var overviewsToTranslate: [(Int, String)] = []
+
+        for ep in episodes {
+            guard let num = ep.episode else { continue }
+            let curName = result[num]?.name ?? ep.title ?? ep.name
+            let curOv = result[num]?.overview ?? ep.overview
+            if let t = curName?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, Self.needsFrenchTranslation(t) {
+                titlesToTranslate.append((num, t))
+            }
+            if let o = curOv?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty, Self.needsFrenchTranslation(o) {
+                overviewsToTranslate.append((num, o))
+            }
+        }
+
+        // Traduction par lots de 10 titres en 1 seule requête HTTP
+        for start in stride(from: 0, to: titlesToTranslate.count, by: 10) {
+            let chunk = Array(titlesToTranslate[start..<min(start + 10, titlesToTranslate.count)])
+            let joined = chunk.map { $0.1.replacingOccurrences(of: "\n", with: " ") }.joined(separator: "\n")
+            let trJoined = await translateToFrench(joined)
+            let parts = trJoined.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if parts.count == chunk.count {
+                for (i, (num, orig)) in chunk.enumerated() {
+                    let prev = result[num]
+                    let newTitle = parts[i].isEmpty ? orig : parts[i]
+                    result[num] = TMDBFrenchEpisode(episodeNumber: num, name: newTitle, overview: prev?.overview, stillUrl: prev?.stillUrl, airDate: prev?.airDate)
+                }
+            } else {
+                for (num, orig) in chunk {
+                    let prev = result[num]
+                    let newTitle = await translateToFrench(orig)
+                    result[num] = TMDBFrenchEpisode(episodeNumber: num, name: newTitle, overview: prev?.overview, stillUrl: prev?.stillUrl, airDate: prev?.airDate)
+                }
+            }
+        }
+
+        for (num, ov) in overviewsToTranslate.prefix(24) {
+            let trOv = await translateToFrench(ov)
+            let prev = result[num]
+            result[num] = TMDBFrenchEpisode(episodeNumber: num, name: prev?.name, overview: trOv, stillUrl: prev?.stillUrl, airDate: prev?.airDate)
+        }
+
+        return result
+    }
+
+    static func translateJobToFrench(_ job: String?) -> String {
+        let j = (job ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if j.isEmpty { return "Acteur" }
+        if j.contains("director") && !j.contains("art") { return "Réalisateur" }
+        if j.contains("creator") || j.contains("showrunner") { return "Créateur" }
+        if j.contains("writer") || j.contains("screenplay") || j.contains("story") { return "Scénariste" }
+        if j.contains("voice") || j.contains("seiy") || j.contains("doubl") { return "Doubleur / Voix" }
+        if j.contains("producer") { return "Producteur" }
+        if j.contains("composer") || j.contains("music") { return "Compositeur" }
+        if j.contains("actress") { return "Actrice" }
+        if j.contains("acting") || j.contains("actor") || j.contains("cast") { return "Acteur" }
+        return job ?? "Acteur"
+    }
+
+    func fetchCredits(for item: MetaPreview, apiKey: String?, canonicalId: String? = nil) async -> [CastMember] {
+        let isMovie = item.type == "movie"
+        let targetId: String = {
+            if let c = canonicalId, c.hasPrefix("tt") || c.hasPrefix("tmdb:") { return c }
+            return item.id
+        }()
+        var out: [CastMember] = []
+        var seen = Set<String>()
+        func appendUnique(_ m: CastMember) {
+            let k = m.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !k.isEmpty, seen.insert(k).inserted else { return }
+            out.append(m)
+        }
+        let isAnim = (item.genres ?? []).contains { $0.lowercased().contains("anim") }
+
+        // 1) TMDB API directe si clé profil présente
+        if let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            var tmdbId: Int? = targetId.lowercased().hasPrefix("tmdb:") ? Int(targetId.dropFirst(5)) : nil
+            if tmdbId == nil && targetId.hasPrefix("tt") {
+                if let fTxt = await fetchRawString("https://api.themoviedb.org/3/find/\(targetId)?api_key=\(key)&external_source=imdb_id&language=fr-FR"),
+                   let d = fTxt.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let arr = obj[isMovie ? "movie_results" : "tv_results"] as? [[String: Any]],
+                   let firstId = arr.first?["id"] as? Int, firstId > 0 {
+                    tmdbId = firstId
+                }
+            }
+            if let tid = tmdbId {
+                let cUrl = isMovie
+                    ? "https://api.themoviedb.org/3/movie/\(tid)/credits?api_key=\(key)&language=fr-FR"
+                    : "https://api.themoviedb.org/3/tv/\(tid)/aggregate_credits?api_key=\(key)&language=fr-FR"
+                if let cTxt = await fetchRawString(cUrl),
+                   let d = cTxt.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    if let crew = obj["crew"] as? [[String: Any]] {
+                        for c in crew {
+                            let rawJob = (c["job"] as? String) ?? ((c["jobs"] as? [[String: Any]])?.first?["job"] as? String) ?? ""
+                            let lowJob = rawJob.lowercased()
+                            if lowJob == "director" || lowJob == "creator" || lowJob == "screenplay" || lowJob == "writer" {
+                                let nm = (c["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                let pid = c["id"] as? Int
+                                let photo = (c["profile_path"] as? String).flatMap { $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w300\($0)" }
+                                appendUnique(CastMember(id: "tmdb_\(pid ?? 0)_\(nm)", name: nm, roleFr: Self.translateJobToFrench(rawJob), character: nil, photoUrl: photo, tmdbPersonId: pid, wikidataId: nil))
+                            }
+                            if out.count >= 5 { break }
+                        }
+                    }
+                    if let cast = obj["cast"] as? [[String: Any]] {
+                        for c in cast.prefix(22) {
+                            let nm = (c["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            let pid = c["id"] as? Int
+                            let rawChar = (c["character"] as? String) ?? ((c["roles"] as? [[String: Any]])?.first?["character"] as? String) ?? ""
+                            let isVoice = isAnim || rawChar.lowercased().contains("voice")
+                            let cleanChar = rawChar.replacingOccurrences(of: #"\s*\(voice\)"#, with: "", options: [.regularExpression, .caseInsensitive]).trimmingCharacters(in: .whitespacesAndNewlines)
+                            let photo = (c["profile_path"] as? String).flatMap { $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w300\($0)" }
+                            appendUnique(CastMember(id: "tmdb_\(pid ?? 0)_\(nm)", name: nm, roleFr: isVoice ? "Doubleur / Voix" : "Acteur", character: cleanChar.isEmpty ? nil : cleanChar, photoUrl: photo, tmdbPersonId: pid, wikidataId: nil))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2) TMDB Elfhosted FR (gratuit, photos HD + réalisateurs + acteurs)
+        if out.isEmpty && (targetId.hasPrefix("tt") || targetId.hasPrefix("tmdb:")) {
+            let enc = targetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? targetId
+            if let txt = await fetchRawString("https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D/meta/\(item.type)/\(enc).json"),
+               let d = txt.data(using: .utf8),
+               let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let meta = root["meta"] as? [String: Any] {
+                if let dirs = meta["director"] as? [String] {
+                    for nm in dirs.prefix(3) {
+                        appendUnique(CastMember(id: "dir_\(nm)", name: nm, roleFr: "Réalisateur", character: nil, photoUrl: nil, tmdbPersonId: nil, wikidataId: nil))
+                    }
+                }
+                if let writers = meta["writer"] as? [String] {
+                    for nm in writers.prefix(2) {
+                        appendUnique(CastMember(id: "wr_\(nm)", name: nm, roleFr: "Scénariste", character: nil, photoUrl: nil, tmdbPersonId: nil, wikidataId: nil))
+                    }
+                }
+                if let extras = meta["app_extras"] as? [String: Any], let cast = extras["cast"] as? [[String: Any]] {
+                    for c in cast.prefix(20) {
+                        let nm = (c["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let ch = (c["character"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let photo = (c["photo"] as? String).flatMap { $0.hasPrefix("http") ? $0 : nil }
+                        let isVoice = isAnim || ch.lowercased().contains("voice")
+                        let cleanCh = ch.replacingOccurrences(of: #"\s*\(voice\)"#, with: "", options: [.regularExpression, .caseInsensitive]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        appendUnique(CastMember(id: "cast_\(nm)", name: nm, roleFr: isVoice ? "Doubleur / Voix" : "Acteur", character: cleanCh.isEmpty ? nil : cleanCh, photoUrl: photo, tmdbPersonId: nil, wikidataId: nil))
+                    }
+                }
+            }
+        }
+
+        // 3) Secours TVMaze + Cinemeta
+        if out.isEmpty && !isMovie && targetId.hasPrefix("tt") {
+            if let lTxt = await fetchRawString("https://api.tvmaze.com/lookup/shows?imdb=\(targetId)"),
+               let ld = lTxt.data(using: .utf8),
+               let lObj = try? JSONSerialization.jsonObject(with: ld) as? [String: Any],
+               let showId = lObj["id"] as? Int, showId > 0,
+               let cTxt = await fetchRawString("https://api.tvmaze.com/shows/\(showId)/cast"),
+               let cd = cTxt.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: cd) as? [[String: Any]] {
+                for row in arr.prefix(18) {
+                    guard let p = row["person"] as? [String: Any], let nm = p["name"] as? String else { continue }
+                    let ch = (row["character"] as? [String: Any])?["name"] as? String
+                    let photo = (p["image"] as? [String: Any])?["medium"] as? String
+                    appendUnique(CastMember(id: "tvm_\(nm)", name: nm, roleFr: isAnim ? "Doubleur / Voix" : "Acteur", character: ch, photoUrl: photo, tmdbPersonId: nil, wikidataId: nil))
+                }
+            }
+        }
+        if out.isEmpty && targetId.hasPrefix("tt") {
+            if let cmTxt = await fetchRawString("https://v3-cinemeta.strem.io/meta/\(item.type)/\(targetId).json"),
+               let cd = cmTxt.data(using: .utf8),
+               let root = try? JSONSerialization.jsonObject(with: cd) as? [String: Any],
+               let meta = root["meta"] as? [String: Any] {
+                for nm in (meta["director"] as? [String] ?? []).prefix(3) {
+                    appendUnique(CastMember(id: "cmd_\(nm)", name: nm, roleFr: "Réalisateur", character: nil, photoUrl: nil, tmdbPersonId: nil, wikidataId: nil))
+                }
+                for nm in (meta["cast"] as? [String] ?? []).prefix(14) {
+                    appendUnique(CastMember(id: "cmc_\(nm)", name: nm, roleFr: "Acteur", character: nil, photoUrl: nil, tmdbPersonId: nil, wikidataId: nil))
+                }
+            }
+        }
+        return out
+    }
+
+    func searchPeople(query: String, apiKey: String?) async -> [CastMember] {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 2 else { return [] }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=?/")
+        let enc = clean.addingPercentEncoding(withAllowedCharacters: allowed) ?? clean
+        var out: [CastMember] = []
+        var seen = Set<String>()
+
+        if let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            if let txt = await fetchRawString("https://api.themoviedb.org/3/search/person?api_key=\(key)&language=fr-FR&query=\(enc)&include_adult=false"),
+               let d = txt.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let arr = obj["results"] as? [[String: Any]] {
+                for o in arr.prefix(10) {
+                    let nm = (o["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !nm.isEmpty, seen.insert(nm.lowercased()).inserted else { continue }
+                    let pid = o["id"] as? Int
+                    let dept = Self.translateJobToFrench(o["known_for_department"] as? String)
+                    let photo = (o["profile_path"] as? String).flatMap { $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w300\($0)" }
+                    out.append(CastMember(id: "tmdb_p_\(pid ?? 0)_\(nm)", name: nm, roleFr: dept, character: nil, photoUrl: photo, tmdbPersonId: pid, wikidataId: nil))
+                }
+            }
+        }
+
+        if out.isEmpty {
+            let wUrl = "https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=\(enc)&gsrlimit=8&prop=pageimages|pageprops|description&ppprop=wikibase_item&piprop=thumbnail&pithumbsize=300&format=json"
+            if let txt = await fetchRawString(wUrl),
+               let d = txt.data(using: .utf8),
+               let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let qObj = root["query"] as? [String: Any],
+               let pages = qObj["pages"] as? [String: [String: Any]] {
+                let sorted = pages.values.sorted { ($0["index"] as? Int ?? 99) < ($1["index"] as? Int ?? 99) }
+                let cinemaKw = ["acteur", "actrice", "comédien", "comédienne", "réalisateur", "réalisatrice", "cinéaste", "doubleur", "doubleuse", "doublage", "seiyū", "seiyu", "scénariste", "producteur", "productrice", "animateur", "humoriste", "voix"]
+                for p in sorted {
+                    let title = (p["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let desc = (p["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let low = desc.lowercased()
+                    guard cinemaKw.contains(where: { low.contains($0) }) else { continue }
+                    guard !title.isEmpty, seen.insert(title.lowercased()).inserted else { continue }
+                    let qid = (p["pageprops"] as? [String: Any])?["wikibase_item"] as? String
+                    let photo = (p["thumbnail"] as? [String: Any])?["source"] as? String
+                    let role = desc.isEmpty ? "Personnalité" : desc.prefix(1).uppercased() + desc.dropFirst()
+                    out.append(CastMember(id: "wd_\(qid ?? title)", name: title, roleFr: role, character: nil, photoUrl: photo, tmdbPersonId: nil, wikidataId: qid))
+                    if out.count >= 8 { break }
+                }
+            }
+        }
+        return out
+    }
+
+    func fetchPersonDetail(for person: CastMember, apiKey: String?) async -> PersonProfile {
+        var name = person.name
+        var photo = person.photoUrl
+        var professionFr: String? = person.roleFr
+        var birthInfoFr: String? = nil
+        var bioFr: String? = nil
+        var credits: [PersonCredit] = []
+        var seenIds = Set<String>()
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=?/")
+
+        if let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            var pid = person.tmdbPersonId
+            if pid == nil {
+                let enc = person.name.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+                if let sTxt = await fetchRawString("https://api.themoviedb.org/3/search/person?api_key=\(key)&language=fr-FR&query=\(enc)"),
+                   let d = sTxt.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let arr = obj["results"] as? [[String: Any]] {
+                    pid = arr.first?["id"] as? Int
+                }
+            }
+            if let pid {
+                if let dTxt = await fetchRawString("https://api.themoviedb.org/3/person/\(pid)?api_key=\(key)&language=fr-FR&append_to_response=combined_credits"),
+                   let data = dTxt.data(using: .utf8),
+                   let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if let n = d["name"] as? String, !n.isEmpty { name = n }
+                    if let pp = d["profile_path"] as? String, !pp.isEmpty { photo = "https://image.tmdb.org/t/p/w300\(pp)" }
+                    if let dept = d["known_for_department"] as? String, !dept.isEmpty { professionFr = Self.translateJobToFrench(dept) }
+                    let bday = Self.formatFrenchDate(d["birthday"] as? String)
+                    let place = (d["place_of_birth"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let bParts = [bday.map { "Né(e) le \($0)" }, (place?.isEmpty == false ? place : nil)].compactMap { $0 }
+                    if !bParts.isEmpty { birthInfoFr = bParts.joined(separator: " • ") }
+                    if let b = (d["biography"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty { bioFr = b }
+
+                    if let comb = d["combined_credits"] as? [String: Any] {
+                        var scored: [(Double, PersonCredit)] = []
+                        func collect(_ list: [[String: Any]]?, isCrew: Bool) {
+                            for c in list ?? [] {
+                                let mt = c["media_type"] as? String ?? ""
+                                guard mt == "movie" || mt == "tv", let cid = c["id"] as? Int, cid > 0 else { continue }
+                                let pType = (mt == "movie") ? "movie" : "series"
+                                let k = "\(pType):tmdb:\(cid)"
+                                guard seenIds.insert(k).inserted else { continue }
+                                let title = ((mt == "movie" ? c["title"] : c["name"]) as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !title.isEmpty else { continue }
+                                let poster = (c["poster_path"] as? String).flatMap { $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w500\($0)" }
+                                let bg = (c["backdrop_path"] as? String).flatMap { $0.isEmpty ? nil : "https://image.tmdb.org/t/p/w1280\($0)" }
+                                let relRaw = (mt == "movie" ? c["release_date"] : c["first_air_date"]) as? String ?? ""
+                                let yr = relRaw.count >= 4 ? String(relRaw.prefix(4)) : nil
+                                let vote = c["vote_average"] as? Double ?? 0
+                                let pop = (c["popularity"] as? Double ?? 0) + (poster != nil ? 20.0 : 0.0)
+                                let role: String = isCrew
+                                    ? Self.translateJobToFrench(c["job"] as? String)
+                                    : ((c["character"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Acteur")
+                                let preview = MetaPreview(
+                                    id: "tmdb:\(cid)",
+                                    type: pType,
+                                    name: title,
+                                    poster: poster,
+                                    background: bg,
+                                    description: nil,
+                                    releaseInfo: Self.formatFrenchDate(relRaw) ?? yr,
+                                    imdbRating: vote > 0 ? String(format: "%.1f", vote) : nil,
+                                    genres: nil
+                                )
+                                scored.append((pop, PersonCredit(preview: preview, roleFr: role, year: yr)))
+                            }
+                        }
+                        collect(comb["cast"] as? [[String: Any]], isCrew: false)
+                        collect(comb["crew"] as? [[String: Any]], isCrew: true)
+                        credits = scored.sorted { $0.0 > $1.0 }.prefix(60).map(\.1)
+                    }
+                }
+            }
+        }
+
+        // Wikipedia FR (biographie authentique FR + photo + Wikidata QID)
+        var qid = person.wikidataId
+        if bioFr == nil || Self.needsFrenchTranslation(bioFr) || qid == nil || photo == nil {
+            let enc = person.name.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+            let wUrl = "https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=\(enc)&gsrlimit=3&prop=pageimages|pageprops|description|extracts&ppprop=wikibase_item&exintro=1&explaintext=1&exsentences=6&piprop=thumbnail&pithumbsize=320&format=json"
+            if let txt = await fetchRawString(wUrl),
+               let data = txt.data(using: .utf8),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let qObj = root["query"] as? [String: Any],
+               let pages = qObj["pages"] as? [String: [String: Any]],
+               let best = pages.values.min(by: { ($0["index"] as? Int ?? 99) < ($1["index"] as? Int ?? 99) }) {
+                if photo == nil { photo = (best["thumbnail"] as? [String: Any])?["source"] as? String }
+                if let wDesc = (best["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !wDesc.isEmpty,
+                   (professionFr == nil || professionFr == "Acteur") {
+                    professionFr = wDesc.prefix(1).uppercased() + wDesc.dropFirst()
+                }
+                if let extract = (best["extract"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !extract.isEmpty,
+                   (bioFr == nil || Self.needsFrenchTranslation(bioFr)) {
+                    bioFr = extract
+                }
+                if qid == nil {
+                    qid = (best["pageprops"] as? [String: Any])?["wikibase_item"] as? String
+                }
+            }
+        }
+        if let b = bioFr, Self.needsFrenchTranslation(b) {
+            bioFr = await translateToFrench(b)
+        }
+
+        // Filmographie gratuite Wikidata SPARQL
+        if credits.isEmpty, let qid, qid.hasPrefix("Q") {
+            let sparql = """
+            SELECT DISTINCT ?imdb ?itemLabel ?year ?isSeries ?role WHERE {
+              { ?item wdt:P161 wd:\(qid) . BIND("Acteur" AS ?role) }
+              UNION { ?item wdt:P57 wd:\(qid) . BIND("Réalisateur" AS ?role) }
+              UNION { ?item wdt:P725 wd:\(qid) . BIND("Doubleur / Voix" AS ?role) }
+              UNION { ?item wdt:P58 wd:\(qid) . BIND("Scénariste" AS ?role) }
+              ?item wdt:P345 ?imdb .
+              FILTER(STRSTARTS(?imdb, "tt"))
+              OPTIONAL { ?item wdt:P577 ?d . BIND(YEAR(?d) AS ?year) }
+              OPTIONAL { ?item wdt:P31 ?t . FILTER(?t IN (wd:Q5398426, wd:Q581714, wd:Q63952888, wd:Q1107)) . BIND("1" AS ?isSeries) }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
+            } ORDER BY DESC(?year) LIMIT 60
+            """
+            let spEnc = sparql.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+            if let spTxt = await fetchRawString("https://query.wikidata.org/sparql?format=json&query=\(spEnc)", headers: ["Accept": "application/sparql-results+json"]),
+               let data = spTxt.data(using: .utf8),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let res = root["results"] as? [String: Any],
+               let bindings = res["bindings"] as? [[String: [String: Any]]] {
+                for b in bindings {
+                    guard let imdb = b["imdb"]?["value"] as? String,
+                          let label = b["itemLabel"]?["value"] as? String else { continue }
+                    if label.range(of: #"^Q\d+$"#, options: .regularExpression) != nil { continue }
+                    guard seenIds.insert(imdb).inserted else { continue }
+                    let isSer = (b["isSeries"]?["value"] as? String) == "1"
+                    let yr = (b["year"]?["value"] as? String).map { String($0.prefix(4)) }
+                    let role = (b["role"]?["value"] as? String) ?? professionFr
+                    let prev = MetaPreview(
+                        id: imdb,
+                        type: isSer ? "series" : "movie",
+                        name: label,
+                        poster: "https://images.metahub.space/poster/medium/\(imdb)/img",
+                        background: "https://images.metahub.space/background/medium/\(imdb)/img",
+                        description: nil,
+                        releaseInfo: yr,
+                        imdbRating: nil,
+                        genres: nil
+                    )
+                    credits.append(PersonCredit(preview: prev, roleFr: role, year: yr))
+                }
+            }
+        }
+
+        // Secours TVMaze pour séries
+        if credits.count < 6 {
+            let enc = person.name.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+            if let sTxt = await fetchRawString("https://api.tvmaze.com/search/people?q=\(enc)"),
+               let sd = sTxt.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: sd) as? [[String: Any]],
+               let tvPid = (arr.first?["person"] as? [String: Any])?["id"] as? Int, tvPid > 0,
+               let cTxt = await fetchRawString("https://api.tvmaze.com/people/\(tvPid)/castcredits?embed=show"),
+               let cd = cTxt.data(using: .utf8),
+               let cArr = try? JSONSerialization.jsonObject(with: cd) as? [[String: Any]] {
+                for row in cArr.prefix(25) {
+                    guard let emb = row["_embedded"] as? [String: Any],
+                          let show = emb["show"] as? [String: Any],
+                          let imdb = (show["externals"] as? [String: Any])?["imdb"] as? String,
+                          imdb.hasPrefix("tt"),
+                          seenIds.insert(imdb).inserted else { continue }
+                    let title = (show["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let poster = (show["image"] as? [String: Any])?["medium"] as? String ?? "https://images.metahub.space/poster/medium/\(imdb)/img"
+                    let yr = (show["premiered"] as? String).flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+                    let prev = MetaPreview(id: imdb, type: "series", name: title, poster: poster, background: nil, description: nil, releaseInfo: yr, imdbRating: nil, genres: nil)
+                    credits.append(PersonCredit(preview: prev, roleFr: "Série TV", year: yr))
+                }
+            }
+        }
+
+        return PersonProfile(name: name, photoUrl: photo, professionFr: professionFr, birthInfoFr: birthInfoFr, biographyFr: bioFr, filmography: credits)
+    }
 }

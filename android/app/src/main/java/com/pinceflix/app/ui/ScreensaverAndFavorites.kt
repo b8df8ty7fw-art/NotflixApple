@@ -55,6 +55,7 @@ fun FavoritesScreen(appState: AppState) {
                 )
             }
         } else {
+            var menuItem by remember { mutableStateOf<MetaPreview?>(null) }
             val minColDp = ((if (appState.isTV) appState.posterCardSize.tvWidthDp else appState.posterCardSize.mobileWidthDp) + 6).dp
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = minColDp),
@@ -67,9 +68,13 @@ fun FavoritesScreen(appState: AppState) {
                         item = item,
                         isTV = appState.isTV,
                         posterSize = appState.posterCardSize,
-                        onClick = { appState.openDetail(item) }
+                        onClick = { appState.openDetail(item) },
+                        onLongClick = { menuItem = item }
                     )
                 }
+            }
+            menuItem?.let { target ->
+                PosterCardActionDialog(appState = appState, item = target, onDismiss = { menuItem = null })
             }
         }
     }

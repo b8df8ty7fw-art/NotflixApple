@@ -6,6 +6,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +50,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
     var pendingAutoLaunch by remember(preview.uniqueKey) { mutableStateOf(false) }
     var unavailableLangMessage by remember(preview.uniqueKey) { mutableStateOf<String?>(null) }
     var showUnavailableDialog by remember(preview.uniqueKey) { mutableStateOf(false) }
+    var credits by remember(preview.uniqueKey) { mutableStateOf<List<CastMember>>(emptyList()) }
+    var translatedByEpId by remember(preview.uniqueKey) { mutableStateOf<Map<String, VideoEpisode>>(emptyMap()) }
 
     val scope = rememberCoroutineScope()
     val playFocusRequester = remember { FocusRequester() }
@@ -56,8 +62,10 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
     val seasons = remember(allEpisodes) {
         allEpisodes.mapNotNull { it.season }.distinct().sorted()
     }
-    val seasonEpisodes = remember(allEpisodes, selectedSeason) {
-        allEpisodes.filter { (it.season ?: 1) == selectedSeason }
+    val seasonEpisodes = remember(allEpisodes, selectedSeason, translatedByEpId) {
+        allEpisodes
+            .filter { (it.season ?: 1) == selectedSeason }
+            .map { translatedByEpId[it.id] ?: it }
     }
     val currentEpObj = remember(allEpisodes, selectedEpisodeId) {
         allEpisodes.firstOrNull { it.id == selectedEpisodeId }
@@ -144,6 +152,11 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
         val enriched = StremioClient.enrichFrench(base, raw, appState.effectiveTmdbApiKey)
         detail = enriched
 
+        // Charge la distribution (acteurs, doubleurs, réalisateurs) en parallèle sans bloquer les flux
+        launch {
+            credits = StremioClient.fetchCredits(preview.copy(genres = enriched.genres), appState.effectiveTmdbApiKey, enriched.streamId)
+        }
+
         val vids = enriched.videos.sortedWith(compareBy<VideoEpisode>({ it.season ?: 999 }, { it.episode ?: 999 }))
         if (vids.isNotEmpty()) {
             val resSE = AppState.parseSE(autoResumeEpId)
@@ -158,6 +171,17 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
         } else {
             selectedEpisodeId = null
             loadStreamsFor(enriched.streamId, null, null, autoPlayNow = false)
+        }
+    }
+
+    // Traduit automatiquement en français tous les titres et résumés d'épisodes de la saison affichée
+    LaunchedEffect(detail?.id, selectedSeason, allEpisodes.size) {
+        val rawSeason = allEpisodes.filter { (it.season ?: 1) == selectedSeason }
+        if (rawSeason.isNotEmpty() && rawSeason.any { StremioClient.needsFrenchTranslation(it.title) || StremioClient.needsFrenchTranslation(it.overview) }) {
+            val translated = StremioClient.translateEpisodesToFrench(rawSeason)
+            val merged = translatedByEpId.toMutableMap()
+            translated.forEach { merged[it.id] = it }
+            translatedByEpId = merged
         }
     }
 
@@ -432,6 +456,33 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
             }
         }
 
+        // Distribution & Équipe (Acteurs, Doubleurs, Réalisateurs...) — cliquable vers la filmographie complète FR
+        if (credits.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Distribution & Équipe",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (appState.isTV) 20.sp else 16.sp,
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(credits, key = { it.id }) { member ->
+                            CastAvatarChip(
+                                member = member,
+                                isTV = appState.isTV,
+                                onClick = { appState.openPerson(member) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Liste manuelle des sources si ouverte
         if (showSources && streams.isNotEmpty()) {
             item {
@@ -512,6 +563,16 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                                                 showSeasonMenu = false
                                             }
                                         )
+                                        if (s > 1) {
+                                            PinceflixFocusPill(
+                                                text = "Marquer cette saison et les précédentes comme vues",
+                                                selected = false,
+                                                onClick = {
+                                                    appState.markSeasonsThroughWatched(preview, s, allEpisodes, canonId)
+                                                    showSeasonMenu = false
+                                                }
+                                            )
+                                        }
                                         PinceflixFocusPill(
                                             text = "Marquer toute la série comme vue",
                                             selected = false,
@@ -687,4 +748,159 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
 private fun formatShortMinSec(sec: Double): String {
     val total = sec.toInt().coerceAtLeast(0)
     return "%d:%02d".format(total / 60, total % 60)
+}
+
+@Composable
+fun PersonDetailScreen(appState: AppState, person: CastMember) {
+    var profile by remember(person.id) { mutableStateOf<PersonProfile?>(null) }
+    var isLoading by remember(person.id) { mutableStateOf(true) }
+    var filter by remember(person.id) { mutableStateOf("all") }
+    var menuItem by remember { mutableStateOf<MetaPreview?>(null) }
+
+    LaunchedEffect(person.id) {
+        isLoading = true
+        profile = StremioClient.fetchPersonDetail(person, appState.effectiveTmdbApiKey)
+        isLoading = false
+    }
+
+    val hPad = if (appState.isTV) 48.dp else 16.dp
+    val allCredits = profile?.filmography ?: emptyList()
+    val moviesCount = remember(allCredits) { allCredits.count { it.preview.type == "movie" } }
+    val seriesCount = remember(allCredits) { allCredits.count { it.preview.type != "movie" } }
+    val visibleCredits = remember(allCredits, filter) {
+        when (filter) {
+            "movie" -> allCredits.filter { it.preview.type == "movie" }
+            "series" -> allCredits.filter { it.preview.type != "movie" }
+            else -> allCredits
+        }
+    }
+    val minColDp = ((if (appState.isTV) appState.posterCardSize.tvWidthDp else appState.posterCardSize.mobileWidthDp) + 6).dp
+
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minColDp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0B10)),
+        contentPadding = PaddingValues(start = hPad, end = hPad, top = 16.dp, bottom = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PinceflixFocusIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Retour",
+                        onClick = { appState.closePerson() }
+                    )
+                    Text("Personnalité & Filmographie", color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Top) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(if (appState.isTV) 140.dp else 96.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF1D1D28))
+                    ) {
+                        val photo = profile?.photoUrl ?: person.photoUrl
+                        if (!photo.isNullOrBlank()) {
+                            AsyncImage(
+                                model = photo,
+                                contentDescription = profile?.name ?: person.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(person.name.take(1).uppercase(), color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            profile?.name ?: person.name,
+                            color = Color.White,
+                            fontSize = if (appState.isTV) 32.sp else 22.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        val profText = profile?.professionFr ?: person.roleFr
+                        if (profText.isNotBlank()) {
+                            Text(profText, color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (!profile?.birthInfoFr.isNullOrBlank()) {
+                            Text(profile?.birthInfoFr ?: "", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                        }
+                        if (!profile?.biographyFr.isNullOrBlank()) {
+                            Text(
+                                profile?.biographyFr ?: "",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = if (appState.isTV) 14.sp else 13.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                }
+
+                if (isLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFE50914))
+                        Text("Chargement de la biographie et filmographie en français...", color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
+                    }
+                } else {
+                    Text(
+                        "Filmographie complète (${allCredits.size})",
+                        color = Color.White,
+                        fontSize = if (appState.isTV) 22.sp else 17.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    if (allCredits.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PinceflixFocusPill(
+                                text = "Tout (${allCredits.size})",
+                                selected = filter == "all",
+                                onClick = { filter = "all" },
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 7.dp
+                            )
+                            PinceflixFocusPill(
+                                text = "Films ($moviesCount)",
+                                selected = filter == "movie",
+                                onClick = { filter = "movie" },
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 7.dp
+                            )
+                            PinceflixFocusPill(
+                                text = "Séries ($seriesCount)",
+                                selected = filter == "series",
+                                onClick = { filter = "series" },
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 7.dp
+                            )
+                        }
+                    } else {
+                        Text("Aucune œuvre répertoriée pour cette personnalité.", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        items(visibleCredits, key = { "${it.preview.uniqueKey}_${it.year ?: ""}" }) { credit ->
+            PosterCard(
+                item = credit.preview,
+                isTV = appState.isTV,
+                posterSize = appState.posterCardSize,
+                subtitleNote = listOfNotNull(credit.year, credit.roleFr).joinToString(" • ").takeIf { it.isNotBlank() },
+                onClick = { appState.openDetail(credit.preview) },
+                onLongClick = { menuItem = credit.preview }
+            )
+        }
+    }
+
+    menuItem?.let { target ->
+        PosterCardActionDialog(appState = appState, item = target, onDismiss = { menuItem = null })
+    }
 }
