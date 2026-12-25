@@ -234,7 +234,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val obj = JSONObject(raw)
             for (k in titlePrefKeys(item, canonicalId)) {
                 val v = obj.optString(k, "")
-                if (v.isNotBlank()) return PlaybackLanguageMode.fromRaw(v)
+                if (v.isNotBlank()) return PlaybackLanguageMode.fromId(v)
             }
             playbackLanguageMode
         } catch (_: Exception) { playbackLanguageMode }
@@ -243,7 +243,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     fun setPreferredLanguageMode(item: MetaPreview, mode: PlaybackLanguageMode, canonicalId: String? = null) {
         try {
             val obj = prefs.getString("title_lang_prefs_v1", null)?.let { JSONObject(it) } ?: JSONObject()
-            for (k in titlePrefKeys(item, canonicalId)) obj.put(k, mode.raw)
+            for (k in titlePrefKeys(item, canonicalId)) obj.put(k, mode.id)
             prefs.edit().putString("title_lang_prefs_v1", obj.toString()).apply()
         } catch (_: Exception) {}
     }
@@ -1058,8 +1058,10 @@ class AppState(application: Application) : AndroidViewModel(application) {
             // Fusion intelligente : ne JAMAIS écraser une reprise locale plus récente avec un état Nuvio en retard !
             val keptLocal = watchHistory.filter { h ->
                 val baseCid = canonicalBaseId(h.item.id)
-                val se = extractSeasonEpisode(h.episodeId)
-                val wk = if (se != null) "$baseCid:${se.first}:${se.second}" else "$baseCid:0:0"
+                val epParts = h.episodeId?.split(":")
+                val sNum = if (epParts != null && epParts.size >= 3) epParts[epParts.size - 2].toIntOrNull() else null
+                val eNum = if (epParts != null && epParts.size >= 3) epParts[epParts.size - 1].toIntOrNull() else null
+                val wk = if (sNum != null && eNum != null) "$baseCid:$sNum:$eNum" else "$baseCid:0:0"
                 if (watchedEpisodeKeys.contains(wk)) false
                 else h.isUpNext || (h.positionSeconds >= 5.0 && h.durationSeconds > 30.0 && h.progressFraction < 0.95)
             }
