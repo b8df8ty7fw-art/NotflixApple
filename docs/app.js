@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.7";
+  const APP_VERSION = "3.32.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -1947,6 +1947,8 @@
   function showHud(autoHide = true) {
     clearTimeout(hudHideTimer);
     nfHud.classList.remove("hud-hidden");
+    nfHud.removeAttribute("aria-hidden");
+    nfHud.inert = false;
     playerOverlay.classList.add("hud-visible");
     if (autoHide) scheduleHudHide();
   }
@@ -1956,6 +1958,14 @@
     if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) return;
     if (!force && videoEl.paused) return;
     nfHud.classList.add("hud-hidden");
+    // Retire le HUD de l'arbre d'accessibilité + coupe le focus quand il est masqué :
+    // supprime totalement le cercle/trait blanc VoiceOver sur Play/Pause et l'écran pendant la lecture,
+    // tout en laissant #vo-live / #vo-live-b lire 100 % des sous-titres !
+    nfHud.setAttribute("aria-hidden", "true");
+    nfHud.inert = true;
+    if (document.activeElement && (nfHud.contains(document.activeElement) || document.activeElement === videoEl)) {
+      try { document.activeElement.blur(); } catch {}
+    }
     playerOverlay.classList.remove("hud-visible");
   }
 

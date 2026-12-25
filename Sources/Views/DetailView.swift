@@ -1799,6 +1799,7 @@ struct PlayerScreen: View {
         ZStack {
             VLCVideoSurface(controller: vlc)
                 .ignoresSafeArea()
+                .accessibilityHidden(true)
                 #if os(tvOS)
                 .overlay(alignment: .topLeading) {
                     // Cible focus invisible 1x1 px + capteur UIKit transparent quand le HUD est masqué :

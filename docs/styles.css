@@ -586,7 +586,11 @@ button, a.btn-secondary {
   transition: opacity 0.25s ease;
 }
 .nf-hud.hud-hidden {
-  opacity: 0; pointer-events: none;
+  opacity: 0; pointer-events: none; visibility: hidden;
+}
+#player-overlay, #player-stage, #video-el, #nf-hud:focus, #btn-play-pause:focus {
+  outline: none !important;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .nf-hud-top {

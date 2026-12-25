@@ -18,10 +18,10 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.31.0",
+          "version": "3.32.0",
           "date": "2026-12-25",
-          "localizedDescription": "v3.31.0 : Synchronisation Nuvio 100 % bidirectionnelle des états « Déjà vu » (épisode, saison, série, film) sur tous vos appareils.",
-          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/download/v3.31.0/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "localizedDescription": "v3.32.0 : Suppression du cadre/cercle blanc VoiceOver pendant la lecture + synchro Nuvio bidirectionnelle Déjà vu.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/download/v3.32.0/Pinceflix-iOS-iPadOS-macOS.ipa",
           "size": 49917812
         },
         {
@@ -58,10 +58,10 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "3.31.0",
+      "version": "3.32.0",
       "versionDate": "2026-12-25",
-      "versionDescription": "v3.31.0 : Synchronisation Nuvio 100 % bidirectionnelle des états « Déjà vu » (épisode, saison, série, film) sur tous vos appareils.",
-      "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/download/v3.31.0/Pinceflix-iOS-iPadOS-macOS.ipa",
+      "versionDescription": "v3.32.0 : Suppression du cadre/cercle blanc VoiceOver pendant la lecture + synchro Nuvio bidirectionnelle Déjà vu.",
+      "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/download/v3.32.0/Pinceflix-iOS-iPadOS-macOS.ipa",
       "size": 49917812
     }
   ],

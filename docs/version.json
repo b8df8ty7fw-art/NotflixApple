@@ -1,8 +1,8 @@
 {
-  "version": "3.31.7",
-  "build": 78,
+  "version": "3.32.0",
+  "build": 79,
   "releaseDate": "2026-12-25",
-  "notes": "v3.31.7 : Refonte tactile complète de la barre de progression sur iPad/iPhone (zone 36px, tap direct + glissement touchstart/touchmove/touchend, verrou anti-retour curseur pendant le seek serveur jusqu'à 0:00).",
+  "notes": "v3.32.0 : Suppression totale du cercle/cadre blanc VoiceOver & TalkBack sur le bouton Play/Pause et l'écran pendant la lecture (Web App, iPhone, iPad, Apple TV, Android TV / Chromecast) tout en gardant la lecture vocale fluide des sous-titres.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
