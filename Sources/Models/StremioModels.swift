@@ -24,6 +24,35 @@ struct AddonProfile: Identifiable, Codable, Equatable {
     var colorHex: String? = "#B91C1C"
     var tmdbApiKey: String? = nil
     var nuvioProfileIndex: Int? = nil
+    var isTvMode: Bool? = nil
+    var extraManifestURLs: [String]? = nil
+}
+
+struct TvChannelItem: Codable, Identifiable, Hashable {
+    let id: String
+    let type: String
+    let name: String
+    let logo: String?
+    let category: String
+    let genres: [String]
+    let channelNumber: Int
+    let sourceBaseUrl: String
+
+    var uniqueKey: String { "\(type):\(id)" }
+
+    func toMetaPreview() -> MetaPreview {
+        MetaPreview(
+            id: id,
+            type: type,
+            name: name,
+            poster: logo,
+            background: logo,
+            description: category,
+            releaseInfo: nil,
+            imdbRating: nil,
+            genres: genres
+        )
+    }
 }
 
 struct StremioManifest: Codable {
@@ -53,6 +82,18 @@ struct CatalogDescriptor: Codable, Identifiable, Hashable {
     var isHomeVisible: Bool {
         guard let extra else { return true }
         return !extra.contains { $0.isRequired ?? false }
+    }
+
+    var isTvCatalog: Bool {
+        let t = type.lowercased()
+        let n = "\(name ?? "") \(id)".lowercased()
+        let tvTypes: Set<String> = ["tv", "channel", "channels", "live", "iptv", "radio", "events", "sports"]
+        if tvTypes.contains(t) { return true }
+        if t == "movie" || t == "series" || t == "anime" {
+            let keywords = ["tv", "tnt", "chaîne", "chaine", "live", "direct", "iptv", "canal+", "bein", "rmc", "tf1"]
+            return keywords.contains { n.contains($0) }
+        }
+        return true
     }
 }
 

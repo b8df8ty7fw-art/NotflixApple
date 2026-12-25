@@ -116,6 +116,18 @@ fun ProfilePickerScreen(appState: AppState) {
                                 fontSize = if (appState.isTV) 62.sp else 44.sp,
                                 fontWeight = FontWeight.Black
                             )
+                            if (appState.isProfileTvMode(profile)) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFE50914))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text("TV", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -210,11 +222,14 @@ fun ProfilePickerScreen(appState: AppState) {
                 onClick = { appState.startNuvioQRLogin() }
             )
 
-            PinceflixFocusButton(
-                text = "Ajouter un profil AIOStreams",
-                icon = Icons.Default.Add,
-                onClick = { showAddForm = !showAddForm }
-            )
+            // Épuration demandée : masquer la case manuelle AIOStreams dès que les profils Nuvio sont présents
+            if (appState.profiles.isEmpty()) {
+                PinceflixFocusButton(
+                    text = "Source manuelle",
+                    icon = Icons.Default.Add,
+                    onClick = { showAddForm = !showAddForm }
+                )
+            }
         }
 
         if (showAddForm) {

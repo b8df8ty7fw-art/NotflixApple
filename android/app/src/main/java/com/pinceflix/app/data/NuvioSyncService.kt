@@ -21,7 +21,8 @@ data class NuvioRemoteProfile(
     val profileIndex: Int,
     val name: String,
     val avatarColorHex: String?,
-    val manifestURL: String
+    val manifestURL: String,
+    val extraManifestURLs: List<String> = emptyList()
 )
 
 data class NuvioProgressRow(
@@ -261,16 +262,26 @@ class NuvioSyncService(context: Context) {
         } catch (_: Exception) { null }
     }
 
-    private fun pickBestManifest(rows: JSONArray?): String? {
-        if (rows == null) return null
+    private fun extractEnabledManifests(rows: JSONArray?): List<String> {
+        if (rows == null) return emptyList()
         val urls = mutableListOf<String>()
         for (i in 0 until rows.length()) {
             val r = rows.optJSONObject(i) ?: continue
             if (r.has("enabled") && !r.optBoolean("enabled", true)) continue
             val u = r.optString("url").trim()
-            if (u.startsWith("http")) urls.add(if (u.endsWith("/manifest.json")) u else "${u.trimEnd('/')}/manifest.json")
+            if (u.startsWith("http")) {
+                val norm = if (u.endsWith("/manifest.json")) u else "${u.trimEnd('/')}/manifest.json"
+                if (!urls.contains(norm)) urls.add(norm)
+            }
         }
-        return urls.firstOrNull { it.lowercase().contains("aiostreams") } ?: urls.firstOrNull()
+        return urls
+    }
+
+    private fun pickBestManifest(rows: JSONArray?): String? {
+        val urls = extractEnabledManifests(rows)
+        return urls.firstOrNull { it.lowercase().contains("aiostreams") }
+            ?: urls.firstOrNull { !it.lowercase().contains("cinemeta") }
+            ?: urls.firstOrNull()
     }
 
     suspend fun pullProfilesWithAddons(): List<NuvioRemoteProfile> {
@@ -289,8 +300,9 @@ class NuvioSyncService(context: Context) {
 
             val own = if (usesPrimary || idx == 1) primaryAddons
             else restGet("addons?select=*&profile_id=eq.$idx&order=sort_order.asc")?.let { try { JSONArray(it) } catch (_: Exception) { null } }
+            val extras = extractEnabledManifests(own)
             val manifest = pickBestManifest(own) ?: pickBestManifest(primaryAddons) ?: pickBestManifest(allAddons) ?: continue
-            out.add(NuvioRemoteProfile(idx, name, color, manifest))
+            out.add(NuvioRemoteProfile(idx, name, color, manifest, extras))
         }
         return out.sortedBy { it.profileIndex }
     }

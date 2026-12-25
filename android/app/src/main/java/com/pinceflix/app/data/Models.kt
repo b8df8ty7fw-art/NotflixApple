@@ -88,14 +88,39 @@ data class AddonProfile(
     val manifestURL: String,
     val colorHex: String = "#B91C1C",
     val tmdbApiKey: String? = null,
-    val nuvioProfileIndex: Int? = null
+    val nuvioProfileIndex: Int? = null,
+    val isTvMode: Boolean = false,
+    val extraManifestURLs: List<String> = emptyList()
 )
+
+data class TvChannelItem(
+    val id: String,
+    val type: String,
+    val name: String,
+    val logo: String? = null,
+    val category: String = "TV en direct",
+    val genres: List<String> = emptyList(),
+    val channelNumber: Int = 1,
+    val sourceBaseUrl: String = ""
+) {
+    val uniqueKey: String get() = "$type:$id"
+    fun toMetaPreview(): MetaPreview = MetaPreview(
+        id = id,
+        type = type,
+        name = name,
+        poster = logo,
+        background = logo,
+        description = category,
+        genres = genres
+    )
+}
 
 data class StremioCatalogDef(
     val type: String,
     val id: String,
     val name: String,
-    val isHomeVisible: Boolean
+    val isHomeVisible: Boolean,
+    val isSearchable: Boolean = false
 ) {
     val uniqueKey: String get() = "$type:$id"
 }

@@ -27,21 +27,57 @@ private struct TVRootShell: View {
     @State private var selectedTab: TVMainTab = .home
 
     var body: some View {
+        let tvProfile = appState.activeProfileIsTvMode
+        let activeTabs: [TVMainTab] = tvProfile
+            ? [.home, .favorites, .search, .settings]
+            : TVMainTab.allCases
+
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 18) {
-                    PinceflixBrandView(height: 28)
+                    HStack(spacing: 8) {
+                        PinceflixBrandView(height: 28)
+                        if tvProfile {
+                            Text("TV")
+                                .font(.caption.weight(.black))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
 
                     Spacer(minLength: 14)
 
                     HStack(spacing: 12) {
-                        ForEach(TVMainTab.allCases) { tab in
+                        ForEach(activeTabs) { tab in
                             let isSelected = (selectedTab == tab)
+                            let labelText: String = {
+                                if !tvProfile { return tab.rawValue }
+                                switch tab {
+                                case .home: return "TV en direct"
+                                case .favorites: return "Favoris TV"
+                                case .search: return "Chaînes"
+                                case .random: return "Au hasard"
+                                case .settings: return "Mon Pinceflix"
+                                }
+                            }()
+                            let labelIcon: String = {
+                                if !tvProfile { return tab.icon }
+                                switch tab {
+                                case .home: return "tv.fill"
+                                case .favorites: return "star.fill"
+                                case .search: return "magnifyingglass"
+                                case .random: return "shuffle"
+                                case .settings: return "person.crop.circle"
+                                }
+                            }()
                             Button {
                                 appState.recordUserActivity()
                                 selectedTab = tab
                             } label: {
-                                Label(tab.rawValue, systemImage: tab.icon)
+                                Label(labelText, systemImage: labelIcon)
                                     .font(.callout.bold())
                             }
                             .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 18, verticalPadding: 11))
@@ -60,17 +96,30 @@ private struct TVRootShell: View {
                 .background(Color(red: 0.04, green: 0.04, blue: 0.06))
 
                 Group {
-                    switch selectedTab {
-                    case .home:
-                        HomeView()
-                    case .favorites:
-                        FavoritesView()
-                    case .search:
-                        SearchView()
-                    case .random:
-                        RandomPickerView()
-                    case .settings:
-                        SettingsView()
+                    if tvProfile {
+                        switch selectedTab {
+                        case .home:
+                            TvFreeboxHomeView()
+                        case .favorites:
+                            TvFavoritesView()
+                        case .search:
+                            TvSearchView()
+                        default:
+                            SettingsView()
+                        }
+                    } else {
+                        switch selectedTab {
+                        case .home:
+                            HomeView()
+                        case .favorites:
+                            FavoritesView()
+                        case .search:
+                            SearchView()
+                        case .random:
+                            RandomPickerView()
+                        case .settings:
+                            SettingsView()
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,6 +130,11 @@ private struct TVRootShell: View {
         .onChange(of: appState.activeProfileId) { _, _ in
             appState.recordUserActivity()
             selectedTab = .home
+        }
+        .onChange(of: appState.tvModeVersion) { _, _ in
+            if appState.activeProfileIsTvMode && selectedTab == .random {
+                selectedTab = .home
+            }
         }
         .onChange(of: appState.returnToHomeTrigger) { _, _ in
             appState.recordUserActivity()
@@ -118,29 +172,53 @@ struct NotflixAppleApp: App {
                         #if os(tvOS)
                         TVRootShell()
                         #else
+                        let tvProfile = appState.activeProfileIsTvMode
                         TabView(selection: $iosSelectedTab) {
-                            HomeView()
-                                .tabItem { Label("Accueil", systemImage: "house.fill") }
-                                .tag(0)
+                            if tvProfile {
+                                TvFreeboxHomeView()
+                                    .tabItem { Label("TV en direct", systemImage: "tv.fill") }
+                                    .tag(0)
 
-                            FavoritesView()
-                                .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
-                                .tag(1)
+                                TvFavoritesView()
+                                    .tabItem { Label("Favoris TV", systemImage: "star.fill") }
+                                    .tag(1)
 
-                            SearchView()
-                                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
-                                .tag(2)
+                                TvSearchView()
+                                    .tabItem { Label("Chaînes", systemImage: "magnifyingglass") }
+                                    .tag(2)
 
-                            RandomPickerView()
-                                .tabItem { Label("Au hasard", systemImage: "shuffle") }
-                                .tag(3)
+                                SettingsView()
+                                    .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
+                                    .tag(4)
+                            } else {
+                                HomeView()
+                                    .tabItem { Label("Accueil", systemImage: "house.fill") }
+                                    .tag(0)
 
-                            SettingsView()
-                                .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
-                                .tag(4)
+                                FavoritesView()
+                                    .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
+                                    .tag(1)
+
+                                SearchView()
+                                    .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
+                                    .tag(2)
+
+                                RandomPickerView()
+                                    .tabItem { Label("Au hasard", systemImage: "shuffle") }
+                                    .tag(3)
+
+                                SettingsView()
+                                    .tabItem { Label("Mon Pinceflix", systemImage: "person.crop.circle") }
+                                    .tag(4)
+                            }
                         }
                         .onChange(of: iosSelectedTab) { _, _ in
                             appState.recordUserActivity()
+                        }
+                        .onChange(of: appState.tvModeVersion) { _, _ in
+                            if appState.activeProfileIsTvMode && iosSelectedTab == 3 {
+                                iosSelectedTab = 0
+                            }
                         }
                         .onChange(of: appState.returnToHomeTrigger) { _, _ in
                             iosSelectedTab = 0
@@ -151,6 +229,10 @@ struct NotflixAppleApp: App {
                     .allowsHitTesting(!pickerVisible)
                     .disabled(pickerVisible)
                     .accessibilityHidden(pickerVisible)
+                    .fullScreenCover(item: $appState.activeTvPlayback) { req in
+                        PlayerScreen(request: req)
+                            .environmentObject(appState)
+                    }
                 }
 
                 if !appState.showIntroNow && (appState.showProfilePicker || appState.activeProfile == nil) {
@@ -170,8 +252,8 @@ struct NotflixAppleApp: App {
                     .zIndex(10)
                 }
 
-                // Écran de veille cinéma style Netflix (fonds HD + logos officiels basés sur vos goûts & dernières sorties)
-                if appState.showScreensaverNow && !appState.isVideoPlayerActive && !appState.showIntroNow {
+                // Écran de veille cinéma style Netflix (désactivé sur les profils en Mode TV Freebox)
+                if appState.showScreensaverNow && !appState.activeProfileIsTvMode && !appState.isVideoPlayerActive && !appState.showIntroNow {
                     NetflixScreensaverView(
                         onDismiss: {
                             withAnimation(.easeOut(duration: 0.25)) {
@@ -201,6 +283,7 @@ struct NotflixAppleApp: App {
                     let delay = appState.screensaverDelaySeconds
                     guard delay > 0,
                           !appState.showScreensaverNow,
+                          !appState.activeProfileIsTvMode,
                           !appState.isVideoPlayerActive,
                           !appState.showIntroNow,
                           !appState.showProfilePicker,

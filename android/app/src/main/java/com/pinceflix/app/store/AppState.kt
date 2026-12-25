@@ -117,12 +117,118 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var isDownloadingUpdate by mutableStateOf(false)
     var updateDownloadProgress by mutableIntStateOf(0)
 
+    // Mode TV en direct type Freebox (strictement isolé par profil — 0 impact sur les profils Films/Séries)
+    var tvChannels by mutableStateOf<List<TvChannelItem>>(emptyList())
+    var tvCategories by mutableStateOf<List<String>>(emptyList())
+    var tvSelectedCategory by mutableStateOf("__all__")
+    var tvFavorites by mutableStateOf<List<TvChannelItem>>(emptyList())
+    var lastTvChannel by mutableStateOf<TvChannelItem?>(null)
+    var isLoadingTvHome by mutableStateOf(false)
+    var tvStatusMessage by mutableStateOf("")
+
     private var nuvioPollJob: Job? = null
     private var traktPollJob: Job? = null
     private var simklPollJob: Job? = null
 
     val activeProfile: AddonProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+
+    val activeProfileIsTvMode: Boolean
+        get() = isProfileTvMode(activeProfile)
+
+    fun isProfileTvMode(profile: AddonProfile?): Boolean {
+        if (profile == null) return false
+        if (prefs.contains("tv_mode_${profile.id}")) return prefs.getBoolean("tv_mode_${profile.id}", false)
+        profile.nuvioProfileIndex?.let { idx ->
+            if (prefs.contains("tv_mode_nuvio_$idx")) return prefs.getBoolean("tv_mode_nuvio_$idx", false)
+        }
+        return profile.isTvMode
+    }
+
+    fun setProfileTvMode(profile: AddonProfile?, enabled: Boolean) {
+        if (profile == null) return
+        val ed = prefs.edit().putBoolean("tv_mode_${profile.id}", enabled)
+        profile.nuvioProfileIndex?.let { idx -> ed.putBoolean("tv_mode_nuvio_$idx", enabled) }
+        ed.apply()
+        profiles = profiles.map { if (it.id == profile.id) it.copy(isTvMode = enabled) else it }
+        if (activeProfileId == profile.id) {
+            if (enabled && selectedTab == 3) selectedTab = 0
+            loadTvScopedData(profile)
+            homeRows = emptyList()
+            heroSlides = emptyList()
+            recommendedForYou = emptyList()
+            tvChannels = emptyList()
+            tvCategories = emptyList()
+            tvSelectedCategory = "__all__"
+        }
+        persistProfileScopedData()
+        if (activeProfileId == profile.id) {
+            viewModelScope.launch { refreshHome() }
+        }
+    }
+
+    private fun tvPrefKey(profile: AddonProfile?): String =
+        profile?.nuvioProfileIndex?.let { "nuvio_$it" } ?: (profile?.id ?: "default")
+
+    private fun loadTvScopedData(profile: AddonProfile?) {
+        val tk = tvPrefKey(profile)
+        tvFavorites = decodeTvChannels(prefs.getString("tv_favs_$tk", null))
+        lastTvChannel = decodeTvChannels(prefs.getString("tv_last_$tk", null)).firstOrNull()
+    }
+
+    fun isTvFavorite(ch: TvChannelItem): Boolean = tvFavorites.any { it.uniqueKey == ch.uniqueKey }
+
+    fun toggleTvFavorite(ch: TvChannelItem) {
+        val prof = activeProfile ?: return
+        val exists = tvFavorites.any { it.uniqueKey == ch.uniqueKey }
+        tvFavorites = if (exists) tvFavorites.filterNot { it.uniqueKey == ch.uniqueKey } else listOf(ch) + tvFavorites
+        val tk = tvPrefKey(prof)
+        prefs.edit().putString("tv_favs_$tk", encodeTvChannels(tvFavorites)).apply()
+    }
+
+    fun openTvChannel(ch: TvChannelItem) {
+        val prof = activeProfile ?: return
+        lastTvChannel = ch
+        val tk = tvPrefKey(prof)
+        prefs.edit().putString("tv_last_$tk", encodeTvChannels(listOf(ch))).apply()
+        tvStatusMessage = "Zapping vers ${ch.name}..."
+        viewModelScope.launch {
+            val bases = mutableListOf<String>()
+            if (ch.sourceBaseUrl.isNotBlank()) bases.add(ch.sourceBaseUrl)
+            (listOf(prof.manifestURL) + prof.extraManifestURLs).forEach { u ->
+                val b = StremioClient.baseURL(u)
+                if (b.isNotBlank() && !bases.contains(b)) bases.add(b)
+            }
+            var foundStreams: List<StremioStream> = emptyList()
+            for (b in bases) {
+                val list = StremioClient.fetchStreams(b, ch.type, ch.id).filter { !it.url.isNullOrBlank() }
+                if (list.isNotEmpty()) {
+                    foundStreams = list
+                    break
+                }
+            }
+            if (foundStreams.isEmpty()) {
+                tvStatusMessage = "Aucun flux en direct disponible pour ${ch.name}."
+                return@launch
+            }
+            tvStatusMessage = ""
+            activePlayback = PlaybackRequest(
+                preview = ch.toMetaPreview(),
+                streams = foundStreams,
+                startIndex = 0,
+                title = ch.name,
+                subtitles = emptyList(),
+                selectedSubtitle = null,
+                startAtSeconds = 0.0
+            )
+        }
+    }
+
+    suspend fun searchTvChannels(query: String): List<TvChannelItem> {
+        val prof = activeProfile ?: return emptyList()
+        val urls = (listOf(prof.manifestURL) + prof.extraManifestURLs).distinct()
+        return StremioClient.searchTvCatalogs(urls, query)
+    }
 
     val activeBaseURL: String?
         get() = activeProfile?.let { StremioClient.baseURL(it.manifestURL) }
@@ -238,6 +344,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
         traktUsername = trackers.loadTraktUsername(profileId)
         simklUsername = trackers.loadSimklUsername(profileId)
         recommendedForYou = emptyList()
+        val profObj = profiles.firstOrNull { it.id == profileId }
+        loadTvScopedData(profObj)
     }
 
     private fun persistProfileScopedData() {
@@ -904,6 +1012,10 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     suspend fun refreshHome() {
         val prof = activeProfile ?: return
+        if (isProfileTvMode(prof)) {
+            refreshTvHome(prof)
+            return
+        }
         isLoadingHome = true
         errorMessage = null
         try {
@@ -942,6 +1054,81 @@ class AppState(application: Application) : AndroidViewModel(application) {
             errorMessage = e.message ?: "Erreur réseau"
         } finally {
             isLoadingHome = false
+        }
+    }
+
+    private suspend fun refreshTvHome(prof: AddonProfile) {
+        isLoadingTvHome = true
+        tvStatusMessage = ""
+        errorMessage = null
+        // Ne jamais afficher aucun film ni série sur un profil en Mode TV
+        homeRows = emptyList()
+        heroSlides = emptyList()
+        recommendedForYou = emptyList()
+        try {
+            val urls = (listOf(prof.manifestURL) + prof.extraManifestURLs).distinct()
+            val channelMap = LinkedHashMap<String, TvChannelItem>()
+            val catSet = LinkedHashSet<String>()
+            var numCounter = 1
+
+            val loadedManifests = coroutineScope {
+                urls.map { u -> async { u to StremioClient.fetchManifest(u) } }.awaitAll()
+            }
+            val firstValid = loadedManifests.firstOrNull { it.second != null }?.second
+            if (firstValid != null) manifest = firstValid
+
+            val fetchJobs = coroutineScope {
+                val tasks = mutableListOf<kotlinx.coroutines.Deferred<Triple<String, StremioCatalogDef, List<MetaPreview>>>>()
+                for ((mUrl, mf) in loadedManifests) {
+                    if (mf == null) continue
+                    val base = StremioClient.baseURL(mUrl)
+                    val homeVisible = mf.catalogs.filter { it.isHomeVisible }
+                    var tvCats = homeVisible.filter { StremioClient.isTvCatalog(it) }
+                    if (tvCats.isEmpty()) {
+                        tvCats = homeVisible.filter { c ->
+                            val low = c.id.lowercase()
+                            !low.contains("tmdb") && !low.contains("cinemeta") && !low.contains("trakt")
+                        }
+                    }
+                    tvCats.take(24).forEach { cat ->
+                        tasks.add(async { Triple(base, cat, StremioClient.fetchCatalog(base, cat.type, cat.id)) })
+                    }
+                }
+                tasks.awaitAll()
+            }
+
+            for ((base, cat, metas) in fetchJobs) {
+                if (metas.isEmpty()) continue
+                val catLabel = cat.name.ifBlank { cat.id }.trim()
+                if (catLabel.isNotEmpty()) catSet.add(catLabel)
+                for (m in metas) {
+                    if (Regex("^(tt\\d+|tmdb:\\d+)$", RegexOption.IGNORE_CASE).matches(m.id) && (m.type == "movie" || m.type == "series")) continue
+                    val key = "${m.type}:${m.id}"
+                    if (!channelMap.containsKey(key)) {
+                        channelMap[key] = TvChannelItem(
+                            id = m.id,
+                            type = m.type,
+                            name = m.name,
+                            logo = m.poster ?: m.background,
+                            category = catLabel.ifEmpty { "TV en direct" },
+                            genres = m.genres,
+                            channelNumber = numCounter++,
+                            sourceBaseUrl = base
+                        )
+                        m.genres.take(2).forEach { g -> if (g.isNotBlank()) catSet.add(g.trim()) }
+                    }
+                }
+            }
+            tvChannels = channelMap.values.toList()
+            tvCategories = catSet.toList()
+            if (tvSelectedCategory != "__all__" && tvSelectedCategory != "__favs__" && !tvCategories.contains(tvSelectedCategory)) {
+                tvSelectedCategory = "__all__"
+            }
+            loadTvScopedData(prof)
+        } catch (e: Exception) {
+            tvStatusMessage = e.message ?: "Erreur lors du chargement des chaînes TV"
+        } finally {
+            isLoadingTvHome = false
         }
     }
 
@@ -1021,9 +1208,24 @@ class AppState(application: Application) : AndroidViewModel(application) {
                         val idxMatch = current.indexOfFirst { it.nuvioProfileIndex == rp.profileIndex }
                         val color = rp.avatarColorHex ?: palette[(rp.profileIndex - 1).coerceAtLeast(0) % palette.size]
                         if (idxMatch >= 0) {
-                            current[idxMatch] = current[idxMatch].copy(name = rp.name, manifestURL = rp.manifestURL, colorHex = color)
+                            current[idxMatch] = current[idxMatch].copy(
+                                name = rp.name,
+                                manifestURL = rp.manifestURL,
+                                colorHex = color,
+                                extraManifestURLs = rp.extraManifestURLs
+                            )
                         } else {
-                            current.add(AddonProfile(name = rp.name, manifestURL = rp.manifestURL, colorHex = color, nuvioProfileIndex = rp.profileIndex))
+                            val persistedTv = prefs.getBoolean("tv_mode_nuvio_${rp.profileIndex}", false)
+                            current.add(
+                                AddonProfile(
+                                    name = rp.name,
+                                    manifestURL = rp.manifestURL,
+                                    colorHex = color,
+                                    nuvioProfileIndex = rp.profileIndex,
+                                    isTvMode = persistedTv,
+                                    extraManifestURLs = rp.extraManifestURLs
+                                )
+                            )
                         }
                     }
                     current.sortBy { it.nuvioProfileIndex ?: 999 }
@@ -1372,8 +1574,17 @@ class AppState(application: Application) : AndroidViewModel(application) {
         private fun encodeProfiles(list: List<AddonProfile>): String {
             val arr = JSONArray()
             for (p in list) {
-                arr.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.manifestURL)
-                    .put("color", p.colorHex).put("tmdb", p.tmdbApiKey ?: "").put("nIdx", p.nuvioProfileIndex ?: -1))
+                arr.put(
+                    JSONObject()
+                        .put("id", p.id)
+                        .put("name", p.name)
+                        .put("url", p.manifestURL)
+                        .put("color", p.colorHex)
+                        .put("tmdb", p.tmdbApiKey ?: "")
+                        .put("nIdx", p.nuvioProfileIndex ?: -1)
+                        .put("isTv", p.isTvMode)
+                        .put("extraUrls", JSONArray(p.extraManifestURLs))
+                )
             }
             return arr.toString()
         }
@@ -1385,13 +1596,63 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 (0 until arr.length()).mapNotNull { i ->
                     val o = arr.optJSONObject(i) ?: return@mapNotNull null
                     val nIdx = o.optInt("nIdx", -1)
+                    val extras = mutableListOf<String>()
+                    val ea = o.optJSONArray("extraUrls")
+                    if (ea != null) {
+                        for (j in 0 until ea.length()) ea.optString(j).takeIf { it.isNotBlank() }?.let(extras::add)
+                    }
                     AddonProfile(
                         id = o.getString("id"),
                         name = o.getString("name"),
                         manifestURL = o.getString("url"),
                         colorHex = o.optString("color", "#B91C1C"),
                         tmdbApiKey = o.optString("tmdb").takeIf { it.isNotBlank() },
-                        nuvioProfileIndex = if (nIdx > 0) nIdx else null
+                        nuvioProfileIndex = if (nIdx > 0) nIdx else null,
+                        isTvMode = o.optBoolean("isTv", false),
+                        extraManifestURLs = extras
+                    )
+                }
+            } catch (_: Exception) { emptyList() }
+        }
+
+        private fun encodeTvChannels(list: List<TvChannelItem>): String {
+            val arr = JSONArray()
+            for (c in list) {
+                arr.put(
+                    JSONObject()
+                        .put("id", c.id)
+                        .put("type", c.type)
+                        .put("name", c.name)
+                        .put("logo", c.logo ?: "")
+                        .put("cat", c.category)
+                        .put("genres", JSONArray(c.genres))
+                        .put("num", c.channelNumber)
+                        .put("base", c.sourceBaseUrl)
+                )
+            }
+            return arr.toString()
+        }
+
+        private fun decodeTvChannels(raw: String?): List<TvChannelItem> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val g = mutableListOf<String>()
+                    val ga = o.optJSONArray("genres")
+                    if (ga != null) {
+                        for (j in 0 until ga.length()) ga.optString(j).takeIf { it.isNotBlank() }?.let(g::add)
+                    }
+                    TvChannelItem(
+                        id = o.getString("id"),
+                        type = o.optString("type", "tv"),
+                        name = o.getString("name"),
+                        logo = o.optString("logo").takeIf { it.isNotBlank() },
+                        category = o.optString("cat", "TV en direct"),
+                        genres = g,
+                        channelNumber = o.optInt("num", i + 1),
+                        sourceBaseUrl = o.optString("base", "")
                     )
                 }
             } catch (_: Exception) { emptyList() }

@@ -131,7 +131,7 @@ private fun PinceflixRoot(appState: AppState) {
                 MainShell(appState = appState)
             }
         }
-        if (appState.showScreensaverNow && appState.activePlayback == null && !appState.showIntroNow) {
+        if (appState.showScreensaverNow && appState.activePlayback == null && !appState.showIntroNow && !appState.activeProfileIsTvMode) {
             NetflixScreensaverOverlay(
                 appState = appState,
                 onDismiss = {
@@ -149,7 +149,7 @@ private fun PinceflixRoot(appState: AppState) {
             while (true) {
                 kotlinx.coroutines.delay(10_000L)
                 val d = appState.screensaverDelaySeconds
-                if (d > 0 && !appState.showScreensaverNow && appState.activePlayback == null && !appState.showIntroNow && !appState.showProfilePicker && appState.activeProfile != null) {
+                if (d > 0 && !appState.showScreensaverNow && !appState.activeProfileIsTvMode && appState.activePlayback == null && !appState.showIntroNow && !appState.showProfilePicker && appState.activeProfile != null) {
                     if (System.currentTimeMillis() - appState.lastUserActivityMs >= d * 1000L) {
                         appState.showScreensaverNow = true
                     }
@@ -161,17 +161,26 @@ private fun PinceflixRoot(appState: AppState) {
 
 @Composable
 private fun MainShell(appState: AppState) {
-    val tabs = listOf(
-        Triple(0, "Accueil", Icons.Default.Home),
-        Triple(1, "Ma liste", Icons.Default.Bookmark),
-        Triple(2, "Recherche", Icons.Default.Search),
-        Triple(3, "Au hasard", Icons.Default.Shuffle),
-        Triple(4, "Mon Pinceflix", Icons.Default.Person)
-    )
+    val tvProfile = appState.activeProfileIsTvMode
+    val tabs = if (tvProfile) {
+        listOf(
+            Triple(0, "TV en direct", Icons.Default.LiveTv),
+            Triple(1, "Favoris TV", Icons.Default.Star),
+            Triple(2, "Chaînes", Icons.Default.Search),
+            Triple(4, "Mon Pinceflix", Icons.Default.Person)
+        )
+    } else {
+        listOf(
+            Triple(0, "Accueil", Icons.Default.Home),
+            Triple(1, "Ma liste", Icons.Default.Bookmark),
+            Triple(2, "Recherche", Icons.Default.Search),
+            Triple(3, "Au hasard", Icons.Default.Shuffle),
+            Triple(4, "Mon Pinceflix", Icons.Default.Person)
+        )
+    }
 
     if (appState.isTV) {
         // Barre unique tout en haut sur Android TV / Google TV :
-        // [PINCEFLIX à gauche] — [5 onglets dont Ma liste au centre] — [Avatar profil tout en haut à droite]
         val firstTabFocus = remember { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(180)
@@ -185,7 +194,13 @@ private fun MainShell(appState: AppState) {
                     .background(Color(0xFF08080D))
                     .padding(horizontal = 36.dp, vertical = 14.dp)
             ) {
-                Text("PINCEFLIX", color = Color(0xFFE50914), fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                Text(
+                    if (tvProfile) "PINCEFLIX TV" else "PINCEFLIX",
+                    color = Color(0xFFE50914),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.sp
+                )
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     tabs.forEach { (idx, title, icon) ->
@@ -205,17 +220,26 @@ private fun MainShell(appState: AppState) {
                 ProfileTopRightAvatar(appState)
             }
             Box(Modifier.weight(1f)) {
-                when (appState.selectedTab) {
-                    0 -> HomeScreen(appState)
-                    1 -> FavoritesScreen(appState)
-                    2 -> SearchScreen(appState)
-                    3 -> RandomPickerScreen(appState)
-                    else -> SettingsScreen(appState)
+                if (tvProfile) {
+                    when (appState.selectedTab) {
+                        0 -> TvFreeboxHomeScreen(appState)
+                        1 -> TvFavoritesScreen(appState)
+                        2 -> TvSearchScreen(appState)
+                        else -> SettingsScreen(appState)
+                    }
+                } else {
+                    when (appState.selectedTab) {
+                        0 -> HomeScreen(appState)
+                        1 -> FavoritesScreen(appState)
+                        2 -> SearchScreen(appState)
+                        3 -> RandomPickerScreen(appState)
+                        else -> SettingsScreen(appState)
+                    }
                 }
             }
         }
     } else {
-        // Téléphone / Tablette Android : barre haute + barre basse 5 onglets Netflix
+        // Téléphone / Tablette Android : barre haute + barre basse adaptée (Mode Streaming ou Mode TV Freebox)
         Scaffold(
             containerColor = Color(0xFF0A0A0F),
             topBar = {
@@ -226,7 +250,13 @@ private fun MainShell(appState: AppState) {
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Text("PINCEFLIX", color = Color(0xFFE50914), fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                    Text(
+                        if (tvProfile) "PINCEFLIX TV" else "PINCEFLIX",
+                        color = Color(0xFFE50914),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.5.sp
+                    )
                     Spacer(Modifier.weight(1f))
                     ProfileTopRightAvatar(appState)
                 }
@@ -245,12 +275,21 @@ private fun MainShell(appState: AppState) {
             }
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) {
-                when (appState.selectedTab) {
-                    0 -> HomeScreen(appState)
-                    1 -> FavoritesScreen(appState)
-                    2 -> SearchScreen(appState)
-                    3 -> RandomPickerScreen(appState)
-                    else -> SettingsScreen(appState)
+                if (tvProfile) {
+                    when (appState.selectedTab) {
+                        0 -> TvFreeboxHomeScreen(appState)
+                        1 -> TvFavoritesScreen(appState)
+                        2 -> TvSearchScreen(appState)
+                        else -> SettingsScreen(appState)
+                    }
+                } else {
+                    when (appState.selectedTab) {
+                        0 -> HomeScreen(appState)
+                        1 -> FavoritesScreen(appState)
+                        2 -> SearchScreen(appState)
+                        3 -> RandomPickerScreen(appState)
+                        else -> SettingsScreen(appState)
+                    }
                 }
             }
         }

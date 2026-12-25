@@ -71,14 +71,17 @@
     history: "notflix_pwa_history_v1",
     settings: "notflix_pwa_settings_v1",
     titleLangs: "pinceflix_title_lang_prefs_v1",
-    titleAds: "pinceflix_title_ad_prefs_v1"
+    titleAds: "pinceflix_title_ad_prefs_v1",
+    tvModes: "pinceflix_tv_mode_profiles_v1",
+    tvFavs: "pinceflix_tv_favs_v1",
+    tvLast: "pinceflix_tv_last_channel_v1"
   };
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.42.0";
+  const APP_VERSION = "3.43.0";
   let pendingUpdateVersion = null;
   let updateDismissedForSession = false;
 
@@ -190,8 +193,121 @@
     heroSlides: [],
     heroIndex: 0,
     randomFilter: "all",
-    recentRandomKeys: []
+    recentRandomKeys: [],
+    tvChannels: [],
+    tvCategories: [],
+    tvSelectedCategory: "__all__",
+    tvSearchQuery: ""
   };
+
+  function profileTvKeys(prof) {
+    const keys = [];
+    if (!prof) return keys;
+    if (prof.id) keys.push(String(prof.id));
+    if (prof.nuvioProfileIndex != null) keys.push(`nuvio:${prof.nuvioProfileIndex}`);
+    return keys;
+  }
+
+  function isProfileTvMode(prof = activeProfile()) {
+    if (!prof) return false;
+    const map = loadJSON(STORAGE.tvModes, {});
+    for (const k of profileTvKeys(prof)) {
+      if (typeof map[k] === "boolean") return map[k];
+    }
+    return Boolean(prof.isTvMode);
+  }
+
+  function setProfileTvMode(prof, enabled) {
+    if (!prof) return;
+    const val = Boolean(enabled);
+    prof.isTvMode = val;
+    const map = loadJSON(STORAGE.tvModes, {});
+    for (const k of profileTvKeys(prof)) map[k] = val;
+    localStorage.setItem(STORAGE.tvModes, JSON.stringify(map));
+    saveState();
+  }
+
+  function loadTvFavsForProfile(prof = activeProfile()) {
+    if (!prof) return [];
+    const all = loadJSON(STORAGE.tvFavs, {});
+    for (const k of profileTvKeys(prof)) {
+      if (Array.isArray(all[k])) return all[k];
+    }
+    return [];
+  }
+
+  function saveTvFavsForProfile(list, prof = activeProfile()) {
+    if (!prof) return;
+    const all = loadJSON(STORAGE.tvFavs, {});
+    for (const k of profileTvKeys(prof)) all[k] = list;
+    localStorage.setItem(STORAGE.tvFavs, JSON.stringify(all));
+  }
+
+  function isTvChannelFav(ch, prof = activeProfile()) {
+    const key = `${ch.type}:${ch.id}`;
+    return loadTvFavsForProfile(prof).some(f => `${f.type}:${f.id}` === key);
+  }
+
+  function toggleTvFavorite(ch) {
+    const p = activeProfile();
+    if (!p || !ch) return false;
+    const list = loadTvFavsForProfile(p);
+    const key = `${ch.type}:${ch.id}`;
+    const idx = list.findIndex(f => `${f.type}:${f.id}` === key);
+    let added = false;
+    if (idx >= 0) {
+      list.splice(idx, 1);
+    } else {
+      list.unshift(ch);
+      added = true;
+    }
+    saveTvFavsForProfile(list, p);
+    if (isProfileTvMode(p)) {
+      renderTvGrid();
+      renderMyList();
+    }
+    return added;
+  }
+
+  function loadLastTvChannel(prof = activeProfile()) {
+    if (!prof) return null;
+    const all = loadJSON(STORAGE.tvLast, {});
+    for (const k of profileTvKeys(prof)) {
+      if (all[k]) return all[k];
+    }
+    return null;
+  }
+
+  function saveLastTvChannel(ch, prof = activeProfile()) {
+    if (!prof || !ch) return;
+    const all = loadJSON(STORAGE.tvLast, {});
+    for (const k of profileTvKeys(prof)) all[k] = ch;
+    localStorage.setItem(STORAGE.tvLast, JSON.stringify(all));
+  }
+
+  function isTvCatalogDescriptor(cat) {
+    const t = String(cat?.type || "").toLowerCase();
+    const n = String(cat?.name || cat?.id || "").toLowerCase();
+    if (["tv", "channel", "channels", "live", "iptv", "radio", "events", "sports"].includes(t)) return true;
+    if (t === "movie" || t === "series" || t === "anime") {
+      return /\b(tv|tnt|cha[îi]ne|live|direct|iptv|canal\+|bein|rmc|tf1|france\s*tv)\b/i.test(n);
+    }
+    return true;
+  }
+
+  function getProfileAllManifestUrls(prof = activeProfile()) {
+    if (!prof) return [];
+    const out = [];
+    const add = (u) => {
+      const clean = String(u || "").trim();
+      if (clean && !out.includes(clean)) out.push(clean);
+    };
+    add(prof.manifestUrl);
+    if (Array.isArray(prof.extraManifestUrls)) {
+      prof.extraManifestUrls.forEach(add);
+    }
+    return out;
+  }
 
   function loadJSON(key, fallback) {
     try {
@@ -602,10 +718,12 @@
       btn.type = "button";
       btn.className = "profile-tile";
       btn.setAttribute("role", "listitem");
-      btn.setAttribute("aria-label", state.manageMode ? `Modifier le profil ${prof.name}` : `Ouvrir le profil ${prof.name}`);
+      const tvMode = isProfileTvMode(prof);
+      btn.setAttribute("aria-label", state.manageMode ? `Modifier le profil ${prof.name}` : `Ouvrir le profil ${prof.name}${tvMode ? " (Mode TV en direct)" : ""}`);
       btn.innerHTML = `
         <div class="avatar-box" style="background:${prof.color || "#b91c1c"}">
           ${smileySvg()}
+          ${tvMode ? '<span class="profile-tv-badge" aria-hidden="true">TV</span>' : ""}
           ${state.manageMode ? '<div class="avatar-edit-overlay" aria-hidden="true">✎</div>' : ""}
         </div>
         <span class="profile-name">${escapeHtml(prof.name)}</span>
@@ -617,16 +735,19 @@
       profileGrid.appendChild(btn);
     });
 
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "profile-tile";
-    addBtn.setAttribute("aria-label", "Ajouter un profil");
-    addBtn.innerHTML = `
-      <div class="avatar-box avatar-add" aria-hidden="true">+</div>
-      <span class="profile-name">Ajouter un profil</span>
-    `;
-    addBtn.addEventListener("click", () => openProfileModal(null));
-    profileGrid.appendChild(addBtn);
+    // Épuration demandée : Nuvio synchronise tous les profils ; le bouton « + Source manuelle » n'apparaît qu'en mode Gérer ou si aucun profil n'existe
+    if (state.manageMode || state.profiles.length === 0) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "profile-tile";
+      addBtn.setAttribute("aria-label", "Ajouter une source manuelle");
+      addBtn.innerHTML = `
+        <div class="avatar-box avatar-add" aria-hidden="true">+</div>
+        <span class="profile-name">Source manuelle</span>
+      `;
+      addBtn.addEventListener("click", () => openProfileModal(null));
+      profileGrid.appendChild(addBtn);
+    }
   }
 
   function showProfileScreen(manage = false) {
@@ -738,10 +859,46 @@
     profileScreen.classList.add("hidden");
     appShell.classList.remove("hidden");
     updateActiveAvatarBtn();
+    applyProfileUiMode();
     switchTab("home");
     if (state.settings.playIntro) runIntro();
     await loadHome();
     if (loadNuvioSession()) nuvioSyncAll(false).catch(() => {});
+  }
+
+  function applyProfileUiMode() {
+    const p = activeProfile();
+    const tv = isProfileTvMode(p);
+    document.body.classList.toggle("is-tv-mode", tv);
+
+    const setLabel = (tab, label) => {
+      document.querySelectorAll(`.nav-btn[data-tab="${tab}"]`).forEach(btn => {
+        const sp = btn.querySelector("span");
+        if (sp) sp.textContent = label;
+        else btn.textContent = label;
+      });
+    };
+    setLabel("home", tv ? "TV en direct" : "Accueil");
+    setLabel("mylist", tv ? "Favoris TV" : "Ma liste");
+    setLabel("search", tv ? "Chaînes" : "Recherche");
+
+    document.querySelectorAll('.nav-btn[data-tab="random"]').forEach(btn => {
+      btn.classList.toggle("hidden", tv);
+    });
+
+    const searchInput = document.getElementById("search-input");
+    if (searchInput) {
+      searchInput.placeholder = tv
+        ? "Rechercher une chaîne TV (ex. TF1, Canal+, beIN, M6...)"
+        : "Rechercher un film, une série ou un ID tt...";
+    }
+    const myListH = document.getElementById("mylist-tab-heading");
+    if (myListH) myListH.textContent = tv ? "Favoris TV" : "Ma liste";
+    const setMyListH = document.getElementById("settings-mylist-heading");
+    if (setMyListH) setMyListH.textContent = tv ? "Chaînes favorites" : "Ma liste";
+
+    const tvToggle = document.getElementById("set-profile-tv-mode");
+    if (tvToggle) tvToggle.checked = tv;
   }
 
   function updateActiveAvatarBtn() {
@@ -750,9 +907,10 @@
     if (!p) return;
     btn.style.background = p.color || "#b91c1c";
     btn.innerHTML = smileySvg();
-    btn.setAttribute("aria-label", `Profil actif : ${p.name}. Appuyer pour changer de profil`);
-    const tmdbInfo = p.tmdbKey ? "TMDB FR activé" : "Ajoutez votre clé TMDB dans Modifier le profil pour traduire 100 % des titres et synopsis";
-    document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name} • ${tmdbInfo}`;
+    const tv = isProfileTvMode(p);
+    btn.setAttribute("aria-label", `Profil actif : ${p.name}${tv ? " (Mode TV en direct)" : ""}. Appuyer pour changer de profil`);
+    const modeInfo = tv ? "📺 Mode TV Freebox" : (p.tmdbKey ? "TMDB FR activé" : "Mode Streaming");
+    document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name} • ${modeInfo}`;
   }
 
   document.getElementById("btn-switch-profile").addEventListener("click", () => showProfileScreen(false));
@@ -809,8 +967,26 @@
   async function loadHome() {
     const p = activeProfile();
     if (!p) return showProfileScreen(false);
+    applyProfileUiMode();
     const rowsEl = document.getElementById("home-rows");
     const heroCarouselEl = document.getElementById("home-hero-carousel");
+    const tvHomeEl = document.getElementById("tv-home-container");
+
+    if (isProfileTvMode(p)) {
+      rowsEl.innerHTML = "";
+      rowsEl.classList.add("hidden");
+      heroCarouselEl.classList.add("hidden");
+      stopHeroAutoSlide();
+      if (tvHomeEl) tvHomeEl.classList.remove("hidden");
+      await loadTvHome(p);
+      return;
+    }
+
+    if (tvHomeEl) {
+      tvHomeEl.classList.add("hidden");
+      tvHomeEl.innerHTML = "";
+    }
+    rowsEl.classList.remove("hidden");
     rowsEl.innerHTML = '<div class="status-text">Chargement rapide des catalogues...</div>';
     heroCarouselEl.classList.add("hidden");
     stopHeroAutoSlide();
@@ -857,6 +1033,244 @@
       }
     } catch (err) {
       rowsEl.innerHTML = `<div class="status-text">Erreur de chargement du manifeste (${escapeHtml(err.message)}).</div>`;
+    }
+  }
+
+  // ==================== INTERFACE TV EN DIRECT TYPE FREEBOX (PROFIL TV ISOLÉ) ====================
+  function formatTvClock() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function createTvChannelCard(ch, indexNum) {
+    const card = document.createElement("div");
+    card.className = "tv-channel-card";
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    card.setAttribute("aria-label", `Chaîne ${indexNum} : ${ch.name}, ${ch.category || "TV en direct"}`);
+
+    const logo = ch.poster || ch.background || "";
+    const initials = String(ch.name || "TV").replace(/[^A-Za-z0-9+]/g, " ").trim().split(/\s+/).slice(0, 2).map(w => w.slice(0, 3)).join(" ").toUpperCase() || "TV";
+    const fav = isTvChannelFav(ch);
+
+    card.innerHTML = `
+      <div class="tv-ch-top">
+        <span class="tv-ch-num">${indexNum}</span>
+        <div class="tv-ch-badges">
+          <span class="tv-ch-live-tag">DIRECT</span>
+          <button class="tv-ch-fav-btn ${fav ? "is-fav" : ""}" type="button" aria-label="${fav ? "Retirer des favoris TV" : "Ajouter aux favoris TV"}">${fav ? "★" : "☆"}</button>
+        </div>
+      </div>
+      <div class="tv-ch-logo-box">
+        ${logo ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />` : `<span class="tv-ch-monogram">${escapeHtml(initials)}</span>`}
+      </div>
+      <div class="tv-ch-foot">
+        <span class="tv-ch-name">${escapeHtml(ch.name)}</span>
+        <span class="tv-ch-cat">${escapeHtml(ch.category || (ch.genres && ch.genres[0]) || "Chaîne en direct")}</span>
+      </div>
+    `;
+
+    const favBtn = card.querySelector(".tv-ch-fav-btn");
+    favBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleTvFavorite(ch);
+    });
+    card.addEventListener("click", () => openTvChannel(ch));
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        openTvChannel(ch);
+      }
+    });
+    return card;
+  }
+
+  async function openTvChannel(ch) {
+    const p = activeProfile();
+    if (!p || !ch) return;
+    saveLastTvChannel(ch, p);
+    showPlayerLoadingImmediate(ch.name);
+
+    const bases = [];
+    if (ch.sourceBaseUrl) bases.push(ch.sourceBaseUrl);
+    getProfileAllManifestUrls(p).forEach(u => {
+      const b = baseUrl(u);
+      if (b && !bases.includes(b)) bases.push(b);
+    });
+
+    let streams = [];
+    for (const b of bases) {
+      try {
+        const res = await fetchJson(`${b}/stream/${encodeURIComponent(ch.type)}/${encodeURIComponent(ch.id)}.json`, 12000);
+        const list = (res?.streams || []).filter(s => s && s.url && /^https?:\/\//i.test(s.url));
+        if (list.length) {
+          streams = list;
+          break;
+        }
+      } catch {}
+    }
+
+    if (!streams.length) {
+      closePlayer();
+      alert(`Aucun flux direct disponible pour « ${ch.name} ».`);
+      return;
+    }
+
+    state.currentDetail = { id: ch.id, type: ch.type, name: ch.name, poster: ch.poster || "", background: ch.background || "" };
+    state.currentPreview = ch;
+    state.currentEpisodes = [];
+    state.currentEpisodeId = null;
+    state.currentEpisodeTitle = null;
+    await openPlayerWithList(streams, 0, ch.name, 0);
+    renderTvGrid();
+  }
+
+  function renderTvGrid() {
+    const container = document.getElementById("tv-home-container");
+    if (!container || !isProfileTvMode()) return;
+
+    const p = activeProfile();
+    const favs = loadTvFavsForProfile(p);
+    const lastCh = loadLastTvChannel(p);
+    const selCat = state.tvSelectedCategory || "__all__";
+    const allChannels = state.tvChannels || [];
+
+    let visible = allChannels;
+    if (selCat === "__favs__") {
+      visible = favs;
+    } else if (selCat !== "__all__") {
+      visible = allChannels.filter(c => c.category === selCat || (Array.isArray(c.genres) && c.genres.includes(selCat)));
+    }
+
+    container.innerHTML = `
+      <div class="tv-freebox-header">
+        <div class="tv-header-left">
+          <div class="tv-live-row">
+            <span class="tv-live-pill"><span class="tv-live-dot"></span>EN DIRECT</span>
+            <span id="tv-live-clock" class="tv-clock">${formatTvClock()}</span>
+            <span class="tv-clock">${allChannels.length} chaîne${allChannels.length > 1 ? "s" : ""}</span>
+          </div>
+          <h1 class="tv-header-title">Pinceflix TV — ${escapeHtml(p?.name || "Chaînes TV")}</h1>
+          <div class="tv-header-sub">Zapping direct sans films ni séries • Sélectionnez une chaîne pour la lancer immédiatement</div>
+        </div>
+        <div class="tv-header-actions">
+          ${lastCh ? `<button id="btn-tv-resume-last" class="btn-primary" type="button">▶ Reprendre : ${escapeHtml(lastCh.name)}</button>` : ""}
+          <button id="btn-tv-refresh" class="btn-secondary" type="button">Actualiser les chaînes</button>
+        </div>
+      </div>
+      <div id="tv-cat-bar" class="tv-cat-bar" role="tablist" aria-label="Catégories de chaînes TV"></div>
+      <div id="tv-channel-grid" class="tv-channel-grid"></div>
+    `;
+
+    container.querySelector("#btn-tv-resume-last")?.addEventListener("click", () => {
+      if (lastCh) openTvChannel(lastCh);
+    });
+    container.querySelector("#btn-tv-refresh")?.addEventListener("click", () => loadHome());
+
+    const catBar = container.querySelector("#tv-cat-bar");
+    const addPill = (id, label) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tv-cat-pill" + (selCat === id ? " active" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        state.tvSelectedCategory = id;
+        renderTvGrid();
+      });
+      catBar.appendChild(b);
+    };
+    addPill("__all__", `📺 Toutes (${allChannels.length})`);
+    if (favs.length) addPill("__favs__", `⭐ Favoris (${favs.length})`);
+    (state.tvCategories || []).forEach(cat => addPill(cat, cat));
+
+    const grid = container.querySelector("#tv-channel-grid");
+    if (!visible.length) {
+      grid.innerHTML = `<div class="status-text" style="grid-column:1/-1;padding:18px 4px">${selCat === "__favs__" ? "Aucune chaîne favorite pour l'instant. Cliquez sur ☆ sur une chaîne pour l'épingler ici." : "Aucune chaîne trouvée dans cette catégorie."}</div>`;
+      return;
+    }
+    visible.forEach((ch, i) => {
+      grid.appendChild(createTvChannelCard(ch, ch.channelNumber || (i + 1)));
+    });
+  }
+
+  async function loadTvHome(p) {
+    const container = document.getElementById("tv-home-container");
+    if (!container) return;
+    container.innerHTML = '<div class="status-text">Chargement de vos chaînes TV en direct...</div>';
+
+    const manifestUrls = getProfileAllManifestUrls(p);
+    const channelMap = new Map();
+    const categorySet = new Set();
+    let channelCounter = 1;
+
+    try {
+      const manifestsLoaded = await Promise.allSettled(
+        manifestUrls.map(async (mUrl) => {
+          const b = baseUrl(mUrl);
+          const mf = await fetchJson(`${b}/manifest.json`);
+          return { base: b, manifest: mf };
+        })
+      );
+
+      const validManifests = manifestsLoaded
+        .filter(r => r.status === "fulfilled" && r.value?.manifest)
+        .map(r => r.value);
+
+      if (validManifests.length) {
+        state.manifest = validManifests[0].manifest;
+      }
+
+      const fetchJobs = [];
+      for (const { base, manifest } of validManifests) {
+        const homeVisible = (manifest.catalogs || []).filter(c => !(c.extra || []).some(e => e.isRequired));
+        // Privilégier strictement les catalogues TV/Live ; si l'addon TV déclare un type personnalisé, le charger aussi (sans jamais charger TMDB/Cinemeta !)
+        let tvCats = homeVisible.filter(isTvCatalogDescriptor);
+        if (!tvCats.length) {
+          tvCats = homeVisible.filter(c => {
+            const idLow = String(c.id || "").toLowerCase();
+            return !idLow.includes("tmdb") && !idLow.includes("cinemeta") && !idLow.includes("trakt");
+          });
+        }
+        tvCats.slice(0, 24).forEach(cat => {
+          fetchJobs.push(
+            fetchJson(`${base}/catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}.json`, 14000)
+              .then(data => ({ base, cat, metas: data?.metas || [] }))
+          );
+        });
+      }
+
+      const settled = await Promise.allSettled(fetchJobs);
+      for (const res of settled) {
+        if (res.status !== "fulfilled" || !res.value.metas.length) continue;
+        const { base, cat, metas } = res.value;
+        const catLabel = String(cat.name || cat.id || "TV en direct").trim();
+        if (catLabel) categorySet.add(catLabel);
+        for (const m of metas) {
+          if (!m || !m.id || !m.name) continue;
+          // Exclure strictement les films/séries IMDb/TMDB pour ne jamais polluer le profil TV
+          if (/^(tt\d+|tmdb:\d+)$/i.test(String(m.id)) && (m.type === "movie" || m.type === "series")) continue;
+          const key = `${m.type}:${m.id}`;
+          if (!channelMap.has(key)) {
+            const ch = Object.assign({}, m, {
+              category: catLabel,
+              sourceBaseUrl: base,
+              channelNumber: channelCounter++
+            });
+            channelMap.set(key, ch);
+            if (Array.isArray(m.genres)) {
+              m.genres.slice(0, 2).forEach(g => { if (g && String(g).trim()) categorySet.add(String(g).trim()); });
+            }
+          }
+        }
+      }
+
+      state.tvChannels = Array.from(channelMap.values());
+      state.tvCategories = Array.from(categorySet);
+      state.tvSelectedCategory = "__all__";
+      state.allCatalogItems = [];
+      renderTvGrid();
+    } catch (err) {
+      container.innerHTML = `<div class="status-text">Erreur lors du chargement des chaînes TV (${escapeHtml(err.message)}).</div>`;
     }
   }
 
@@ -1127,6 +1541,65 @@
     status.textContent = "Recherche en cours...";
     grid.innerHTML = "";
 
+    // MODE TV ISOLÉ : recherche 100 % chaînes TV uniquement (aucun film ni série Cinemeta/TMDB !)
+    if (isProfileTvMode(p)) {
+      const qLow = q.toLowerCase();
+      const seen = new Set();
+      const matched = [];
+      (state.tvChannels || []).forEach(ch => {
+        const hay = `${ch.channelNumber || ""} ${ch.name || ""} ${ch.category || ""} ${(ch.genres || []).join(" ")}`.toLowerCase();
+        if (hay.includes(qLow)) {
+          const k = `${ch.type}:${ch.id}`;
+          if (!seen.has(k)) { seen.add(k); matched.push(ch); }
+        }
+      });
+
+      const manifestUrls = getProfileAllManifestUrls(p);
+      const tvSearchJobs = [];
+      for (const mUrl of manifestUrls) {
+        const b = baseUrl(mUrl);
+        try {
+          const mf = (mUrl === p.manifestUrl && state.manifest) ? state.manifest : await fetchJson(`${b}/manifest.json`, 8000);
+          const cats = (mf?.catalogs || []).filter(c => {
+            const ex = c.extra || [];
+            const hasSearch = ex.some(x => x.name.toLowerCase() === "search");
+            const otherReq = ex.some(x => x.isRequired && x.name.toLowerCase() !== "search");
+            return hasSearch && !otherReq && isTvCatalogDescriptor(c);
+          });
+          cats.forEach(cat => {
+            tvSearchJobs.push(
+              fetchJson(`${b}/catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(q)}.json`, 10000)
+                .then(d => ({ base: b, cat, metas: d?.metas || [] }))
+            );
+          });
+        } catch {}
+      }
+      const resHits = await Promise.allSettled(tvSearchJobs);
+      for (const r of resHits) {
+        if (r.status !== "fulfilled") continue;
+        for (const item of r.value.metas) {
+          if (/^(tt\d+|tmdb:\d+)$/i.test(String(item.id)) && (item.type === "movie" || item.type === "series")) continue;
+          const k = `${item.type}:${item.id}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            matched.push(Object.assign({}, item, {
+              category: r.value.cat.name || "TV en direct",
+              sourceBaseUrl: r.value.base,
+              channelNumber: matched.length + 1
+            }));
+          }
+        }
+      }
+
+      grid.className = "tv-channel-grid";
+      grid.style.padding = "12px 16px";
+      status.textContent = matched.length ? `${matched.length} chaîne${matched.length > 1 ? "s" : ""} trouvée${matched.length > 1 ? "s" : ""}` : "Aucune chaîne TV trouvée.";
+      matched.forEach((ch, i) => grid.appendChild(createTvChannelCard(ch, ch.channelNumber || (i + 1))));
+      return;
+    }
+
+    grid.className = "poster-grid";
+    grid.style.padding = "";
     const base = baseUrl(p.manifestUrl);
     const seen = new Set();
     const found = [];
@@ -1339,25 +1812,37 @@
     trackerPushWatchlist(item, removed).catch(() => {});
   }
   function renderMyList() {
+    const tv = isProfileTvMode();
+    const listData = tv ? loadTvFavsForProfile() : state.favs;
     const grid = document.getElementById("mylist-grid");
     const empty = document.getElementById("mylist-empty");
     if (grid) {
       grid.innerHTML = "";
-      state.favs.forEach(item => grid.appendChild(createPosterCard(item)));
+      listData.forEach((item, idx) => grid.appendChild(tv ? createTvChannelCard(item, item.channelNumber || (idx + 1)) : createPosterCard(item)));
     }
-    if (empty) empty.classList.toggle("hidden", state.favs.length > 0);
+    if (empty) {
+      empty.textContent = tv ? "Aucune chaîne favorite. Cliquez sur ☆ sur une chaîne TV pour l'ajouter ici." : "Votre liste est vide.";
+      empty.classList.toggle("hidden", listData.length > 0);
+    }
 
     const tabGrid = document.getElementById("mylist-tab-grid");
     const tabEmpty = document.getElementById("mylist-tab-empty");
     const tabCount = document.getElementById("mylist-tab-count");
     if (tabGrid) {
+      tabGrid.className = tv ? "tv-channel-grid" : "poster-grid";
+      tabGrid.style.padding = tv ? "12px 16px" : "";
       tabGrid.innerHTML = "";
-      state.favs.forEach(item => tabGrid.appendChild(createPosterCard(item)));
+      listData.forEach((item, idx) => tabGrid.appendChild(tv ? createTvChannelCard(item, item.channelNumber || (idx + 1)) : createPosterCard(item)));
     }
-    if (tabEmpty) tabEmpty.classList.toggle("hidden", state.favs.length > 0);
+    if (tabEmpty) {
+      tabEmpty.textContent = tv
+        ? "Aucune chaîne favorite. Cliquez sur ☆ sur une chaîne TV pour l'épingler ici."
+        : "Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.";
+      tabEmpty.classList.toggle("hidden", listData.length > 0);
+    }
     if (tabCount) {
-      const n = state.favs.length;
-      tabCount.textContent = n > 0 ? `${n} titre${n > 1 ? "s" : ""}` : "";
+      const n = listData.length;
+      tabCount.textContent = n > 0 ? (tv ? `${n} chaîne${n > 1 ? "s" : ""}` : `${n} titre${n > 1 ? "s" : ""}`) : "";
     }
   }
 
@@ -5141,6 +5626,17 @@
     speakLine("Bonjour, la lecture vocale des sous-titres en français est prête.", true);
   });
   document.getElementById("btn-refresh-catalogs").addEventListener("click", () => { switchTab("home"); loadHome(); });
+  document.getElementById("btn-add-manual-profile")?.addEventListener("click", () => openProfileModal(null));
+  document.getElementById("set-profile-tv-mode")?.addEventListener("change", (e) => {
+    const p = activeProfile();
+    if (!p) return;
+    setProfileTvMode(p, e.target.checked);
+    applyProfileUiMode();
+    updateActiveAvatarBtn();
+    renderProfileScreen();
+    renderMyList();
+    loadHome();
+  });
   document.getElementById("btn-clear-history")?.addEventListener("click", () => {
     state.history = [];
     saveState();
@@ -5469,7 +5965,13 @@
           if (!addonCache[effIdx]) {
             addonCache[effIdx] = await fetchNuvioAddonRows(`addons?select=*&profile_id=eq.${effIdx}&order=sort_order.asc`, tok);
           }
-          let manifestUrl = pickBestNuvioManifest(addonCache[effIdx] || []);
+          const effRows = addonCache[effIdx] || [];
+          const normUrl = r => {
+            const u = String(r.url || "").trim().replace(/\/+$/, "");
+            return u.endsWith("/manifest.json") ? u : `${u}/manifest.json`;
+          };
+          const extraUrls = effRows.filter(r => r.enabled !== false).map(normUrl).filter(Boolean);
+          let manifestUrl = pickBestNuvioManifest(effRows);
           if (!manifestUrl && effIdx !== 1) manifestUrl = pickBestNuvioManifest(primaryRows);
           if (!manifestUrl) {
             if (fallbackAllRows === null) {
@@ -5489,6 +5991,7 @@
           if (existing) {
             existing.name = displayName;
             existing.manifestUrl = manifestUrl;
+            existing.extraManifestUrls = extraUrls;
             if (rp.avatar_color_hex) existing.color = rp.avatar_color_hex;
             existing.nuvioProfileIndex = rp.profile_index;
           } else {
@@ -5496,6 +5999,7 @@
               id: `nuvio_${rp.profile_index}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               name: displayName,
               manifestUrl,
+              extraManifestUrls: extraUrls,
               tmdbKey: "",
               color: rp.avatar_color_hex || AVATAR_COLORS[Math.max(0, rp.profile_index - 1) % AVATAR_COLORS.length].bg,
               nuvioProfileIndex: rp.profile_index

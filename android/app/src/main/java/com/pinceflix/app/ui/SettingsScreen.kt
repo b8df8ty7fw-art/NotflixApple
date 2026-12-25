@@ -538,15 +538,30 @@ private fun CategoryDetailContent(
             }
 
             AndroidSettingsCat.PROFILES -> {
-                SettingsCard("Ma liste (${appState.favorites.size}) & Profils") {
+                var showAdvancedManual by remember { mutableStateOf(false) }
+                val activeProf = appState.activeProfile
+                val isTvProf = appState.activeProfileIsTvMode
+
+                SettingsCard("Mode d'interface de ce profil (indépendant)") {
+                    PinceflixFocusSwitchRow(
+                        title = "Mode TV en direct (interface type Freebox)",
+                        subtitle = "Actif uniquement sur « ${activeProf?.name ?: "ce profil"} » : transforme l'accueil et la recherche en guide TV en direct (chaînes, numéros, catégories, favoris TV — zéro film ni série). Les autres profils streaming restent 100 % intacts.",
+                        checked = isTvProf,
+                        onCheckedChange = { enabled ->
+                            appState.setProfileTvMode(activeProf, enabled)
+                        }
+                    )
+                }
+
+                SettingsCard(if (isTvProf) "Favoris TV (${appState.tvFavorites.size}) & Profils" else "Ma liste (${appState.favorites.size}) & Profils") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusButton(text = "Changer de profil", primary = true, onClick = { appState.showProfilePicker = true })
-                        PinceflixFocusButton(text = "Actualiser catalogues", onClick = { scope.launch { appState.refreshHome() } })
-                        if (appState.watchHistory.isNotEmpty()) {
+                        PinceflixFocusButton(text = if (isTvProf) "Actualiser chaînes" else "Actualiser catalogues", onClick = { scope.launch { appState.refreshHome() } })
+                        if (!isTvProf && appState.watchHistory.isNotEmpty()) {
                             PinceflixFocusButton(text = "Effacer historique", onClick = { appState.clearWatchHistory() })
                         }
                     }
-                    if (appState.favorites.isNotEmpty()) {
+                    if (!isTvProf && appState.favorites.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(appState.favorites, key = { it.uniqueKey }) { m ->
                                 PosterCard(item = m, isTV = appState.isTV, onClick = { appState.openDetail(m) })
@@ -555,10 +570,17 @@ private fun CategoryDetailContent(
                     }
                 }
 
-                SettingsCard("Ajouter un profil AIOStreams") {
-                    OutlinedTextField(value = newProfName, onValueChange = onNewProfName, label = { Text("Nom du profil (ex. Salon, Famille...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = newProfUrl, onValueChange = onNewProfUrl, label = { Text("URL manifest.json") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    PinceflixFocusButton(text = "Ajouter et activer", primary = true, enabled = newProfUrl.isNotBlank(), onClick = { appState.addProfile(newProfName, newProfUrl); onNewProfName(""); onNewProfUrl("") })
+                SettingsCard("Options avancées (source manuelle)") {
+                    Text("Tous vos profils et addons sont déjà synchronisés automatiquement via Nuvio. N'utilisez cette option qu'en secours.", color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp)
+                    PinceflixFocusButton(
+                        text = if (showAdvancedManual) "Masquer la source manuelle" else "Ajouter une source manifest.json (avancé)",
+                        onClick = { showAdvancedManual = !showAdvancedManual }
+                    )
+                    if (showAdvancedManual) {
+                        OutlinedTextField(value = newProfName, onValueChange = onNewProfName, label = { Text("Nom du profil") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = newProfUrl, onValueChange = onNewProfUrl, label = { Text("URL manifest.json") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        PinceflixFocusButton(text = "Ajouter et activer", primary = true, enabled = newProfUrl.isNotBlank(), onClick = { appState.addProfile(newProfName, newProfUrl); onNewProfName(""); onNewProfUrl(""); showAdvancedManual = false })
+                    }
                 }
             }
 

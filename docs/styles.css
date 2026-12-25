@@ -1146,7 +1146,304 @@ input.input:focus-visible {
 .pill.active:not(:focus-visible),
 .pill-btn.active:not(:focus-visible),
 .season-btn.active:not(:focus-visible),
-.settings-cat-btn.active:not(:focus-visible) {
+.settings-cat-btn.active:not(:focus-visible),
+.tv-cat-pill.active:not(:focus-visible) {
   background: #e50914 !important;
   color: #ffffff !important;
+}
+
+/* ==================== MODE TV EN DIRECT TYPE FREEBOX (ISOLÉ PAR PROFIL, v3.43.0) ==================== */
+.profile-tv-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: #e50914;
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 3px 7px;
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+}
+.avatar-box { position: relative; }
+
+.advanced-details {
+  margin-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 10px;
+}
+.advanced-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+  user-select: none;
+}
+
+.tv-home-container {
+  padding: 8px 16px 32px;
+  max-width: 1440px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.tv-freebox-header {
+  background: linear-gradient(135deg, rgba(24, 24, 34, 0.96) 0%, rgba(16, 16, 24, 0.98) 60%, rgba(110, 12, 20, 0.42) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 18px;
+  padding: 18px 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+}
+
+.tv-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tv-live-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tv-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(229, 9, 20, 0.22);
+  border: 1px solid rgba(229, 9, 20, 0.7);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 4px 11px;
+  border-radius: 999px;
+}
+
+.tv-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ff2b37;
+  box-shadow: 0 0 10px #ff2b37;
+  animation: tvLivePulse 1.6s ease-in-out infinite;
+}
+
+@keyframes tvLivePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.tv-clock {
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+.tv-header-title {
+  margin: 0;
+  font-size: 1.55rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.tv-header-sub {
+  font-size: 0.86rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.tv-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.tv-cat-bar {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scrollbar-width: none;
+}
+.tv-cat-bar::-webkit-scrollbar { display: none; }
+
+.tv-cat-pill {
+  flex: 0 0 auto;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tv-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 14px;
+}
+
+@media (min-width: 760px) {
+  .tv-channel-grid {
+    grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+    gap: 16px;
+  }
+}
+
+.tv-channel-card {
+  position: relative;
+  background: linear-gradient(180deg, #1b1c26 0%, #12131b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  color: #ffffff;
+  cursor: pointer;
+  min-height: 158px;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tv-channel-card:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  transform: translateY(-2px);
+}
+
+.tv-channel-card:focus-visible {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #ffffff !important;
+  outline: 4px solid #ffffff !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.9), 0 10px 30px rgba(255, 255, 255, 0.42) !important;
+  transform: scale(1.04);
+  z-index: 20;
+}
+
+.tv-channel-card:focus-visible .tv-ch-name,
+.tv-channel-card:focus-visible .tv-ch-cat,
+.tv-channel-card:focus-visible .tv-ch-num {
+  color: #000000 !important;
+}
+
+.tv-ch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.tv-ch-num {
+  font-size: 0.78rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.11);
+  color: rgba(255, 255, 255, 0.92);
+  padding: 3px 9px;
+  border-radius: 8px;
+}
+
+.tv-ch-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tv-ch-live-tag {
+  font-size: 0.65rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  background: rgba(229, 9, 20, 0.85);
+  color: #ffffff;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.tv-ch-fav-btn {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tv-ch-fav-btn.is-fav {
+  background: rgba(250, 204, 21, 0.22);
+  color: #facc15;
+}
+
+.tv-ch-logo-box {
+  width: 100%;
+  height: 76px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 10px 14px;
+}
+
+.tv-ch-logo-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.tv-ch-monogram {
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.tv-ch-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.tv-ch-name {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-ch-cat {
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.62);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

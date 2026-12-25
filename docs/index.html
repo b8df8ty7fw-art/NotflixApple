@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.42.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.42.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.42.0" />
-  <link rel="stylesheet" href="styles.css?v=3.42.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.43.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.43.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.43.0" />
+  <link rel="stylesheet" href="styles.css?v=3.43.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.42.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.43.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -109,6 +109,7 @@
             <button id="btn-home-dismiss-update" class="btn-secondary" type="button">Plus tard</button>
           </div>
         </div>
+        <div id="tv-home-container" class="tv-home-container hidden" aria-label="Guide TV en direct"></div>
         <div id="home-hero-carousel" class="hero-carousel hidden" aria-label="Dernières sorties à la une">
           <div class="hero-viewport" id="hero-viewport">
             <div class="hero-track" id="hero-track"></div>
@@ -127,7 +128,7 @@
       <!-- ONGLET MA LISTE -->
       <section id="tab-mylist" class="tab-panel hidden">
         <div class="mylist-header">
-          <h2 class="section-heading" style="margin:0">Ma liste</h2>
+          <h2 id="mylist-tab-heading" class="section-heading" style="margin:0">Ma liste</h2>
           <span id="mylist-tab-count" class="status-text" style="padding:0"></span>
         </div>
         <div id="mylist-tab-empty" class="status-text" style="padding:24px 16px">Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.</div>
@@ -175,7 +176,7 @@
             <div class="settings-summary-card">
               <div class="settings-summary-top">
                 <strong id="settings-profile-info">Pinceflix</strong>
-                <span class="settings-ver-badge">v3.42.0</span>
+                <span class="settings-ver-badge">v3.43.0</span>
               </div>
               <div class="settings-pills-row">
                 <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -386,17 +387,33 @@
 
         <!-- CATÉGORIE 4 : PROFILS & MA LISTE -->
         <div class="settings-cat-panel hidden" data-spanel="profiles">
-          <h2 class="section-heading">Ma liste</h2>
+          <h2 class="section-heading">Interface de ce profil (indépendant)</h2>
+          <div class="settings-card">
+            <label class="toggle-row">
+              <span>📺 Mode TV en direct (interface type Freebox)</span>
+              <input id="set-profile-tv-mode" type="checkbox" />
+            </label>
+            <div class="status-text" style="padding:0">Transforme uniquement le profil actif en guide TV en direct (chaînes, numéros, catégories, favoris TV et recherche chaînes uniquement — aucun film ni série). Les autres profils streaming restent 100 % intacts.</div>
+          </div>
+
+          <h2 class="section-heading" id="settings-mylist-heading">Ma liste</h2>
           <div id="mylist-empty" class="status-text">Votre liste est vide.</div>
           <div id="mylist-grid" class="row-scroll mylist-row"></div>
 
-          <h2 class="section-heading">Gestion du profil actif</h2>
+          <h2 class="section-heading">Gestion du profil actif (Nuvio)</h2>
           <div class="settings-card">
             <div class="modal-actions">
               <button id="btn-refresh-catalogs" class="btn-primary" type="button">Actualiser les catalogues</button>
-              <button id="btn-open-profiles" class="btn-secondary" type="button">Changer / Gérer les profils</button>
+              <button id="btn-open-profiles" class="btn-secondary" type="button">Changer de profil</button>
               <button id="btn-clear-history" class="btn-ghost" type="button">Effacer l'historique</button>
             </div>
+            <details class="advanced-details">
+              <summary>Options avancées : ajouter une source manuelle (manifest.json)</summary>
+              <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+                <div class="status-text" style="padding:0">Inutile si votre compte Nuvio est connecté (tous vos profils et addons se synchronisent automatiquement).</div>
+                <button id="btn-add-manual-profile" class="btn-secondary" type="button" style="align-self:flex-start">+ Ajouter une source manuelle</button>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -418,7 +435,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.42.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.43.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -705,6 +722,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.42.0"></script>
+  <script src="app.js?v=3.43.0"></script>
 </body>
 </html>

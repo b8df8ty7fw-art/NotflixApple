@@ -104,14 +104,18 @@ object StremioClient {
                 val name = c.optString("name", id)
                 val extras = c.optJSONArray("extra") ?: JSONArray()
                 var hasRequired = false
+                var hasSearch = false
+                var hasOtherRequired = false
                 for (j in 0 until extras.length()) {
-                    if (extras.optJSONObject(j)?.optBoolean("isRequired", false) == true) {
-                        hasRequired = true
-                        break
-                    }
+                    val ex = extras.optJSONObject(j) ?: continue
+                    val exName = ex.optString("name", "").lowercase()
+                    val req = ex.optBoolean("isRequired", false)
+                    if (req) hasRequired = true
+                    if (exName == "search") hasSearch = true
+                    else if (req) hasOtherRequired = true
                 }
                 if (type.isNotBlank() && id.isNotBlank()) {
-                    cats.add(StremioCatalogDef(type, id, name, !hasRequired))
+                    cats.add(StremioCatalogDef(type, id, name, !hasRequired, hasSearch && !hasOtherRequired))
                 }
             }
             StremioManifest(
@@ -128,6 +132,54 @@ object StremioClient {
         val enc = URLEncoder.encode(catalogId, "UTF-8").replace("+", "%20")
         val txt = getString("$base/catalog/$type/$enc.json") ?: return emptyList()
         return parseMetasArray(txt, type)
+    }
+
+    fun isTvCatalog(cat: StremioCatalogDef): Boolean {
+        val t = cat.type.lowercase()
+        val n = "${cat.name} ${cat.id}".lowercase()
+        if (t in setOf("tv", "channel", "channels", "live", "iptv", "radio", "events", "sports")) return true
+        if (t == "movie" || t == "series" || t == "anime") {
+            return Regex("\\b(tv|tnt|cha[îi]ne|live|direct|iptv|canal\\+|bein|rmc|tf1|france\\s*tv)\\b").containsMatchIn(n)
+        }
+        return true
+    }
+
+    suspend fun searchTvCatalogs(manifestUrls: List<String>, query: String): List<TvChannelItem> = coroutineScope {
+        val q = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+        val seen = HashSet<String>()
+        val out = mutableListOf<TvChannelItem>()
+        val jobs = mutableListOf<kotlinx.coroutines.Deferred<List<TvChannelItem>>>()
+        for (mUrl in manifestUrls.distinct()) {
+            val base = baseURL(mUrl)
+            val mf = fetchManifest(mUrl) ?: continue
+            val tvCats = mf.catalogs.filter { it.isSearchable && isTvCatalog(it) }.take(8)
+            for (cat in tvCats) {
+                val enc = URLEncoder.encode(cat.id, "UTF-8").replace("+", "%20")
+                jobs.add(async {
+                    val txt = getString("$base/catalog/${cat.type}/$enc/search=$q.json") ?: return@async emptyList()
+                    parseMetasArray(txt, cat.type).mapNotNull { m ->
+                        if (Regex("^(tt\\d+|tmdb:\\d+)$", RegexOption.IGNORE_CASE).matches(m.id) && (m.type == "movie" || m.type == "series")) {
+                            return@mapNotNull null
+                        }
+                        TvChannelItem(
+                            id = m.id,
+                            type = m.type,
+                            name = m.name,
+                            logo = m.poster ?: m.background,
+                            category = cat.name.ifBlank { "TV en direct" },
+                            genres = m.genres,
+                            sourceBaseUrl = base
+                        )
+                    }
+                })
+            }
+        }
+        for (j in jobs) {
+            for (ch in j.await()) {
+                if (seen.add(ch.uniqueKey)) out.add(ch.copy(channelNumber = out.size + 1))
+            }
+        }
+        out
     }
 
     suspend fun search(base: String, manifest: StremioManifest?, query: String): List<MetaPreview> = coroutineScope {

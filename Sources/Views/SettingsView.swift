@@ -101,6 +101,7 @@ struct SettingsView: View {
     #endif
     @State private var newName = ""
     @State private var newURL = ""
+    @State private var showManualSourceForm = false
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
     @State private var tmdbKeyInput = ""
@@ -794,27 +795,44 @@ struct SettingsView: View {
         }
     }
 
-    // 4) PROFILS & SOURCES AIOSTREAMS
+    // 4) PROFILS & MODE D'INTERFACE (STREAMING / TV FREEBOX)
     @ViewBuilder
     private var profilesSections: some View {
+        if let active = appState.activeProfile {
+            Section("Interface de ce profil (indépendant)") {
+                Toggle(isOn: Binding(
+                    get: { appState.isProfileTvMode(active) },
+                    set: { appState.setProfileTvMode(active, enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Mode TV en direct (interface type Freebox)")
+                            .font(.headline)
+                        Text("Actif uniquement sur « \(active.name) » : transforme l'accueil et la recherche en guide TV (chaînes, numéros, catégories, favoris TV — zéro film ni série). Les autres profils restent 100 % intacts.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+
         Section("Profil actif & Actions") {
             if let active = appState.activeProfile {
                 HStack {
-                    Label(active.name, systemImage: "person.crop.circle.fill")
+                    Label(active.name, systemImage: appState.isProfileTvMode(active) ? "tv.fill" : "person.crop.circle.fill")
                         .font(.headline)
                     Spacer()
-                    Text("Actif")
+                    Text(appState.isProfileTvMode(active) ? "Mode TV" : "Actif")
                         .font(.caption.bold())
-                        .foregroundStyle(.green)
+                        .foregroundStyle(appState.isProfileTvMode(active) ? .red : .green)
                 }
             }
             Button("Changer / Gérer les profils") {
                 appState.showProfilePicker = true
             }
-            Button("Actualiser les catalogues") {
+            Button(appState.activeProfileIsTvMode ? "Actualiser les chaînes TV" : "Actualiser les catalogues") {
                 Task { await appState.refreshHome() }
             }
-            if !appState.watchHistory.isEmpty {
+            if !appState.activeProfileIsTvMode && !appState.watchHistory.isEmpty {
                 Button("Effacer l'historique « Reprendre la lecture »", role: .destructive) {
                     appState.clearWatchHistory()
                 }
@@ -822,15 +840,26 @@ struct SettingsView: View {
         }
 
         if !appState.profiles.isEmpty {
-            Section("Profils enregistrés (\(appState.profiles.count))") {
+            Section("Profils synchronisés (\(appState.profiles.count))") {
                 ForEach(appState.profiles) { profile in
                     HStack {
                         Button {
                             Task { await appState.selectProfile(profile) }
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(profile.name).font(.headline)
-                                Text(profile.manifestURL)
+                                HStack(spacing: 6) {
+                                    Text(profile.name).font(.headline)
+                                    if appState.isProfileTvMode(profile) {
+                                        Text("TV")
+                                            .font(.caption2.weight(.black))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.red)
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
+                                Text(appState.isProfileTvMode(profile) ? "Interface TV en direct (Freebox)" : "Interface Streaming Films & Séries")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -850,23 +879,32 @@ struct SettingsView: View {
             }
         }
 
-        Section("Ajouter un profil AIOStreams manuellement") {
-            TextField("Nom du profil (ex. Salon, Famille, Invité...)", text: $newName)
-            TextField("URL manifest.json (https://.../manifest.json)", text: $newURL)
-                #if os(iOS)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                #endif
-
-            Button("Ajouter et activer") {
-                let n = newName
-                let u = newURL
-                newName = ""
-                newURL = ""
-                Task { await appState.addProfile(name: n, manifestURL: u) }
+        Section("Options avancées (source manuelle)") {
+            Text("Inutile si votre compte Nuvio est connecté (tous vos profils et addons se synchronisent automatiquement).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button(showManualSourceForm ? "Masquer la source manuelle" : "Ajouter une source manifest.json (avancé)") {
+                showManualSourceForm.toggle()
             }
-            .disabled(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if showManualSourceForm {
+                TextField("Nom du profil", text: $newName)
+                TextField("URL manifest.json (https://.../manifest.json)", text: $newURL)
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+
+                Button("Ajouter et activer") {
+                    let n = newName
+                    let u = newURL
+                    newName = ""
+                    newURL = ""
+                    showManualSourceForm = false
+                    Task { await appState.addProfile(name: n, manifestURL: u) }
+                }
+                .disabled(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
     }
 

@@ -539,7 +539,7 @@ final class NuvioSyncService {
         return rows
     }
 
-    func pullProfilesWithAddons() async throws -> [(profile: NuvioRemoteProfile, manifestURL: String)] {
+    func pullProfilesWithAddons() async throws -> [(profile: NuvioRemoteProfile, manifestURL: String, extraManifestURLs: [String])] {
         let token = try await validAccessToken()
         var remoteProfiles: [NuvioRemoteProfile] = try await callRPC("sync_pull_profiles")
         remoteProfiles.sort { $0.profileIndex < $1.profileIndex }
@@ -558,7 +558,7 @@ final class NuvioSyncService {
 
         // Repli global si un profil n'a pas encore d'addon attaché à son profile_id
         var fallbackAllRows: [NuvioAddonRow]? = nil
-        var result: [(NuvioRemoteProfile, String)] = []
+        var result: [(NuvioRemoteProfile, String, [String])] = []
 
         for rp in remoteProfiles {
             let effIdx = (rp.usesPrimaryAddons && rp.profileIndex != 1) ? 1 : rp.profileIndex
@@ -571,6 +571,7 @@ final class NuvioSyncService {
                 rows = fetched
             }
 
+            let extraURLs = Array(NSOrderedSet(array: rows.filter(\.enabled).map { ensureManifestURL($0.url) }).compactMap { $0 as? String })
             var chosen = pickBestManifestURL(from: rows)
             if chosen == nil && effIdx != 1 {
                 chosen = pickBestManifestURL(from: primaryRows)
@@ -586,7 +587,7 @@ final class NuvioSyncService {
             }
 
             if let chosen, !chosen.isEmpty {
-                result.append((rp, chosen))
+                result.append((rp, chosen, extraURLs))
             }
         }
         return result

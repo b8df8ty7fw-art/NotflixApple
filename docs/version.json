@@ -1,8 +1,8 @@
 {
-  "version": "3.42.0",
-  "build": 96,
+  "version": "3.43.0",
+  "build": 97,
   "releaseDate": "2026-12-25",
-  "notes": "v3.42.0 : Recalibrage complet zéro-latence de la Voix HD sur Chromecast 4K / Android TV (extracteur MKV anticipé MKVSubtitleStreamer sur l'appareil, pré-décodage MP3→PCM en arrière-plan, suppression automatique du silence d'amorce ~140 ms, AudioTrack persistant faible latence, HTTP/2 persistant et boucle de synchro 50 ms avec avance calibrée +65 ms — fluidité identique à l'Apple TV et la Web App).",
+  "notes": "v3.43.0 : Nouveau Mode TV en direct type Freebox activable indépendamment par profil (chaînes numérotées, catégories, Favoris TV, zapping direct 1 clic, recherche 100 % chaînes sans aucun film ni série, zéro impact sur les profils streaming), support multi-addons Nuvio par profil, et épuration de l'ajout manuel AIOStreams rangé dans Options avancées.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

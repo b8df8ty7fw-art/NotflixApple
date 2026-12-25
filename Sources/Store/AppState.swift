@@ -109,6 +109,18 @@ final class AppState: ObservableObject {
     @Published var availableUpdateNotes: String = ""
     @Published var availableUpdateURL: URL? = nil
     @Published var updateDismissedForSession: Bool = false
+
+    // Mode TV en direct type Freebox (strictement isolé par profil — zéro impact sur les profils Films/Séries)
+    @Published var tvChannels: [TvChannelItem] = []
+    @Published var tvCategories: [String] = []
+    @Published var tvSelectedCategory: String = "__all__"
+    @Published var tvFavorites: [TvChannelItem] = []
+    @Published var lastTvChannel: TvChannelItem? = nil
+    @Published var isLoadingTvHome: Bool = false
+    @Published var tvStatusMessage: String = ""
+    @Published var activeTvPlayback: PlaybackRequest? = nil
+    @Published var tvModeVersion: Int = 0
+
     @Published var watchedEpisodeKeys: Set<String> = []
     @Published var lastUserActivityAt: Date = Date()
     @Published var audioDelayMs: Int = 0
@@ -173,6 +185,165 @@ final class AppState: ObservableObject {
     private let headphoneAudioModeKey = "notflix_apple_headphone_audio_mode_v1"
     private let titleLangPrefsKey = "pinceflix_title_lang_prefs_v1"
     private let titleAdPrefsKey = "pinceflix_title_ad_prefs_v1"
+    private let tvModeMapKey = "pinceflix_tv_mode_profiles_v1"
+    private let tvFavsPrefix = "pinceflix_tv_favs_"
+    private let tvLastPrefix = "pinceflix_tv_last_"
+
+    var activeProfileIsTvMode: Bool {
+        let _ = tvModeVersion
+        return isProfileTvMode(activeProfile)
+    }
+
+    func isProfileTvMode(_ profile: AddonProfile?) -> Bool {
+        guard let profile else { return false }
+        let dict = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+        if let v = dict[profile.id.uuidString] { return v }
+        if let idx = profile.nuvioProfileIndex, let v = dict["nuvio_\(idx)"] { return v }
+        return profile.isTvMode ?? false
+    }
+
+    func setProfileTvMode(_ profile: AddonProfile?, enabled: Bool) {
+        guard let profile else { return }
+        var dict = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+        dict[profile.id.uuidString] = enabled
+        if let idx = profile.nuvioProfileIndex {
+            dict["nuvio_\(idx)"] = enabled
+        }
+        UserDefaults.standard.set(dict, forKey: tvModeMapKey)
+        if let i = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[i].isTvMode = enabled
+        }
+        tvModeVersion &+= 1
+        if activeProfileId == profile.id {
+            homeRows = []
+            heroSlides = []
+            homeHero = nil
+            recommendedForYou = []
+            tvChannels = []
+            tvCategories = []
+            tvSelectedCategory = "__all__"
+            loadTvScopedData(for: profile)
+        }
+        persist()
+        if activeProfileId == profile.id {
+            Task { await refreshHome() }
+        }
+    }
+
+    private func tvScopeKey(for profile: AddonProfile?) -> String {
+        if let idx = profile?.nuvioProfileIndex { return "nuvio_\(idx)" }
+        return profile?.id.uuidString ?? "default"
+    }
+
+    private func loadTvScopedData(for profile: AddonProfile?) {
+        let k = tvScopeKey(for: profile)
+        if let data = UserDefaults.standard.data(forKey: tvFavsPrefix + k),
+           let list = try? JSONDecoder().decode([TvChannelItem].self, from: data) {
+            tvFavorites = list
+        } else {
+            tvFavorites = []
+        }
+        if let data = UserDefaults.standard.data(forKey: tvLastPrefix + k),
+           let last = try? JSONDecoder().decode(TvChannelItem.self, from: data) {
+            lastTvChannel = last
+        } else {
+            lastTvChannel = nil
+        }
+    }
+
+    func isTvFavorite(_ ch: TvChannelItem) -> Bool {
+        tvFavorites.contains { $0.uniqueKey == ch.uniqueKey }
+    }
+
+    func toggleTvFavorite(_ ch: TvChannelItem) {
+        guard let profile = activeProfile else { return }
+        if let idx = tvFavorites.firstIndex(where: { $0.uniqueKey == ch.uniqueKey }) {
+            tvFavorites.remove(at: idx)
+        } else {
+            tvFavorites.insert(ch, at: 0)
+        }
+        let k = tvScopeKey(for: profile)
+        if let data = try? JSONEncoder().encode(tvFavorites) {
+            UserDefaults.standard.set(data, forKey: tvFavsPrefix + k)
+        }
+    }
+
+    func openTvChannel(_ ch: TvChannelItem) {
+        guard let profile = activeProfile else { return }
+        lastTvChannel = ch
+        let k = tvScopeKey(for: profile)
+        if let data = try? JSONEncoder().encode(ch) {
+            UserDefaults.standard.set(data, forKey: tvLastPrefix + k)
+        }
+        tvStatusMessage = "Zapping vers \(ch.name)..."
+        Task {
+            var bases: [String] = []
+            if !ch.sourceBaseUrl.isEmpty { bases.append(ch.sourceBaseUrl) }
+            let allUrls = [profile.manifestURL] + (profile.extraManifestURLs ?? [])
+            for u in allUrls {
+                let b = StremioClient.shared.baseURL(from: u)
+                if !b.isEmpty && !bases.contains(b) { bases.append(b) }
+            }
+            var streams: [StremioStream] = []
+            for b in bases {
+                if let list = try? await StremioClient.shared.fetchStreams(base: b, type: ch.type, id: ch.id), !list.isEmpty {
+                    streams = list
+                    break
+                }
+            }
+            if streams.isEmpty {
+                tvStatusMessage = "Aucun flux en direct disponible pour \(ch.name)."
+                return
+            }
+            tvStatusMessage = ""
+            activeTvPlayback = PlaybackRequest(
+                preview: ch.toMetaPreview(),
+                streams: streams,
+                startIndex: 0,
+                subtitles: [],
+                selectedSubtitle: nil,
+                title: ch.name,
+                episodeId: nil,
+                episodeTitle: nil,
+                allEpisodes: [],
+                startAtSeconds: 0
+            )
+        }
+    }
+
+    func searchTvChannels(query: String) async -> [TvChannelItem] {
+        guard let profile = activeProfile else { return [] }
+        let urls = Array(NSOrderedSet(array: [profile.manifestURL] + (profile.extraManifestURLs ?? [])).compactMap { $0 as? String })
+        var seen = Set<String>()
+        var out: [TvChannelItem] = []
+        for mUrl in urls {
+            let base = StremioClient.shared.baseURL(from: mUrl)
+            guard let mf = try? await StremioClient.shared.fetchManifest(manifestURL: mUrl) else { continue }
+            let cats = (mf.catalogs ?? []).filter { $0.isSearchable && $0.isTvCatalog }.prefix(8)
+            for cat in cats {
+                if let metas = try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id, search: query) {
+                    for m in metas {
+                        let idLow = m.id.lowercased()
+                        if (idLow.hasPrefix("tt") || idLow.hasPrefix("tmdb:")) && (m.type == "movie" || m.type == "series") { continue }
+                        let key = "\(m.type):\(m.id)"
+                        if seen.insert(key).inserted {
+                            out.append(TvChannelItem(
+                                id: m.id,
+                                type: m.type,
+                                name: m.name,
+                                logo: m.poster ?? m.background,
+                                category: cat.displayName,
+                                genres: m.genres ?? [],
+                                channelNumber: out.count + 1,
+                                sourceBaseUrl: base
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
 
     private func titlePrefKeys(for item: MetaPreview, canonicalId: String? = nil) -> [String] {
         var keys: [String] = []
@@ -1726,9 +1897,13 @@ final class AppState: ObservableObject {
         showProfilePicker = false
         if switched {
             loadProfileScopedData(for: profile.id)
+            loadTvScopedData(for: profile)
             homeRows = []
             heroSlides = []
             homeHero = nil
+            tvChannels = []
+            tvCategories = []
+            tvSelectedCategory = "__all__"
         }
         persist()
         await refreshHome()
@@ -2196,7 +2371,7 @@ final class AppState: ObservableObject {
                     let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
                     let previouslyMissingPrimary = !profiles.contains(where: { $0.nuvioProfileIndex == 1 })
 
-                    for (rp, manifestURL) in imported {
+                    for (rp, manifestURL, extraURLs) in imported {
                         let cleanName = rp.name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let displayName = cleanName.isEmpty
                             ? (rp.profileIndex == 1 ? "Profil principal" : "Profil \(rp.profileIndex)")
@@ -2209,6 +2384,7 @@ final class AppState: ObservableObject {
                         if let idx = profiles.firstIndex(where: { $0.nuvioProfileIndex == rp.profileIndex }) {
                             profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
+                            profiles[idx].extraManifestURLs = extraURLs
                             if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
                         }
                         // 2) Rattachement d'un ancien profil local sans index Nuvio ayant exactement le même nom
@@ -2218,17 +2394,21 @@ final class AppState: ObservableObject {
                                 }) {
                             profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
+                            profiles[idx].extraManifestURLs = extraURLs
                             if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
                             profiles[idx].nuvioProfileIndex = rp.profileIndex
                         }
                         // 3) Création d'un profil Nuvio distinct (ex. restauration du profil #1 en tête)
                         else {
+                            let savedTvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
                             profiles.append(AddonProfile(
                                 name: displayName,
                                 manifestURL: manifestURL,
                                 colorHex: colorHex,
                                 tmdbApiKey: nil,
-                                nuvioProfileIndex: rp.profileIndex
+                                nuvioProfileIndex: rp.profileIndex,
+                                isTvMode: savedTvMap["nuvio_\(rp.profileIndex)"],
+                                extraManifestURLs: extraURLs
                             ))
                         }
                     }
@@ -2489,6 +2669,10 @@ final class AppState: ObservableObject {
             homeRows = []
             return
         }
+        if isProfileTvMode(profile) {
+            await refreshTvHome(profile: profile)
+            return
+        }
         refreshHomeGeneration &+= 1
         let gen = refreshHomeGeneration
         isLoadingHome = true
@@ -2570,6 +2754,103 @@ final class AppState: ObservableObject {
             if gen == refreshHomeGeneration {
                 self.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func refreshTvHome(profile: AddonProfile) async {
+        refreshHomeGeneration &+= 1
+        let gen = refreshHomeGeneration
+        isLoadingTvHome = true
+        tvStatusMessage = ""
+        errorMessage = nil
+        homeRows = []
+        heroSlides = []
+        homeHero = nil
+        recommendedForYou = []
+        loadTvScopedData(for: profile)
+        defer {
+            if gen == refreshHomeGeneration {
+                isLoadingTvHome = false
+            }
+        }
+
+        let urls = Array(NSOrderedSet(array: [profile.manifestURL] + (profile.extraManifestURLs ?? [])).compactMap { $0 as? String })
+        var loadedManifests: [(String, StremioManifest)] = []
+        for u in urls {
+            if let mf = try? await StremioClient.shared.fetchManifest(manifestURL: u) {
+                loadedManifests.append((StremioClient.shared.baseURL(from: u), mf))
+            }
+        }
+        guard gen == refreshHomeGeneration else { return }
+        if let first = loadedManifests.first?.1 {
+            self.manifest = first
+        }
+
+        var channelMap: [String: TvChannelItem] = [:]
+        var orderedChannels: [TvChannelItem] = []
+        var catOrder: [String] = []
+        var catSeen = Set<String>()
+        var num = 1
+
+        for (base, mf) in loadedManifests {
+            let visible = (mf.catalogs ?? []).filter(\.isHomeVisible)
+            var tvCats = visible.filter(\.isTvCatalog)
+            if tvCats.isEmpty {
+                tvCats = visible.filter { c in
+                    let low = c.id.lowercased()
+                    return !low.contains("tmdb") && !low.contains("cinemeta") && !low.contains("trakt")
+                }
+            }
+            let fetched: [(CatalogDescriptor, [MetaPreview])] = await withTaskGroup(of: (Int, CatalogDescriptor, [MetaPreview]).self) { group in
+                for (i, cat) in tvCats.prefix(24).enumerated() {
+                    group.addTask {
+                        let metas = (try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id)) ?? []
+                        return (i, cat, metas)
+                    }
+                }
+                var rows: [(Int, CatalogDescriptor, [MetaPreview])] = []
+                for await r in group { rows.append(r) }
+                return rows.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+            }
+            guard gen == refreshHomeGeneration else { return }
+            for (cat, metas) in fetched where !metas.isEmpty {
+                let catName = cat.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !catName.isEmpty && catSeen.insert(catName).inserted {
+                    catOrder.append(catName)
+                }
+                for m in metas {
+                    let idLow = m.id.lowercased()
+                    if (idLow.hasPrefix("tt") || idLow.hasPrefix("tmdb:")) && (m.type == "movie" || m.type == "series") { continue }
+                    let key = "\(m.type):\(m.id)"
+                    if channelMap[key] == nil {
+                        let ch = TvChannelItem(
+                            id: m.id,
+                            type: m.type,
+                            name: m.name,
+                            logo: m.poster ?? m.background,
+                            category: catName.isEmpty ? "TV en direct" : catName,
+                            genres: m.genres ?? [],
+                            channelNumber: num,
+                            sourceBaseUrl: base
+                        )
+                        num += 1
+                        channelMap[key] = ch
+                        orderedChannels.append(ch)
+                        for g in (m.genres ?? []).prefix(2) {
+                            let cleanG = g.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !cleanG.isEmpty && catSeen.insert(cleanG).inserted {
+                                catOrder.append(cleanG)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.tvChannels = orderedChannels
+        self.tvCategories = catOrder
+        if tvSelectedCategory != "__all__" && tvSelectedCategory != "__favs__" && !catOrder.contains(tvSelectedCategory) {
+            tvSelectedCategory = "__all__"
         }
     }
 }

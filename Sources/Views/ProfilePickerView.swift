@@ -382,11 +382,23 @@ struct ProfilePickerView: View {
                 }
             } label: {
                 VStack(spacing: 10) {
-                    ProfileAvatarView(
-                        colorHex: profile.colorHex ?? "#B91C1C",
-                        size: avatarSize,
-                        isEditing: isManaging
-                    )
+                    ZStack(alignment: .topTrailing) {
+                        ProfileAvatarView(
+                            colorHex: profile.colorHex ?? "#B91C1C",
+                            size: avatarSize,
+                            isEditing: isManaging
+                        )
+                        if appState.isProfileTvMode(profile) {
+                            Text("TV")
+                                .font(.caption2.weight(.black))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .padding(8)
+                        }
+                    }
                     Text(profile.name)
                         .font(.headline)
                         .foregroundStyle(.white)
@@ -402,34 +414,37 @@ struct ProfilePickerView: View {
             .accessibilityLabel(isManaging ? "Modifier le profil \(profile.name)" : "Ouvrir le profil \(profile.name)")
         }
 
-        Button {
-            editingProfile = nil
-            draftName = ""
-            draftURL = ""
-            draftTmdbKey = ""
-            draftColor = palette[appState.profiles.count % palette.count]
-            showEditor = true
-        } label: {
-            VStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: avatarSize * 0.12)
-                    .strokeBorder(Color.gray.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [8]))
-                    .frame(width: avatarSize, height: avatarSize)
-                    .overlay(
-                        Image(systemName: "plus")
-                            .font(.system(size: avatarSize * 0.32, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    )
-                Text("Ajouter un profil")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
+        // Épuration demandée : Nuvio synchronise tous les profils ; « Source manuelle » n'apparaît qu'en mode Gérer ou si aucun profil n'existe
+        if isManaging || appState.profiles.isEmpty {
+            Button {
+                editingProfile = nil
+                draftName = ""
+                draftURL = ""
+                draftTmdbKey = ""
+                draftColor = palette[appState.profiles.count % palette.count]
+                showEditor = true
+            } label: {
+                VStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: avatarSize * 0.12)
+                        .strokeBorder(Color.gray.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [8]))
+                        .frame(width: avatarSize, height: avatarSize)
+                        .overlay(
+                            Image(systemName: "plus")
+                                .font(.system(size: avatarSize * 0.32, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        )
+                    Text("Source manuelle")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
             }
+            #if os(tvOS)
+            .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: avatarSize * 0.12))
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .accessibilityLabel("Ajouter une source manuelle")
         }
-        #if os(tvOS)
-        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: avatarSize * 0.12))
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .accessibilityLabel("Ajouter un profil")
     }
 }
 
