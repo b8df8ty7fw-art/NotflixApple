@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.4";
+  const APP_VERSION = "3.31.5";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -188,10 +188,10 @@
     localStorage.setItem(STORAGE.settings, JSON.stringify(state.settings));
   }
 
-  // Migration v3.31.3 : mode "auto" par défaut (VoiceOver Apple s'il est actif, sinon Synthèse FR automatique sans activer VoiceOver)
-  if (!state.settings.voMigratedV331) {
-    state.settings.mode = "auto";
-    state.settings.voMigratedV331 = true;
+  // Migration v3.31.5 : force le vrai VoiceOver Apple uniquement (ne touche JAMAIS à speechSynthesis -> zéro coupure audio)
+  if (!state.settings.voMigratedV3315) {
+    state.settings.mode = "voiceover";
+    state.settings.voMigratedV3315 = true;
     saveState();
   }
 
@@ -1882,6 +1882,7 @@
   const mkvNotice = document.getElementById("mkv-notice");
   const subBanner = document.getElementById("subtitle-banner");
   const voLive = document.getElementById("vo-live");
+  const voLiveB = document.getElementById("vo-live-b");
   const avVoiceToggle = document.getElementById("av-voice-toggle");
   const btnNextEpisode = document.getElementById("btn-next-episode");
   const sourceStatusEl = document.getElementById("player-source-status");
@@ -2014,9 +2015,8 @@
   }
 
   function unlockSafariSpeech() {
-    // Ne jamais toucher à speechSynthesis quand VoiceOver Apple est actif (sinon iOS coupe l'audio vidéo !)
-    const mode = state.settings.mode || "auto";
-    if (mode === "voiceover" || voiceOverDetected) return;
+    // Ne JAMAIS toucher à speechSynthesis en mode VoiceOver Apple (sinon iPadOS/iOS coupe le son de la vidéo !)
+    if (state.settings.mode !== "speech") return;
     try {
       if ("speechSynthesis" in window) {
         if (window.speechSynthesis.paused) window.speechSynthesis.resume();
@@ -3583,25 +3583,29 @@
   function speakLine(text) {
     const cleanTxt = String(text || "").trim();
     if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
-    const mode = state.settings.mode || "auto";
-    const useVoiceOverLive = (mode === "voiceover") || (mode === "auto" && voiceOverDetected);
-    const nowMs = Date.now();
-    if (useVoiceOverLive && nowMs - lastWebSpokenAt < 250) return;
-    lastWebSpokenAt = nowMs;
-    text = cleanTxt;
-    if (useVoiceOverLive) {
-      // Vrai VoiceOver Apple via aria-live (à l'intérieur de #player-overlay) : VOTRE voix système sans jamais couper le son !
+    const mode = state.settings.mode || "voiceover";
+    if (mode !== "speech") {
+      // Vrai VoiceOver Apple uniquement : double zone aria-live en alternance dans #player-overlay
+      // Zéro appel à speechSynthesis -> ne coupe JAMAIS le son de l'animé/film !
+      const nowMs = Date.now();
+      if (nowMs - lastWebSpokenAt < 180) return;
+      lastWebSpokenAt = nowMs;
       voAnnounceToggle = !voAnnounceToggle;
-      const payload = voAnnounceToggle ? text : `${text}\u200B`;
-      voLive.textContent = "";
-      setTimeout(() => { voLive.textContent = payload; }, 25);
+      const activeEl = voAnnounceToggle ? voLive : (voLiveB || voLive);
+      const otherEl = voAnnounceToggle ? voLiveB : voLive;
+      if (otherEl && otherEl !== activeEl) otherEl.textContent = "";
+      if (activeEl) {
+        activeEl.textContent = "";
+        const payload = voAnnounceToggle ? cleanTxt : `${cleanTxt}\u200B`;
+        requestAnimationFrame(() => { activeEl.textContent = payload; });
+      }
       return;
     }
     if (!("speechSynthesis" in window)) return;
     try {
       if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
+      const u = new SpeechSynthesisUtterance(cleanTxt);
       u.lang = "fr-FR";
       u.rate = Number(state.settings.rate) || 1.05;
       const bestVoice = pickBestFrenchWebVoice();
@@ -3611,7 +3615,9 @@
   }
 
   function stopSpeech() {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (voLive) voLive.textContent = "";
+    if (voLiveB) voLiveB.textContent = "";
+    if (state.settings.mode === "speech" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
   function parseSubtitles(raw) {
