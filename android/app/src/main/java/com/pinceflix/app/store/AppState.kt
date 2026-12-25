@@ -219,6 +219,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 title = ch.name,
                 subtitles = emptyList(),
                 selectedSubtitle = null,
+                episodeId = null,
+                episodeTitle = null,
+                allEpisodes = emptyList(),
                 startAtSeconds = 0.0
             )
         }
