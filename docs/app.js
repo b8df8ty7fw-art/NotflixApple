@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.34.0";
+  const APP_VERSION = "3.34.1";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -1915,9 +1915,62 @@
   let lastRealTouchTs = 0;
 
   function updateVoiceOverSeekButtons() {
-    // Affiche -10s / +10s uniquement quand VoiceOver est réellement actif (sinon double-tap style Netflix)
-    btnSeekBack.classList.toggle("hidden", !voiceOverDetected);
-    btnSeekFwd.classList.toggle("hidden", !voiceOverDetected);
+    // Affiche toujours les boutons dédiés -10s / +10s quand VoiceOver ou la lecture vocale est active
+    // (évite tout besoin du double-tap gauche/droite qui gênait la pause)
+    const showSeekBtns = Boolean(voiceOverDetected || state.voiceStActive);
+    btnSeekBack.classList.toggle("hidden", !showSeekBtns);
+    btnSeekFwd.classList.toggle("hidden", !showSeekBtns);
+  }
+
+  function syncPlayPauseButtonUi(isPaused) {
+    btnPlayPause.innerHTML = isPaused ? ICON_PLAY_SVG : ICON_PAUSE_SVG;
+    btnPlayPause.setAttribute("aria-label", isPaused ? "Reprendre la lecture" : "Mettre en pause");
+  }
+
+  function togglePlayPauseClean() {
+    unlockSafariSpeech();
+    if (videoEl.paused) {
+      syncPlayPauseButtonUi(false);
+      resumeSpeakGateUntil = Date.now() + 380;
+      lastSpokenCueKey = "";
+      lastSpokenVoText = "";
+      videoEl.play().catch(() => {});
+      startSubtitleTicker();
+      clearTimeout(hudHideTimer);
+      hudHideTimer = setTimeout(() => {
+        if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
+          hideHud(true);
+        }
+      }, 140);
+    } else {
+      syncPlayPauseButtonUi(true);
+      stopSubtitleTicker();
+      stopSpeech();
+      videoEl.pause();
+      showHud(false);
+    }
+  }
+
+  function updateMediaSessionHandlers() {
+    try {
+      if (!("mediaSession" in navigator)) return;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: state.activeMediaTitle || "Pinceflix",
+        artist: "Pinceflix"
+      });
+      navigator.mediaSession.setActionHandler("play", () => {
+        if (videoEl.paused && !playerOverlay.classList.contains("hidden")) togglePlayPauseClean();
+      });
+      navigator.mediaSession.setActionHandler("pause", () => {
+        if (!videoEl.paused && !playerOverlay.classList.contains("hidden")) togglePlayPauseClean();
+      });
+      navigator.mediaSession.setActionHandler("seekbackward", () => {
+        if (!playerOverlay.classList.contains("hidden")) seekToRealSeconds(realCurrentTime() - 10);
+      });
+      navigator.mediaSession.setActionHandler("seekforward", () => {
+        if (!playerOverlay.classList.contains("hidden")) seekToRealSeconds(realCurrentTime() + 10);
+      });
+    } catch {}
   }
 
   // Détection automatique de VoiceOver (double-tap sans toucher direct ou focus par balayage)
@@ -2041,11 +2094,12 @@
 
   function scheduleHudHide() {
     clearTimeout(hudHideTimer);
+    const delayMs = (voiceOverDetected || state.voiceStActive) ? 5000 : 3000;
     hudHideTimer = setTimeout(() => {
       if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
         hideHud(true);
       }
-    }, 3000);
+    }, delayMs);
   }
 
   function clearEmbeddedSubTimers() {
@@ -3205,6 +3259,7 @@
   let isRemoteSeeking = false;
 
   function seekToRealSeconds(targetReal) {
+    stopSpeech();
     state.lastSpokenIdx = -1;
     lastSpokenCueKey = "";
     lastSpokenVoText = "";
@@ -3291,7 +3346,7 @@
   }
 
   playerStage.addEventListener("click", (e) => {
-    if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice")) return;
+    if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice, .nf-skip-btn, .nf-next-ep-card, .nf-end-suggestions")) return;
 
     // Fermer d'abord un tiroir ouvert (Audio & ST ou Sources) au clic à l'extérieur
     if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
@@ -3301,13 +3356,16 @@
       return;
     }
 
-    const voActive = voiceOverDetected;
+    // CRITIQUE VOICEOVER : lorsque VoiceOver ou la lecture vocale est active,
+    // NE JAMAIS déclencher d'avance/retour aléatoire par double-tap sur les côtés !
+    // Les boutons dédiés -10s / +10s et Mettre en pause / Reprendre sont disponibles immédiatement dans le HUD.
+    const voSafeMode = Boolean(voiceOverDetected || state.voiceStActive);
     const rect = playerStage.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
     const side = relX < 0.36 ? "left" : (relX > 0.64 ? "right" : "center");
     const now = Date.now();
 
-    if (!voActive && side !== "center" && lastStageTapSide === side && (now - lastStageTapTs) < 320) {
+    if (!voSafeMode && side !== "center" && lastStageTapSide === side && (now - lastStageTapTs) < 320) {
       clearTimeout(singleTapHudTimer);
       lastStageTapTs = now;
       triggerDoubleTapSeek(side === "left" ? -10 : 10);
@@ -3317,7 +3375,12 @@
     lastStageTapTs = now;
     lastStageTapSide = side;
     clearTimeout(singleTapHudTimer);
-    const delay = (!voActive && side !== "center") ? 230 : 0;
+    if (voSafeMode) {
+      if (nfHud.classList.contains("hud-hidden")) showHud(true);
+      else hideHud(true);
+      return;
+    }
+    const delay = (side !== "center") ? 230 : 0;
     singleTapHudTimer = setTimeout(() => {
       if (nfHud.classList.contains("hud-hidden")) showHud(true);
       else hideHud(true);
@@ -3325,30 +3388,9 @@
   });
 
   // Contrôles centraux style Netflix : mise à jour visuelle instantanée + reprise fluide sans conflit VoiceOver
-  btnPlayPause.addEventListener("click", () => {
-    unlockSafariSpeech();
-    if (videoEl.paused) {
-      btnPlayPause.innerHTML = ICON_PAUSE_SVG;
-      // Laisse VoiceOver terminer le clic du bouton + masque le HUD tout de suite (avant la 1re phrase)
-      // pour éviter toute coupure 3s plus tard lors du masquage auto !
-      resumeSpeakGateUntil = Date.now() + 380;
-      lastSpokenCueKey = "";
-      lastSpokenVoText = "";
-      videoEl.play().catch(() => {});
-      startSubtitleTicker();
-      clearTimeout(hudHideTimer);
-      hudHideTimer = setTimeout(() => {
-        if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
-          hideHud(true);
-        }
-      }, 140);
-    } else {
-      btnPlayPause.innerHTML = ICON_PLAY_SVG;
-      stopSubtitleTicker();
-      stopSpeech();
-      videoEl.pause();
-      showHud(false);
-    }
+  btnPlayPause.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePlayPauseClean();
   });
   btnSeekBack.addEventListener("click", () => {
     seekToRealSeconds(realCurrentTime() - 10);
@@ -3431,7 +3473,8 @@
     stallRecoveries = 0;
     setSpinner(false, "");
     mkvNotice.classList.add("hidden");
-    btnPlayPause.innerHTML = ICON_PAUSE_SVG;
+    syncPlayPauseButtonUi(false);
+    updateMediaSessionHandlers();
     startSubtitleTicker();
     evaluateSubtitlesNow(true);
     if (!nfHud.classList.contains("hud-hidden")) {
@@ -3727,7 +3770,7 @@
   }
 
   videoEl.addEventListener("pause", () => {
-    btnPlayPause.innerHTML = ICON_PLAY_SVG;
+    syncPlayPauseButtonUi(true);
     stopSubtitleTicker();
     stopSpeech();
     saveWatchProgress(realCurrentTime(), realDuration());
@@ -3736,7 +3779,8 @@
   });
 
   videoEl.addEventListener("play", () => {
-    btnPlayPause.innerHTML = ICON_PAUSE_SVG;
+    syncPlayPauseButtonUi(false);
+    updateMediaSessionHandlers();
     startSubtitleTicker();
     trackerScrobble("start", realCurrentTime(), realDuration()).catch(() => {});
   });
@@ -5418,6 +5462,7 @@
     if (activeSeg && btnSkipSeg) {
       if (btnSkipSeg.dataset.segId !== activeSeg.id || btnSkipSeg.classList.contains("hidden")) {
         btnSkipSeg.textContent = `${activeSeg.label} ⏭`;
+        btnSkipSeg.setAttribute("aria-label", activeSeg.label);
         btnSkipSeg.dataset.segId = activeSeg.id;
         btnSkipSeg.dataset.segEnd = String(activeSeg.end);
         btnSkipSeg.classList.remove("hidden");
@@ -5493,17 +5538,23 @@
       }
     }, 1000);
   }
-  btnSkipSeg?.addEventListener("click", () => {
+  btnSkipSeg?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
     const id = btnSkipSeg.dataset.segId;
     const target = parseFloat(btnSkipSeg.dataset.segEnd || "0");
     if (id) webDismissedSkipIds.add(id);
     btnSkipSeg.classList.add("hidden");
+    stopSpeech();
+    resumeSpeakGateUntil = Date.now() + 350;
+    parkVoiceOverFocusOffscreen();
     if (Number.isFinite(target) && target > 0) {
-      if (typeof seekToRealTime === "function") seekToRealTime(target);
-      else videoEl.currentTime = target;
+      seekToRealSeconds(target);
     }
   });
-  document.getElementById("btn-play-next-now")?.addEventListener("click", () => {
+  document.getElementById("btn-play-next-now")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    stopSpeech();
     cancelWebNextEpCountdown();
     nextEpCard?.classList.remove("is-ended");
     nextEpCard?.classList.add("hidden");
@@ -5535,20 +5586,26 @@
     nuvioPushProgress(entry).catch(() => {});
   }
 
-  document.getElementById("btn-next-ep-home")?.addEventListener("click", () => {
+  document.getElementById("btn-next-ep-home")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    stopSpeech();
     queueNextEpisodeWebIfAvailable();
     returnToHomeWeb();
   });
-  document.getElementById("btn-watch-credits")?.addEventListener("click", () => {
+  document.getElementById("btn-watch-credits")?.addEventListener("click", (e) => {
+    e.stopPropagation();
     cancelWebNextEpCountdown();
     webEndDismissed = true;
     nextEpCard?.classList.add("hidden");
+    parkVoiceOverFocusOffscreen();
   });
-  document.getElementById("btn-end-credits")?.addEventListener("click", () => {
+  document.getElementById("btn-end-credits")?.addEventListener("click", (e) => {
+    e.stopPropagation();
     webEndDismissed = true;
     endSugOverlay?.classList.add("hidden");
+    parkVoiceOverFocusOffscreen();
   });
-  document.getElementById("btn-end-close")?.addEventListener("click", () => returnToHomeWeb());
+  document.getElementById("btn-end-close")?.addEventListener("click", (e) => { e.stopPropagation(); stopSpeech(); returnToHomeWeb(); });
   document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
   document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
   videoEl.addEventListener("ended", () => {

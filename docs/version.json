@@ -1,8 +1,8 @@
 {
-  "version": "3.34.0",
-  "build": 83,
+  "version": "3.34.1",
+  "build": 84,
   "releaseDate": "2026-12-25",
-  "notes": "v3.34.0 / serveur Cloud v3.7.0 : Synchro audio/vidéo parfaite sur MKV (-noaccurate_seek, suppression +genpts, -muxdelay 0, aresample=async=1), file temporelle VoiceOver anti-coupure en aria-live=\"assertive\" (ne perd jamais le fil et laisse finir chaque phrase) et bouton Plein écran natif Apple (AVPlayerViewController + <track kind=\"captions\"> sans aucun cadre blanc VoiceOver).",
+  "notes": "v3.34.1 : Suppression du double-tap aléatoire -10s/+10s en mode VoiceOver (boutons dédiés -10s / Pause / +10s toujours accessibles + MediaSession pour le double-tap à 2 doigts Magic Tap) et correction complète du bouton Passer l'intro/récap/outro (vrai seekToRealSeconds + stopSpeech + focus propre sans bug VoiceOver).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
