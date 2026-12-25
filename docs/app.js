@@ -97,7 +97,8 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.46.0";
+  const APP_VERSION = "3.47.0";
+  const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
   let pendingUpdateVersion = null;
@@ -242,7 +243,8 @@
         voMigratedV337: false,
         rate: 1.0,
         subSize: "large",
-        subBgOpacity: 0
+        subBgOpacity: 0,
+        screensaverDelaySeconds: 300
       },
       loadJSON(STORAGE.settings, {})
     ),
@@ -1058,6 +1060,101 @@
     return block;
   }
 
+  function shouldExcludeHomeCatalogWeb(title, id = "") {
+    const blob = `${title || ""} ${id || ""}`.toLowerCase();
+    const banned = [
+      "coréen", "coreen", "korean", "k-drama", "kdrama", "vf cor", "vostfr cor",
+      "bollywood", "hindi", "indien", "indian", "turc", "turkish",
+      "chinois", "chinese", "c-drama", "cdrama", "thaï", "thai",
+      "arabe", "arabic", "russe", "russian", "polonais", "polish",
+      "allemand", "german", "italien", "italian", "espagnol", "spanish",
+      "latino", "portugais", "brazil", "brésil", "bresil",
+      "adult", "xxx", "18+", "erotic", "hentai",
+      "calendar", "last videos", "watchlist", "cinemeta search", "tmdb.search", "tmdb.year", "tmdb.language"
+    ];
+    return banned.some(b => blob.includes(b));
+  }
+
+  async function fetchBuiltInWebHomeRows(tmdbKey, maxItems = 20) {
+    const key = (tmdbKey || "").trim();
+    const interleave = (a, b, limit) => {
+      const out = [];
+      const seen = new Set();
+      const n = Math.max(a.length, b.length);
+      for (let i = 0; i < n; i++) {
+        if (i < a.length) { const k = `${a[i].type}:${a[i].id}`; if (!seen.has(k)) { seen.add(k); out.push(a[i]); } }
+        if (i < b.length) { const k = `${b[i].type}:${b[i].id}`; if (!seen.has(k)) { seen.add(k); out.push(b[i]); } }
+        if (out.length >= limit) break;
+      }
+      return out;
+    };
+
+    if (key) {
+      const k = encodeURIComponent(key);
+      const specs = [
+        { title: "Tendances Films", mUrl: `https://api.themoviedb.org/3/trending/movie/week?api_key=${k}&language=fr-FR` },
+        { title: "Tendances Séries", tUrl: `https://api.themoviedb.org/3/trending/tv/week?api_key=${k}&language=fr-FR` },
+        { title: "Netflix — Films", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
+        { title: "Netflix — Séries", tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
+        { title: "Prime Video", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
+        { title: "Disney+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
+        { title: "Apple TV+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
+        { title: "Max (HBO)", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
+        { title: "Canal+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
+        { title: "Paramount+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
+        { title: "Action & Aventure", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=28&sort_by=popularity.desc` },
+        { title: "Comédie", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
+        { title: "Science-Fiction & Fantastique", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=878&sort_by=popularity.desc` },
+        { title: "Thriller & Policier", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=53&sort_by=popularity.desc` },
+        { title: "Horreur", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=27&sort_by=popularity.desc` },
+        { title: "Drame", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
+        { title: "Animation & Animes", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
+        { title: "Documentaires", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` }
+      ];
+      const res = await Promise.allSettled(specs.map(async (sp) => {
+        const [mRes, tRes] = await Promise.allSettled([
+          sp.mUrl ? fetchJson(sp.mUrl).then(d => (d.results || []).map(x => tmdbResultToMeta(x, "movie", ""))) : Promise.resolve([]),
+          sp.tUrl ? fetchJson(sp.tUrl).then(d => (d.results || []).map(x => tmdbResultToMeta(x, "series", ""))) : Promise.resolve([])
+        ]);
+        const m = mRes.status === "fulfilled" ? mRes.value : [];
+        const t = tRes.status === "fulfilled" ? tRes.value : [];
+        const items = (m.length && t.length) ? interleave(t, m, maxItems) : (m.length ? m.slice(0, maxItems) : t.slice(0, maxItems));
+        return { title: sp.title, metas: items };
+      }));
+      return res.filter(r => r.status === "fulfilled" && r.value.metas.length).map(r => r.value);
+    }
+
+    const pubSpecs = [
+      { title: "Tendances Films", urlA: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending.json`, typeA: "movie" },
+      { title: "Tendances Séries", urlA: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending.json`, typeA: "series" },
+      { title: "Netflix — Films", urlA: `${STREAMING_CATALOGS_BASE}/catalog/movie/nfx.json`, typeA: "movie" },
+      { title: "Netflix — Séries", urlA: `${STREAMING_CATALOGS_BASE}/catalog/series/nfx.json`, typeA: "series" },
+      { title: "Prime Video", urlA: `${STREAMING_CATALOGS_BASE}/catalog/movie/amp.json`, typeA: "movie", urlB: `${STREAMING_CATALOGS_BASE}/catalog/series/amp.json`, typeB: "series" },
+      { title: "Disney+", urlA: `${STREAMING_CATALOGS_BASE}/catalog/movie/dnp.json`, typeA: "movie", urlB: `${STREAMING_CATALOGS_BASE}/catalog/series/dnp.json`, typeB: "series" },
+      { title: "Apple TV+", urlA: `${STREAMING_CATALOGS_BASE}/catalog/series/atp.json`, typeA: "series", urlB: `${STREAMING_CATALOGS_BASE}/catalog/movie/atp.json`, typeB: "movie" },
+      { title: "Max (HBO)", urlA: `${STREAMING_CATALOGS_BASE}/catalog/series/hbm.json`, typeA: "series", urlB: `${STREAMING_CATALOGS_BASE}/catalog/movie/hbm.json`, typeB: "movie" },
+      { title: "Action & Aventure", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json", typeA: "movie" },
+      { title: "Comédie", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json", typeA: "movie" },
+      { title: "Science-Fiction & Fantastique", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json", typeA: "movie" },
+      { title: "Thriller & Policier", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json", typeA: "movie" },
+      { title: "Horreur", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json", typeA: "movie" },
+      { title: "Drame", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json", typeA: "movie" },
+      { title: "Animation & Animes", urlA: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json", typeA: "series", urlB: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json", typeB: "movie" },
+      { title: "Documentaires", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Documentary.json", typeA: "movie" }
+    ];
+    const res = await Promise.allSettled(pubSpecs.map(async (sp) => {
+      const [aRes, bRes] = await Promise.allSettled([
+        fetchJson(sp.urlA).then(d => (d.metas || []).map(m => Object.assign({ type: sp.typeA }, m))),
+        sp.urlB ? fetchJson(sp.urlB).then(d => (d.metas || []).map(m => Object.assign({ type: sp.typeB }, m))) : Promise.resolve([])
+      ]);
+      const a = aRes.status === "fulfilled" ? aRes.value : [];
+      const b = bRes.status === "fulfilled" ? bRes.value : [];
+      const items = (a.length && b.length) ? interleave(a, b, maxItems) : (a.concat(b)).slice(0, maxItems);
+      return { title: sp.title, metas: items };
+    }));
+    return res.filter(r => r.status === "fulfilled" && r.value.metas.length).map(r => r.value);
+  }
+
   async function loadHome() {
     const p = activeProfile();
     if (!p) return showProfileScreen(false);
@@ -1091,30 +1188,45 @@
       state.manifest = manifest;
       const cats = (manifest.catalogs || [])
         .filter(c => (c.type === "movie" || c.type === "series" || c.type === "anime") &&
-          !(c.extra || []).some(e => e.isRequired))
-        .slice(0, 16);
+          !(c.extra || []).some(e => e.isRequired) &&
+          !shouldExcludeHomeCatalogWeb(translateCatalogTitle(c.name || c.id, c.type), c.id))
+        .slice(0, 10);
 
-      // Chargement parallèle des catalogues (5x plus rapide)
-      const results = await Promise.allSettled(
-        cats.map(cat => fetchJson(`${base}/catalog/${cat.type}/${encodeURIComponent(cat.id)}.json`).then(data => ({ cat, metas: (data.metas || []).slice(0, 20) })))
-      );
+      // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres
+      const [builtInRows, addonResults] = await Promise.all([
+        fetchBuiltInWebHomeRows(p.tmdbKey, 20),
+        Promise.allSettled(
+          cats.map(cat => fetchJson(`${base}/catalog/${cat.type}/${encodeURIComponent(cat.id)}.json`).then(data => ({
+            title: translateCatalogTitle(cat.name || cat.id, cat.type),
+            id: cat.id,
+            metas: (data.metas || []).slice(0, 20)
+          })))
+        )
+      ]);
 
       rowsEl.innerHTML = "";
       const cwRow = renderContinueWatchingRow();
       if (cwRow) rowsEl.appendChild(cwRow);
 
       const poolMap = new Map();
-      for (const res of results) {
-        if (res.status !== "fulfilled" || !res.value.metas.length) continue;
-        const { cat, metas } = res.value;
-        const visibleMetas = metas.filter(m => !isDislikedItem(m));
+      const seenTitles = new Set();
+      const allRows = [
+        ...builtInRows,
+        ...addonResults
+          .filter(r => r.status === "fulfilled" && r.value.metas.length && !shouldExcludeHomeCatalogWeb(r.value.title, r.value.id))
+          .map(r => r.value)
+      ];
+      for (const rowObj of allRows) {
+        const normTitle = String(rowObj.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "").trim();
+        if (!normTitle || seenTitles.has(normTitle)) continue;
+        const visibleMetas = (rowObj.metas || []).filter(m => !isDislikedItem(m));
+        if (!visibleMetas.length) continue;
+        seenTitles.add(normTitle);
         for (const m of visibleMetas) {
           const k = `${m.type}:${m.id}`;
           if (!poolMap.has(k)) poolMap.set(k, m);
         }
-        if (visibleMetas.length) {
-          rowsEl.appendChild(createRowElement(translateCatalogTitle(cat.name || cat.id, cat.type), visibleMetas));
-        }
+        rowsEl.appendChild(createRowElement(rowObj.title, visibleMetas));
       }
       state.allCatalogItems = Array.from(poolMap.values());
       refreshWebRecommendedRow();
@@ -5890,10 +6002,12 @@
   const avTtsRate = document.getElementById("av-tts-rate");
   const setSubSize = document.getElementById("set-sub-size");
   const setSubBgOpacity = document.getElementById("set-sub-bg-opacity");
+  const setScreensaverDelay = document.getElementById("set-screensaver-delay");
   const remuxStatus = document.getElementById("remux-status");
 
   setIntro.checked = state.settings.playIntro;
   setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
+  if (setScreensaverDelay) setScreensaverDelay.value = String(state.settings.screensaverDelaySeconds ?? 300);
   setAutoPlay.checked = state.settings.autoPlayFirst;
   if (setAutoNextEp) setAutoNextEp.checked = !!state.settings.autoPlayNextEpisode;
   if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
@@ -5910,6 +6024,8 @@
 
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });
+  if (setScreensaverDelay) setScreensaverDelay.addEventListener("change", () => { state.settings.screensaverDelaySeconds = Number(setScreensaverDelay.value); saveState(); resetWebActivity(); });
+  document.getElementById("btn-launch-screensaver")?.addEventListener("click", () => openWebScreensaver());
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   if (setAutoNextEp) setAutoNextEp.addEventListener("change", () => { state.settings.autoPlayNextEpisode = setAutoNextEp.checked; saveState(); });
 
@@ -7593,8 +7709,9 @@
     webScreensaverTimer = setInterval(() => { idx = (idx + 1) % pool.length; renderSlide(); }, 10000);
   }
   setInterval(() => {
-    if (!webScreensaverEl && !isProfileTvMode() && playerOverlay.classList.contains("hidden") && !document.getElementById("app-shell")?.classList.contains("hidden")) {
-      if (Date.now() - lastWebActivity >= 120000) openWebScreensaver();
+    const delaySec = Number(state.settings.screensaverDelaySeconds ?? 300);
+    if (delaySec > 0 && !webScreensaverEl && !isProfileTvMode() && playerOverlay.classList.contains("hidden") && !document.getElementById("app-shell")?.classList.contains("hidden")) {
+      if (Date.now() - lastWebActivity >= delaySec * 1000) openWebScreensaver();
     }
   }, 15000);
 

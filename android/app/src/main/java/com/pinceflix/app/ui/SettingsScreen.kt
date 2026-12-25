@@ -333,6 +333,43 @@ private fun CategoryDetailContent(
                         onCheckedChange = { appState.playIntroOnLaunch = it; appState.saveSettings() }
                     )
                 }
+
+                SettingsCard("Écran de veille cinéma") {
+                    Text(
+                        if (appState.screensaverDelaySeconds <= 0) "Écran de veille désactivé."
+                        else "Se lance après ${appState.screensaverDelaySeconds / 60} min d'inactivité (affiche HD + logo officiel).",
+                        color = Color.White.copy(alpha = 0.74f),
+                        fontSize = 12.sp
+                    )
+                    val delayChoices = listOf(
+                        0 to "Désactivé",
+                        120 to "2 min",
+                        300 to "5 min",
+                        600 to "10 min",
+                        900 to "15 min",
+                        1800 to "30 min"
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(delayChoices) { (secs, lbl) ->
+                            PinceflixFocusPill(
+                                text = lbl,
+                                selected = appState.screensaverDelaySeconds == secs,
+                                onClick = {
+                                    appState.screensaverDelaySeconds = secs
+                                    appState.saveSettings()
+                                },
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 8.dp
+                            )
+                        }
+                    }
+                    PinceflixFocusButton(
+                        text = "Lancer l'écran de veille maintenant",
+                        icon = Icons.Default.Slideshow,
+                        onClick = { appState.showScreensaverNow = true }
+                    )
+                }
             }
 
             AndroidSettingsCat.ACCOUNTS -> {

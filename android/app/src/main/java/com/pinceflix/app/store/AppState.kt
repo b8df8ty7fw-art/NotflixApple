@@ -82,7 +82,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var neuralTtsRate by mutableFloatStateOf(1.0f)
     var subtitleFontScale by mutableFloatStateOf(1.15f)
     var subtitleBgOpacity by mutableFloatStateOf(0.0f)
-    var screensaverDelaySeconds by mutableIntStateOf(120)
+    var screensaverDelaySeconds by mutableIntStateOf(300)
     var showScreensaverNow by mutableStateOf(false)
     var lastUserActivityMs by mutableStateOf(System.currentTimeMillis())
     var watchedEpisodeKeys by mutableStateOf<Set<String>>(emptySet())
@@ -283,7 +283,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         neuralTtsRate = prefs.getFloat("neural_tts_rate", 1.0f).coerceIn(0.75f, 1.50f)
         subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
         subtitleBgOpacity = prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f)
-        screensaverDelaySeconds = prefs.getInt("screensaver_delay_sec", 120)
+        screensaverDelaySeconds = prefs.getInt("screensaver_delay_sec", 300)
         globalTmdbApiKey = prefs.getString("global_tmdb", "") ?: ""
         traktClientId = prefs.getString("trakt_cid", "") ?: ""
         traktClientSecret = prefs.getString("trakt_csec", "") ?: ""
@@ -1037,23 +1037,40 @@ class AppState(application: Application) : AndroidViewModel(application) {
             }
             manifest = loaded
             val base = StremioClient.baseURL(prof.manifestURL)
-            val maxRows = if (isTV) 10 else 16
-            val maxItems = if (isTV) 15 else 22
-            val visibleCats = loaded.catalogs.filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }.take(maxRows)
-            val rows = coroutineScope {
-                visibleCats.mapIndexed { idx, cat ->
-                    async {
-                        val metas = StremioClient.fetchCatalog(base, cat.type, cat.id).take(maxItems)
-                        if (metas.isNotEmpty()) idx to HomeRow(cat.uniqueKey, StremioClient.translateCatalogTitle(cat.name, cat.type), cat.type, metas)
-                        else null
-                    }
-                }.awaitAll().filterNotNull().sortedBy { it.first }.map { it.second }
+            val maxAddonRows = if (isTV) 8 else 10
+            val maxItems = if (isTV) 16 else 22
+            val visibleCats = loaded.catalogs
+                .filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }
+                .filterNot { StremioClient.shouldExcludeHomeCatalog(StremioClient.translateCatalogTitle(it.name, it.type), it.id) }
+                .take(maxAddonRows)
+            val (builtInRows, addonRows) = coroutineScope {
+                val builtInDeferred = async { StremioClient.fetchBuiltInHomeRows(effectiveTmdbApiKey, maxItems) }
+                val addonDeferred = async {
+                    visibleCats.mapIndexed { idx, cat ->
+                        async {
+                            val title = StremioClient.translateCatalogTitle(cat.name, cat.type)
+                            if (StremioClient.shouldExcludeHomeCatalog(title, cat.id)) return@async null
+                            val metas = StremioClient.fetchCatalog(base, cat.type, cat.id).take(maxItems)
+                            if (metas.isNotEmpty()) idx to HomeRow(cat.uniqueKey, title, cat.type, metas)
+                            else null
+                        }
+                    }.awaitAll().filterNotNull().sortedBy { it.first }.map { it.second }
+                }
+                builtInDeferred.await() to addonDeferred.await()
             }
-            homeRows = rows
+            val seenTitles = mutableSetOf<String>()
+            val merged = mutableListOf<HomeRow>()
+            for (r in builtInRows + addonRows) {
+                val norm = r.title.lowercase().replace(Regex("[^a-z0-9]+"), "").trim()
+                if (norm.isNotEmpty() && seenTitles.add(norm)) {
+                    merged.add(r)
+                }
+            }
+            homeRows = merged
             val slides = StremioClient.fetchHeroReleases(effectiveTmdbApiKey)
             heroSlides = if (slides.size >= 4) slides else {
                 val seen = slides.map { it.item.uniqueKey }.toMutableSet()
-                val extra = rows.flatMap { it.items }.filter { seen.add(it.uniqueKey) }.take(8 - slides.size)
+                val extra = merged.flatMap { it.items }.filter { seen.add(it.uniqueKey) }.take(8 - slides.size)
                     .map { HeroSlide(it, if (it.type == "series") "Série à la une" else "Film à la une") }
                 slides + extra
             }

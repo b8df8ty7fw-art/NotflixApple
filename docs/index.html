@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.46.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.46.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.46.0" />
-  <link rel="stylesheet" href="styles.css?v=3.46.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.47.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.47.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.47.0" />
+  <link rel="stylesheet" href="styles.css?v=3.47.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.46.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.47.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -38,7 +38,6 @@
       <img class="intro-banner-img" src="pinceflix-logo.jpg?v=2.6.0" alt="Pinceflix" />
       <img class="intro-claw-zoom-img" src="pince-claw.png?v=2.6.0" alt="" aria-hidden="true" />
     </div>
-    <button id="btn-skip-intro" class="btn-ghost intro-skip" type="button">Passer</button>
   </div>
 
   <!-- ÉCRAN DE SÉLECTION DE PROFIL ("Qui est-ce ?") -->
@@ -176,7 +175,7 @@
             <div class="settings-summary-card">
               <div class="settings-summary-top">
                 <strong id="settings-profile-info">Pinceflix</strong>
-                <span class="settings-ver-badge">v3.46.0</span>
+                <span class="settings-ver-badge">v3.47.0</span>
               </div>
               <div class="settings-pills-row">
                 <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -238,6 +237,17 @@
               <option value="tudum">Tu-dum Cinéma</option>
               <option value="mute">Muet</option>
             </select>
+
+            <label class="field-label" for="set-screensaver-delay">Écran de veille cinéma (inactivité)</label>
+            <select id="set-screensaver-delay" class="input">
+              <option value="0">Désactivé</option>
+              <option value="120">2 minutes</option>
+              <option value="300">5 minutes (recommandé)</option>
+              <option value="600">10 minutes</option>
+              <option value="900">15 minutes</option>
+              <option value="1800">30 minutes</option>
+            </select>
+            <button id="btn-launch-screensaver" class="btn-secondary" type="button">Lancer l'écran de veille maintenant</button>
           </div>
         </div>
 
@@ -435,7 +445,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.46.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.47.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -725,6 +735,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.46.0"></script>
+  <script src="app.js?v=3.47.0"></script>
 </body>
 </html>

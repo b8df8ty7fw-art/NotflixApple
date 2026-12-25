@@ -100,7 +100,7 @@ final class AppState: ObservableObject {
     @Published var neuralTtsRate: Float = 1.0
     @Published var subtitleFontScale: Double = 1.15
     @Published var subtitleBackgroundOpacity: Double = 0.0
-    @Published var screensaverDelaySeconds: Int = 120
+    @Published var screensaverDelaySeconds: Int = 300
     @Published var showScreensaverNow: Bool = false
     @Published var isVideoPlayerActive: Bool = false
 
@@ -729,7 +729,7 @@ final class AppState: ObservableObject {
         if UserDefaults.standard.object(forKey: screensaverDelayKey) != nil {
             screensaverDelaySeconds = UserDefaults.standard.integer(forKey: screensaverDelayKey)
         } else {
-            screensaverDelaySeconds = 120
+            screensaverDelaySeconds = 300
         }
         if UserDefaults.standard.object(forKey: audioDelayKey) != nil {
             audioDelayMs = UserDefaults.standard.integer(forKey: audioDelayKey)
@@ -2690,16 +2690,19 @@ final class AppState: ObservableObject {
             let base = StremioClient.shared.baseURL(from: profile.manifestURL)
             let visibleCatalogs = Array((loadedManifest.catalogs ?? [])
                 .filter { $0.isHomeVisible && ($0.type == "movie" || $0.type == "series" || $0.type == "anime") }
-                .prefix(18))
+                .filter { !StremioClient.shouldExcludeHomeCatalog(title: StremioClient.translateCatalogTitle($0.displayName, type: $0.type), id: $0.id) }
+                .prefix(10))
 
-            // Chargement parallèle des catalogues (5x plus rapide) en conservant l'ordre exact
-            let indexedRows: [(Int, HomeRow)] = await withTaskGroup(of: (Int, HomeRow?).self) { group in
+            // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres
+            async let builtInRowsTask = StremioClient.shared.fetchBuiltInHomeRows(apiKey: effectiveTmdbApiKey, maxItems: 22)
+            let indexedAddonRows: [(Int, HomeRow)] = await withTaskGroup(of: (Int, HomeRow?).self) { group in
                 for (index, cat) in visibleCatalogs.enumerated() {
                     group.addTask {
+                        let frTitle = StremioClient.translateCatalogTitle(cat.displayName, type: cat.type)
+                        guard !StremioClient.shouldExcludeHomeCatalog(title: frTitle, id: cat.id) else { return (index, nil) }
                         if let metas = try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id),
                            !metas.isEmpty {
-                            let frTitle = StremioClient.translateCatalogTitle(cat.displayName, type: cat.type)
-                            let row = HomeRow(id: cat.uniqueKey, title: frTitle, type: cat.type, items: Array(metas.prefix(25)))
+                            let row = HomeRow(id: cat.uniqueKey, title: frTitle, type: cat.type, items: Array(metas.prefix(22)))
                             return (index, row)
                         }
                         return (index, nil)
@@ -2711,9 +2714,17 @@ final class AppState: ObservableObject {
                 }
                 return collected.sorted { $0.0 < $1.0 }
             }
-
+            let builtInRows = await builtInRowsTask
             guard gen == refreshHomeGeneration else { return }
-            let rows = indexedRows.map(\.1)
+
+            var seenTitles = Set<String>()
+            var rows: [HomeRow] = []
+            for r in builtInRows + indexedAddonRows.map(\.1) {
+                let norm = r.title.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+                if !norm.isEmpty && seenTitles.insert(norm).inserted {
+                    rows.append(r)
+                }
+            }
             self.homeRows = rows
 
             // Carrousel Hero évolutif : dernières sorties cinéma & plateformes streaming (TMDB) + fallback catalogues récents

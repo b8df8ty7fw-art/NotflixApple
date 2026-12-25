@@ -671,12 +671,14 @@ struct SettingsView: View {
             }
         }
 
-        Section("Écran de veille cinéma (style Netflix)") {
+        Section("Écran de veille cinéma") {
             Picker("Déclenchement après inactivité", selection: $appState.screensaverDelaySeconds) {
-                Text("1 minute").tag(60)
-                Text("2 minutes (recommandé)").tag(120)
-                Text("5 minutes").tag(300)
                 Text("Désactivé").tag(0)
+                Text("2 minutes").tag(120)
+                Text("5 minutes (recommandé)").tag(300)
+                Text("10 minutes").tag(600)
+                Text("15 minutes").tag(900)
+                Text("30 minutes").tag(1800)
             }
             .onChange(of: appState.screensaverDelaySeconds) { _, _ in
                 appState.saveAccessibilitySettings()

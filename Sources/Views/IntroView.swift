@@ -130,16 +130,6 @@ struct IntroView: View {
                     .opacity(clawOpacity)
                     .accessibilityHidden(true)
             }
-
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    Button("Passer") { completeIntro() }
-                        .foregroundStyle(.secondary)
-                        .padding(24)
-                }
-            }
         }
         .task {
             // Audio préparé hors thread UI avec catégorie .ambient (ne déclenche JAMAIS de bascule HDR/HDMI moviePlayback au lancement !)

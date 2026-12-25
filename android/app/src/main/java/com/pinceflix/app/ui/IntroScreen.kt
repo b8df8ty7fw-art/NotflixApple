@@ -105,14 +105,5 @@ fun IntroScreen(appState: AppState, onFinish: () -> Unit) {
                 .scale(clawScale)
                 .alpha(clawAlpha)
         )
-
-        TextButton(
-            onClick = finishNow,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(24.dp)
-        ) {
-            Text("Passer", color = Color.White.copy(alpha = 0.7f))
-        }
     }
 }
