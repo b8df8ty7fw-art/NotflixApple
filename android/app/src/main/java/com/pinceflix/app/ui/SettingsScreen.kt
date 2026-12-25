@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pinceflix.app.BuildConfig
 import com.pinceflix.app.data.*
 import com.pinceflix.app.store.AppState
 import kotlinx.coroutines.launch
@@ -545,7 +546,7 @@ private fun CategoryDetailContent(
 
             AndroidSettingsCat.GUIDE -> {
                 SettingsCard("Mises à jour de Pinceflix Android") {
-                    Text(appState.updateStatus.ifBlank { "Version installée : v3.28.0" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    Text(appState.updateStatus.ifBlank { "Version installée : v${BuildConfig.VERSION_NAME}" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusButton(text = "Vérifier les mises à jour", primary = true, enabled = !appState.isCheckingUpdate, onClick = { appState.checkForUpdate() })
                         appState.updateDownloadUrl?.let { dl ->

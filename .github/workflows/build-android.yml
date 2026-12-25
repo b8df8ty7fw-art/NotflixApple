@@ -29,10 +29,15 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Generate Release Signing Keystore
+      - name: Restore Permanent Release Signing Keystore
         working-directory: android/app
+        env:
+          KEYSTORE_B64: ${{ secrets.PINCEFLIX_KEYSTORE_B64 }}
         run: |
-          if [ ! -f pinceflix-release.jks ]; then
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > pinceflix-release.jks
+            echo "Permanent keystore restored ($(stat -c%s pinceflix-release.jks) bytes)"
+          elif [ ! -f pinceflix-release.jks ]; then
             keytool -genkeypair -v \
               -keystore pinceflix-release.jks \
               -alias pinceflix \

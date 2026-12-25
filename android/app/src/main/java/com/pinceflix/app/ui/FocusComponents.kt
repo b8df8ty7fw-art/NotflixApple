@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,7 +61,9 @@ fun PinceflixFocusPill(
     onFocused: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    var isFocused by remember { mutableStateOf(false) }
+    val interactionFocused by interactionSource.collectIsFocusedAsState()
+    var rawFocused by remember { mutableStateOf(false) }
+    val isFocused = rawFocused || interactionFocused
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.08f else 1.0f,
         animationSpec = tween(durationMillis = 85),
@@ -95,8 +98,8 @@ fun PinceflixFocusPill(
             .border(borderStroke, shape)
             .onFocusChanged {
                 val f = it.isFocused || it.hasFocus
-                if (f && !isFocused) onFocused?.invoke()
-                isFocused = f
+                if (f && !rawFocused) onFocused?.invoke()
+                rawFocused = f
             }
             .combinedClickable(
                 enabled = enabled,
@@ -179,7 +182,9 @@ fun PinceflixFocusIconButton(
     onFocused: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    var isFocused by remember { mutableStateOf(false) }
+    val interactionFocused by interactionSource.collectIsFocusedAsState()
+    var rawFocused by remember { mutableStateOf(false) }
+    val isFocused = rawFocused || interactionFocused
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.14f else 1.0f,
         animationSpec = tween(durationMillis = 85),
@@ -208,8 +213,8 @@ fun PinceflixFocusIconButton(
             )
             .onFocusChanged {
                 val f = it.isFocused || it.hasFocus
-                if (f && !isFocused) onFocused?.invoke()
-                isFocused = f
+                if (f && !rawFocused) onFocused?.invoke()
+                rawFocused = f
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -245,7 +250,9 @@ fun PinceflixFocusRow(
     content: @Composable RowScope.(isFocused: Boolean) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    var isFocused by remember { mutableStateOf(false) }
+    val interactionFocused by interactionSource.collectIsFocusedAsState()
+    var rawFocused by remember { mutableStateOf(false) }
+    val isFocused = rawFocused || interactionFocused
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.03f else 1.0f,
         animationSpec = tween(durationMillis = 85),
@@ -271,8 +278,8 @@ fun PinceflixFocusRow(
             )
             .onFocusChanged {
                 val f = it.isFocused || it.hasFocus
-                if (f && !isFocused) onFocused?.invoke()
-                isFocused = f
+                if (f && !rawFocused) onFocused?.invoke()
+                rawFocused = f
             }
             .combinedClickable(
                 interactionSource = interactionSource,

@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -260,7 +261,9 @@ private fun MainShell(appState: AppState) {
 private fun ProfileTopRightAvatar(appState: AppState) {
     val prof = appState.activeProfile
     val interactionSource = remember { MutableInteractionSource() }
-    var isFocused by remember { mutableStateOf(false) }
+    val interactionFocused by interactionSource.collectIsFocusedAsState()
+    var rawFocused by remember { mutableStateOf(false) }
+    val isFocused = rawFocused || interactionFocused
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.08f else 1.0f,
         animationSpec = tween(durationMillis = 85),
@@ -280,7 +283,7 @@ private fun ProfileTopRightAvatar(appState: AppState) {
                 color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f),
                 shape = RoundedCornerShape(999.dp)
             )
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .onFocusChanged { rawFocused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
