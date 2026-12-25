@@ -58,6 +58,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var watchHistory by mutableStateOf<List<WatchProgress>>(emptyList())
     var contentRatings by mutableStateOf<Map<String, RatedContentEntry>>(emptyMap())
     var recommendedForYou by mutableStateOf<List<MetaPreview>>(emptyList())
+    var recommendedMoviesForYou by mutableStateOf<List<MetaPreview>>(emptyList())
+    var recommendedSeriesForYou by mutableStateOf<List<MetaPreview>>(emptyList())
 
     // Navigation & overlays
     var showIntroNow by mutableStateOf(true)
@@ -158,6 +160,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
             homeRows = emptyList()
             heroSlides = emptyList()
             recommendedForYou = emptyList()
+        recommendedMoviesForYou = emptyList()
+        recommendedSeriesForYou = emptyList()
             tvChannels = emptyList()
             tvCategories = emptyList()
             tvSelectedCategory = "__all__"
@@ -350,6 +354,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
         traktUsername = trackers.loadTraktUsername(profileId)
         simklUsername = trackers.loadSimklUsername(profileId)
         recommendedForYou = emptyList()
+        recommendedMoviesForYou = emptyList()
+        recommendedSeriesForYou = emptyList()
         val profObj = profiles.firstOrNull { it.id == profileId }
         loadTvScopedData(profObj)
     }
@@ -539,18 +545,43 @@ class AppState(application: Application) : AndroidViewModel(application) {
     suspend fun refreshRecommendations() {
         val key = effectiveTmdbApiKey
         val liked = contentRatings.values.filter { it.rating == ContentRating.LIKED }.sortedByDescending { it.updatedAtMs }
-        val seeds = if (liked.isNotEmpty()) {
-            liked.take(3).map { MetaPreview(it.itemId, it.type, it.name, genres = it.genres) }
-        } else {
-            (favorites.take(2) + watchHistory.take(2).map { it.item }).take(3)
+        fun seedsFor(isMovie: Boolean): List<MetaPreview> {
+            val out = mutableListOf<MetaPreview>()
+            val seen = mutableSetOf<String>()
+            fun addIfMatch(m: MetaPreview) {
+                val match = if (isMovie) m.type == "movie" else (m.type == "series" || m.type == "anime")
+                if (match && seen.add(m.uniqueKey)) out.add(m)
+            }
+            liked.forEach { addIfMatch(MetaPreview(it.itemId, it.type, it.name, genres = it.genres)) }
+            watchHistory.forEach { addIfMatch(it.item) }
+            favorites.forEach { addIfMatch(it) }
+            return out.take(3)
         }
-        val tmdbRecs = coroutineScope {
-            seeds.map { s -> async { StremioClient.fetchRecommendations(s, key) } }.awaitAll().flatten()
+        val movieSeeds = seedsFor(isMovie = true)
+        val seriesSeeds = seedsFor(isMovie = false)
+        val (tmdbMovieRecs, tmdbSeriesRecs) = coroutineScope {
+            val mDef = async { movieSeeds.map { s -> async { StremioClient.fetchRecommendations(s, key) } }.awaitAll().flatten() }
+            val sDef = async { seriesSeeds.map { s -> async { StremioClient.fetchRecommendations(s, key) } }.awaitAll().flatten() }
+            mDef.await() to sDef.await()
         }
         val excluded = (contentRatings.keys + watchHistory.map { it.item.uniqueKey }).toSet()
-        val combined = tmdbRecs + homeRows.flatMap { it.items }
-        val ranked = rankByUserTaste(combined, excluded)
-        if (ranked.isNotEmpty()) recommendedForYou = ranked.take(18)
+        val allHome = homeRows.flatMap { it.items }
+        val moviePool = tmdbMovieRecs.filter { it.type == "movie" } + allHome.filter { it.type == "movie" }
+        val seriesPool = tmdbSeriesRecs.filter { it.type != "movie" } + allHome.filter { it.type != "movie" }
+
+        val rankedMovies = rankByUserTaste(moviePool, excluded).take(18)
+        val rankedSeries = rankByUserTaste(seriesPool, excluded).take(18)
+        if (rankedMovies.isNotEmpty()) recommendedMoviesForYou = rankedMovies
+        if (rankedSeries.isNotEmpty()) recommendedSeriesForYou = rankedSeries
+
+        val blended = mutableListOf<MetaPreview>()
+        val n = maxOf(rankedMovies.size, rankedSeries.size)
+        for (i in 0 until n) {
+            if (i < rankedMovies.size) blended.add(rankedMovies[i])
+            if (i < rankedSeries.size) blended.add(rankedSeries[i])
+            if (blended.size >= 18) break
+        }
+        if (blended.isNotEmpty()) recommendedForYou = blended
     }
 
     private fun normalizeTitle(raw: String): String =
@@ -1096,6 +1127,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
         homeRows = emptyList()
         heroSlides = emptyList()
         recommendedForYou = emptyList()
+        recommendedMoviesForYou = emptyList()
+        recommendedSeriesForYou = emptyList()
         try {
             val urls = (listOf(prof.manifestURL) + prof.extraManifestURLs).distinct()
             val channelMap = LinkedHashMap<String, TvChannelItem>()

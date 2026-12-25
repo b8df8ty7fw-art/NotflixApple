@@ -126,6 +126,8 @@ final class AppState: ObservableObject {
     @Published var recentSearches: [String] = []
     @Published var contentRatings: [String: RatedContentEntry] = [:]
     @Published var recommendedForYou: [MetaPreview] = []
+    @Published var recommendedMoviesForYou: [MetaPreview] = []
+    @Published var recommendedSeriesForYou: [MetaPreview] = []
 
     @Published var playIntroOnLaunch: Bool = true
     @Published var introSoundMode: IntroSoundMode = .custom
@@ -261,6 +263,8 @@ final class AppState: ObservableObject {
             heroSlides = []
             homeHero = nil
             recommendedForYou = []
+        recommendedMoviesForYou = []
+        recommendedSeriesForYou = []
             tvChannels = []
             tvCategories = []
             tvSelectedCategory = "__all__"
@@ -557,6 +561,8 @@ final class AppState: ObservableObject {
             watchedEpisodeKeys = []
         }
         recommendedForYou = []
+        recommendedMoviesForYou = []
+        recommendedSeriesForYou = []
     }
 
     var continueWatchingItems: [WatchProgress] {
@@ -955,55 +961,74 @@ final class AppState: ObservableObject {
         return filtered.sorted { tasteScore(for: $0, weights: weights) > tasteScore(for: $1, weights: weights) }
     }
 
-    /// Met à jour la rangée « Sélectionné pour vous » sur l'Accueil en combinant recommandations TMDB des titres aimés + tri par affinité.
+    /// Met à jour les rangées « Films pour vous » et « Séries pour vous » à partir des visionnages, J'aime et Ma liste.
     func refreshPersonalizedRecommendations() async {
         let apiKey = effectiveTmdbApiKey
         let likedEntries = contentRatings.values
             .filter { $0.rating == .liked }
             .sorted { $0.updatedAt > $1.updatedAt }
 
-        var seeds: [MetaPreview] = []
-        for entry in likedEntries.prefix(3) {
-            seeds.append(MetaPreview(
-                id: entry.itemId,
-                type: entry.type,
-                name: entry.name,
-                poster: nil,
-                background: nil,
-                description: nil,
-                releaseInfo: nil,
-                imdbRating: nil,
-                genres: entry.genres
-            ))
-        }
-        if seeds.isEmpty {
-            seeds = Array((favorites.prefix(2) + watchHistory.prefix(2).map(\.item)).prefix(3))
+        func seedsFor(isMovie: Bool) -> [MetaPreview] {
+            var out: [MetaPreview] = []
+            var seen = Set<String>()
+            func add(_ item: MetaPreview) {
+                let match = isMovie ? (item.type == "movie") : (item.type == "series" || item.type == "anime")
+                if match && seen.insert(item.uniqueKey).inserted { out.append(item) }
+            }
+            for entry in likedEntries {
+                add(MetaPreview(id: entry.itemId, type: entry.type, name: entry.name, poster: nil, background: nil, description: nil, releaseInfo: nil, imdbRating: nil, genres: entry.genres))
+            }
+            for h in watchHistory { add(h.item) }
+            for fav in favorites { add(fav) }
+            return Array(out.prefix(3))
         }
 
-        var tmdbCandidates: [MetaPreview] = []
-        if !seeds.isEmpty {
-            tmdbCandidates = await withTaskGroup(of: [MetaPreview].self) { group in
-                for s in seeds {
-                    group.addTask {
-                        await StremioClient.shared.fetchRecommendations(for: s, apiKey: apiKey)
-                    }
-                }
+        let movieSeeds = seedsFor(isMovie: true)
+        let seriesSeeds = seedsFor(isMovie: false)
+
+        async let tmdbMovies: [MetaPreview] = {
+            guard !movieSeeds.isEmpty else { return [] }
+            return await withTaskGroup(of: [MetaPreview].self) { group in
+                for s in movieSeeds { group.addTask { await StremioClient.shared.fetchRecommendations(for: s, apiKey: apiKey) } }
                 var out: [MetaPreview] = []
-                for await batch in group { out.append(contentsOf: batch) }
+                for await b in group { out.append(contentsOf: b) }
                 return out
             }
-        }
+        }()
+        async let tmdbSeries: [MetaPreview] = {
+            guard !seriesSeeds.isEmpty else { return [] }
+            return await withTaskGroup(of: [MetaPreview].self) { group in
+                for s in seriesSeeds { group.addTask { await StremioClient.shared.fetchRecommendations(for: s, apiKey: apiKey) } }
+                var out: [MetaPreview] = []
+                for await b in group { out.append(contentsOf: b) }
+                return out
+            }
+        }()
+
+        let (mRecs, sRecs) = await (tmdbMovies, tmdbSeries)
 
         var excluded = Set<String>()
         for entry in contentRatings.values { excluded.insert(entry.key) }
         for h in watchHistory { excluded.insert(h.item.uniqueKey) }
 
         let catalogPool = homeRows.flatMap(\.items)
-        let combined = tmdbCandidates + catalogPool
-        let ranked = rankByUserTaste(combined, excludingKeys: excluded)
-        if !ranked.isEmpty {
-            recommendedForYou = Array(ranked.prefix(18))
+        let moviePool = mRecs.filter { $0.type == "movie" } + catalogPool.filter { $0.type == "movie" }
+        let seriesPool = sRecs.filter { $0.type != "movie" } + catalogPool.filter { $0.type != "movie" }
+
+        let rankedMovies = Array(rankByUserTaste(moviePool, excludingKeys: excluded).prefix(18))
+        let rankedSeries = Array(rankByUserTaste(seriesPool, excludingKeys: excluded).prefix(18))
+
+        if !rankedMovies.isEmpty { recommendedMoviesForYou = rankedMovies }
+        if !rankedSeries.isEmpty { recommendedSeriesForYou = rankedSeries }
+
+        var blended: [MetaPreview] = []
+        let n = max(rankedMovies.count, rankedSeries.count)
+        for i in 0..<n {
+            if i < rankedMovies.count { blended.append(rankedMovies[i]) }
+            if i < rankedSeries.count { blended.append(rankedSeries[i]) }
+            if blended.count >= 18 { break }
         }
+        if !blended.isEmpty { recommendedForYou = blended }
     }
 
     /// Met à jour instantanément une fiche de l'historique dès que DetailView a chargé son titre/affiche réels.
@@ -2827,6 +2852,8 @@ final class AppState: ObservableObject {
         heroSlides = []
         homeHero = nil
         recommendedForYou = []
+        recommendedMoviesForYou = []
+        recommendedSeriesForYou = []
         loadTvScopedData(for: profile)
         defer {
             if gen == refreshHomeGeneration {

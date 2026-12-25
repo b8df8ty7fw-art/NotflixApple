@@ -343,7 +343,9 @@ private fun ProfileTopRightAvatar(appState: AppState) {
             prof?.name ?: "Profil",
             color = if (isFocused) Color.Black else Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

@@ -435,12 +435,12 @@ fun HomeScreen(appState: AppState) {
             }
         }
 
-        // Ligne « Sélectionné pour vous » (algorithme J'aime / Je n'aime pas)
-        if (appState.recommendedForYou.isNotEmpty()) {
+        // Lignes personnalisées « Films pour vous » et « Séries pour vous » (basées sur vos visionnages, J'aime et Ma liste)
+        if (appState.recommendedMoviesForYou.isNotEmpty()) {
             item {
                 Column {
                     Text(
-                        if (appState.contentRatings.values.any { it.rating == ContentRating.LIKED }) "✨ Sélectionné pour vous" else "✨ Suggestions pour vous",
+                        "✨ Films pour vous",
                         color = Color.White,
                         fontSize = if (appState.isTV) 20.sp else 17.sp,
                         fontWeight = FontWeight.Bold,
@@ -451,7 +451,29 @@ fun HomeScreen(appState: AppState) {
                         contentPadding = PaddingValues(horizontal = hPad),
                         horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
                     ) {
-                        items(appState.recommendedForYou, key = { it.uniqueKey }) { m ->
+                        items(appState.recommendedMoviesForYou, key = { "rec_m_${it.uniqueKey}" }) { m ->
+                            PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
+                        }
+                    }
+                }
+            }
+        }
+        if (appState.recommendedSeriesForYou.isNotEmpty()) {
+            item {
+                Column {
+                    Text(
+                        "✨ Séries pour vous",
+                        color = Color.White,
+                        fontSize = if (appState.isTV) 20.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = hPad)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 12.dp)
+                    ) {
+                        items(appState.recommendedSeriesForYou, key = { "rec_s_${it.uniqueKey}" }) { m ->
                             PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) })
                         }
                     }
@@ -555,8 +577,9 @@ fun SearchScreen(appState: AppState) {
 
 @Composable
 fun RandomPickerScreen(appState: AppState) {
-    var filter by remember { mutableStateOf("all") }
+    var filter by remember { mutableStateOf("movie") }
     var picked by remember { mutableStateOf<MetaPreview?>(null) }
+    var pickedIsPersonalized by remember { mutableStateOf(false) }
     var rolling by remember { mutableStateOf(false) }
     val recent = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
@@ -566,27 +589,66 @@ fun RandomPickerScreen(appState: AppState) {
         if (rolling) return
         scope.launch {
             rolling = true
-            val targetType = when (filter) {
-                "movie" -> "movie"
-                "series" -> "series"
-                else -> if (Math.random() < 0.5) "movie" else "series"
-            }
+            val targetType = if (filter == "series") "series" else "movie"
             val excluded = buildSet {
                 addAll(recent)
                 appState.favorites.forEach { add(it.uniqueKey) }
                 appState.watchHistory.forEach { add(it.item.uniqueKey) }
                 appState.contentRatings.values.filter { it.rating == ContentRating.DISLIKED }.forEach { add(it.key) }
             }
-            val discovered = StremioClient.fetchRandomDiscovery(targetType, appState.effectiveTmdbApiKey)
-            var pool = discovered.filterNot { excluded.contains(it.uniqueKey) }
-            if (pool.isEmpty()) pool = appState.homeRows.flatMap { it.items }.filterNot { appState.isDisliked(it) }
             val weights = appState.genreAffinityWeights()
-            val choice = if (weights.isNotEmpty() && Math.random() < 0.70 && pool.isNotEmpty()) {
-                pool.sortedByDescending { appState.tasteScore(it, weights) }.take(6).random()
-            } else pool.randomOrNull()
+
+            // 1. Pool personnalisé basé sur les contenus visionnés, aimés (👍) et Ma liste
+            val precomputed = (if (targetType == "movie") appState.recommendedMoviesForYou else appState.recommendedSeriesForYou)
+                .filterNot { excluded.contains(it.uniqueKey) }
+            val tasteSeeds = buildList {
+                appState.contentRatings.values
+                    .filter { it.rating == ContentRating.LIKED && (if (targetType == "movie") it.type == "movie" else it.type != "movie") }
+                    .sortedByDescending { it.updatedAtMs }
+                    .forEach { add(MetaPreview(it.itemId, it.type, it.name, genres = it.genres)) }
+                appState.watchHistory
+                    .map { it.item }
+                    .filter { if (targetType == "movie") it.type == "movie" else it.type != "movie" }
+                    .forEach { add(it) }
+                appState.favorites
+                    .filter { if (targetType == "movie") it.type == "movie" else it.type != "movie" }
+                    .forEach { add(it) }
+            }.distinctBy { it.uniqueKey }.take(2)
+
+            val seedRecs = if (tasteSeeds.isNotEmpty() && precomputed.size < 6) {
+                tasteSeeds.flatMap { StremioClient.fetchRecommendations(it, appState.effectiveTmdbApiKey) }
+                    .filter { (if (targetType == "movie") it.type == "movie" else it.type != "movie") && !excluded.contains(it.uniqueKey) }
+            } else emptyList()
+
+            val personalizedPool = (precomputed + seedRecs)
+                .distinctBy { it.uniqueKey }
+                .sortedByDescending { appState.tasteScore(it, weights) }
+
+            val wantPersonalized = personalizedPool.isNotEmpty() && Math.random() < 0.72
+            var choice: MetaPreview? = null
+            var fromTaste = false
+            if (wantPersonalized) {
+                choice = personalizedPool.take(10).randomOrNull()
+                fromTaste = choice != null
+            }
+            if (choice == null) {
+                val discovered = StremioClient.fetchRandomDiscovery(targetType, appState.effectiveTmdbApiKey)
+                var pool = discovered.filterNot { excluded.contains(it.uniqueKey) }
+                if (pool.isEmpty()) {
+                    pool = appState.homeRows.flatMap { it.items }
+                        .filter { (if (targetType == "movie") it.type == "movie" else it.type != "movie") && !excluded.contains(it.uniqueKey) && !appState.isDisliked(it) }
+                }
+                choice = if (weights.isNotEmpty() && Math.random() < 0.75 && pool.isNotEmpty()) {
+                    fromTaste = true
+                    pool.sortedByDescending { appState.tasteScore(it, weights) }.take(6).random()
+                } else {
+                    pool.randomOrNull()
+                }
+            }
             if (choice != null) {
                 val enriched = StremioClient.resolveMetaPreview(appState.activeBaseURL, choice.type, choice.id, appState.effectiveTmdbApiKey) ?: choice
                 picked = enriched
+                pickedIsPersonalized = fromTaste
                 recent.add(0, enriched.uniqueKey)
                 if (recent.size > 35) recent.removeAt(recent.lastIndex)
             }
@@ -602,17 +664,17 @@ fun RandomPickerScreen(appState: AppState) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (appState.isTV) 48.dp else 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = if (appState.isTV) 42.dp else 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Au hasard", color = Color.White, fontSize = if (appState.isTV) 26.sp else 20.sp, fontWeight = FontWeight.Black)
+            Text("Au hasard", color = Color.White, fontSize = if (appState.isTV) 24.sp else 20.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.weight(1f))
-            listOf("all" to "Tout", "movie" to "Films", "series" to "Séries").forEach { (k, lbl) ->
+            listOf("movie" to "Films", "series" to "Séries").forEach { (k, lbl) ->
                 PinceflixFocusPill(
                     text = lbl,
                     selected = filter == k,
@@ -639,7 +701,7 @@ fun RandomPickerScreen(appState: AppState) {
                 .weight(1f)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF14141D))
-                .padding(if (appState.isTV) 28.dp else 16.dp)
+                .padding(if (appState.isTV) 22.dp else 14.dp)
         ) {
             if (item == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -648,57 +710,76 @@ fun RandomPickerScreen(appState: AppState) {
             } else {
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(
                         model = item.poster ?: item.background,
-                        contentDescription = null,
+                        contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .width(if (appState.isTV) 240.dp else 130.dp)
+                            .width(if (appState.isTV) 210.dp else 120.dp)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(14.dp))
+                            .clickable { appState.openDetail(item) }
                     )
+                    // Colonne droite : infos en haut (weight 1f) + barre de boutons épinglée en bas (JAMAIS coupée hors-écran !)
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            if (item.type == "movie") "DÉCOUVERTE • FILM" else "DÉCOUVERTE • SÉRIE",
-                            color = Color(0xFFE50914),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        OfficialTitleLogo(
-                            item = item,
-                            apiKey = appState.effectiveTmdbApiKey,
-                            maxHeight = if (appState.isTV) 96.dp else 56.dp,
-                            maxWidth = if (appState.isTV) 400.dp else 220.dp,
-                            fallbackFontSize = if (appState.isTV) 30.sp else 20.sp
-                        )
-                        Text(
-                            listOfNotNull(item.releaseInfo, item.imdbRating?.let { "★ $it" }, item.genres.take(3).joinToString(" • ").takeIf { it.isNotBlank() }).joinToString(" • "),
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 13.sp
-                        )
-                        Text(
-                            item.description?.takeIf { it.isNotBlank() } ?: "Aucun résumé disponible.",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 14.sp,
-                            maxLines = if (appState.isTV) 5 else 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                buildString {
+                                    append(if (pickedIsPersonalized) "✨ POUR VOUS • " else "DÉCOUVERTE • ")
+                                    append(if (item.type == "movie") "FILM" else "SÉRIE")
+                                },
+                                color = Color(0xFFE50914),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            OfficialTitleLogo(
+                                item = item,
+                                apiKey = appState.effectiveTmdbApiKey,
+                                maxHeight = if (appState.isTV) 64.dp else 46.dp,
+                                maxWidth = if (appState.isTV) 360.dp else 210.dp,
+                                fallbackFontSize = if (appState.isTV) 26.sp else 19.sp
+                            )
+                            Text(
+                                listOfNotNull(item.releaseInfo, item.imdbRating?.let { "★ $it" }, item.genres.take(3).joinToString(" • ").takeIf { it.isNotBlank() }).joinToString(" • "),
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                item.description?.takeIf { it.isNotBlank() } ?: "Aucun résumé disponible.",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                maxLines = if (appState.isTV) 3 else 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             PinceflixFocusButton(
-                                text = "Voir la fiche",
+                                text = "Regarder",
                                 icon = Icons.Default.PlayArrow,
                                 primary = true,
                                 onClick = { appState.openDetail(item) }
                             )
                             PinceflixFocusButton(
                                 text = if (appState.isFavorite(item)) "✓ Ma liste" else "+ Ma liste",
+                                icon = if (appState.isFavorite(item)) Icons.Default.Check else Icons.Default.Add,
                                 onClick = { appState.toggleFavorite(item) }
                             )
                             PinceflixFocusIconButton(
@@ -713,7 +794,7 @@ fun RandomPickerScreen(appState: AppState) {
                                 activeColor = if (appState.isDisliked(item)) Color(0xFFDC2626) else null,
                                 onClick = {
                                     appState.setRating(ContentRating.DISLIKED, item)
-                                    if (appState.isDisliked(item)) roll()
+                                    if (appState.isDisliked(item)) roll(keepRollFocus = false)
                                 }
                             )
                         }

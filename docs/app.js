@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.48.0";
+  const APP_VERSION = "3.49.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -287,9 +287,11 @@
     pendingResumeSeconds: 0,
     lastProgressSaveTs: 0,
     allCatalogItems: [],
+    recommendedMovies: [],
+    recommendedSeries: [],
     heroSlides: [],
     heroIndex: 0,
-    randomFilter: "all",
+    randomFilter: "movie",
     recentRandomKeys: [],
     tvChannels: [],
     tvCategories: [],
@@ -1877,12 +1879,12 @@
         stage.innerHTML = '<div class="status-text" style="min-height:360px;display:flex;align-items:center;justify-content:center">Exploration d\'une découverte en français...</div>';
       }
 
-    const filter = state.randomFilter || "all";
-    const targetType = filter === "all" ? (Math.random() < 0.5 ? "movie" : "series") : filter;
+    const filter = state.randomFilter === "series" ? "series" : "movie";
+    const targetType = filter;
     const prof = activeProfile();
     const key = (prof?.tmdbKey || "").trim();
 
-    // Exclure Ma liste, l'historique, les derniers tirages, les titres dislikés ET les titres déjà affichés sur l'accueil
+    // Exclure Ma liste, l'historique, les derniers tirages et les titres dislikés
     const ratingsMap = loadRatingsMap();
     const dislikedKeys = Object.values(ratingsMap).filter(r => r.rating === "disliked").map(r => r.key);
     const hardExcluded = new Set([
@@ -1891,78 +1893,85 @@
       ...state.recentRandomKeys,
       ...dislikedKeys
     ]);
-    const homeKeys = new Set(state.allCatalogItems.map(i => `${i.type}:${i.id}`));
+    const tasteWeights = computeGenreWeights();
 
-    const randGenre = DISCOVERY_GENRES[Math.floor(Math.random() * DISCOVERY_GENRES.length)];
-    const skipGenre = Math.floor(Math.random() * 14) * 20; // 0..260
-    const skipRated = Math.floor(Math.random() * 24) * 20; // 0..460
-
-    const discoveryCalls = [
-      // 1. Découverte mondiale par genre aléatoire & profondeur (Cinemeta IMDb, sans clé, tous genres & époques)
-      fetchJson(`https://v3-cinemeta.strem.io/catalog/${targetType}/top/genre=${encodeURIComponent(randGenre)}&skip=${skipGenre}.json`)
-        .then(d => (d.metas || []).map(m => Object.assign({}, m, { type: targetType }))),
-      // 2. Découverte mondiale bien notée en profondeur (pépites & films/séries hors bulle)
-      fetchJson(`https://v3-cinemeta.strem.io/catalog/${targetType}/imdbRating/skip=${skipRated}.json`)
-        .then(d => (d.metas || []).map(m => Object.assign({}, m, { type: targetType })))
-    ];
-
-    // 3. Si clé TMDB active : découverte profonde multi-époques, multi-genres, pépites internationales
-    if (key) {
-      const ep = targetType === "movie" ? "movie" : "tv";
-      const genrePool = targetType === "movie" ? TMDB_MOVIE_GENRE_IDS : TMDB_TV_GENRE_IDS;
-      const gId = genrePool[Math.floor(Math.random() * genrePool.length)];
-      const sorts = ["vote_average.desc", "vote_count.desc", "popularity.desc"];
-      const sortBy = sorts[Math.floor(Math.random() * sorts.length)];
-      const page = 1 + Math.floor(Math.random() * 45);
-      const minYear = 1975 + Math.floor(Math.random() * 46); // 1975..2020
-      const dateParam = targetType === "movie"
-        ? `primary_release_date.gte=${minYear}-01-01`
-        : `first_air_date.gte=${minYear}-01-01`;
-      discoveryCalls.push(
-        fetchJson(`https://api.themoviedb.org/3/discover/${ep}?api_key=${encodeURIComponent(key)}&language=fr-FR&with_genres=${gId}&sort_by=${sortBy}&vote_count.gte=30&${dateParam}&page=${page}`)
-          .then(d => (d.results || []).map(r => tmdbResultToMeta(r, targetType, "")))
-      );
+    // 1) Pool personnalisé basé sur les contenus visionnés, aimés (👍) et Ma liste
+    const precomputed = (targetType === "movie" ? (state.recommendedMovies || []) : (state.recommendedSeries || []))
+      .filter(m => !hardExcluded.has(`${m.type}:${m.id}`));
+    let rawPick = null;
+    let fromTaste = false;
+    if (precomputed.length && Math.random() < 0.72) {
+      const topSlice = precomputed.slice(0, Math.min(10, precomputed.length));
+      rawPick = topSlice[Math.floor(Math.random() * topSlice.length)];
+      fromTaste = Boolean(rawPick);
     }
 
-    const candidates = [];
-    const res = await Promise.allSettled(discoveryCalls);
-    for (const r of res) {
-      if (r.status === "fulfilled" && Array.isArray(r.value)) {
-        for (const item of r.value) {
-          if (item && item.id && (item.poster || item.background)) candidates.push(item);
+    if (!rawPick) {
+      const homeKeys = new Set(state.allCatalogItems.map(i => `${i.type}:${i.id}`));
+      const randGenre = DISCOVERY_GENRES[Math.floor(Math.random() * DISCOVERY_GENRES.length)];
+      const skipGenre = Math.floor(Math.random() * 14) * 20;
+      const skipRated = Math.floor(Math.random() * 24) * 20;
+
+      const discoveryCalls = [
+        fetchJson(`https://v3-cinemeta.strem.io/catalog/${targetType}/top/genre=${encodeURIComponent(randGenre)}&skip=${skipGenre}.json`)
+          .then(d => (d.metas || []).map(m => Object.assign({}, m, { type: targetType }))),
+        fetchJson(`https://v3-cinemeta.strem.io/catalog/${targetType}/imdbRating/skip=${skipRated}.json`)
+          .then(d => (d.metas || []).map(m => Object.assign({}, m, { type: targetType })))
+      ];
+
+      if (key) {
+        const ep = targetType === "movie" ? "movie" : "tv";
+        const genrePool = targetType === "movie" ? TMDB_MOVIE_GENRE_IDS : TMDB_TV_GENRE_IDS;
+        const gId = genrePool[Math.floor(Math.random() * genrePool.length)];
+        const sorts = ["vote_average.desc", "vote_count.desc", "popularity.desc"];
+        const sortBy = sorts[Math.floor(Math.random() * sorts.length)];
+        const page = 1 + Math.floor(Math.random() * 45);
+        const minYear = 1975 + Math.floor(Math.random() * 46);
+        const dateParam = targetType === "movie"
+          ? `primary_release_date.gte=${minYear}-01-01`
+          : `first_air_date.gte=${minYear}-01-01`;
+        discoveryCalls.push(
+          fetchJson(`https://api.themoviedb.org/3/discover/${ep}?api_key=${encodeURIComponent(key)}&language=fr-FR&with_genres=${gId}&sort_by=${sortBy}&vote_count.gte=30&${dateParam}&page=${page}`)
+            .then(d => (d.results || []).map(r => tmdbResultToMeta(r, targetType, "")))
+        );
+      }
+
+      const candidates = [];
+      const res = await Promise.allSettled(discoveryCalls);
+      for (const r of res) {
+        if (r.status === "fulfilled" && Array.isArray(r.value)) {
+          for (const item of r.value) {
+            if (item && item.id && (item.poster || item.background)) candidates.push(item);
+          }
         }
       }
-    }
 
-    // Priorité absolue : titres absents de Ma liste, de l'historique ET de l'écran d'accueil
-    let pool = candidates.filter(c => {
-      const k = `${c.type}:${c.id}`;
-      return !hardExcluded.has(k) && !homeKeys.has(k);
-    });
-    if (!pool.length) {
-      pool = candidates.filter(c => !hardExcluded.has(`${c.type}:${c.id}`));
-    }
-    if (!pool.length) {
-      // Secours hors-ligne uniquement
-      pool = state.allCatalogItems.filter(c => {
-        const isSeries = c.type === "series" || c.type === "anime";
-        if (targetType === "movie" && isSeries) return false;
-        if (targetType === "series" && !isSeries) return false;
-        return !hardExcluded.has(`${c.type}:${c.id}`);
+      let pool = candidates.filter(c => {
+        const k = `${c.type}:${c.id}`;
+        return !hardExcluded.has(k) && !homeKeys.has(k);
       });
-    }
+      if (!pool.length) pool = candidates.filter(c => !hardExcluded.has(`${c.type}:${c.id}`));
+      if (!pool.length) {
+        pool = state.allCatalogItems.filter(c => {
+          const isSeries = c.type === "series" || c.type === "anime";
+          if (targetType === "movie" && isSeries) return false;
+          if (targetType === "series" && !isSeries) return false;
+          return !hardExcluded.has(`${c.type}:${c.id}`);
+        });
+      }
 
-    if (!pool.length) {
-      stage.innerHTML = '<div class="status-text">Aucune découverte disponible pour le moment. Réessayez.</div>';
-      return;
-    }
+      if (!pool.length) {
+        stage.innerHTML = '<div class="status-text">Aucune découverte disponible pour le moment. Réessayez.</div>';
+        return;
+      }
 
-    let rawPick = pool[Math.floor(Math.random() * pool.length)];
-    const tasteWeights = computeGenreWeights();
-    if (Object.keys(tasteWeights).length && Math.random() < 0.70) {
-      const topRanked = [...pool].sort((a, b) => computeTasteScore(b, tasteWeights) - computeTasteScore(a, tasteWeights));
-      const topSlice = topRanked.slice(0, Math.min(6, topRanked.length));
-      rawPick = topSlice[Math.floor(Math.random() * topSlice.length)];
+      rawPick = pool[Math.floor(Math.random() * pool.length)];
+      if (Object.keys(tasteWeights).length && Math.random() < 0.75) {
+        const topRanked = [...pool].sort((a, b) => computeTasteScore(b, tasteWeights) - computeTasteScore(a, tasteWeights));
+        const topSlice = topRanked.slice(0, Math.min(6, topRanked.length));
+        rawPick = topSlice[Math.floor(Math.random() * topSlice.length)];
+        fromTaste = true;
+      }
     }
     const pickKey = `${rawPick.type}:${rawPick.id}`;
     state.recentRandomKeys = [pickKey, ...state.recentRandomKeys.filter(k => k !== pickKey)].slice(0, 35);
@@ -1971,7 +1980,7 @@
     await fetchWebOfficialLogo(pick).catch(() => {});
     const bg = pick.background || pick.poster || "";
     const genresFr = translateGenres(pick.genres).slice(0, 3);
-    const typeLabel = pick.type === "movie" ? "Découverte • Film" : "Découverte • Série";
+    const typeLabel = (fromTaste ? "✨ Pour vous • " : "Découverte • ") + (pick.type === "movie" ? "Film" : "Série");
     const metaParts = [pick.releaseInfo, pick.imdbRating ? `★ ${pick.imdbRating}` : "", ...genresFr].filter(Boolean);
     const curRate = getItemRating(pick);
 
@@ -1985,7 +1994,7 @@
           ${metaParts.length ? `<div class="random-meta">${metaParts.map(x => `<span>${escapeHtml(x)}</span>`).join(" • ")}</div>` : ""}
           ${pick.description ? `<p class="random-desc">${escapeHtml(pick.description.slice(0, 220))}${pick.description.length > 220 ? "…" : ""}</p>` : ""}
           <div class="random-actions">
-            <button id="random-open-btn" class="btn-nf-white" type="button">▶ Voir la fiche</button>
+            <button id="random-open-btn" class="btn-nf-white" type="button">▶ Regarder</button>
             <button id="random-fav-btn" class="btn-nf-dark" type="button">${isFav(pick) ? "✓ Ma liste" : "+ Ma liste"}</button>
             <button id="random-like-btn" class="btn-nf-dark ${curRate === "liked" ? "btn-rate-like" : ""}" type="button" aria-label="J'aime">👍</button>
             <button id="random-dislike-btn" class="btn-nf-dark ${curRate === "disliked" ? "btn-rate-dislike" : ""}" type="button" aria-label="Je n'aime pas, autre proposition">👎</button>
@@ -7332,32 +7341,70 @@
     return out.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 12);
   }
   async function refreshWebRecommendedRow() {
-    const rowsEl = document.getElementById("catalog-rows");
-    if (!rowsEl) return;
+    const rowsEl = document.getElementById("home-rows");
+    if (!rowsEl || isProfileTvMode()) return;
     const ratings = Object.values(loadRatingsMap());
     const liked = ratings.filter(r => r.rating === "liked").sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    const seeds = liked.slice(0, 2).map(l => ({ id: l.id, type: l.type, name: l.name, genres: l.genres }));
-    if (!seeds.length && !state.allCatalogItems.length) return;
-    const recBatches = await Promise.allSettled(seeds.map(s => fetchWebRecommendations(s)));
+
+    const seedsFor = (isMovie) => {
+      const out = [], seen = new Set();
+      const add = (m) => {
+        if (!m || !m.id) return;
+        const match = isMovie ? (m.type === "movie") : (m.type === "series" || m.type === "anime");
+        const k = `${m.type}:${m.id}`;
+        if (match && !seen.has(k)) { seen.add(k); out.push(m); }
+      };
+      liked.forEach(l => add({ id: l.id, type: l.type, name: l.name, genres: l.genres }));
+      state.history.forEach(h => add(h.item));
+      state.favs.forEach(f => add(f));
+      return out.slice(0, 3);
+    };
+
+    const mSeeds = seedsFor(true);
+    const sSeeds = seedsFor(false);
+    if (!mSeeds.length && !sSeeds.length && !state.allCatalogItems.length) return;
+
+    const [mBatches, sBatches] = await Promise.all([
+      Promise.allSettled(mSeeds.map(s => fetchWebRecommendations(s))),
+      Promise.allSettled(sSeeds.map(s => fetchWebRecommendations(s)))
+    ]);
+
     const excluded = new Set([...ratings.map(r => r.key), ...state.history.map(h => h.key)]);
-    const seen = new Set(), pool = [];
-    for (const b of recBatches) {
-      if (b.status === "fulfilled") for (const m of b.value) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k)) { seen.add(k); pool.push(m); } }
-    }
-    for (const m of state.allCatalogItems) { const k = `${m.type}:${m.id}`; if (!excluded.has(k) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); pool.push(m); } }
     const w = computeGenreWeights();
-    const ranked = pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 16);
-    const oldRow = document.getElementById("recommended-for-you-row");
-    if (!ranked.length) { if (oldRow) oldRow.remove(); return; }
-    const newRow = createRowElement(liked.length ? "✨ Sélectionné pour vous" : "✨ Suggestions pour vous", ranked);
-    newRow.id = "recommended-for-you-row";
-    if (oldRow) oldRow.replaceWith(newRow);
-    else {
-      const cw = document.getElementById("continue-watching-row");
-      if (cw && cw.nextSibling) rowsEl.insertBefore(newRow, cw.nextSibling);
-      else if (cw) rowsEl.appendChild(newRow);
-      else rowsEl.prepend(newRow);
-    }
+    const buildPool = (batches, isMovie) => {
+      const seen = new Set(), pool = [];
+      const add = (m) => {
+        if (!m || !m.id || !(m.poster || m.background)) return;
+        const match = isMovie ? (m.type === "movie") : (m.type !== "movie");
+        const k = `${m.type}:${m.id}`;
+        if (match && !excluded.has(k) && !seen.has(k) && !isDislikedItem(m)) { seen.add(k); pool.push(m); }
+      };
+      for (const b of batches) if (b.status === "fulfilled") (b.value || []).forEach(add);
+      (state.allCatalogItems || []).forEach(add);
+      return pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 18);
+    };
+
+    const rankedMovies = buildPool(mBatches, true);
+    const rankedSeries = buildPool(sBatches, false);
+    state.recommendedMovies = rankedMovies;
+    state.recommendedSeries = rankedSeries;
+
+    document.getElementById("recommended-for-you-row")?.remove();
+    const upsertRow = (rowId, title, list, afterEl) => {
+      const old = document.getElementById(rowId);
+      if (!list.length) { if (old) old.remove(); return afterEl; }
+      const node = createRowElement(title, list);
+      node.id = rowId;
+      if (old) { old.replaceWith(node); return node; }
+      if (afterEl && afterEl.nextSibling) rowsEl.insertBefore(node, afterEl.nextSibling);
+      else if (afterEl) rowsEl.appendChild(node);
+      else rowsEl.prepend(node);
+      return node;
+    };
+
+    const cw = document.getElementById("continue-watching-row");
+    const mNode = upsertRow("recommended-movies-row", "✨ Films pour vous", rankedMovies, cw);
+    upsertRow("recommended-series-row", "✨ Séries pour vous", rankedSeries, mNode || cw);
   }
 
   let webSkipSegments = [], webDismissedSkipIds = new Set(), webEndDismissed = false, webNextEpTimer = null, webNextEpSec = 10, webEndSuggestionsList = [];

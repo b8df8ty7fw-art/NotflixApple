@@ -209,13 +209,11 @@ struct HomeView: View {
                                 }
                             }
 
-                            // Ligne personnalisée « Sélectionné pour vous » (alimentée par vos J'aime / J'aime pas)
-                            if !appState.recommendedForYou.isEmpty {
+                            // Lignes personnalisées « Films pour vous » et « Séries pour vous » (basées sur vos visionnages, J'aime et Ma liste)
+                            if !appState.recommendedMoviesForYou.isEmpty {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(spacing: 8) {
-                                        Text(appState.contentRatings.values.contains(where: { $0.rating == .liked })
-                                             ? "Sélectionné pour vous"
-                                             : "Suggestions pour vous")
+                                        Text("Films pour vous")
                                             .font(.headline)
                                             .foregroundStyle(.white)
                                         Image(systemName: "sparkles")
@@ -226,7 +224,37 @@ struct HomeView: View {
 
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         LazyHStack(alignment: .top, spacing: rowSpacing) {
-                                            ForEach(appState.recommendedForYou, id: \.uniqueKey) { item in
+                                            ForEach(appState.recommendedMoviesForYou, id: \.uniqueKey) { item in
+                                                NavigationLink(destination: DetailView(preview: item)) {
+                                                    PosterCardView(item: item)
+                                                }
+                                                #if os(tvOS)
+                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
+                                                #else
+                                                .buttonStyle(.plain)
+                                                #endif
+                                            }
+                                        }
+                                        .padding(.horizontal)
+                                    }
+                                }
+                            }
+
+                            if !appState.recommendedSeriesForYou.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        Text("Séries pour vous")
+                                            .font(.headline)
+                                            .foregroundStyle(.white)
+                                        Image(systemName: "sparkles")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    }
+                                    .padding(.horizontal)
+
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        LazyHStack(alignment: .top, spacing: rowSpacing) {
+                                            ForEach(appState.recommendedSeriesForYou, id: \.uniqueKey) { item in
                                                 NavigationLink(destination: DetailView(preview: item)) {
                                                     PosterCardView(item: item)
                                                 }

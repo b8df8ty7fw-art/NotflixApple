@@ -1,7 +1,6 @@
 import SwiftUI
 
 enum RandomMediaFilter: String, CaseIterable, Identifiable {
-    case all = "Tout"
     case movie = "Films"
     case series = "Séries"
     var id: String { rawValue }
@@ -13,8 +12,9 @@ struct RandomPickerView: View {
     @Environment(\.horizontalSizeClass) private var hSizeClass
     #endif
 
-    @State private var filter: RandomMediaFilter = .all
+    @State private var filter: RandomMediaFilter = .movie
     @State private var pickedItem: MetaPreview?
+    @State private var pickedIsPersonalized: Bool = false
     @State private var selectedItemForDetail: MetaPreview?
     @State private var isRolling = false
     @State private var recentKeys: [String] = []
@@ -187,7 +187,7 @@ struct RandomPickerView: View {
                     .frame(width: 720, height: 540)
 
                     if let item = pickedItem {
-                        Text(item.type == "movie" ? "DÉCOUVERTE • FILM" : "DÉCOUVERTE • SÉRIE")
+                        Text((pickedIsPersonalized ? "✨ POUR VOUS • " : "DÉCOUVERTE • ") + (item.type == "movie" ? "FILM" : "SÉRIE"))
                             .font(.caption.bold())
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
@@ -241,7 +241,7 @@ struct RandomPickerView: View {
                             Button {
                                 selectedItemForDetail = item
                             } label: {
-                                Label("Voir la fiche", systemImage: "play.fill")
+                                Label("Regarder", systemImage: "play.fill")
                                     .font(.headline.bold())
                             }
                             .buttonStyle(PinceflixFocusPillButtonStyle(
@@ -345,7 +345,7 @@ struct RandomPickerView: View {
                     .frame(height: imgH)
 
                     if let item = pickedItem {
-                        Text(item.type == "movie" ? "DÉCOUVERTE • FILM" : "DÉCOUVERTE • SÉRIE")
+                        Text((pickedIsPersonalized ? "✨ POUR VOUS • " : "DÉCOUVERTE • ") + (item.type == "movie" ? "FILM" : "SÉRIE"))
                             .font(.caption2.bold())
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -391,7 +391,7 @@ struct RandomPickerView: View {
 
                         HStack(spacing: 12) {
                             NavigationLink(destination: DetailView(preview: item)) {
-                                Label("Voir la fiche", systemImage: "play.fill")
+                                Label("Regarder", systemImage: "play.fill")
                                     .font(.subheadline.bold())
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
@@ -506,54 +506,88 @@ struct RandomPickerView: View {
             }
         }
 
-        let targetType: String = {
-            switch filter {
-            case .all: return Bool.random() ? "movie" : "series"
-            case .movie: return "movie"
-            case .series: return "series"
-            }
-        }()
+        let targetType: String = (filter == .series) ? "series" : "movie"
 
-        // Exclure Ma liste, l'historique, les derniers tirages, TOUS les titres dislikés, ET les titres de l'accueil pour une vraie découverte !
+        // Exclure Ma liste, l'historique, les derniers tirages et TOUS les titres dislikés
         var hardExcluded = Set(recentKeys)
         for fav in appState.favorites { hardExcluded.insert(fav.uniqueKey) }
         for hist in appState.watchHistory { hardExcluded.insert(hist.item.uniqueKey) }
         for entry in appState.contentRatings.values where entry.rating == .disliked {
             hardExcluded.insert(entry.key)
         }
-        let homeKeys = Set(appState.homeRows.flatMap(\.items).map(\.uniqueKey))
+        let weights = appState.genreAffinityWeights()
 
-        let discovered = await StremioClient.shared.fetchRandomDiscovery(
-            type: targetType,
-            apiKey: appState.effectiveTmdbApiKey
-        )
-        guard gen == rollGeneration else { return }
+        // 1) Pool personnalisé basé sur les contenus visionnés, aimés (👍) et Ma liste
+        let precomputed = (targetType == "movie" ? appState.recommendedMoviesForYou : appState.recommendedSeriesForYou)
+            .filter { !hardExcluded.contains($0.uniqueKey) }
 
-        var pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) && !homeKeys.contains($0.uniqueKey) }
-        if pool.isEmpty {
-            pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) }
+        var tasteSeeds: [MetaPreview] = []
+        var seedSeen = Set<String>()
+        func addSeed(_ m: MetaPreview) {
+            let match = (targetType == "movie") ? (m.type == "movie") : (m.type != "movie")
+            if match && seedSeen.insert(m.uniqueKey).inserted { tasteSeeds.append(m) }
         }
-        if pool.isEmpty {
-            pool = appState.homeRows.flatMap(\.items).filter { item in
-                let isSeries = item.type == "series" || item.type == "anime"
-                if targetType == "movie" && isSeries { return false }
-                if targetType == "series" && !isSeries { return false }
-                return !recentKeys.contains(item.uniqueKey) && !appState.isDisliked(item)
+        for e in appState.contentRatings.values.filter({ $0.rating == .liked }).sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            addSeed(MetaPreview(id: e.itemId, type: e.type, name: e.name, poster: nil, background: nil, description: nil, releaseInfo: nil, imdbRating: nil, genres: e.genres))
+        }
+        for h in appState.watchHistory { addSeed(h.item) }
+        for f in appState.favorites { addSeed(f) }
+
+        var seedRecs: [MetaPreview] = []
+        if precomputed.count < 6 && !tasteSeeds.isEmpty {
+            for s in tasteSeeds.prefix(2) {
+                let batch = await StremioClient.shared.fetchRecommendations(for: s, apiKey: appState.effectiveTmdbApiKey)
+                seedRecs.append(contentsOf: batch.filter {
+                    ((targetType == "movie") ? ($0.type == "movie") : ($0.type != "movie")) && !hardExcluded.contains($0.uniqueKey)
+                })
             }
         }
-        if pool.isEmpty {
-            recentKeys = []
-            pool = (discovered.isEmpty ? appState.homeRows.flatMap(\.items) : discovered).filter { !appState.isDisliked($0) }
+        guard gen == rollGeneration else { return }
+
+        var pSeen = Set<String>()
+        let personalizedPool = (precomputed + seedRecs)
+            .filter { pSeen.insert($0.uniqueKey).inserted }
+            .sorted { appState.tasteScore(for: $0, weights: weights) > appState.tasteScore(for: $1, weights: weights) }
+
+        var rawChoice: MetaPreview? = nil
+        var fromTaste = false
+        if !personalizedPool.isEmpty && Double.random(in: 0...1) < 0.72 {
+            rawChoice = Array(personalizedPool.prefix(min(10, personalizedPool.count))).randomElement()
+            fromTaste = (rawChoice != nil)
         }
 
-        // Pondération intelligente selon vos J'aime / J'aime pas (70 % affinité goûts + 30 % découverte pure)
-        let weights = appState.genreAffinityWeights()
-        let rawChoice: MetaPreview?
-        if !weights.isEmpty && Double.random(in: 0...1) < 0.70 {
-            let topRanked = pool.sorted { appState.tasteScore(for: $0, weights: weights) > appState.tasteScore(for: $1, weights: weights) }
-            rawChoice = Array(topRanked.prefix(max(1, min(6, topRanked.count)))).randomElement()
-        } else {
-            rawChoice = pool.randomElement()
+        if rawChoice == nil {
+            let homeKeys = Set(appState.homeRows.flatMap(\.items).map(\.uniqueKey))
+            let discovered = await StremioClient.shared.fetchRandomDiscovery(
+                type: targetType,
+                apiKey: appState.effectiveTmdbApiKey
+            )
+            guard gen == rollGeneration else { return }
+
+            var pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) && !homeKeys.contains($0.uniqueKey) }
+            if pool.isEmpty {
+                pool = discovered.filter { !hardExcluded.contains($0.uniqueKey) }
+            }
+            if pool.isEmpty {
+                pool = appState.homeRows.flatMap(\.items).filter { item in
+                    let isSeries = item.type == "series" || item.type == "anime"
+                    if targetType == "movie" && isSeries { return false }
+                    if targetType == "series" && !isSeries { return false }
+                    return !recentKeys.contains(item.uniqueKey) && !appState.isDisliked(item)
+                }
+            }
+            if pool.isEmpty {
+                recentKeys = []
+                pool = (discovered.isEmpty ? appState.homeRows.flatMap(\.items) : discovered).filter { !appState.isDisliked($0) }
+            }
+
+            if !weights.isEmpty && Double.random(in: 0...1) < 0.75 {
+                let topRanked = pool.sorted { appState.tasteScore(for: $0, weights: weights) > appState.tasteScore(for: $1, weights: weights) }
+                rawChoice = Array(topRanked.prefix(max(1, min(6, topRanked.count)))).randomElement()
+                fromTaste = (rawChoice != nil)
+            } else {
+                rawChoice = pool.randomElement()
+            }
         }
 
         if let rawChoice {
@@ -564,6 +598,7 @@ struct RandomPickerView: View {
             )
             guard gen == rollGeneration else { return }
             pickedItem = frenchChoice
+            pickedIsPersonalized = fromTaste
             recentKeys.append(frenchChoice.uniqueKey)
             if recentKeys.count > 40 { recentKeys.removeFirst(recentKeys.count - 40) }
         }
