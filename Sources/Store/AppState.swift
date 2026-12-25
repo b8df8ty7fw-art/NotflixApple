@@ -2400,7 +2400,7 @@ final class AppState: ObservableObject {
                         wk = "\(baseCid):0:0"
                     }
                     if watchedEpisodeKeys.contains(wk) { return false }
-                    return h.isUpNext || (h.positionSeconds >= 5 && h.durationSeconds > 30 && h.progressFraction < 0.95)
+                    return (h.isUpNext ?? false) || (h.positionSeconds >= 5 && h.durationSeconds > 30 && h.progressFraction < 0.95)
                 }
                 watchHistory = Array(Self.deduplicateWatchHistory(freshHistory + keptLocal).prefix(25))
             }
