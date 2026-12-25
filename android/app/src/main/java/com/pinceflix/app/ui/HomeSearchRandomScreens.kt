@@ -50,6 +50,51 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
+fun OfficialTitleLogo(
+    item: MetaPreview,
+    apiKey: String?,
+    maxHeight: androidx.compose.ui.unit.Dp,
+    maxWidth: androidx.compose.ui.unit.Dp,
+    fallbackFontSize: androidx.compose.ui.unit.TextUnit,
+    alignment: Alignment = Alignment.CenterStart
+) {
+    var resolvedUrl by remember(item.uniqueKey, item.logo) { mutableStateOf(item.logo) }
+    var failed by remember(item.uniqueKey, resolvedUrl) { mutableStateOf(false) }
+
+    LaunchedEffect(item.uniqueKey, apiKey) {
+        if (resolvedUrl.isNullOrBlank()) {
+            val fetched = StremioClient.fetchOfficialLogo(item, apiKey)
+            if (!fetched.isNullOrBlank()) {
+                resolvedUrl = fetched
+                failed = false
+            }
+        }
+    }
+
+    if (!resolvedUrl.isNullOrBlank() && !failed) {
+        AsyncImage(
+            model = resolvedUrl,
+            contentDescription = item.name,
+            contentScale = ContentScale.Fit,
+            alignment = alignment,
+            onError = { failed = true },
+            modifier = Modifier
+                .heightIn(max = maxHeight)
+                .widthIn(max = maxWidth)
+        )
+    } else {
+        Text(
+            item.name,
+            color = Color.White,
+            fontSize = fallbackFontSize,
+            fontWeight = FontWeight.Black,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 fun PosterCard(
     item: MetaPreview,
     isTV: Boolean,
@@ -315,14 +360,13 @@ fun HomeScreen(appState: AppState) {
                             fontWeight = FontWeight.Black,
                             letterSpacing = 1.sp
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            slide.item.name,
-                            color = Color.White,
-                            fontSize = if (appState.isTV) 32.sp else 22.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                        Spacer(Modifier.height(6.dp))
+                        OfficialTitleLogo(
+                            item = slide.item,
+                            apiKey = appState.effectiveTmdbApiKey,
+                            maxHeight = if (appState.isTV) 110.dp else 64.dp,
+                            maxWidth = if (appState.isTV) 460.dp else 250.dp,
+                            fallbackFontSize = if (appState.isTV) 32.sp else 22.sp
                         )
                         if (!slide.item.description.isNullOrBlank()) {
                             Spacer(Modifier.height(6.dp))
@@ -612,7 +656,13 @@ fun RandomPickerScreen(appState: AppState) {
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black
                         )
-                        Text(item.name, color = Color.White, fontSize = if (appState.isTV) 30.sp else 20.sp, fontWeight = FontWeight.Black, maxLines = 2)
+                        OfficialTitleLogo(
+                            item = item,
+                            apiKey = appState.effectiveTmdbApiKey,
+                            maxHeight = if (appState.isTV) 96.dp else 56.dp,
+                            maxWidth = if (appState.isTV) 400.dp else 220.dp,
+                            fallbackFontSize = if (appState.isTV) 30.sp else 20.sp
+                        )
                         Text(
                             listOfNotNull(item.releaseInfo, item.imdbRating?.let { "★ $it" }, item.genres.take(3).joinToString(" • ").takeIf { it.isNotBlank() }).joinToString(" • "),
                             color = Color.White.copy(alpha = 0.72f),

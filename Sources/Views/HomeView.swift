@@ -524,12 +524,14 @@ struct HomeView: View {
                     }
                 }
 
-                Text(item.name)
-                    .font(heroTitleFont)
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(isCompactPhone ? .center : .leading)
-                    .lineLimit(2)
-                    .frame(maxWidth: isTV ? 820 : (isCompactPhone ? .infinity : 540), alignment: isCompactPhone ? .center : .leading)
+                OfficialTitleLogoView(
+                    item: item,
+                    maxHeight: isTV ? 120 : (isCompactPhone ? 68 : 88),
+                    maxWidth: isTV ? 540 : (isCompactPhone ? 280 : 420),
+                    fallbackFont: heroTitleFont,
+                    alignment: isCompactPhone ? .center : .leading
+                )
+                .frame(maxWidth: isTV ? 820 : (isCompactPhone ? .infinity : 540), alignment: isCompactPhone ? .center : .leading)
 
                 if isCompactPhone {
                     if let genres = item.genres, !genres.isEmpty {

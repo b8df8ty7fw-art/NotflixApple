@@ -145,7 +145,7 @@ private struct TVRootShell: View {
 #endif
 
 @main
-struct NotflixAppleApp: App {
+struct PinceflixApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var appState = AppState()
     @State private var didRunInitialNuvioSync = false

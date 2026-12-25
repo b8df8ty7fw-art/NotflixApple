@@ -1155,7 +1155,7 @@ final class AppState: ObservableObject {
                 if match.isUpNext == true || match.positionSeconds <= 20 { return 0 }
                 return match.positionSeconds
             }
-            // Correspondance calibrée par (saison, épisode) même si l'ID diffère entre tmdb:..., tt..., Notflix ou Nuvio !
+            // Correspondance calibrée par (saison, épisode) même si l'ID diffère entre tmdb:..., tt..., Pinceflix ou Nuvio !
             if let (s, e) = targetSE,
                let match = watchHistory.first(where: {
                    guard matchesItem($0), $0.progressFraction < 0.95,
@@ -1177,7 +1177,7 @@ final class AppState: ObservableObject {
         return 0
     }
 
-    // MARK: - Épisodes « Déjà vu » & « À suivre » automatique dans Reprendre la lecture (calibré Notflix ↔ Pinceflix)
+    // MARK: - Épisodes « Déjà vu » & « À suivre » automatique dans Reprendre la lecture (calibré multi-appareils Pinceflix)
 
     private func watchedKeysFor(item: MetaPreview, season: Int, episode: Int, canonicalId: String? = nil) -> [String] {
         var keys: [String] = []
@@ -1503,7 +1503,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Synchronisation ultra-rapide (<300 ms) de la progression Notflix / Nuvio sans recharger les catalogues.
+    /// Synchronisation ultra-rapide (<300 ms) de la progression Pinceflix / Nuvio sans recharger les catalogues.
     /// Appelée au retour au premier plan et à l'ouverture d'une fiche pour reprendre à la seconde près depuis n'importe quel appareil !
     func refreshWatchProgressQuick() async {
         guard nuvioEmail != nil else { return }

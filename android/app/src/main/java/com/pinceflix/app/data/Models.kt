@@ -141,7 +141,8 @@ data class MetaPreview(
     val releaseInfo: String? = null,
     val imdbRating: String? = null,
     val genres: List<String> = emptyList(),
-    val originalLanguage: String? = null
+    val originalLanguage: String? = null,
+    val logo: String? = null
 ) {
     val uniqueKey: String get() = "$type:$id"
 

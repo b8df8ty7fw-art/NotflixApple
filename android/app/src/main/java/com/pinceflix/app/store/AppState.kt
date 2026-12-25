@@ -731,7 +731,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val epLabel = "À suivre • S%02dE%02d".format(s, e)
         val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
         val entry = WatchProgress(canonItem, epId, epLabel, 16.0, 1800.0, System.currentTimeMillis(), isUpNext = true)
-        watchHistory = deduplicateWatchHistory(listOf(entry) + watchHistory).take(25)
+        val normTitle = if (looksLikeRawId(item.name)) "" else normalizeTitle(item.name)
+        val fam = mediaFamily(item.type)
+        watchHistory = deduplicateWatchHistory(
+            listOf(entry) + watchHistory.filterNot {
+                it.item.uniqueKey == item.uniqueKey || it.item.uniqueKey == canonItem.uniqueKey ||
+                    (mediaFamily(it.item.type) == fam && canonicalBaseId(it.item.id) == canonicalBaseId(canonItem.id)) ||
+                    (normTitle.isNotBlank() && mediaFamily(it.item.type) == fam && !looksLikeRawId(it.item.name) && normalizeTitle(it.item.name) == normTitle)
+            }
+        ).take(25)
         persistProfileScopedData()
         if (nuvioEmail != null) {
             val idx = activeProfile?.nuvioProfileIndex ?: 1
@@ -1666,6 +1674,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .put("poster", m.poster ?: "").put("bg", m.background ?: "")
             .put("desc", m.description ?: "").put("rel", m.releaseInfo ?: "")
             .put("rate", m.imdbRating ?: "").put("genres", JSONArray(m.genres))
+            .put("logo", m.logo ?: "")
 
         private fun decodeMeta(o: JSONObject): MetaPreview {
             val g = mutableListOf<String>()
@@ -1678,7 +1687,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 description = o.optString("desc").takeIf { it.isNotBlank() },
                 releaseInfo = o.optString("rel").takeIf { it.isNotBlank() },
                 imdbRating = o.optString("rate").takeIf { it.isNotBlank() },
-                genres = g
+                genres = g,
+                logo = o.optString("logo").takeIf { it.isNotBlank() }
             )
         }
 
@@ -1691,7 +1701,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
             list.forEach { h ->
                 put(JSONObject().put("item", encodeMeta(h.item)).put("epId", h.episodeId ?: "")
                     .put("epTitle", h.episodeTitle ?: "").put("pos", h.positionSeconds)
-                    .put("dur", h.durationSeconds).put("ts", h.updatedAtMs))
+                    .put("dur", h.durationSeconds).put("ts", h.updatedAtMs)
+                    .put("upNext", h.isUpNext))
             }
         }.toString()
 
@@ -1700,8 +1711,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 (0 until a.length()).mapNotNull { i ->
                     val o = a.optJSONObject(i) ?: return@mapNotNull null
                     val item = o.optJSONObject("item")?.let(::decodeMeta) ?: return@mapNotNull null
-                    WatchProgress(item, o.optString("epId").takeIf { it.isNotBlank() }, o.optString("epTitle").takeIf { it.isNotBlank() },
-                        o.optDouble("pos", 0.0), o.optDouble("dur", 0.0), o.optLong("ts", 0L))
+                    WatchProgress(
+                        item = item,
+                        episodeId = o.optString("epId").takeIf { it.isNotBlank() },
+                        episodeTitle = o.optString("epTitle").takeIf { it.isNotBlank() },
+                        positionSeconds = o.optDouble("pos", 0.0),
+                        durationSeconds = o.optDouble("dur", 0.0),
+                        updatedAtMs = o.optLong("ts", 0L),
+                        isUpNext = o.optBoolean("upNext", false)
+                    )
                 }
             }
         } catch (_: Exception) { emptyList() }

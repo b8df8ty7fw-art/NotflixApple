@@ -407,6 +407,78 @@ object StremioClient {
         sorted
     }
 
+    private val logoCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun fetchOfficialLogo(item: MetaPreview, apiKey: String?): String? {
+        item.logo?.trim()?.takeIf { it.startsWith("http") }?.let {
+            logoCache[item.uniqueKey] = it
+            return it
+        }
+        logoCache[item.uniqueKey]?.let { cached -> return cached.ifEmpty { null } }
+
+        val key = apiKey?.trim().orEmpty()
+        val isMovie = item.type.equals("movie", ignoreCase = true)
+        val endpoint = if (isMovie) "movie" else "tv"
+
+        suspend fun fetchTmdbLogoForId(tmdbId: Int): String? {
+            if (key.isEmpty()) return null
+            val txt = getString("https://api.themoviedb.org/3/$endpoint/$tmdbId/images?api_key=$key&include_image_language=fr,en,null") ?: return null
+            return try {
+                val arr = JSONObject(txt).optJSONArray("logos") ?: return null
+                var bestFr: String? = null
+                var bestEn: String? = null
+                var bestAny: String? = null
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val fp = o.optString("file_path").takeIf { it.isNotBlank() && !it.endsWith(".svg", ignoreCase = true) } ?: continue
+                    val iso = o.optString("iso_639_1", "").lowercase()
+                    val full = "https://image.tmdb.org/t/p/w500$fp"
+                    if (iso == "fr" && bestFr == null) bestFr = full
+                    else if (iso == "en" && bestEn == null) bestEn = full
+                    else if (bestAny == null) bestAny = full
+                }
+                bestFr ?: bestEn ?: bestAny
+            } catch (_: Exception) { null }
+        }
+
+        var resolved: String? = null
+        val idLow = item.id.trim().lowercase()
+        if (idLow.startsWith("tmdb:")) {
+            val tid = idLow.removePrefix("tmdb:").substringBefore(":").toIntOrNull()
+            if (tid != null) {
+                resolved = fetchTmdbLogoForId(tid)
+                if (resolved == null) {
+                    val enc = URLEncoder.encode(item.id, "UTF-8").replace("+", "%20")
+                    val mTxt = getString("$PUBLIC_TMDB_FR_BASE/meta/${if (isMovie) "movie" else "series"}/$enc.json")
+                    if (!mTxt.isNullOrBlank()) {
+                        try {
+                            val mo = JSONObject(mTxt).optJSONObject("meta")
+                            val directLogo = mo?.optString("logo")?.takeIf { it.startsWith("http") }
+                            val imdb = mo?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+                            resolved = directLogo ?: imdb?.let { "https://images.metahub.space/logo/medium/$it/img" }
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        } else if (idLow.startsWith("tt")) {
+            if (key.isNotEmpty()) {
+                val fTxt = getString("https://api.themoviedb.org/3/find/${item.id}?api_key=$key&external_source=imdb_id&language=fr-FR")
+                val tid = try {
+                    val fObj = fTxt?.let { JSONObject(it) }
+                    val arr = fObj?.optJSONArray(if (isMovie) "movie_results" else "tv_results")
+                    arr?.optJSONObject(0)?.optInt("id")?.takeIf { it > 0 }
+                } catch (_: Exception) { null }
+                if (tid != null) resolved = fetchTmdbLogoForId(tid)
+            }
+            if (resolved == null) {
+                resolved = "https://images.metahub.space/logo/medium/${item.id}/img"
+            }
+        }
+
+        logoCache[item.uniqueKey] = resolved ?: ""
+        return resolved
+    }
+
     suspend fun fetchHeroReleases(apiKey: String?): List<HeroSlide> = coroutineScope {
         val slides = mutableListOf<HeroSlide>()
         val seen = HashSet<String>()
@@ -435,7 +507,13 @@ object StremioClient {
                 if (slides.size >= 8) break
             }
         }
-        slides.take(8)
+        val top = slides.take(8)
+        top.map { s ->
+            async {
+                val logo = fetchOfficialLogo(s.item, apiKey)
+                if (!logo.isNullOrBlank()) s.copy(item = s.item.copy(logo = logo)) else s
+            }
+        }.awaitAll()
     }
 
     suspend fun fetchRandomDiscovery(type: String, apiKey: String?): List<MetaPreview> = coroutineScope {
@@ -513,7 +591,8 @@ object StremioClient {
                     description = o.optString("description").takeIf { it.isNotBlank() },
                     releaseInfo = o.optString("releaseInfo").takeIf { it.isNotBlank() },
                     imdbRating = o.optString("imdbRating").takeIf { it.isNotBlank() },
-                    genres = translateGenres(genres)
+                    genres = translateGenres(genres),
+                    logo = o.optString("logo").takeIf { it.startsWith("http") }
                 )
             )
         }

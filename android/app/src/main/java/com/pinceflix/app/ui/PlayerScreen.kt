@@ -176,6 +176,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     var activeSkipSegment by remember { mutableStateOf<SkipSegment?>(null) }
     var showNextEpOverlay by remember { mutableStateOf(false) }
     var isEpisodeEndedFullScreen by remember { mutableStateOf(false) }
+    var hasQueuedNextEpisode by remember { mutableStateOf(false) }
     var dismissedEndCard by remember { mutableStateOf(false) }
     var nextEpCountdown by remember { mutableIntStateOf(10) }
     var showEndSuggestions by remember { mutableStateOf(false) }
@@ -255,10 +256,27 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     }
 
     fun persistProgressNow() {
+        // CRITIQUE : si l'épisode suivant a déjà été placé dans « Reprendre la lecture », NE JAMAIS l'écraser
+        // lors du onDispose() du lecteur avec l'épisode terminé à 99 % !
+        if (hasQueuedNextEpisode) return
         val pos = exoPlayer.currentPosition / 1000.0
         val dur = exoPlayer.duration / 1000.0
-        if (pos >= 5.0 && dur > 30.0) {
-            appState.saveProgress(request.preview, activeEpId, activeEpTitle, pos, dur, request.canonicalContentId)
+        if (dur > 30.0) {
+            val nextEp = nextEpisode
+            val reachedEnd = (pos / dur >= 0.90) || isEpisodeEndedFullScreen || showNextEpOverlay
+            if (nextEp != null && reachedEnd) {
+                hasQueuedNextEpisode = true
+                val curEp = request.allEpisodes.firstOrNull { it.id == activeEpId }
+                if (curEp != null) {
+                    appState.markEpisodeWatched(request.preview, curEp, request.allEpisodes, request.canonicalContentId)
+                } else {
+                    appState.queueNextEpisodeInContinueWatching(request.preview, nextEp, request.canonicalContentId)
+                }
+                return
+            }
+            if (pos >= 5.0) {
+                appState.saveProgress(request.preview, activeEpId, activeEpTitle, pos, dur, request.canonicalContentId)
+            }
         }
     }
 
@@ -754,6 +772,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         persistProgressNow()
         showNextEpOverlay = false
         isEpisodeEndedFullScreen = false
+        hasQueuedNextEpisode = false
         dismissedEndCard = false
         dismissedSkipIds = emptySet()
         skipSegments = emptyList()
@@ -1733,6 +1752,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             onClick = {
                                 val nextEp = nextEpisode
                                 if (nextEp != null) {
+                                    hasQueuedNextEpisode = true
                                     val curEp = request.allEpisodes.firstOrNull { it.id == activeEpId }
                                     if (curEp != null) {
                                         appState.markEpisodeWatched(request.preview, curEp, request.allEpisodes, request.canonicalContentId)

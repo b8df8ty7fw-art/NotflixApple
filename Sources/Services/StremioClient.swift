@@ -517,6 +517,94 @@ final class StremioClient {
     }
 
     // MARK: - Dernières sorties cinéma & plateformes streaming (Carrousel Hero 100 % FR avec ou sans clé TMDB)
+    private struct TMDBImagesResponse: Decodable {
+        struct ImageItem: Decodable {
+            let file_path: String?
+            let iso_639_1: String?
+        }
+        let logos: [ImageItem]?
+    }
+
+    private struct MetaLogoOnlyResponse: Decodable {
+        struct M: Decodable {
+            let logo: String?
+            let imdb_id: String?
+        }
+        let meta: M?
+    }
+
+    private let logoCacheLock = NSLock()
+    private var officialLogoCache: [String: String] = [:]
+
+    func fetchOfficialLogo(for item: MetaPreview, apiKey: String?) async -> String? {
+        if let existing = item.logo?.trimmingCharacters(in: .whitespacesAndNewlines), existing.hasPrefix("http") {
+            logoCacheLock.lock(); officialLogoCache[item.uniqueKey] = existing; logoCacheLock.unlock()
+            return existing
+        }
+        logoCacheLock.lock()
+        let cached = officialLogoCache[item.uniqueKey]
+        logoCacheLock.unlock()
+        if let cached {
+            return cached.isEmpty ? nil : cached
+        }
+
+        let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isMovie = item.type.lowercased() == "movie"
+        let endpoint = isMovie ? "movie" : "tv"
+
+        func fetchTMDBLogo(tmdbId: Int) async -> String? {
+            guard !key.isEmpty else { return nil }
+            let url = "https://api.themoviedb.org/3/\(endpoint)/\(tmdbId)/images?api_key=\(key)&include_image_language=fr,en,null"
+            guard let resp: TMDBImagesResponse = try? await fetch(url), let logos = resp.logos else { return nil }
+            let valid = logos.filter {
+                guard let fp = $0.file_path, !fp.isEmpty, !fp.lowercased().hasSuffix(".svg") else { return false }
+                return true
+            }
+            let picked = valid.first(where: { $0.iso_639_1?.lowercased() == "fr" })
+                ?? valid.first(where: { $0.iso_639_1?.lowercased() == "en" })
+                ?? valid.first
+            guard let fp = picked?.file_path else { return nil }
+            return "https://image.tmdb.org/t/p/w500\(fp)"
+        }
+
+        var resolved: String? = nil
+        let idLow = item.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if idLow.hasPrefix("tmdb:") {
+            let numPart = idLow.dropFirst(5).split(separator: ":").first.map(String.init) ?? ""
+            if let tid = Int(numPart) {
+                resolved = await fetchTMDBLogo(tmdbId: tid)
+                if resolved == nil {
+                    let enc = item.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.id
+                    let mType = isMovie ? "movie" : "series"
+                    if let resp: MetaLogoOnlyResponse = try? await fetch("\(Self.publicTmdbAddonBase)/meta/\(mType)/\(enc).json") {
+                        if let l = resp.meta?.logo, l.hasPrefix("http") {
+                            resolved = l
+                        } else if let imdb = resp.meta?.imdb_id, imdb.hasPrefix("tt") {
+                            resolved = "https://images.metahub.space/logo/medium/\(imdb)/img"
+                        }
+                    }
+                }
+            }
+        } else if idLow.hasPrefix("tt") {
+            if !key.isEmpty {
+                let findURL = "https://api.themoviedb.org/3/find/\(item.id)?api_key=\(key)&external_source=imdb_id&language=fr-FR"
+                if let findResp: TMDBFindResponse = try? await fetch(findURL),
+                   let tid = isMovie ? findResp.movie_results?.first?.id : findResp.tv_results?.first?.id {
+                    resolved = await fetchTMDBLogo(tmdbId: tid)
+                }
+            }
+            if resolved == nil {
+                resolved = "https://images.metahub.space/logo/medium/\(item.id)/img"
+            }
+        }
+
+        logoCacheLock.lock()
+        officialLogoCache[item.uniqueKey] = resolved ?? ""
+        logoCacheLock.unlock()
+        return resolved
+    }
+
     func fetchHeroReleases(apiKey: String?) async -> [HeroSlide] {
         var slides: [HeroSlide] = []
         var seen = Set<String>()
@@ -560,7 +648,20 @@ final class StremioClient {
             }
         }
 
-        return Array(slides.prefix(8))
+        let top = Array(slides.prefix(8))
+        return await withTaskGroup(of: (Int, HeroSlide).self) { group in
+            for (idx, slide) in top.enumerated() {
+                group.addTask {
+                    let logo = await self.fetchOfficialLogo(for: slide.item, apiKey: apiKey)
+                    var updated = slide.item
+                    if let logo, !logo.isEmpty { updated.logo = logo }
+                    return (idx, HeroSlide(item: updated, badge: slide.badge))
+                }
+            }
+            var out: [(Int, HeroSlide)] = []
+            for await pair in group { out.append(pair) }
+            return out.sorted { $0.0 < $1.0 }.map(\.1)
+        }
     }
 
     // MARK: - Découverte aléatoire mondiale hors bulle (« Au hasard » — Cinemeta + TMDB profond)

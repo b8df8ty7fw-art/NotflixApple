@@ -211,12 +211,12 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         .align(Alignment.BottomStart)
                         .padding(horizontal = hPad, vertical = 16.dp)
                 ) {
-                    Text(
-                        displayMeta.name,
-                        color = Color.White,
-                        fontSize = if (appState.isTV) 36.sp else 24.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 2
+                    OfficialTitleLogo(
+                        item = preview.copy(name = displayMeta.name, background = displayMeta.background, poster = displayMeta.poster),
+                        apiKey = appState.effectiveTmdbApiKey,
+                        maxHeight = if (appState.isTV) 115.dp else 66.dp,
+                        maxWidth = if (appState.isTV) 480.dp else 260.dp,
+                        fallbackFontSize = if (appState.isTV) 36.sp else 24.sp
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(

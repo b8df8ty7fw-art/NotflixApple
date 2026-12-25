@@ -24,8 +24,8 @@ jobs:
       - name: Build iOS / iPadOS / macOS (.ipa)
         run: |
           xcodebuild \
-            -project NotflixApple.xcodeproj \
-            -scheme NotflixApple-iOS \
+            -project Pinceflix.xcodeproj \
+            -scheme Pinceflix-iOS \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build/ios \
@@ -40,8 +40,8 @@ jobs:
       - name: Build tvOS (.ipa)
         run: |
           xcodebuild \
-            -project NotflixApple.xcodeproj \
-            -scheme NotflixApple-tvOS \
+            -project Pinceflix.xcodeproj \
+            -scheme Pinceflix-tvOS \
             -configuration Release \
             -sdk appletvos \
             -derivedDataPath build/tvos \

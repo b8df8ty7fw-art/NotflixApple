@@ -140,10 +140,14 @@ struct DetailView: View {
                         )
 
                         VStack(alignment: .leading, spacing: isTV ? 14 : 8) {
-                            Text(detail?.name ?? preview.name)
-                                .font(isTV ? .system(size: 50, weight: .black) : (isLargeScreen ? .system(size: 36, weight: .black) : .largeTitle.bold()))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: isTV ? 860 : (isLargeScreen ? 580 : .infinity), alignment: .leading)
+                            OfficialTitleLogoView(
+                                item: preview,
+                                maxHeight: isTV ? 128 : (isLargeScreen ? 92 : 66),
+                                maxWidth: isTV ? 560 : (isLargeScreen ? 420 : 280),
+                                fallbackFont: isTV ? .system(size: 50, weight: .black) : (isLargeScreen ? .system(size: 36, weight: .black) : .largeTitle.bold()),
+                                alignment: .leading
+                            )
+                            .frame(maxWidth: isTV ? 860 : (isLargeScreen ? 580 : .infinity), alignment: .leading)
 
                             HStack(spacing: 12) {
                                 if let rating = detail?.imdbRating ?? preview.imdbRating, !rating.isEmpty {
@@ -1055,7 +1059,7 @@ struct DetailView: View {
         guard let base = appState.activeBaseURL else { return }
         isLoading = true
         errorMessage = nil
-        // Tirer immédiatement la dernière position Notflix / Nuvio en arrière-plan pour reprendre à la seconde près
+        // Tirer immédiatement la dernière position Pinceflix / Nuvio en arrière-plan pour reprendre à la seconde près
         Task { await appState.refreshWatchProgressQuick() }
         var streamLookupId = preview.id
 
@@ -1309,6 +1313,7 @@ struct PlayerScreen: View {
     @State private var skipLoadTask: Task<Void, Never>?
     @State private var showNextEpisodeCard: Bool = false
     @State private var isEpisodeEndedScreen: Bool = false
+    @State private var hasQueuedNextEpisode: Bool = false
     @State private var nextEpisodeCountdown: Int = 10
     @State private var nextEpisodeCountdownTask: Task<Void, Never>?
     @State private var dismissedEndCard: Bool = false
@@ -3114,8 +3119,29 @@ struct PlayerScreen: View {
     }
 
     private func persistProgressNow() {
+        // CRITIQUE : ne jamais écraser l'épisode suivant déjà mis en file d'attente dans « Reprendre la lecture » lors du onDisappear !
+        if hasQueuedNextEpisode { return }
         let pos = vlc.bestKnownTimeSeconds
         let dur = vlc.bestKnownDurationSeconds
+        if dur > 30, let nextEp = nextEpisode, ((pos / dur >= 0.90) || isEpisodeEndedScreen || showNextEpisodeCard) {
+            hasQueuedNextEpisode = true
+            if let curId = activeEpisodeId,
+               let curEp = request.allEpisodes.first(where: { $0.id == curId }) {
+                appState.markEpisodeWatched(
+                    item: request.preview,
+                    episode: curEp,
+                    allEpisodes: request.allEpisodes,
+                    canonicalContentId: request.canonicalContentId
+                )
+            } else {
+                appState.queueNextEpisodeInContinueWatching(
+                    item: request.preview,
+                    nextEpisode: nextEp,
+                    canonicalContentId: request.canonicalContentId
+                )
+            }
+            return
+        }
         appState.saveProgress(
             item: request.preview,
             episodeId: activeEpisodeId,
@@ -3247,6 +3273,7 @@ struct PlayerScreen: View {
         dismissedSkipIds = []
         apiSkipSegments = []
         dismissedEndCard = false
+        hasQueuedNextEpisode = false
         showNextEpisodeCard = false
         isEpisodeEndedScreen = false
         showEndSuggestions = false
@@ -3324,6 +3351,7 @@ struct PlayerScreen: View {
         let dur = max(vlc.bestKnownDurationSeconds, 1)
         let frac = vlc.bestKnownTimeSeconds / dur
         if let nextEp = nextEpisode, (isEpisodeEndedScreen || showNextEpisodeCard || frac >= 0.88) {
+            hasQueuedNextEpisode = true
             if let curId = activeEpisodeId,
                let curEp = request.allEpisodes.first(where: { $0.id == curId }) {
                 appState.markEpisodeWatched(
@@ -3361,6 +3389,7 @@ struct PlayerScreen: View {
         // (même si l'utilisateur avait cliqué « Regarder le générique » pendant les crédits) pour éviter un écran noir !
         if forceEnd {
             if let nextEp = nextEpisode {
+                hasQueuedNextEpisode = true
                 if let curId = activeEpisodeId,
                    let curEp = request.allEpisodes.first(where: { $0.id == curId }) {
                     appState.markEpisodeWatched(

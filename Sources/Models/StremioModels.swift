@@ -117,6 +117,7 @@ struct MetaPreview: Codable, Identifiable, Hashable {
     let releaseInfo: String?
     let imdbRating: String?
     let genres: [String]?
+    var logo: String? = nil
 
     var uniqueKey: String { "\(type):\(id)" }
 

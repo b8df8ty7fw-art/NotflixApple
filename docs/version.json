@@ -1,8 +1,8 @@
 {
-  "version": "3.44.0",
-  "build": 98,
+  "version": "3.45.0",
+  "build": 99,
   "releaseDate": "2026-12-25",
-  "notes": "v3.44.0 / Cloud v4.3.0 : Zéro écran noir lors des avances/retours rapides (gel d'image instantané Web App, shutter transparent + keepContentOnPlayerReset Android/Chromecast) et chargement 3x à 5x plus rapide au seek (Cloud fastseek + skip_subs, back-buffer 120s hls.js & 45s ExoPlayer, SeekParameters.CLOSEST_SYNC Chromecast, input-fast-seek Apple TV/iOS/iPadOS).",
+  "notes": "v3.45.0 : Épisode suivant garanti dans « Reprendre la lecture » après « Retour à l'accueil » (Chromecast, Apple TV, iOS/iPadOS & Web App), écran de veille Cinéma pur (affiche HD + logo officiel uniquement, zéro bouton, sortie sur n'importe quelle touche), logos officiels des films & séries (typographies originales) dans l'accueil, les fiches et « Au hasard », et unification complète sous la marque Pinceflix.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

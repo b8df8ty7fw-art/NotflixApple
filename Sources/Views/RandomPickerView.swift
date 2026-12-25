@@ -197,11 +197,14 @@ struct RandomPickerView: View {
                 // Infos + synopsis FR + actions fixes à droite
                 VStack(alignment: .leading, spacing: 14) {
                     if let item = pickedItem {
-                        Text(item.name)
-                            .font(.system(size: 40, weight: .black))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        OfficialTitleLogoView(
+                            item: item,
+                            maxHeight: 110,
+                            maxWidth: 460,
+                            fallbackFont: .system(size: 40, weight: .black),
+                            alignment: .leading
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                         HStack(spacing: 12) {
                             if let year = item.releaseInfo, !year.isEmpty {

@@ -283,6 +283,71 @@ button, a.btn-secondary {
   box-shadow: 0 4px 14px rgba(229,9,20,0.4);
 }
 .hero-title { margin: 0 0 6px; font-size: 1.85rem; font-weight: 900; letter-spacing: -0.01em; text-shadow: 0 2px 14px rgba(0,0,0,0.85); }
+.official-title-logo {
+  display: block;
+  object-fit: contain;
+  object-position: left center;
+  filter: drop-shadow(0 4px 16px rgba(0,0,0,0.92));
+  user-select: none;
+  pointer-events: none;
+}
+.official-title-logo-hero {
+  max-height: 76px;
+  max-width: min(82%, 340px);
+  margin: 0 auto 10px;
+  object-position: center;
+}
+.official-title-logo-detail {
+  max-height: 82px;
+  max-width: min(84%, 380px);
+  margin: 0 0 4px;
+}
+.official-title-logo-random {
+  max-height: 68px;
+  max-width: min(82%, 310px);
+  margin: 0 0 2px;
+}
+.cinema-screensaver {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: clamp(28px, 6vw, 72px);
+  background-size: cover;
+  background-position: center;
+  transition: background-image 0.9s ease;
+  cursor: pointer;
+}
+.cinema-screensaver-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0,0,0,0.12) 0%, rgba(0,0,0,0.06) 42%, rgba(0,0,0,0.78) 100%);
+  pointer-events: none;
+}
+.cinema-screensaver-logo-wrap {
+  position: relative;
+  z-index: 2;
+  max-width: min(72vw, 540px);
+}
+.cinema-screensaver-logo {
+  display: block;
+  max-height: clamp(78px, 16vh, 148px);
+  max-width: min(72vw, 520px);
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 6px 24px rgba(0,0,0,0.95));
+}
+.cinema-screensaver-fallback {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3.4rem);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  text-shadow: 0 4px 22px rgba(0,0,0,0.95);
+}
 .hero-genres { margin: 0 0 14px; font-size: 0.86rem; color: #e2e2ec; font-weight: 500; }
 .hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
@@ -318,6 +383,8 @@ button, a.btn-secondary {
   }
   .hero-inner { text-align: left; }
   .hero-title { font-size: 2.6rem; }
+  .official-title-logo-hero { max-height: 108px; max-width: min(76%, 440px); margin: 0 0 12px; object-position: left center; }
+  .official-title-logo-detail { max-height: 104px; max-width: min(78%, 460px); }
   .hero-desc-wide { display: block; margin: 0 0 18px; color: #e2e2ec; font-size: 0.96rem; line-height: 1.45; max-width: 520px; }
   .hero-actions { display: flex; }
   .hero-arrow { display: inline-flex; }

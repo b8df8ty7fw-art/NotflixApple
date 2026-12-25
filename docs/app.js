@@ -65,11 +65,11 @@
   }
 
   const STORAGE = {
-    profiles: "notflix_pwa_profiles_v1",
-    activeId: "notflix_pwa_active_v1",
-    favs: "notflix_pwa_favs_v1",
-    history: "notflix_pwa_history_v1",
-    settings: "notflix_pwa_settings_v1",
+    profiles: "pinceflix_pwa_profiles_v1",
+    activeId: "pinceflix_pwa_active_v1",
+    favs: "pinceflix_pwa_favs_v1",
+    history: "pinceflix_pwa_history_v1",
+    settings: "pinceflix_pwa_settings_v1",
     titleLangs: "pinceflix_title_lang_prefs_v1",
     titleAds: "pinceflix_title_ad_prefs_v1",
     tvModes: "pinceflix_tv_mode_profiles_v1",
@@ -77,13 +77,106 @@
     tvLast: "pinceflix_tv_last_channel_v1"
   };
 
+  // Migration transparente unique des anciennes clés locales vers Pinceflix (zéro perte de profil/historique)
+  (() => {
+    const legacyPrefix = ["not", "flix_pwa_"].join("");
+    [["profiles", "profiles_v1"], ["activeId", "active_v1"], ["favs", "favs_v1"], ["history", "history_v1"], ["settings", "settings_v1"]].forEach(([k, suffix]) => {
+      try {
+        const newKey = STORAGE[k];
+        const oldKey = legacyPrefix + suffix;
+        if (!localStorage.getItem(newKey)) {
+          const prev = localStorage.getItem(oldKey);
+          if (prev != null) localStorage.setItem(newKey, prev);
+        }
+      } catch {}
+    });
+  })();
+
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
+  const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.44.0";
+  const APP_VERSION = "3.45.0";
+  let webHasQueuedNextEpisode = false;
   let pendingUpdateVersion = null;
   let updateDismissedForSession = false;
+
+  async function fetchWebOfficialLogo(item) {
+    if (!item || !item.id) return null;
+    if (item.logo && /^https?:\/\//i.test(String(item.logo))) return item.logo;
+    const cacheKey = `${item.type || "movie"}:${item.id}`;
+    if (webLogoCache.has(cacheKey)) return webLogoCache.get(cacheKey);
+
+    const prof = activeProfile();
+    const tmdbKey = (prof?.tmdbKey || "").trim();
+    const isSeries = item.type === "series";
+    const tmdbType = isSeries ? "tv" : "movie";
+    const rawId = String(item.id || "");
+    const rawLookup = String(item.streamLookupId || item.imdb_id || "");
+    let imdbId = rawId.startsWith("tt") ? rawId.split(":")[0] : (rawLookup.startsWith("tt") ? rawLookup.split(":")[0] : null);
+    let tmdbId = rawId.toLowerCase().startsWith("tmdb:") ? rawId.slice(5).split(":")[0] : null;
+    let resolved = null;
+
+    if (tmdbKey) {
+      try {
+        if (!tmdbId && imdbId) {
+          const found = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(tmdbKey)}&external_source=imdb_id`);
+          const arr = isSeries ? (found?.tv_results || []) : (found?.movie_results || []);
+          if (arr[0]?.id) tmdbId = String(arr[0].id);
+        }
+        if (tmdbId) {
+          const imgs = await fetchJson(`https://api.themoviedb.org/3/${tmdbType}/${encodeURIComponent(tmdbId)}/images?api_key=${encodeURIComponent(tmdbKey)}&include_image_language=fr,en,null`);
+          const logos = Array.isArray(imgs?.logos) ? imgs.logos : [];
+          const pickBest = (lang) => logos
+            .filter(l => (l.iso_639_1 || null) === lang && l.file_path && !String(l.file_path).toLowerCase().endsWith(".svg"))
+            .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0) || (b.width || 0) - (a.width || 0))[0];
+          const best = pickBest("fr") || pickBest("en") || pickBest(null) || logos.find(l => l.file_path && !String(l.file_path).toLowerCase().endsWith(".svg"));
+          if (best?.file_path) resolved = `https://image.tmdb.org/t/p/w500${best.file_path}`;
+        }
+      } catch {}
+    }
+
+    if (!resolved && rawId.toLowerCase().startsWith("tmdb:")) {
+      try {
+        const pub = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/meta/${isSeries ? "series" : "movie"}/${encodeURIComponent(rawId)}.json`);
+        if (pub?.meta?.logo && /^https?:\/\//i.test(pub.meta.logo)) {
+          resolved = pub.meta.logo;
+        }
+        if (!imdbId && pub?.meta?.imdb_id && String(pub.meta.imdb_id).startsWith("tt")) {
+          imdbId = String(pub.meta.imdb_id);
+        }
+      } catch {}
+    }
+
+    if (!resolved && imdbId) {
+      resolved = `https://images.metahub.space/logo/medium/${imdbId}/img`;
+    }
+
+    webLogoCache.set(cacheKey, resolved);
+    if (resolved) item.logo = resolved;
+    return resolved;
+  }
+
+  function buildOfficialTitleHtml(item, fallbackTag, fallbackClass, logoClass) {
+    const safeName = escapeHtml(item?.name || "");
+    const logoUrl = item?.logo && /^https?:\/\//i.test(String(item.logo)) ? item.logo : "";
+    if (!logoUrl) {
+      return `<${fallbackTag} class="${fallbackClass}">${safeName}</${fallbackTag}>`;
+    }
+    return `<div class="official-title-slot"><img class="official-title-logo ${logoClass}" src="${escapeHtml(logoUrl)}" alt="${safeName}" loading="eager" decoding="async" /><${fallbackTag} class="${fallbackClass} hidden">${safeName}</${fallbackTag}></div>`;
+  }
+
+  function bindOfficialLogoFallbacks(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll("img.official-title-logo").forEach((img) => {
+      img.addEventListener("error", () => {
+        img.classList.add("hidden");
+        const fallback = img.nextElementSibling;
+        if (fallback) fallback.classList.remove("hidden");
+      }, { once: true });
+    });
+  }
 
   function isRemoteVersionNewer(remoteVer, localVer) {
     const r = String(remoteVer || "").split(".").map(n => parseInt(n, 10) || 0);
@@ -1366,7 +1459,9 @@
     }
 
     if (slides.length) {
-      renderHeroCarousel(slides.slice(0, 8));
+      const topSlides = slides.slice(0, 8);
+      await Promise.allSettled(topSlides.map(it => fetchWebOfficialLogo(it)));
+      renderHeroCarousel(topSlides);
     }
   }
 
@@ -1425,7 +1520,7 @@
       slide.innerHTML = `
         <div class="hero-inner">
           ${item.heroBadge ? `<span class="hero-badge">${escapeHtml(item.heroBadge)}</span>` : ""}
-          <h2 class="hero-title">${escapeHtml(item.name)}</h2>
+          ${buildOfficialTitleHtml(item, "h2", "hero-title", "official-title-logo-hero")}
           ${metaParts.length ? `<p class="hero-genres">${escapeHtml(metaParts.join(" • "))}</p>` : ""}
           ${item.description ? `<p class="hero-desc-wide">${escapeHtml(item.description.slice(0, 170))}${item.description.length > 170 ? "…" : ""}</p>` : ""}
           <div class="hero-actions">
@@ -1434,6 +1529,7 @@
           </div>
         </div>
       `;
+      bindOfficialLogoFallbacks(slide);
       slide.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
         openDetail(item, false);
@@ -1752,6 +1848,7 @@
     state.recentRandomKeys = [pickKey, ...state.recentRandomKeys.filter(k => k !== pickKey)].slice(0, 35);
 
     const pick = await enrichMetaFrench(rawPick);
+    await fetchWebOfficialLogo(pick).catch(() => {});
     const bg = pick.background || pick.poster || "";
     const genresFr = translateGenres(pick.genres).slice(0, 3);
     const typeLabel = pick.type === "movie" ? "Découverte • Film" : "Découverte • Série";
@@ -1764,7 +1861,7 @@
           <span class="random-type-pill">${typeLabel}</span>
         </div>
         <div class="random-body">
-          <h3 class="random-title">${escapeHtml(pick.name)}</h3>
+          ${buildOfficialTitleHtml(pick, "h3", "random-title", "official-title-logo-random")}
           ${metaParts.length ? `<div class="random-meta">${metaParts.map(x => `<span>${escapeHtml(x)}</span>`).join(" • ")}</div>` : ""}
           ${pick.description ? `<p class="random-desc">${escapeHtml(pick.description.slice(0, 220))}${pick.description.length > 220 ? "…" : ""}</p>` : ""}
           <div class="random-actions">
@@ -1776,6 +1873,7 @@
         </div>
       </article>
     `;
+    bindOfficialLogoFallbacks(stage);
     document.getElementById("random-open-btn").addEventListener("click", () => openDetail(pick, false));
     document.getElementById("random-fav-btn").addEventListener("click", () => {
       toggleFav(pick);
@@ -1925,11 +2023,12 @@
     async function renderDetailBody() {
       const favLabel = isFav(preview) ? "✓ Ma liste" : "+ Ma liste";
       const genresFr = translateGenres(meta.genres);
+      if (!meta.logo && preview.logo) meta.logo = preview.logo;
 
       detailContent.innerHTML = `
         <div class="detail-backdrop" style="background-image:url('${meta.background || meta.poster || ""}')"></div>
         <div class="detail-body">
-          <h2 class="detail-title">${escapeHtml(meta.name)}</h2>
+          <div id="detail-title-container">${buildOfficialTitleHtml(meta, "h2", "detail-title", "official-title-logo-detail")}</div>
           <div class="detail-meta">
             ${meta.imdbRating ? `<span class="detail-rating-pill">★ ${escapeHtml(meta.imdbRating)}</span>` : ""}
             ${meta.releaseInfo ? `<span>${escapeHtml(meta.releaseInfo)}</span>` : ""}
@@ -1956,6 +2055,17 @@
           ${seasons.length ? `<div class="pill-row" id="season-pills"></div><div id="episode-list"></div>` : ""}
         </div>
       `;
+      bindOfficialLogoFallbacks(detailContent);
+      if (!meta.logo) {
+        fetchWebOfficialLogo(meta).then((resolvedLogo) => {
+          if (!resolvedLogo || state.currentDetail !== meta) return;
+          const slot = document.getElementById("detail-title-container");
+          if (slot) {
+            slot.innerHTML = buildOfficialTitleHtml(meta, "h2", "detail-title", "official-title-logo-detail");
+            bindOfficialLogoFallbacks(slot);
+          }
+        }).catch(() => {});
+      }
 
       document.getElementById("btn-detail-fav").addEventListener("click", () => {
         toggleFav(preview);
@@ -3959,6 +4069,7 @@
   }
 
   async function openPlayerWithList(streams, startIdx, title, resumeSeconds = 0) {
+    webHasQueuedNextEpisode = false;
     releaseIntroAudio();
     unlockSafariSpeech();
     state.activeStreams = streams;
@@ -5099,6 +5210,7 @@
     const subs = (subRes.status === "fulfilled" ? (subRes.value.subtitles || []) : [])
       .sort((a, b) => (isFrenchLang(b.lang) ? 1 : 0) - (isFrenchLang(a.lang) ? 1 : 0));
     state.currentEpisodeId = nextEp.id;
+    webHasQueuedNextEpisode = false;
     state.currentEpisodeTitle = formatEpLabel(nextEp);
     state.currentSubtitles = subs;
     state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
@@ -5149,7 +5261,15 @@
   function closePlayer() {
     const curPos = realCurrentTime();
     const curDur = realDuration();
-    saveWatchProgress(curPos, curDur, true);
+    if (!webHasQueuedNextEpisode) {
+      const endCardVisible = nextEpCard && !nextEpCard.classList.contains("hidden");
+      const nearEnd = curDur > 30 && (curPos / curDur) >= 0.90;
+      if ((endCardVisible || nearEnd) && getNextEpisodeObj()) {
+        queueNextEpisodeWebIfAvailable();
+      } else {
+        saveWatchProgress(curPos, curDur, true);
+      }
+    }
     trackerScrobble("stop", curPos, curDur).catch(() => {});
     resetPlayerNetflixOverlays();
     stopSubtitleTicker();
@@ -7156,8 +7276,16 @@
       updatedAt: Date.now(),
       isUpNext: true
     };
+    webHasQueuedNextEpisode = true;
     state.history = deduplicateWebHistory([entry, ...state.history]).slice(0, 25);
     saveState();
+    const oldCw = document.getElementById("continue-watching-row");
+    const newCw = renderContinueWatchingRow();
+    if (oldCw && newCw) oldCw.replaceWith(newCw);
+    else if (!oldCw && newCw) {
+      const homeRows = document.getElementById("home-rows");
+      if (homeRows) homeRows.prepend(newCw);
+    }
     nuvioPushProgress(entry).catch(() => {});
   }
 
@@ -7189,70 +7317,92 @@
     evaluateWebSkipAndEndOverlays(realDuration(), Math.max(realDuration(), 180), true);
   });
 
-  // Écran de veille cinéma style Netflix (Web App : fonds HD + logos officiels Metahub après 2 min d'inactivité hors lecture)
+  // Écran de veille Cinéma pur style Netflix : UNIQUEMENT affiche HD + logo officiel (zéro bouton), sortie sur n'importe quelle touche ou toucher
   let lastWebActivity = Date.now();
   let webScreensaverEl = null;
   let webScreensaverTimer = null;
+  let webScreensaverDismissHandler = null;
   const resetWebActivity = () => { lastWebActivity = Date.now(); };
   ["mousemove", "keydown", "touchstart", "click", "scroll"].forEach(ev => window.addEventListener(ev, resetWebActivity, { passive: true }));
 
   function closeWebScreensaver() {
     clearInterval(webScreensaverTimer);
     webScreensaverTimer = null;
+    if (webScreensaverDismissHandler) {
+      window.removeEventListener("keydown", webScreensaverDismissHandler, true);
+      webScreensaverDismissHandler = null;
+    }
     if (webScreensaverEl) { webScreensaverEl.remove(); webScreensaverEl = null; }
     resetWebActivity();
   }
 
   function openWebScreensaver() {
-    if (webScreensaverEl || !playerOverlay.classList.contains("hidden") || !state.allCatalogItems?.length) return;
+    if (webScreensaverEl || isProfileTvMode() || !playerOverlay.classList.contains("hidden")) return;
+    const sourceItems = [...(state.heroSlides || []), ...(state.allCatalogItems || [])];
+    if (!sourceItems.length) return;
     const pool = [];
     const seen = new Set();
-    const addSlide = (it, badge) => {
-      if (!it || !it.id) return;
+    for (const it of sourceItems) {
+      if (!it || !it.id) continue;
       const k = `${it.type}:${it.id}`;
-      if (seen.has(k) || !(it.background || it.poster)) return;
+      if (seen.has(k) || !(it.background || it.poster)) continue;
       seen.add(k);
-      pool.push({ item: it, badge, logo: String(it.id).startsWith("tt") ? `https://images.metahub.space/logo/medium/${it.id}/img` : null });
-    };
-    (state.allCatalogItems || []).slice(0, 20).forEach(it => addSlide(it, it.type === "movie" ? "DERNIÈRE SORTIE • FILM" : "DERNIÈRE SORTIE • SÉRIE"));
+      pool.push({ item: it });
+      if (pool.length >= 20) break;
+    }
     if (!pool.length) return;
 
     let idx = 0;
     const ov = document.createElement("div");
-    ov.style.cssText = "position:fixed;inset:0;z-index:9999;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:40px;background-size:cover;background-position:center;transition:background-image .8s ease;";
-    ov.innerHTML = `<div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.45),rgba(0,0,0,.15) 40%,rgba(0,0,0,.92));pointer-events:none;"></div>
-      <div style="position:relative;z-index:2;max-width:720px;display:flex;flex-direction:column;gap:12px;">
-        <span id="ss-badge" style="align-self:flex-start;background:#e50914;padding:4px 12px;border-radius:999px;font-size:11px;font-weight:900;letter-spacing:1.4px;"></span>
-        <div id="ss-logo-wrap"></div>
-        <p id="ss-desc" style="margin:0;color:rgba(255,255,255,.82);font-size:14px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"></p>
-        <div style="display:flex;gap:12px;margin-top:6px;">
-          <button id="ss-open" class="btn-primary" type="button">▶ Voir la fiche</button>
-          <button id="ss-close" class="btn-secondary" type="button">Quitter la veille</button>
-        </div>
-      </div>`;
+    ov.className = "cinema-screensaver";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-label", "Écran de veille Pinceflix");
+    ov.innerHTML = `<div class="cinema-screensaver-scrim"></div><div id="ss-logo-wrap" class="cinema-screensaver-logo-wrap"></div>`;
     document.body.appendChild(ov);
     webScreensaverEl = ov;
 
     const renderSlide = () => {
-      const s = pool[idx % pool.length];
+      const slideIdx = idx % pool.length;
+      const s = pool[slideIdx];
       ov.style.backgroundImage = `url("${s.item.background || s.item.poster}")`;
-      ov.querySelector("#ss-badge").textContent = s.badge;
       const lw = ov.querySelector("#ss-logo-wrap");
-      if (s.logo) {
-        lw.innerHTML = `<img src="${s.logo}" alt="${escapeHtml(s.item.name)}" style="max-height:110px;max-width:360px;object-fit:contain;filter:drop-shadow(0 4px 14px rgba(0,0,0,.9));" onerror="this.outerHTML='<h1 style=margin:0;font-size:38px;font-weight:900>${escapeHtml(s.item.name)}</h1>'">`;
+      const paintLogo = (logoUrl) => {
+        if (!webScreensaverEl || (idx % pool.length) !== slideIdx) return;
+        const safeTitle = escapeHtml(s.item.name);
+        if (logoUrl) {
+          lw.innerHTML = `<img class="cinema-screensaver-logo" src="${escapeHtml(logoUrl)}" alt="${safeTitle}" /><h1 class="cinema-screensaver-fallback hidden">${safeTitle}</h1>`;
+          const img = lw.querySelector("img");
+          img?.addEventListener("error", () => {
+            img.classList.add("hidden");
+            lw.querySelector("h1")?.classList.remove("hidden");
+          }, { once: true });
+        } else {
+          lw.innerHTML = `<h1 class="cinema-screensaver-fallback">${safeTitle}</h1>`;
+        }
+      };
+      if (s.item.logo) {
+        paintLogo(s.item.logo);
       } else {
-        lw.innerHTML = `<h1 style="margin:0;font-size:38px;font-weight:900;">${escapeHtml(s.item.name)}</h1>`;
+        paintLogo(null);
+        fetchWebOfficialLogo(s.item).then((url) => {
+          if (url) paintLogo(url);
+        }).catch(() => {});
       }
-      ov.querySelector("#ss-desc").textContent = s.item.description || "";
-      ov.querySelector("#ss-open").onclick = (ev) => { ev.stopPropagation(); closeWebScreensaver(); openDetail(s.item); };
     };
     renderSlide();
-    ov.querySelector("#ss-close").onclick = (ev) => { ev.stopPropagation(); closeWebScreensaver(); };
+
+    webScreensaverDismissHandler = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeWebScreensaver();
+    };
+    window.addEventListener("keydown", webScreensaverDismissHandler, true);
     ov.addEventListener("click", closeWebScreensaver);
+    ov.addEventListener("touchstart", closeWebScreensaver, { passive: true });
     webScreensaverTimer = setInterval(() => { idx = (idx + 1) % pool.length; renderSlide(); }, 10000);
   }
   setInterval(() => {
-    if (!webScreensaverEl && playerOverlay.classList.contains("hidden") && !document.getElementById("app-shell")?.classList.contains("hidden")) {
+    if (!webScreensaverEl && !isProfileTvMode() && playerOverlay.classList.contains("hidden") && !document.getElementById("app-shell")?.classList.contains("hidden")) {
       if (Date.now() - lastWebActivity >= 120000) openWebScreensaver();
     }
   }, 15000);
@@ -7270,9 +7420,14 @@
   if (loadSimklSession()) syncSimklNow().catch(() => {});
   function persistActivePlaybackProgress() {
     if (!playerOverlay.classList.contains("hidden") && state.currentPreview) {
+      if (webHasQueuedNextEpisode) return;
       const cur = realCurrentTime();
       const dur = realDuration();
-      if (cur >= 5) saveWatchProgress(cur, dur, true);
+      if (dur > 30 && (cur / dur) >= 0.90 && getNextEpisodeObj()) {
+        queueNextEpisodeWebIfAvailable();
+      } else if (cur >= 5) {
+        saveWatchProgress(cur, dur, true);
+      }
     }
   }
   window.addEventListener("pagehide", persistActivePlaybackProgress);
