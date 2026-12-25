@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.6";
+  const APP_VERSION = "3.31.7";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -3096,6 +3096,7 @@
   let seekFlashTimer = null;
   let remoteSeekDebounceTimer = null;
   let pendingRemoteSeekTarget = null;
+  let isRemoteSeeking = false;
 
   function seekToRealSeconds(targetReal) {
     const totalDur = realDuration();
@@ -3104,29 +3105,32 @@
     const localTarget = clamped - offset;
     const localDur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
 
-    if (localTarget >= 0 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
+    if (localTarget >= 0 && videoEl.readyState >= 1 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
+      isRemoteSeeking = false;
       try { videoEl.currentTime = localTarget; } catch {}
       nfTimeCur.textContent = formatShortTime(clamped);
-      nfSeek.value = clamped;
+      nfSeek.value = String(clamped);
       return;
     }
 
     // Si l'utilisateur recule AVANT le point de reprise (hlsStartOffset) ou saute hors tampon :
-    // relancer la session HLS serveur à la seconde exacte demandée (y compris 0:00 !)
+    // verrouiller la barre sur la destination (isRemoteSeeking = true) et relancer le flux HLS serveur à la seconde exacte (y compris 0:00 !)
     if (getActiveGateway() && state.activeStreams.length) {
+      isRemoteSeeking = true;
       state.pendingResumeSeconds = 0;
       triedCount = 0;
       mkvNotice.classList.add("hidden");
       nfTimeCur.textContent = formatShortTime(clamped);
-      nfSeek.value = clamped;
+      nfSeek.value = String(clamped);
       playStreamAtIndex(state.activeStreamIdx, {
         audioIdx: state.selectedAudioIdx,
         startSec: Math.floor(clamped),
-        forceRemux: currentStreamUsedRemux,
+        forceRemux: true,
         forceSingleAudio: true,
         isExplicitSeek: true
       });
     } else {
+      isRemoteSeeking = false;
       try { videoEl.currentTime = Math.max(0, localTarget); } catch {}
     }
   }
@@ -3231,17 +3235,56 @@
     scheduleHudHide();
   });
 
+  let lastCommittedSliderSeekTs = 0;
+  function seekValFromClientX(clientX) {
+    const rect = nfSeek.getBoundingClientRect();
+    const maxVal = Number(nfSeek.max) || realDuration() || 0;
+    if (!rect.width || maxVal <= 0) return Number(nfSeek.value) || 0;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return ratio * maxVal;
+  }
+  function commitSliderSeek(val) {
+    const now = Date.now();
+    if (now - lastCommittedSliderSeekTs < 120) return;
+    lastCommittedSliderSeekTs = now;
+    isSeekingSlider = false;
+    seekToRealSeconds(val);
+    scheduleHudHide();
+  }
+  nfSeek.addEventListener("touchstart", (e) => {
+    clearTimeout(hudHideTimer);
+    isSeekingSlider = true;
+    const t = e.touches && e.touches[0];
+    if (t) {
+      const v = seekValFromClientX(t.clientX);
+      nfSeek.value = String(v);
+      nfTimeCur.textContent = formatShortTime(v);
+    }
+  }, { passive: true });
+  nfSeek.addEventListener("touchmove", (e) => {
+    clearTimeout(hudHideTimer);
+    isSeekingSlider = true;
+    const t = e.touches && e.touches[0];
+    if (t) {
+      const v = seekValFromClientX(t.clientX);
+      nfSeek.value = String(v);
+      nfTimeCur.textContent = formatShortTime(v);
+    }
+  }, { passive: true });
+  nfSeek.addEventListener("touchend", () => {
+    commitSliderSeek(Number(nfSeek.value));
+  }, { passive: true });
   nfSeek.addEventListener("input", () => {
+    clearTimeout(hudHideTimer);
     isSeekingSlider = true;
     nfTimeCur.textContent = formatShortTime(Number(nfSeek.value));
   });
   nfSeek.addEventListener("change", () => {
-    isSeekingSlider = false;
-    seekToRealSeconds(Number(nfSeek.value));
-    scheduleHudHide();
+    commitSliderSeek(Number(nfSeek.value));
   });
 
   videoEl.addEventListener("canplay", () => {
+    isRemoteSeeking = false;
     mkvNotice.classList.add("hidden");
     setSpinner(false, "");
   });
@@ -3523,7 +3566,7 @@
     const cur = realCurrentTime();
     const dur = realDuration();
 
-    if (!isSeekingSlider && dur > 1) {
+    if (!isSeekingSlider && !isRemoteSeeking && dur > 1) {
       nfSeek.max = String(dur);
       nfSeek.value = String(Math.min(cur, dur));
       nfTimeCur.textContent = formatShortTime(cur);

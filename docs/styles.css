@@ -645,7 +645,15 @@ button, a.btn-secondary {
   font-size: 0.78rem; font-variant-numeric: tabular-nums; color: #e5e5ef; min-width: 44px; text-align: center;
 }
 .nf-seek {
-  flex: 1; accent-color: var(--red); height: 4px; cursor: pointer;
+  flex: 1; accent-color: var(--red); height: 36px; padding: 0; margin: 0;
+  cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none;
+  background: transparent;
+}
+.nf-seek::-webkit-slider-runnable-track {
+  height: 5px; border-radius: 999px;
+}
+.nf-seek::-webkit-slider-thumb {
+  width: 18px; height: 18px; margin-top: -6px;
 }
 .nf-actions-row {
   display: flex; align-items: center; justify-content: space-evenly; gap: 6px;

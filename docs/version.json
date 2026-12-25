@@ -1,8 +1,8 @@
 {
-  "version": "3.31.6",
-  "build": 77,
+  "version": "3.31.7",
+  "build": 78,
   "releaseDate": "2026-12-25",
-  "notes": "v3.31.6 : Retour arrière et seek 3× plus rapides sur iPad/iPhone (segments HLS 1s/2s, probesize réduit, debounce 200 ms, zéro rechargement inutile des sous-titres).",
+  "notes": "v3.31.7 : Refonte tactile complète de la barre de progression sur iPad/iPhone (zone 36px, tap direct + glissement touchstart/touchmove/touchend, verrou anti-retour curseur pendant le seek serveur jusqu'à 0:00).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
