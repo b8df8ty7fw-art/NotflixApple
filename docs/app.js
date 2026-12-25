@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.37.1";
+  const APP_VERSION = "3.37.2";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -2171,6 +2171,16 @@
     return Number.isFinite(v) ? Math.max(0.1, Math.min(1.5, v)) : 0.65;
   }
 
+  function getEffectiveTtsRate() {
+    const r = Number(state.settings.rate);
+    if (!Number.isFinite(r)) return 1.0;
+    return Number((Math.round(Math.max(0.75, Math.min(1.5, r)) * 20) / 20).toFixed(2));
+  }
+
+  function formatTtsRateLabel(rate) {
+    return `${Number(rate || 1).toFixed(2).replace(".", ",")}x`;
+  }
+
   function unlockTtsAudioContext() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -2237,6 +2247,36 @@
       const opt = (avSel || setSel)?.selectedOptions?.[0];
       showToast(`Voix : ${(opt?.textContent || cleanVoice).split("—")[0].trim()}`);
     }
+  }
+
+  function applyTtsRate(rateVal, save = true, commitRefresh = false, showFeedback = false) {
+    const raw = Number(rateVal);
+    const cleanRate = Number((Math.round(Math.max(0.75, Math.min(1.5, Number.isFinite(raw) ? raw : 1.0)) * 20) / 20).toFixed(2));
+    state.settings.rate = cleanRate;
+    const strVal = cleanRate.toFixed(2);
+    const labelTxt = formatTtsRateLabel(cleanRate);
+    const setSl = document.getElementById("set-rate");
+    const avSl = document.getElementById("av-tts-rate");
+    const setLb = document.getElementById("set-rate-label");
+    const avLb = document.getElementById("av-tts-rate-label");
+    if (setSl && Number(setSl.value) !== cleanRate) setSl.value = strVal;
+    if (avSl && Number(avSl.value) !== cleanRate) avSl.value = strVal;
+    if (setLb) setLb.textContent = labelTxt;
+    if (avLb) avLb.textContent = labelTxt;
+    document.querySelectorAll(".tts-rate-preset").forEach(b => {
+      b.classList.toggle("active", Math.abs(Number(b.dataset.rate) - cleanRate) < 0.01);
+    });
+    if (commitRefresh) {
+      ttsBufferCache.clear();
+      if (!playerOverlay.classList.contains("hidden") && state.cues.length) {
+        const curT = (state.selectedSubIsEmbedded && !state.embeddedSubsAbsolute)
+          ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
+          : realCurrentTime();
+        prefetchUpcomingTtsAtTime(curT + (state.subOffset || 0));
+      }
+    }
+    if (save) saveState();
+    if (showFeedback) showToast(`Vitesse voix : ${labelTxt}`);
   }
 
   function stopTtsAudio() {
@@ -2316,7 +2356,7 @@
   function prefetchUpcomingTtsFromIndex(startIdx) {
     if ((state.settings.mode || "neural") !== "neural" || !state.voiceStActive || !state.cues.length) return;
     const voice = state.settings.ttsVoice || "fr-FR-HenriNeural";
-    const rate = Number(state.settings.rate) || 1.0;
+    const rate = getEffectiveTtsRate();
     const from = Math.max(0, startIdx);
     const to = Math.min(state.cues.length - 1, from + 4);
     for (let i = from; i <= to; i++) {
@@ -2344,7 +2384,7 @@
   function playNeuralTts(cleanTxt, force = false) {
     const myGen = ++ttsPlayGen;
     const voice = state.settings.ttsVoice || "fr-FR-HenriNeural";
-    const rate = Number(state.settings.rate) || 1.0;
+    const rate = getEffectiveTtsRate();
     unlockTtsAudioContext();
     const key = ttsCacheKey(cleanTxt, voice, rate);
     const cached = ttsBufferCache.get(key);
@@ -2855,6 +2895,7 @@
     const avSel = document.getElementById("av-tts-voice");
     if (avSel) avSel.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
     applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
+    applyTtsRate(getEffectiveTtsRate(), false, false, false);
     updatePlayerStatusLine();
 
     const curMode = state.activeLangMode || state.settings.langMode || "vf";
@@ -4391,6 +4432,7 @@
   const setTtsVolume = document.getElementById("set-tts-volume");
   const avTtsVolume = document.getElementById("av-tts-volume");
   const setRate = document.getElementById("set-rate");
+  const avTtsRate = document.getElementById("av-tts-rate");
   const setSubSize = document.getElementById("set-sub-size");
   const setSubBgOpacity = document.getElementById("set-sub-bg-opacity");
   const remuxStatus = document.getElementById("remux-status");
@@ -4407,7 +4449,7 @@
   if (setTtsVoice) setTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
   if (avTtsVoice) avTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
   applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
-  setRate.value = String(state.settings.rate);
+  applyTtsRate(getEffectiveTtsRate(), false, false, false);
   if (setSubSize) setSubSize.value = state.settings.subSize || "large";
   if (setSubBgOpacity) setSubBgOpacity.value = String(state.settings.subBgOpacity ?? 0);
 
@@ -4449,7 +4491,29 @@
       if (!playerOverlay.classList.contains("hidden")) showToast(`Volume voix : ${btn.dataset.vol} %`);
     });
   });
-  setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); ttsBufferCache.clear(); saveState(); });
+  if (setRate) {
+    setRate.addEventListener("input", () => applyTtsRate(setRate.value, false, false, false));
+    setRate.addEventListener("change", () => {
+      applyTtsRate(setRate.value, true, true, false);
+      unlockTtsAudioContext();
+      speakLine("Voici la vitesse de lecture sélectionnée.", true);
+    });
+  }
+  if (avTtsRate) {
+    avTtsRate.addEventListener("input", () => applyTtsRate(avTtsRate.value, false, false, false));
+    avTtsRate.addEventListener("change", () => applyTtsRate(avTtsRate.value, true, true, true));
+  }
+  document.querySelectorAll(".tts-rate-preset").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const inPlayer = !playerOverlay.classList.contains("hidden");
+      applyTtsRate(btn.dataset.rate, true, true, inPlayer);
+      if (!inPlayer) {
+        unlockTtsAudioContext();
+        speakLine("Voici la vitesse de lecture sélectionnée.", true);
+      }
+    });
+  });
   if (setSubSize) setSubSize.addEventListener("change", () => { state.settings.subSize = setSubSize.value; saveState(); applySubtitleBannerSize(); });
   if (setSubBgOpacity) setSubBgOpacity.addEventListener("change", () => { state.settings.subBgOpacity = Number(setSubBgOpacity.value); saveState(); applySubtitleBannerSize(); });
 

@@ -1,8 +1,8 @@
 {
-  "version": "3.37.1",
-  "build": 89,
+  "version": "3.37.2",
+  "build": 90,
   "releaseDate": "2026-12-25",
-  "notes": "v3.37.1 / Cloud v4.0.1 : Choix parmi 13 voix françaises HD naturelles (Henri, Denise, Rémy, Vivienne, Éloïse, Yves, Yvette, Belgique, Suisse, Québec) et curseur de volume voix par rapport à l'animé/film (10 % à 150 %, défaut 65 % équilibré) accessible en direct dans Audio & ST du lecteur ET dans Mon Pinceflix.",
+  "notes": "v3.37.2 / Cloud v4.0.1 : Ajout du curseur et des raccourcis de vitesse de la voix française HD (0,75x à 1,50x) en direct dans Audio & ST du lecteur ET dans Mon Pinceflix (avec aperçu instantané), en plus des 13 voix HD et du réglage de volume voix/animé.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

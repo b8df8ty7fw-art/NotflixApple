@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.37.1" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.37.1" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.37.1" />
-  <link rel="stylesheet" href="styles.css?v=3.37.1" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.37.2" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.37.2" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.37.2" />
+  <link rel="stylesheet" href="styles.css?v=3.37.2" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.37.1" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.37.2" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -163,7 +163,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.37.1</span>
+            <span class="settings-ver-badge">v3.37.2</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -337,13 +337,16 @@
               <button class="pill-btn tts-vol-preset" data-vol="125" type="button">125 %</button>
             </div>
 
-            <label class="field-label" for="set-rate">Vitesse de lecture vocale</label>
-            <select id="set-rate" class="input">
-              <option value="0.85">Lente (0,85x)</option>
-              <option value="1.0">Normale (1,0x)</option>
-              <option value="1.15">Rapide (1,15x)</option>
-              <option value="1.3">Très rapide (1,3x)</option>
-            </select>
+            <label class="field-label" for="set-rate">Vitesse de lecture vocale : <strong id="set-rate-label">1,00x</strong></label>
+            <input id="set-rate" type="range" min="0.75" max="1.50" step="0.05" value="1.00" style="width:100%;height:34px;accent-color:#e50914;margin:4px 0 8px" />
+            <div class="pill-row" style="margin-bottom:12px">
+              <button class="pill-btn tts-rate-preset" data-rate="0.75" type="button">0,75x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="0.85" type="button">0,85x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.00" type="button">1,0x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.15" type="button">1,15x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.30" type="button">1,3x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.50" type="button">1,5x</button>
+            </div>
 
             <label class="field-label" for="set-sub-size">Taille des sous-titres adaptés</label>
             <select id="set-sub-size" class="input">
@@ -400,7 +403,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.37.1</div>
+            <div id="update-status" class="status-text">Version installée : v3.37.2</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -626,6 +629,15 @@
               <button class="pill-btn tts-vol-preset" data-vol="85" type="button">85 %</button>
               <button class="pill-btn tts-vol-preset" data-vol="100" type="button">100 %</button>
             </div>
+            <div class="field-label">Vitesse de la voix : <strong id="av-tts-rate-label">1,00x</strong></div>
+            <input id="av-tts-rate" type="range" min="0.75" max="1.50" step="0.05" value="1.00" style="width:100%;height:34px;accent-color:#e50914;margin:2px 0 6px" />
+            <div class="pill-row" style="margin-bottom:10px">
+              <button class="pill-btn tts-rate-preset" data-rate="0.85" type="button">0,85x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.00" type="button">1,0x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.15" type="button">1,15x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.30" type="button">1,3x</button>
+              <button class="pill-btn tts-rate-preset" data-rate="1.50" type="button">1,5x</button>
+            </div>
             <div class="field-label">Décalage : <span id="sub-offset-label">0.0s</span></div>
             <div class="pill-row" style="margin-bottom:10px">
               <button class="pill-btn sub-offset-btn" data-delta="-1" type="button">-1s</button>
@@ -668,6 +680,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.37.1"></script>
+  <script src="app.js?v=3.37.2"></script>
 </body>
 </html>
