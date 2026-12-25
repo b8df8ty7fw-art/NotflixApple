@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.1";
+  const APP_VERSION = "3.31.2";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -2223,40 +2223,30 @@
     updatePlayerStatusLine();
     showToast(`Audio : ${label}`);
 
-    if (prevIdx === targetAudioIdx) return;
+    if (prevIdx === targetAudioIdx && currentStreamUsedRemux) return;
 
     const muxPos = state.muxedAudioIndices.indexOf(targetAudioIdx);
 
-    // Voie 1 : Basculement natif INSTANTANÉ sur Safari iOS / iPadOS / macOS (videoEl.audioTracks)
-    if (state.multiAudioMuxed && muxPos >= 0 && videoEl.audioTracks && videoEl.audioTracks.length > 1 && muxPos < videoEl.audioTracks.length) {
-      for (let i = 0; i < videoEl.audioTracks.length; i++) {
-        videoEl.audioTracks[i].enabled = (i === muxPos);
-      }
-      // Micro-recalage pour vider immédiatement le tampon audio décodé dans Safari
-      try {
-        if (Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0.1) {
-          videoEl.currentTime = Math.max(0, videoEl.currentTime - 0.04);
-        }
-      } catch {}
-      return;
-    }
-
-    // Voie 2 : Basculement natif INSTANTANÉ sur hls.js (PC Windows / Linux / Chrome / Android)
+    // Sur hls.js (PC Chrome/Edge) avec multi-audio muxé, basculement instantané possible
     if (state.multiAudioMuxed && muxPos >= 0 && activeHlsInstance && activeHlsInstance.audioTracks && activeHlsInstance.audioTracks.length > 1) {
       activeHlsInstance.audioTrack = muxPos;
       return;
     }
 
-    // Voie 3 : Repli serveur garanti (singleAudio=1) avec réinitialisation synchrone DANS le geste tactile
+    // Voie garantie 100 % fiable sur Safari iPadOS / iOS / macOS :
+    // relance propre en single=1 avec la piste audio exacte muxée en dur (1,3s en copy-h264 sur Render v3.5.0)
     const pos = realCurrentTime();
-    isSwitchingStream = true;
-    try {
-      videoEl.pause();
-      videoEl.load();
-    } catch {}
     triedCount = 0;
-    setSpinner(true, "");
-    playStreamAtIndex(state.activeStreamIdx, { audioIdx: targetAudioIdx, startSec: pos, forceSingleAudio: true });
+    state.pendingResumeSeconds = 0;
+    mkvNotice.classList.add("hidden");
+    setSpinner(true, `Changement audio (${label})…`);
+    playStreamAtIndex(state.activeStreamIdx, {
+      audioIdx: targetAudioIdx,
+      startSec: Math.max(0, Math.floor(pos)),
+      forceSingleAudio: true,
+      forceRemux: true,
+      isExplicitSeek: true
+    });
   }
 
   function inferWebOriginalLanguage(raw, country, language, id) {
@@ -2381,6 +2371,25 @@
     state.activeLangMode = mode;
     updateLangToggleButton();
     const tracks = state.activeAudioTracks || [];
+
+    // Si on était en lecture directe MP4 (tracks vide) et qu'on demande VF/VOSTFR :
+    // passer par la passerelle Cloud v3.5.0 pour lire les vraies pistes audio du fichier (ou basculer de source)
+    if (tracks.length === 0 && getActiveGateway() && state.activeStreams.length) {
+      const pos = Math.max(0, Math.floor(realCurrentTime()));
+      const altIdx = findAlternativeWebStreamForMode(mode);
+      const targetIdx = (altIdx >= 0) ? altIdx : state.activeStreamIdx;
+      showToast(mode === "vostfr" ? "Passage en VOSTFR…" : "Passage en VF…");
+      triedCount = 0;
+      playStreamAtIndex(targetIdx, {
+        startSec: pos,
+        forceRemux: true,
+        forceSingleAudio: true,
+        isExplicitSeek: true,
+        desiredLangMode: mode
+      });
+      return;
+    }
+
     const frTrack = pickBestFrenchWebAudio(tracks);
     const voTrack = pickTrueVoAudioTrack(tracks);
     const origLang = inferWebOriginalLanguage(state.currentPreview?.originalLanguage, state.currentPreview?.country, state.currentPreview?.language, state.currentPreview?.id);
@@ -2901,6 +2910,19 @@
 
     if (remuxBase && !alreadySafari) {
       currentStreamUsedRemux = true;
+      // CRITIQUE : couper proprement l'ancienne session <video> AVANT d'appeler /hls/start !
+      // Sinon cleanup_old_sessions() sur Render fait un 404 sur l'ancien segment pendant le fetch,
+      // ce qui déclenchait videoEl.error -> tryNextSourceOrFallback -> faux cadre mkvNotice !
+      isSwitchingStream = true;
+      clearTimeout(stallRecoveryTimer);
+      try {
+        videoEl.pause();
+        if (videoEl.getAttribute("src") || videoEl.currentSrc) {
+          videoEl.removeAttribute("src");
+          videoEl.load();
+        }
+      } catch {}
+
       setSpinner(true, "Préparation du flux...");
       const ctrl = new AbortController();
       activeHlsAbort = ctrl;
@@ -2912,10 +2934,11 @@
       try {
         let qs = `url=${encodeURIComponent(streamUrl)}`;
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
-        if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
-        // Si le serveur Cloud est encore en v3.2.x (Render Free), forcer single=1 pour un démarrage 3x plus rapide
-        const useSingle = Boolean(opts.forceSingleAudio) || (cloudGatewayVersion && cloudGatewayVersion.startsWith("3.2"));
-        if (useSingle) qs += `&single=1`;
+        if (opts.isExplicitSeek && opts.startSec != null) qs += `&t=${Math.max(0, Math.floor(opts.startSec))}`;
+        else if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
+        // Toujours utiliser single=1 sur Cloud : démarrage 2x plus rapide, 0 bug Safari audioTracks,
+        // et la liste complète audioTracks + sous-titres est quand même renvoyée pour basculer VF/VOSTFR à la demande !
+        qs += `&single=1`;
         const resp = await fetch(`${remuxBase}/hls/start?${qs}`, { signal: ctrl.signal });
         clearTimeout(startFetchTimeout);
         httpStatus = resp.status;
@@ -2933,6 +2956,29 @@
         state.hlsTotalDuration = Number(data.duration || 0);
         state.embeddedSubs = (data.subtitleTracks || []).map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
 
+        // Si aucune piste précise n'était imposée (1er lancement ou bascule VF/VOSTFR), vérifier que la piste audio
+        // sélectionnée par le serveur correspond BIEN au mode voulu (VF ou VOSTFR/VO japonaise) !
+        const wantedMode = opts.desiredLangMode || state.activeLangMode || "vf";
+        if (opts.audioIdx == null && !opts._langAligned && state.activeAudioTracks.length > 1) {
+          const wantedTrack = (wantedMode === "vf")
+            ? pickBestFrenchWebAudio(state.activeAudioTracks)
+            : pickTrueVoAudioTrack(state.activeAudioTracks);
+          if (wantedTrack && wantedTrack.index !== state.selectedAudioIdx) {
+            triedCount = Math.max(0, triedCount - 1);
+            playStreamAtIndex(safeIdx, Object.assign({}, opts, {
+              audioIdx: wantedTrack.index,
+              forceSingleAudio: true,
+              _langAligned: true
+            }));
+            return;
+          }
+        }
+        if (wantedMode === "vf") {
+          state.userSubPref = "off";
+        } else if (state.userSubPref === "off") {
+          state.userSubPref = "auto";
+        }
+
         const chosenSub = resolvePreferredSubTrack();
         if (chosenSub) {
           state.selectedSubUrl = chosenSub.url;
@@ -2947,6 +2993,7 @@
           subBanner.classList.add("hidden");
         }
         updatePlayerStatusLine();
+        updateLangToggleButton();
         if (!avDrawer.classList.contains("hidden")) renderPlayerAvDrawer();
 
         const hlsUrl = `${remuxBase}${data.playlistUrl}`;
@@ -3068,6 +3115,8 @@
       playStreamAtIndex(state.activeStreamIdx, {
         audioIdx: state.selectedAudioIdx,
         startSec: Math.floor(clamped),
+        forceRemux: currentStreamUsedRemux,
+        forceSingleAudio: true,
         isExplicitSeek: true
       });
     } else {
