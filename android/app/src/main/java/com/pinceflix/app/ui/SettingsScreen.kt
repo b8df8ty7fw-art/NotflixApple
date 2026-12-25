@@ -603,8 +603,7 @@ private fun CategoryDetailContent(
                             PinceflixFocusButton(
                                 text = if (appState.isDownloadingUpdate) "Téléchargement (${appState.updateDownloadProgress} %)…" else "Installer la mise à jour",
                                 primary = appState.availableUpdateVersion != null,
-                                enabled = !appState.isDownloadingUpdate,
-                                onClick = { appState.downloadAndInstallUpdate(context) }
+                                onClick = { if (!appState.isDownloadingUpdate) appState.downloadAndInstallUpdate(context) }
                             )
                         }
                         PinceflixFocusButton(text = "Rejouer l'intro", onClick = { appState.showIntroNow = true })

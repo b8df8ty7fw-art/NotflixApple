@@ -44,6 +44,8 @@ struct DetailView: View {
     @State private var selectedEpisodeId: String?
     @State private var activePlayback: PlaybackRequest?
     @State private var errorMessage: String?
+    @State private var unavailableLangMessage: String?
+    @State private var showUnavailableAlert = false
     @State private var pendingLaunchAfterLoad = false
     @FocusState private var isPlayButtonFocused: Bool
 
@@ -505,6 +507,23 @@ struct DetailView: View {
                         }
                     }
 
+                    // Alerte explicite si ni VF ni VOSTFR (VO pays + ST FR) disponible
+                    if !isLoading, let unavail = unavailableLangMessage {
+                        HStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.title3)
+                            Text(unavail)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.white)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(14)
+                        .background(Color(red: 0.25, green: 0.08, blue: 0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, isTV ? 42 : 16)
+                    }
+
                     // Sources selector (collapsible pour garder l'interface épurée façon Netflix)
                     if showSourcesSection {
                         VStack(alignment: .leading, spacing: 10) {
@@ -831,6 +850,16 @@ struct DetailView: View {
             activePlayback = nil
             dismissDetail()
         }
+        .alert("VF et VOSTFR indisponibles", isPresented: $showUnavailableAlert) {
+            if !playableStreams.isEmpty {
+                Button("Voir les sources (\(playableStreams.count))") {
+                    showSourcesSection = true
+                }
+            }
+            Button("Compris", role: .cancel) {}
+        } message: {
+            Text(unavailableLangMessage ?? "Aucun flux VF ni VOSTFR n'a pu être trouvé pour ce contenu.")
+        }
     }
 
     private var backdropHeight: CGFloat {
@@ -1012,14 +1041,34 @@ struct DetailView: View {
 
     private func launchPlayer(startIndex: Int, resume: Bool, autoPickLanguageStream: Bool = true) {
         let list = playableStreams
-        guard !list.isEmpty else { return }
+        let resolvedOrig = StremioClient.inferOriginalLanguage(
+            raw: detail?.original_language,
+            country: detail?.country,
+            language: detail?.language,
+            id: preview.id
+        )
         let titleMode = appState.preferredLanguageMode(
             for: enrichedPreview,
             canonicalId: (resolvedStreamBaseId?.hasPrefix("tt") == true ? resolvedStreamBaseId : detail?.imdb_id)
         )
-        let chosen = (autoPickLanguageStream && startIndex == 0)
-            ? StremioClient.pickPreferredStreamIndex(list, mode: titleMode)
-            : startIndex
+        guard !list.isEmpty else {
+            let voName = StremioClient.originalLanguageLabel(resolvedOrig)
+            unavailableLangMessage = (resolvedOrig == "fr")
+                ? "Aucun flux VF n'a pu être trouvé pour ce contenu."
+                : "Aucun flux VF ni VOSTFR (VO \(voName) sous-titrée français) n'a pu être trouvé pour ce contenu."
+            showUnavailableAlert = true
+            return
+        }
+        var chosen = startIndex
+        if autoPickLanguageStream && startIndex == 0 {
+            let langSel = StremioClient.selectStreamForLanguage(list, subtitles: subtitles, mode: titleMode, originalLanguage: resolvedOrig)
+            if let unavail = langSel.unavailableMessage {
+                unavailableLangMessage = unavail
+                showUnavailableAlert = true
+                return
+            }
+            chosen = langSel.streamIndex
+        }
         let safeIdx = max(0, min(chosen, list.count - 1))
         let displayTitle: String
         if let ep = currentEpisodeObj {
@@ -1032,12 +1081,6 @@ struct DetailView: View {
             || preview.id.lowercased().hasPrefix("kitsu:")
             || preview.id.lowercased().hasPrefix("mal:")
             || genresAll.contains(where: { $0.contains("anim") })
-        let resolvedOrig = StremioClient.inferOriginalLanguage(
-            raw: detail?.original_language,
-            country: detail?.country,
-            language: detail?.language,
-            id: preview.id
-        )
         activePlayback = PlaybackRequest(
             preview: enrichedPreview,
             streams: list,
@@ -1235,32 +1278,35 @@ struct DetailView: View {
             errorMessage = lastError
         }
 
-        // Démarrage vidéo INSTANTANÉ dès que les flux arrivent (sans JAMAIS bloquer sur OpenSubtitles !)
         let subTarget = winningId.hasPrefix("tt")
             ? winningId
             : (candidates.first(where: { $0.hasPrefix("tt") }) ?? winningId)
-
-        let shouldLaunchNow = (autoPlay || pendingLaunchAfterLoad) && !playableStreams.isEmpty
-        if shouldLaunchNow {
-            pendingLaunchAfterLoad = false
-            launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
-            // Récupérer les sous-titres OpenSubtitles en parallèle en arrière-plan pour la fiche
-            Task {
-                let subs = (try? await StremioClient.shared.fetchSubtitles(base: base, type: streamType, id: subTarget)) ?? []
-                if !subs.isEmpty {
-                    await MainActor.run {
-                        subtitles = subs
-                        if selectedSubtitle == nil { selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first }
-                    }
-                }
-            }
-            return
-        }
-
         let subs = (try? await StremioClient.shared.fetchSubtitles(base: base, type: streamType, id: subTarget)) ?? []
         subtitles = subs
         selectedSubtitle = subs.first(where: \.isFrench) ?? subs.first
+
+        let resolvedOrig = StremioClient.inferOriginalLanguage(
+            raw: detail?.original_language,
+            country: detail?.country,
+            language: detail?.language,
+            id: preview.id
+        )
+        let titleMode = appState.preferredLanguageMode(
+            for: enrichedPreview,
+            canonicalId: (resolvedStreamBaseId?.hasPrefix("tt") == true ? resolvedStreamBaseId : detail?.imdb_id)
+        )
+        let langSel = StremioClient.selectStreamForLanguage(playableStreams, subtitles: subs, mode: titleMode, originalLanguage: resolvedOrig)
+        unavailableLangMessage = langSel.unavailableMessage
+
+        let wantLaunch = autoPlay || pendingLaunchAfterLoad
         pendingLaunchAfterLoad = false
+        if wantLaunch {
+            if langSel.unavailableMessage != nil {
+                showUnavailableAlert = true
+            } else if !playableStreams.isEmpty {
+                launchPlayer(startIndex: 0, resume: savedResumeSeconds >= 5)
+            }
+        }
     }
 }
 
@@ -3279,7 +3325,12 @@ struct PlayerScreen: View {
         showEndSuggestions = false
         cancelNextEpisodeCountdown()
 
-        let bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, mode: activeLanguageMode)
+        let bestNextIdx = StremioClient.pickPreferredStreamIndex(
+            newStreams,
+            mode: activeLanguageMode,
+            originalLanguage: request.originalLanguage,
+            hasExternalFrenchSubs: newSubs.contains(where: \.isFrench)
+        )
         subtitleController.isReadingEnabled = (activeLanguageMode == .vostfr) && appState.autoReadSubtitles
         playSource(at: bestNextIdx, resetAttempts: true, startAt: 0)
         loadSkipSegmentsForCurrentMedia()
@@ -3505,29 +3556,13 @@ struct PlayerScreen: View {
     }
 
     private func findAlternativeStreamForMode(_ mode: PlaybackLanguageMode) -> Int? {
-        guard activeStreams.count > 1 else { return nil }
-        func blob(_ s: StremioStream) -> String {
-            "\(s.name ?? "") \(s.title ?? "") \(s.description ?? "")".lowercased()
-        }
-        func isMulti(_ b: String) -> Bool { b.contains("multi") || b.contains("dual") }
-        func hasWord(_ b: String, _ words: [String]) -> Bool {
-            words.contains { w in b.range(of: "\\b\(w)\\b", options: .regularExpression) != nil }
-        }
-        func isVostfr(_ b: String) -> Bool {
-            b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") || hasWord(b, ["vo", "jap", "jpn"])
-        }
-        func isVf(_ b: String) -> Bool {
-            b.contains("truefrench") || b.contains("french") || hasWord(b, ["vff", "vfq", "vfi", "vf"])
-        }
-        let others = activeStreams.indices.filter { $0 != currentIndex }
-        switch mode {
-        case .vostfr:
-            return others.first(where: { isMulti(blob(activeStreams[$0])) })
-                ?? others.first(where: { isVostfr(blob(activeStreams[$0])) })
-        case .vf:
-            return others.first(where: { isMulti(blob(activeStreams[$0])) })
-                ?? others.first(where: { let b = blob(activeStreams[$0]); return isVf(b) && !b.contains("vostfr") })
-        }
+        StremioClient.findAlternativeStreamIndex(
+            activeStreams,
+            currentIndex: currentIndex,
+            mode: mode,
+            originalLanguage: request.originalLanguage,
+            hasExternalFrenchSubs: activeSubtitles.contains(where: \.isFrench)
+        )
     }
 
     /// Applique immédiatement le choix VF ou VOSTFR (toutes langues VO) :

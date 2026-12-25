@@ -858,35 +858,201 @@ final class StremioClient {
         return nil
     }
 
-    static func pickPreferredStreamIndex(_ streams: [StremioStream], mode: PlaybackLanguageMode) -> Int {
-        guard streams.count > 1 else { return 0 }
-        func blob(_ s: StremioStream) -> String {
-            "\(s.name ?? "") \(s.title ?? "") \(s.description ?? "")".lowercased()
+    static func originalLanguageLabel(_ iso: String?) -> String {
+        switch iso?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "ja", "jpn": return "japonaise"
+        case "ko", "kor": return "coréenne"
+        case "en", "eng": return "anglaise"
+        case "es", "spa": return "espagnole"
+        case "de", "deu", "ger": return "allemande"
+        case "it", "ita": return "italienne"
+        case "zh", "zho", "chi": return "chinoise"
+        case "fr", "fre", "fra": return "française"
+        case "pt", "por": return "portugaise"
+        case "tr", "tur": return "turque"
+        case "hi", "hin": return "hindi"
+        case "ru", "rus": return "russe"
+        case "th", "tha": return "thaïlandaise"
+        case "sv", "swe": return "suédoise"
+        case "da", "dan": return "danoise"
+        case "no", "nor": return "norvégienne"
+        case "pl", "pol": return "polonaise"
+        case "nl", "nld", "dut": return "néerlandaise"
+        case "ar", "ara": return "arabe"
+        default: return "originale"
         }
-        func isMulti(_ b: String) -> Bool {
-            b.contains("multi") || b.contains("dual")
+    }
+
+    struct StreamLanguageSelection {
+        let streamIndex: Int
+        let hasVf: Bool
+        let hasVostfr: Bool
+        let matchedRequested: Bool
+        let unavailableMessage: String?
+    }
+
+    private static func streamBlob(_ s: StremioStream) -> String {
+        "\(s.name ?? "") \(s.title ?? "") \(s.description ?? "")".lowercased()
+    }
+
+    private static func hasRegexWord(_ b: String, _ pattern: String) -> Bool {
+        b.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func streamMatchesCountryTag(_ b: String, iso: String?) -> Bool {
+        guard let c = iso?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !c.isEmpty else { return false }
+        switch c {
+        case "ja", "jpn": return hasRegexWord(b, "\\b(jap|jpn|japanese|japonais|japon)\\b") || b.contains("🇯🇵")
+        case "ko", "kor": return hasRegexWord(b, "\\b(kor|korean|coréen|coreen|kr)\\b") || b.contains("🇰🇷")
+        case "en", "eng": return hasRegexWord(b, "\\b(eng|english|anglais|us|uk)\\b") || b.contains("🇺🇸") || b.contains("🇬🇧")
+        case "es", "spa": return hasRegexWord(b, "\\b(spa|esp|spanish|espagnol|castellano|latino)\\b") || b.contains("🇪🇸") || b.contains("🇲🇽")
+        case "de", "deu", "ger": return hasRegexWord(b, "\\b(ger|deu|german|allemand)\\b") || b.contains("🇩🇪")
+        case "it", "ita": return hasRegexWord(b, "\\b(ita|italian|italien)\\b") || b.contains("🇮🇹")
+        case "zh", "zho", "chi": return hasRegexWord(b, "\\b(chi|zho|chinese|chinois|mandarin|cantonese)\\b") || b.contains("🇨🇳") || b.contains("🇹🇼")
+        case "pt", "por": return hasRegexWord(b, "\\b(por|pt-br|portuguese|portugais|dublado)\\b") || b.contains("🇧🇷") || b.contains("🇵🇹")
+        case "tr", "tur": return hasRegexWord(b, "\\b(tur|turkish|turc)\\b") || b.contains("🇹🇷")
+        case "hi", "hin": return hasRegexWord(b, "\\b(hin|hindi)\\b") || b.contains("🇮🇳")
+        case "ru", "rus": return hasRegexWord(b, "\\b(rus|russian|russe)\\b") || b.contains("🇷🇺")
+        case "th", "tha": return hasRegexWord(b, "\\b(tha|thai|thaï)\\b") || b.contains("🇹🇭")
+        case "sv", "swe": return hasRegexWord(b, "\\b(swe|swedish|suédois)\\b") || b.contains("🇸🇪")
+        case "da", "dan": return hasRegexWord(b, "\\b(dan|danish|danois)\\b") || b.contains("🇩🇰")
+        case "no", "nor": return hasRegexWord(b, "\\b(nor|norwegian|norvégien)\\b") || b.contains("🇳🇴")
+        case "pl", "pol": return hasRegexWord(b, "\\b(pol|polish|polonais)\\b") || b.contains("🇵🇱")
+        case "nl", "nld", "dut": return hasRegexWord(b, "\\b(dut|nld|dutch|néerlandais)\\b") || b.contains("🇳🇱")
+        case "ar", "ara": return hasRegexWord(b, "\\b(ara|arabic|arabe)\\b")
+        case "fr", "fre", "fra": return hasRegexWord(b, "\\b(vff|vfq|vfi|vf2|vf|truefrench|french|fre|fra|français|francais)\\b") || b.contains("🇫🇷")
+        default: return hasRegexWord(b, "\\b\(NSRegularExpression.escapedPattern(for: c))\\b")
         }
-        func hasWord(_ b: String, _ words: [String]) -> Bool {
-            words.contains { w in b.range(of: "\\b\(w)\\b", options: .regularExpression) != nil }
+    }
+
+    private static func streamHasOtherForeignDubOnly(_ b: String, origIso: String?) -> Bool {
+        if b.contains("multi") || b.contains("dual") || b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") {
+            return false
         }
-        func isVostfrOnly(_ b: String) -> Bool {
-            (b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench")) && !isMulti(b) && !hasWord(b, ["vff", "vfq", "truefrench", "vf"])
+        let orig = origIso?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let orig, streamMatchesCountryTag(b, iso: orig) { return false }
+        let otherIsos = ["de", "es", "it", "ru", "pt", "pl", "tr", "hi", "zh", "ja", "ko", "en"].filter { $0 != orig }
+        return otherIsos.contains { iso in
+            if iso == "en" {
+                return (orig != nil && orig != "en") && hasRegexWord(b, "\\b(eng|english|dub|dubbed)\\b")
+            }
+            return streamMatchesCountryTag(b, iso: iso)
         }
-        func isVfOnly(_ b: String) -> Bool {
-            (b.contains("truefrench") || b.contains("french") || hasWord(b, ["vff", "vfq", "vfi", "vf"]))
-                && !isMulti(b) && !b.contains("vostfr") && !hasWord(b, ["vo", "jap", "jpn"])
+    }
+
+    static func selectStreamForLanguage(
+        _ streams: [StremioStream],
+        subtitles: [StremioSubtitle],
+        mode: PlaybackLanguageMode,
+        originalLanguage: String? = nil
+    ) -> StreamLanguageSelection {
+        let orig = originalLanguage?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let voName = originalLanguageLabel(orig)
+        guard !streams.isEmpty else {
+            let msg = (orig == "fr")
+                ? "Aucun flux VF n'a pu être trouvé pour ce contenu."
+                : "Aucun flux VF ni VOSTFR (VO \(voName) sous-titrée français) n'a pu être trouvé pour ce contenu."
+            return StreamLanguageSelection(streamIndex: 0, hasVf: false, hasVostfr: false, matchedRequested: false, unavailableMessage: msg)
         }
 
-        let first = blob(streams[0])
-        if isMulti(first) { return 0 }
-        switch mode {
-        case .vostfr:
-            if !isVfOnly(first) { return 0 }
-            return streams.firstIndex { let b = blob($0); return isMulti(b) || b.contains("vostfr") || b.contains("subfr") || !isVfOnly(b) } ?? 0
-        case .vf:
-            if !isVostfrOnly(first) { return 0 }
-            return streams.firstIndex { let b = blob($0); return isMulti(b) || isVfOnly(b) } ?? 0
+        let hasExtFrSubs = subtitles.contains(where: \.isFrench)
+        func isMulti(_ b: String) -> Bool { b.contains("multi") || b.contains("dual") }
+        func isExplicitVostfr(_ b: String) -> Bool {
+            b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") || hasRegexWord(b, "\\bstfr\\b")
         }
+        func hasFrenchTag(_ b: String) -> Bool {
+            b.contains("truefrench") || b.contains("french") || b.contains("français") || b.contains("francais") || b.contains("🇫🇷")
+                || hasRegexWord(b, "\\b(vff|vfq|vfi|vf2|vfb|vf|fre|fra|fr)\\b")
+        }
+        func isVfAudio(_ b: String) -> Bool {
+            if isExplicitVostfr(b) && !isMulti(b) && !hasRegexWord(b, "\\b(vff|vfq|vfi|truefrench|vf)\\b") { return false }
+            if isMulti(b) { return true }
+            if hasFrenchTag(b) { return true }
+            return orig == "fr" && !streamHasOtherForeignDubOnly(b, origIso: "fr")
+        }
+        func isVfOnly(_ b: String) -> Bool {
+            isVfAudio(b) && !isMulti(b) && !isExplicitVostfr(b) && orig != "fr" && !streamMatchesCountryTag(b, iso: orig)
+        }
+        func isValidVostfr(_ b: String) -> Bool {
+            if orig == "fr" { return isVfAudio(b) }
+            if streamHasOtherForeignDubOnly(b, origIso: orig) { return false }
+            if isExplicitVostfr(b) { return true }
+            if isMulti(b) { return true }
+            if hasExtFrSubs && !isVfOnly(b) { return true }
+            return false
+        }
+
+        let scoredVf: [(Int, Int)] = streams.indices.compactMap { idx in
+            let b = streamBlob(streams[idx])
+            guard isVfAudio(b) else { return nil }
+            var sc = 0
+            if b.contains("vff") || b.contains("truefrench") { sc += 45 }
+            if isMulti(b) { sc += 40 }
+            if hasFrenchTag(b) { sc += 25 }
+            if b.contains("vfq") { sc -= 5 }
+            return (idx, sc)
+        }.sorted { $0.1 > $1.1 }
+
+        let scoredVostfr: [(Int, Int)] = streams.indices.compactMap { idx in
+            let b = streamBlob(streams[idx])
+            guard isValidVostfr(b) else { return nil }
+            var sc = 0
+            if let orig, streamMatchesCountryTag(b, iso: orig) { sc += 55 }
+            if isMulti(b) { sc += 45 }
+            if isExplicitVostfr(b) { sc += 40 }
+            if hasExtFrSubs && !isVfOnly(b) { sc += 20 }
+            if let orig, orig != "en", hasRegexWord(b, "\\b(eng|english)\\b"), !isMulti(b), !streamMatchesCountryTag(b, iso: orig) { sc -= 35 }
+            return (idx, sc)
+        }.sorted { $0.1 > $1.1 }
+
+        let hasVf = !scoredVf.isEmpty
+        let hasVostfr = !scoredVostfr.isEmpty
+        if !hasVf && !hasVostfr {
+            let msg = (orig == "fr")
+                ? "Aucun flux en version française (VF) n'a pu être trouvé parmi les sources disponibles."
+                : "Aucun flux VF ni VOSTFR (VO \(voName) sous-titrée français) n'a pu être trouvé parmi les sources disponibles."
+            return StreamLanguageSelection(streamIndex: 0, hasVf: false, hasVostfr: false, matchedRequested: false, unavailableMessage: msg)
+        }
+
+        switch mode {
+        case .vf:
+            if let top = scoredVf.first {
+                return StreamLanguageSelection(streamIndex: top.0, hasVf: true, hasVostfr: hasVostfr, matchedRequested: true, unavailableMessage: nil)
+            }
+            return StreamLanguageSelection(streamIndex: scoredVostfr[0].0, hasVf: false, hasVostfr: true, matchedRequested: false, unavailableMessage: nil)
+        case .vostfr:
+            if let top = scoredVostfr.first {
+                return StreamLanguageSelection(streamIndex: top.0, hasVf: hasVf, hasVostfr: true, matchedRequested: true, unavailableMessage: nil)
+            }
+            return StreamLanguageSelection(streamIndex: scoredVf[0].0, hasVf: true, hasVostfr: false, matchedRequested: false, unavailableMessage: nil)
+        }
+    }
+
+    static func pickPreferredStreamIndex(
+        _ streams: [StremioStream],
+        mode: PlaybackLanguageMode,
+        originalLanguage: String? = nil,
+        hasExternalFrenchSubs: Bool = false
+    ) -> Int {
+        guard streams.count > 1 else { return 0 }
+        let fakeSubs: [StremioSubtitle] = hasExternalFrenchSubs ? [StremioSubtitle(id: "ext_fr", url: "https://local", lang: "fre")] : []
+        return selectStreamForLanguage(streams, subtitles: fakeSubs, mode: mode, originalLanguage: originalLanguage).streamIndex
+    }
+
+    static func findAlternativeStreamIndex(
+        _ streams: [StremioStream],
+        currentIndex: Int,
+        mode: PlaybackLanguageMode,
+        originalLanguage: String? = nil,
+        hasExternalFrenchSubs: Bool = false
+    ) -> Int? {
+        guard streams.count > 1 else { return nil }
+        let others = streams.indices.filter { $0 != currentIndex }
+        let mapped = others.map { streams[$0] }
+        let fakeSubs: [StremioSubtitle] = hasExternalFrenchSubs ? [StremioSubtitle(id: "ext_fr", url: "https://local", lang: "fre")] : []
+        let sel = selectStreamForLanguage(mapped, subtitles: fakeSubs, mode: mode, originalLanguage: originalLanguage)
+        guard sel.matchedRequested, others.indices.contains(sel.streamIndex) else { return nil }
+        return others[sel.streamIndex]
     }
 }
 

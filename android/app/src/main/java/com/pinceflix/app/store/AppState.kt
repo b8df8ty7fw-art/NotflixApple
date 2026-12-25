@@ -1498,6 +1498,22 @@ class AppState(application: Application) : AndroidViewModel(application) {
         if (isDownloadingUpdate) return
         val apkUrl = updateDownloadUrl
             ?: "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
+
+        // Sur Android 8+ / Google TV / Chromecast : vérifier d'abord l'autorisation d'installer des APK
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+            updateStatus = "Autorisez Pinceflix dans « Sources inconnues », puis recliquez sur Mettre à jour."
+            try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${ctx.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                ctx.startActivity(permIntent)
+                return
+            } catch (_: Exception) {
+                // Certains appareils Android TV gèrent l'autorisation au lancement de l'installeur : on continue
+            }
+        }
+
         isDownloadingUpdate = true
         updateDownloadProgress = 0
         updateStatus = "Téléchargement de la mise à jour en cours..."
@@ -1506,29 +1522,43 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 try {
                     val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
                     val out = File(dir, "pinceflix-update.apk")
-                    if (out.exists()) out.delete()
-                    val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 12_000
-                        readTimeout = 30_000
-                        setRequestProperty("User-Agent", "PinceflixAndroid/${BuildConfig.VERSION_NAME}")
+                    // Réutiliser un APK déjà téléchargé récemment (< 10 min) après retour d'autorisation
+                    if (out.exists() && out.length() > 5_000_000L && (System.currentTimeMillis() - out.lastModified()) < 600_000L) {
+                        withContext(Dispatchers.Main) { updateDownloadProgress = 100 }
+                        return@withContext out
                     }
-                    val total = conn.contentLengthLong
-                    conn.inputStream.use { input ->
-                        out.outputStream().use { output ->
-                            val buf = ByteArray(16 * 1024)
-                            var copied = 0L
-                            var lastPct = -1
-                            while (true) {
-                                val r = input.read(buf)
-                                if (r <= 0) break
-                                output.write(buf, 0, r)
-                                copied += r
-                                if (total > 0) {
-                                    val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
-                                    if (pct != lastPct) {
-                                        lastPct = pct
-                                        withContext(Dispatchers.Main) { updateDownloadProgress = pct }
+                    if (out.exists()) out.delete()
+                    val dlClient = StremioClient.http.newBuilder()
+                        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                        .followRedirects(true)
+                        .followSslRedirects(true)
+                        .build()
+                    val req = okhttp3.Request.Builder()
+                        .url(apkUrl)
+                        .header("User-Agent", "PinceflixAndroid/${BuildConfig.VERSION_NAME}")
+                        .header("Accept", "*/*")
+                        .build()
+                    dlClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withContext null
+                        val body = resp.body ?: return@withContext null
+                        val total = body.contentLength()
+                        body.byteStream().use { input ->
+                            out.outputStream().use { output ->
+                                val buf = ByteArray(32 * 1024)
+                                var copied = 0L
+                                var lastPct = -1
+                                while (true) {
+                                    val r = input.read(buf)
+                                    if (r <= 0) break
+                                    output.write(buf, 0, r)
+                                    copied += r
+                                    if (total > 0) {
+                                        val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                                        if (pct != lastPct) {
+                                            lastPct = pct
+                                            withContext(Dispatchers.Main) { updateDownloadProgress = pct }
+                                        }
                                     }
                                 }
                             }
@@ -1545,23 +1575,26 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 updateStatus = "Téléchargement terminé — ouverture de l'installeur..."
                 try {
                     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(uri, "application/vnd.android.package-archive")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    ctx.startActivity(intent)
-                    return@launch
-                } catch (_: Exception) {
                     try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
-                            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            ctx.startActivity(permIntent)
-                            updateStatus = "Autorisez Pinceflix à installer les mises à jour puis recliquez."
-                            return@launch
+                        ctx.startActivity(viewIntent)
+                        return@launch
+                    } catch (_: Exception) {
+                        @Suppress("DEPRECATION")
+                        val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                            data = uri
+                            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                    } catch (_: Exception) {}
+                        ctx.startActivity(installIntent)
+                        return@launch
+                    }
+                } catch (_: Exception) {
+                    updateStatus = "Impossible d'ouvrir l'installeur — utilisez Downloader avec le code 4584195."
+                    return@launch
                 }
             }
             updateStatus = "Téléchargement direct impossible — ouvrez Downloader avec le code 4584195."

@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -288,8 +290,10 @@ fun HomeScreen(appState: AppState) {
                                 fontWeight = FontWeight.Black,
                                 fontSize = if (appState.isTV) 18.sp else 15.sp
                             )
-                            val desc = appState.availableUpdateNotes.ifBlank { "Nouvelle version disponible (code Downloader : 4584195)." }
-                            Text(desc, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val desc = appState.updateStatus.ifBlank {
+                                appState.availableUpdateNotes.ifBlank { "Nouvelle version disponible (code Downloader : 4584195)." }
+                            }
+                            Text(desc, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (appState.isDownloadingUpdate) {
@@ -308,8 +312,7 @@ fun HomeScreen(appState: AppState) {
                             text = if (appState.isDownloadingUpdate) "Téléchargement (${appState.updateDownloadProgress} %)…" else "Mettre à jour maintenant",
                             icon = Icons.Default.Download,
                             primary = true,
-                            enabled = !appState.isDownloadingUpdate,
-                            onClick = { appState.downloadAndInstallUpdate(context) }
+                            onClick = { if (!appState.isDownloadingUpdate) appState.downloadAndInstallUpdate(context) }
                         )
                         PinceflixFocusButton(
                             text = "Plus tard",
@@ -552,8 +555,10 @@ fun RandomPickerScreen(appState: AppState) {
     var rolling by remember { mutableStateOf(false) }
     val recent = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
+    val rollBtnFocusRequester = remember { FocusRequester() }
 
-    fun roll() {
+    fun roll(keepRollFocus: Boolean = false) {
+        if (rolling) return
         scope.launch {
             rolling = true
             val targetType = when (filter) {
@@ -581,10 +586,13 @@ fun RandomPickerScreen(appState: AppState) {
                 if (recent.size > 35) recent.removeAt(recent.lastIndex)
             }
             rolling = false
+            if (keepRollFocus) {
+                try { rollBtnFocusRequester.requestFocus() } catch (_: Exception) {}
+            }
         }
     }
 
-    LaunchedEffect(Unit) { if (picked == null) roll() }
+    LaunchedEffect(Unit) { if (picked == null) roll(keepRollFocus = false) }
 
     Column(
         modifier = Modifier
@@ -603,18 +611,19 @@ fun RandomPickerScreen(appState: AppState) {
                 PinceflixFocusPill(
                     text = lbl,
                     selected = filter == k,
-                    onClick = { filter = k; roll() },
+                    onClick = { filter = k; roll(keepRollFocus = false) },
                     fontSize = 14.sp,
                     horizontalPadding = 16.dp,
                     verticalPadding = 9.dp
                 )
             }
+            // Toujours enabled = true + FocusRequester : le focus reste collé sur « Autre tirage » sans jamais repartir sur Accueil !
             PinceflixFocusButton(
                 text = if (rolling) "Tirage..." else "Autre tirage",
                 icon = Icons.Default.Shuffle,
                 primary = true,
-                enabled = !rolling,
-                onClick = { roll() }
+                onClick = { if (!rolling) roll(keepRollFocus = true) },
+                modifier = Modifier.focusRequester(rollBtnFocusRequester)
             )
         }
 

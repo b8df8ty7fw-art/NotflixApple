@@ -677,31 +677,194 @@ object StremioClient {
         }
     }
 
-    fun pickPreferredStreamIndex(streams: List<StremioStream>, mode: PlaybackLanguageMode): Int {
-        if (streams.size <= 1) return 0
-        fun blob(s: StremioStream) = "${s.name.orEmpty()} ${s.title.orEmpty()} ${s.description.orEmpty()}".lowercase()
-        fun isMulti(b: String) = b.contains("multi") || b.contains("dual")
-        fun isVostfrOnly(b: String) = (b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench")) && !isMulti(b) && !Regex("\\b(vff|vfq|truefrench|vf)\\b").containsMatchIn(b)
-        fun isVfOnly(b: String) = (b.contains("truefrench") || b.contains("french") || Regex("\\b(vff|vfq|vfi|vf)\\b").containsMatchIn(b)) && !isMulti(b) && !b.contains("vostfr") && !b.contains("vo ") && !b.contains("jap") && !b.contains("jpn")
+    fun originalLanguageLabel(iso: String?): String = when (iso?.trim()?.lowercase()) {
+        "ja", "jpn" -> "japonaise"
+        "ko", "kor" -> "coréenne"
+        "en", "eng" -> "anglaise"
+        "es", "spa" -> "espagnole"
+        "de", "deu", "ger" -> "allemande"
+        "it", "ita" -> "italienne"
+        "zh", "zho", "chi" -> "chinoise"
+        "fr", "fre", "fra" -> "française"
+        "pt", "por" -> "portugaise"
+        "tr", "tur" -> "turque"
+        "hi", "hin" -> "hindi"
+        "ru", "rus" -> "russe"
+        "th", "tha" -> "thaïlandaise"
+        "sv", "swe" -> "suédoise"
+        "da", "dan" -> "danoise"
+        "no", "nor" -> "norvégienne"
+        "pl", "pol" -> "polonaise"
+        "nl", "nld", "dut" -> "néerlandaise"
+        "ar", "ara" -> "arabe"
+        else -> "originale"
+    }
 
-        val firstBlob = blob(streams[0])
-        if (isMulti(firstBlob)) return 0
-        return when (mode) {
-            PlaybackLanguageMode.VOSTFR -> {
-                if (!isVfOnly(firstBlob)) 0
-                else {
-                    val idx = streams.indexOfFirst { val b = blob(it); isMulti(b) || b.contains("vostfr") || b.contains("subfr") || !isVfOnly(b) }
-                    if (idx >= 0) idx else 0
-                }
-            }
-            PlaybackLanguageMode.VF -> {
-                if (!isVostfrOnly(firstBlob)) 0
-                else {
-                    val idx = streams.indexOfFirst { val b = blob(it); isMulti(b) || isVfOnly(b) }
-                    if (idx >= 0) idx else 0
-                }
+    data class StreamLanguageSelection(
+        val streamIndex: Int,
+        val hasVf: Boolean,
+        val hasVostfr: Boolean,
+        val matchedRequested: Boolean,
+        val unavailableMessage: String?
+    )
+
+    private fun streamBlob(s: StremioStream): String =
+        "${s.name.orEmpty()} ${s.title.orEmpty()} ${s.description.orEmpty()}".lowercase()
+
+    private fun streamMatchesCountryTag(b: String, iso: String?): Boolean {
+        val c = iso?.trim()?.lowercase() ?: return false
+        return when (c) {
+            "ja", "jpn" -> Regex("\\b(jap|jpn|japanese|japonais|japon)\\b").containsMatchIn(b) || b.contains("🇯🇵")
+            "ko", "kor" -> Regex("\\b(kor|korean|coréen|coreen|kr)\\b").containsMatchIn(b) || b.contains("🇰🇷")
+            "en", "eng" -> Regex("\\b(eng|english|anglais|us|uk)\\b").containsMatchIn(b) || b.contains("🇺🇸") || b.contains("🇬🇧")
+            "es", "spa" -> Regex("\\b(spa|esp|spanish|espagnol|castellano|latino)\\b").containsMatchIn(b) || b.contains("🇪🇸") || b.contains("🇲🇽")
+            "de", "deu", "ger" -> Regex("\\b(ger|deu|german|allemand)\\b").containsMatchIn(b) || b.contains("🇩🇪")
+            "it", "ita" -> Regex("\\b(ita|italian|italien)\\b").containsMatchIn(b) || b.contains("🇮🇹")
+            "zh", "zho", "chi" -> Regex("\\b(chi|zho|chinese|chinois|mandarin|cantonese)\\b").containsMatchIn(b) || b.contains("🇨🇳") || b.contains("🇹🇼")
+            "pt", "por" -> Regex("\\b(por|pt-br|portuguese|portugais|dublado)\\b").containsMatchIn(b) || b.contains("🇧🇷") || b.contains("🇵🇹")
+            "tr", "tur" -> Regex("\\b(tur|turkish|turc)\\b").containsMatchIn(b) || b.contains("🇹🇷")
+            "hi", "hin" -> Regex("\\b(hin|hindi)\\b").containsMatchIn(b) || b.contains("🇮🇳")
+            "ru", "rus" -> Regex("\\b(rus|russian|russe)\\b").containsMatchIn(b) || b.contains("🇷🇺")
+            "th", "tha" -> Regex("\\b(tha|thai|thaï)\\b").containsMatchIn(b) || b.contains("🇹🇭")
+            "sv", "swe" -> Regex("\\b(swe|swedish|suédois)\\b").containsMatchIn(b) || b.contains("🇸🇪")
+            "da", "dan" -> Regex("\\b(dan|danish|danois)\\b").containsMatchIn(b) || b.contains("🇩🇰")
+            "no", "nor" -> Regex("\\b(nor|norwegian|norvégien)\\b").containsMatchIn(b) || b.contains("🇳🇴")
+            "pl", "pol" -> Regex("\\b(pol|polish|polonais)\\b").containsMatchIn(b) || b.contains("🇵🇱")
+            "nl", "nld", "dut" -> Regex("\\b(dut|nld|dutch|néerlandais)\\b").containsMatchIn(b) || b.contains("🇳🇱")
+            "ar", "ara" -> Regex("\\b(ara|arabic|arabe)\\b").containsMatchIn(b)
+            "fr", "fre", "fra" -> Regex("\\b(vff|vfq|vfi|vf2|vf|truefrench|french|fre|fra|français|francais)\\b").containsMatchIn(b) || b.contains("🇫🇷")
+            else -> Regex("\\b${Regex.escape(c)}\\b").containsMatchIn(b)
+        }
+    }
+
+    private fun streamHasOtherForeignDubOnly(b: String, origIso: String?): Boolean {
+        if (b.contains("multi") || b.contains("dual") || b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench")) return false
+        val orig = origIso?.trim()?.lowercase()
+        if (orig != null && streamMatchesCountryTag(b, orig)) return false
+        val otherIsos = listOf("de", "es", "it", "ru", "pt", "pl", "tr", "hi", "zh", "ja", "ko", "en")
+            .filter { it != orig }
+        // Pour une série non-anglophone (ex. coréenne ou japonaise), un flux marqué "english/eng dub" sans VO ni MULTI est un doublage étranger
+        return otherIsos.any { iso ->
+            if (iso == "en") {
+                (orig != null && orig != "en") && Regex("\\b(eng|english|dub|dubbed)\\b").containsMatchIn(b)
+            } else {
+                streamMatchesCountryTag(b, iso)
             }
         }
+    }
+
+    fun selectStreamForLanguage(
+        streams: List<StremioStream>,
+        subtitles: List<StremioSubtitle>,
+        mode: PlaybackLanguageMode,
+        originalLanguage: String? = null
+    ): StreamLanguageSelection {
+        val orig = originalLanguage?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        val voName = originalLanguageLabel(orig)
+        if (streams.isEmpty()) {
+            val msg = if (orig == "fr") {
+                "Aucun flux VF n'a pu être trouvé pour ce contenu."
+            } else {
+                "Aucun flux VF ni VOSTFR (VO $voName sous-titrée français) n'a pu être trouvé pour ce contenu."
+            }
+            return StreamLanguageSelection(0, hasVf = false, hasVostfr = false, matchedRequested = false, unavailableMessage = msg)
+        }
+
+        val hasExtFrSubs = subtitles.any { it.isFrench }
+        fun isMulti(b: String) = b.contains("multi") || b.contains("dual")
+        fun isExplicitVostfr(b: String) =
+            b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") || Regex("\\bstfr\\b").containsMatchIn(b)
+        fun hasFrenchTag(b: String) =
+            b.contains("truefrench") || b.contains("french") || b.contains("français") || b.contains("francais") || b.contains("🇫🇷") ||
+                Regex("\\b(vff|vfq|vfi|vf2|vfb|vf|fre|fra|fr)\\b").containsMatchIn(b)
+        fun isVfAudio(b: String): Boolean {
+            if (isExplicitVostfr(b) && !isMulti(b) && !Regex("\\b(vff|vfq|vfi|truefrench|vf)\\b").containsMatchIn(b)) return false
+            if (isMulti(b)) return true
+            if (hasFrenchTag(b)) return true
+            return orig == "fr" && !streamHasOtherForeignDubOnly(b, "fr")
+        }
+        fun isVfOnly(b: String): Boolean =
+            isVfAudio(b) && !isMulti(b) && !isExplicitVostfr(b) && (orig != "fr") && !streamMatchesCountryTag(b, orig)
+        fun isValidVostfr(b: String): Boolean {
+            if (orig == "fr") return isVfAudio(b)
+            if (streamHasOtherForeignDubOnly(b, orig)) return false
+            if (isExplicitVostfr(b)) return true
+            if (isMulti(b)) return true
+            if (hasExtFrSubs && !isVfOnly(b)) return true
+            return false
+        }
+
+        val scoredVf = streams.indices.mapNotNull { idx ->
+            val b = streamBlob(streams[idx])
+            if (!isVfAudio(b)) return@mapNotNull null
+            var sc = 0
+            if (b.contains("vff") || b.contains("truefrench")) sc += 45
+            if (isMulti(b)) sc += 40
+            if (hasFrenchTag(b)) sc += 25
+            if (b.contains("vfq")) sc -= 5
+            idx to sc
+        }.sortedByDescending { it.second }
+
+        val scoredVostfr = streams.indices.mapNotNull { idx ->
+            val b = streamBlob(streams[idx])
+            if (!isValidVostfr(b)) return@mapNotNull null
+            var sc = 0
+            if (orig != null && streamMatchesCountryTag(b, orig)) sc += 55
+            if (isMulti(b)) sc += 45
+            if (isExplicitVostfr(b)) sc += 40
+            if (hasExtFrSubs && !isVfOnly(b)) sc += 20
+            if (orig != null && orig != "en" && Regex("\\b(eng|english)\\b").containsMatchIn(b) && !isMulti(b) && !streamMatchesCountryTag(b, orig)) sc -= 35
+            idx to sc
+        }.sortedByDescending { it.second }
+
+        val hasVf = scoredVf.isNotEmpty()
+        val hasVostfr = scoredVostfr.isNotEmpty()
+        if (!hasVf && !hasVostfr) {
+            val msg = if (orig == "fr") {
+                "Aucun flux en version française (VF) n'a pu être trouvé parmi les sources disponibles."
+            } else {
+                "Aucun flux VF ni VOSTFR (VO $voName sous-titrée français) n'a pu être trouvé parmi les sources disponibles."
+            }
+            return StreamLanguageSelection(0, hasVf = false, hasVostfr = false, matchedRequested = false, unavailableMessage = msg)
+        }
+
+        return when (mode) {
+            PlaybackLanguageMode.VF -> {
+                if (hasVf) StreamLanguageSelection(scoredVf.first().first, hasVf = true, hasVostfr = hasVostfr, matchedRequested = true, unavailableMessage = null)
+                else StreamLanguageSelection(scoredVostfr.first().first, hasVf = false, hasVostfr = true, matchedRequested = false, unavailableMessage = null)
+            }
+            PlaybackLanguageMode.VOSTFR -> {
+                if (hasVostfr) StreamLanguageSelection(scoredVostfr.first().first, hasVf = hasVf, hasVostfr = true, matchedRequested = true, unavailableMessage = null)
+                else StreamLanguageSelection(scoredVf.first().first, hasVf = true, hasVostfr = false, matchedRequested = false, unavailableMessage = null)
+            }
+        }
+    }
+
+    fun pickPreferredStreamIndex(
+        streams: List<StremioStream>,
+        mode: PlaybackLanguageMode,
+        originalLanguage: String? = null,
+        hasExternalFrenchSubs: Boolean = false
+    ): Int {
+        if (streams.size <= 1) return 0
+        val fakeSubs = if (hasExternalFrenchSubs) listOf(StremioSubtitle("ext_fr", "https://local", "fre")) else emptyList()
+        return selectStreamForLanguage(streams, fakeSubs, mode, originalLanguage).streamIndex
+    }
+
+    fun findAlternativeStreamIndex(
+        streams: List<StremioStream>,
+        currentIdx: Int,
+        mode: PlaybackLanguageMode,
+        originalLanguage: String? = null,
+        hasExternalFrenchSubs: Boolean = false
+    ): Int? {
+        if (streams.size <= 1) return null
+        val others = streams.indices.filter { it != currentIdx }
+        val mapped = others.map { streams[it] }
+        val fakeSubs = if (hasExternalFrenchSubs) listOf(StremioSubtitle("ext_fr", "https://local", "fre")) else emptyList()
+        val sel = selectStreamForLanguage(mapped, fakeSubs, mode, originalLanguage)
+        if (!sel.matchedRequested) return null
+        return others.getOrNull(sel.streamIndex)
     }
 
     private fun parseSubtitles(jsonText: String?): List<StremioSubtitle> {

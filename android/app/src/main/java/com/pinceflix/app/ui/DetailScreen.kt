@@ -44,6 +44,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
     var selectedEpisodeId by remember(preview.uniqueKey) { mutableStateOf<String?>(autoResumeEpId) }
     var showSources by remember(preview.uniqueKey) { mutableStateOf(false) }
     var pendingAutoLaunch by remember(preview.uniqueKey) { mutableStateOf(false) }
+    var unavailableLangMessage by remember(preview.uniqueKey) { mutableStateOf<String?>(null) }
+    var showUnavailableDialog by remember(preview.uniqueKey) { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val playFocusRequester = remember { FocusRequester() }
@@ -107,26 +109,28 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                 break
             }
         }
-        // Ne JAMAIS bloquer le lancement vidéo sur OpenSubtitles : court délai (1,5s max),
-        // et si besoin PlayerScreen charge les sous-titres externes en parallèle pendant que la vidéo démarre !
         val subJob = scope.launch {
             val s = StremioClient.fetchSubtitles(base, preview.type, winningId)
             if (s.isNotEmpty()) subtitles = s
         }
-        if (!autoPlayNow && !pendingAutoLaunch) {
-            foundSubs = withTimeoutOrNull(1800L) {
-                subJob.join()
-                subtitles
-            } ?: subtitles
-        }
+        foundSubs = withTimeoutOrNull(2200L) {
+            subJob.join()
+            subtitles
+        } ?: subtitles
         streams = foundStreams
         if (foundSubs.isNotEmpty()) subtitles = foundSubs
+        val resolvedOrigLang = detail?.originalLanguage ?: preview.originalLanguage
+        val prefLang = appState.preferredLanguageMode(preview, detail?.streamId)
+        val langSel = StremioClient.selectStreamForLanguage(foundStreams, foundSubs, prefLang, resolvedOrigLang)
+        unavailableLangMessage = langSel.unavailableMessage
         isLoading = false
-        if ((autoPlayNow || pendingAutoLaunch) && foundStreams.isNotEmpty()) {
+        if (autoPlayNow || pendingAutoLaunch) {
             pendingAutoLaunch = false
-            val prefLang = appState.preferredLanguageMode(preview, detail?.streamId)
-            val bestIdx = StremioClient.pickPreferredStreamIndex(foundStreams, prefLang)
-            launchPlayer(bestIdx, resume = resumeSeconds >= 5.0)
+            if (langSel.unavailableMessage != null) {
+                showUnavailableDialog = true
+            } else if (foundStreams.isNotEmpty()) {
+                launchPlayer(langSel.streamIndex, resume = resumeSeconds >= 5.0)
+            }
         }
     }
 
@@ -249,9 +253,24 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         primary = true,
                         onClick = {
                             if (streams.isNotEmpty()) {
+                                val resolvedOrigLang = detail?.originalLanguage ?: preview.originalLanguage
                                 val prefLang = appState.preferredLanguageMode(preview, detail?.streamId)
-                                val bestIdx = StremioClient.pickPreferredStreamIndex(streams, prefLang)
-                                launchPlayer(bestIdx, resume = resumeSeconds >= 5.0)
+                                val langSel = StremioClient.selectStreamForLanguage(streams, subtitles, prefLang, resolvedOrigLang)
+                                unavailableLangMessage = langSel.unavailableMessage
+                                if (langSel.unavailableMessage != null) {
+                                    showUnavailableDialog = true
+                                } else {
+                                    launchPlayer(langSel.streamIndex, resume = resumeSeconds >= 5.0)
+                                }
+                            } else if (!isLoading) {
+                                val resolvedOrigLang = detail?.originalLanguage ?: preview.originalLanguage
+                                val voLbl = StremioClient.originalLanguageLabel(resolvedOrigLang)
+                                unavailableLangMessage = if (resolvedOrigLang == "fr") {
+                                    "Aucun flux VF n'a pu être trouvé pour ce contenu."
+                                } else {
+                                    "Aucun flux VF ni VOSTFR (VO $voLbl sous-titrée français) n'a pu être trouvé pour ce contenu."
+                                }
+                                showUnavailableDialog = true
                             } else {
                                 pendingAutoLaunch = true
                                 scope.launch {
@@ -356,6 +375,59 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFE50914))
                         Text("Recherche des flux AIOStreams...", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                     }
+                } else if (!isLoading && unavailableLangMessage != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF3A1216))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = Color(0xFFFCA5A5))
+                        Text(
+                            unavailableLangMessage ?: "",
+                            color = Color(0xFFFECACA),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (showUnavailableDialog && unavailableLangMessage != null) {
+                    AlertDialog(
+                        onDismissRequest = { showUnavailableDialog = false },
+                        containerColor = Color(0xFF14141D),
+                        titleContentColor = Color.White,
+                        textContentColor = Color.White,
+                        title = { Text("VF et VOSTFR indisponibles", fontWeight = FontWeight.Black) },
+                        text = {
+                            Text(
+                                unavailableLangMessage ?: "",
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontSize = 14.sp
+                            )
+                        },
+                        confirmButton = {
+                            PinceflixFocusButton(
+                                text = "Compris",
+                                primary = true,
+                                onClick = { showUnavailableDialog = false }
+                            )
+                        },
+                        dismissButton = {
+                            if (streams.isNotEmpty()) {
+                                PinceflixFocusButton(
+                                    text = "Voir les sources (${streams.size})",
+                                    onClick = {
+                                        showUnavailableDialog = false
+                                        showSources = true
+                                    }
+                                )
+                            }
+                        }
+                    )
                 }
             }
         }

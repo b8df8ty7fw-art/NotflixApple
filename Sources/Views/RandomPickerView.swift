@@ -19,6 +19,9 @@ struct RandomPickerView: View {
     @State private var isRolling = false
     @State private var recentKeys: [String] = []
     @State private var rollGeneration: Int = 0
+    #if os(tvOS)
+    @FocusState private var isRollButtonFocused: Bool
+    #endif
 
     private var isTV: Bool {
         #if os(tvOS)
@@ -79,14 +82,16 @@ struct RandomPickerView: View {
                         }
                     }
 
+                    // Jamais .disabled(isRolling) sur tvOS : sinon le focus quitte le bouton et remonte sur « Accueil » !
                     Button {
-                        Task { await rollRandom() }
+                        guard !isRolling else { return }
+                        Task { await rollRandom(keepRollFocus: true) }
                     } label: {
                         Label(isRolling ? "Tirage..." : "Autre tirage", systemImage: "shuffle")
                             .font(.headline.bold())
                     }
                     .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 28, verticalPadding: 14))
-                    .disabled(isRolling)
+                    .focused($isRollButtonFocused)
                 }
                 .padding(.horizontal, 48)
                 .focusSection()
@@ -130,6 +135,7 @@ struct RandomPickerView: View {
                         .padding(.horizontal)
 
                     Button {
+                        guard !isRolling else { return }
                         Task { await rollRandom() }
                     } label: {
                         Label(isRolling ? "Tirage en cours..." : "Autre tirage", systemImage: "shuffle")
@@ -141,7 +147,6 @@ struct RandomPickerView: View {
                             .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .disabled(isRolling)
                     .padding(.bottom, 24)
                 }
             }
@@ -484,12 +489,21 @@ struct RandomPickerView: View {
         #endif
     }
 
-    private func rollRandom() async {
+    private func rollRandom(keepRollFocus: Bool = false) async {
         rollGeneration &+= 1
         let gen = rollGeneration
         isRolling = true
         defer {
-            if gen == rollGeneration { isRolling = false }
+            if gen == rollGeneration {
+                isRolling = false
+                #if os(tvOS)
+                if keepRollFocus {
+                    DispatchQueue.main.async {
+                        isRollButtonFocused = true
+                    }
+                }
+                #endif
+            }
         }
 
         let targetType: String = {

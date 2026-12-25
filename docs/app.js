@@ -97,8 +97,9 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.45.0";
+  const APP_VERSION = "3.46.0";
   let webHasQueuedNextEpisode = false;
+  let isRollingRandom = false;
   let pendingUpdateVersion = null;
   let updateDismissedForSession = false;
 
@@ -1745,17 +1746,23 @@
   const TMDB_MOVIE_GENRE_IDS = [28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402, 9648, 10749, 878, 53, 10752, 37];
   const TMDB_TV_GENRE_IDS = [10759, 16, 35, 80, 99, 18, 10751, 9648, 10765, 10768, 37];
 
-  async function rollRandom() {
+  async function rollRandom(keepRollFocus = false) {
+    if (isRollingRandom) return;
+    isRollingRandom = true;
     const stage = document.getElementById("random-stage");
-    if (!stage) return;
-    // Conserver la carte en place (opacité réduite) pour éviter tout saut de position du bouton « Autre tirage »
-    const existingCard = stage.querySelector(".random-card");
-    if (existingCard) {
-      existingCard.style.opacity = "0.52";
-      existingCard.style.pointerEvents = "none";
-    } else {
-      stage.innerHTML = '<div class="status-text" style="min-height:360px;display:flex;align-items:center;justify-content:center">Exploration d\'une découverte en français...</div>';
-    }
+    const rollBtn = document.getElementById("btn-roll-random");
+    const prevRollLabel = rollBtn ? rollBtn.textContent : "";
+    if (rollBtn) rollBtn.textContent = "Tirage...";
+    try {
+      if (!stage) return;
+      // Conserver la carte en place (opacité réduite) pour éviter tout saut de position du bouton « Autre tirage »
+      const existingCard = stage.querySelector(".random-card");
+      if (existingCard) {
+        existingCard.style.opacity = "0.52";
+        existingCard.style.pointerEvents = "none";
+      } else {
+        stage.innerHTML = '<div class="status-text" style="min-height:360px;display:flex;align-items:center;justify-content:center">Exploration d\'une découverte en français...</div>';
+      }
 
     const filter = state.randomFilter || "all";
     const targetType = filter === "all" ? (Math.random() < 0.5 ? "movie" : "series") : filter;
@@ -1886,18 +1893,27 @@
     });
     document.getElementById("random-dislike-btn").addEventListener("click", () => {
       const r = setItemRating(pick, "disliked");
-      if (r === "disliked") rollRandom();
+      if (r === "disliked") rollRandom(false);
     });
+    } finally {
+      isRollingRandom = false;
+      if (rollBtn) {
+        rollBtn.textContent = prevRollLabel || "Autre tirage";
+        if (keepRollFocus) {
+          try { rollBtn.focus({ preventScroll: true }); } catch {}
+        }
+      }
+    }
   }
 
   document.querySelectorAll(".random-filter-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       state.randomFilter = btn.dataset.filter || "all";
       document.querySelectorAll(".random-filter-btn").forEach(b => b.classList.toggle("active", b === btn));
-      rollRandom();
+      rollRandom(false);
     });
   });
-  document.getElementById("btn-roll-random")?.addEventListener("click", () => rollRandom());
+  document.getElementById("btn-roll-random")?.addEventListener("click", () => rollRandom(true));
 
   // ==================== MA LISTE ====================
   function isFav(item) { return state.favs.some(f => f.id === item.id && f.type === item.type); }
@@ -2035,6 +2051,7 @@
             ${genresFr.length ? `<span>${escapeHtml(genresFr.slice(0, 3).join(" • "))}</span>` : ""}
           </div>
           <button id="btn-quick-play" class="detail-play-full hidden" type="button">▶ Lecture</button>
+          <div id="detail-lang-error" class="hidden" style="background:rgba(127,29,29,0.52);border:1px solid rgba(248,113,113,0.45);border-radius:12px;padding:12px 14px;color:#fecaca;font-size:0.9rem;font-weight:600;line-height:1.45;"></div>
           <div class="detail-action-bar">
             <button id="btn-detail-fav" class="detail-action-item" type="button">${isFav(preview) ? ICON_CHECK_SVG : ICON_PLUS_SVG}<span>${favLabel}</span></button>
             <button id="btn-detail-like" class="detail-action-item ${getItemRating(preview) === "liked" ? "btn-rate-like" : ""}" type="button" aria-label="J'aime ce titre"><span>👍</span><span>J'aime</span></button>
@@ -2516,14 +2533,31 @@
       const srcCountEl = document.getElementById("detail-sources-count");
       if (srcCountEl) srcCountEl.textContent = `Sources (${streams.length})`;
 
+      const langErrEl = document.getElementById("detail-lang-error");
+      const origLangIso = inferWebOriginalLanguage(meta.originalLanguage || preview.originalLanguage, meta.country || preview.country, meta.language || preview.language, meta.id || preview.id);
+      const langSel = selectWebStreamForLanguage(streams, subs, titlePrefLang === "ad" ? "vf" : titlePrefLang, origLangIso);
+
       listEl.innerHTML = "";
-      if (!streams.length) {
+      if (!streams.length || langSel.unavailableMessage) {
         if (shouldAutoPlay && !playerOverlay.classList.contains("hidden")) {
           closePlayer();
         }
-        quickBtn.classList.add("hidden");
-        listEl.innerHTML = `<div class="status-text">Aucun flux trouvé pour ${escapeHtml(id)}.</div>`;
-        return;
+        const errMsg = langSel.unavailableMessage || `Aucun flux VF ni VOSTFR n'a pu être trouvé pour ce contenu.`;
+        if (langErrEl) {
+          langErrEl.innerHTML = `<div>⚠️ ${escapeHtml(errMsg)}</div>${streams.length ? `<button id="btn-show-raw-sources" type="button" class="btn-nf-dark" style="margin-top:8px;padding:6px 12px;min-height:34px;font-size:0.8rem;">Voir les sources brutes (${streams.length})</button>` : ""}`;
+          langErrEl.classList.remove("hidden");
+          document.getElementById("btn-show-raw-sources")?.addEventListener("click", () => {
+            document.getElementById("sources-section")?.classList.remove("hidden");
+          });
+        }
+        if (!streams.length) {
+          quickBtn.classList.add("hidden");
+          listEl.innerHTML = `<div class="status-text">${escapeHtml(errMsg)}</div>`;
+          return;
+        }
+      } else if (langErrEl) {
+        langErrEl.classList.add("hidden");
+        langErrEl.innerHTML = "";
       }
 
       // Pré-chauffage silencieux (1re source + pré-scan AD en arrière-plan) pour rendre le bouton AD quasi-instantané !
@@ -2552,14 +2586,23 @@
       const resumeSec = getLiveResumeSec();
       const displayTitle = state.currentEpisodeTitle ? `${meta.name} — ${state.currentEpisodeTitle}` : meta.name;
 
+      const bestLangIdx = langSel.unavailableMessage ? 0 : langSel.streamIndex;
       quickBtn.classList.remove("hidden");
-      quickBtn.textContent = resumeSec >= 5
-        ? `▶ Reprendre (${formatShortTime(resumeSec)})`
-        : "▶ Lecture";
+      quickBtn.textContent = langSel.unavailableMessage
+        ? "⚠️ VF / VOSTFR indisponible"
+        : (resumeSec >= 5 ? `▶ Reprendre (${formatShortTime(resumeSec)})` : "▶ Lecture");
       quickBtn.onclick = () => {
+        if (langSel.unavailableMessage) {
+          if (langErrEl) {
+            langErrEl.classList.remove("hidden");
+            langErrEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          document.getElementById("sources-section")?.classList.remove("hidden");
+          return;
+        }
         primeVideoForIOS();
         unlockSafariSpeech();
-        openPlayerWithList(streams, 0, displayTitle, getLiveResumeSec());
+        openPlayerWithList(streams, bestLangIdx, displayTitle, getLiveResumeSec());
       };
       if (!quickBtn.dataset.watchedBound) {
         quickBtn.dataset.watchedBound = "1";
@@ -2586,8 +2629,8 @@
         listEl.appendChild(b);
       });
 
-      if (shouldAutoPlay && streams[0]) {
-        openPlayerWithList(streams, 0, displayTitle, getLiveResumeSec());
+      if (shouldAutoPlay && streams[bestLangIdx] && !langSel.unavailableMessage) {
+        openPlayerWithList(streams, bestLangIdx, displayTitle, getLiveResumeSec());
       }
     }
 
@@ -3412,24 +3455,164 @@
     if (comb.includes("united states") || comb.includes("usa") || comb.includes("united kingdom") || comb.includes("english") || ["us", "gb", "au", "nz", "ie"].includes(c)) return "en";
     return "";
   }
+  function originalLanguageLabelWeb(iso) {
+    const c = String(iso || "").trim().toLowerCase();
+    const map = {
+      ja: "japonaise", jpn: "japonaise",
+      ko: "coréenne", kor: "coréenne",
+      en: "anglaise", eng: "anglaise",
+      es: "espagnole", spa: "espagnole",
+      de: "allemande", deu: "allemande", ger: "allemande",
+      it: "italienne", ita: "italienne",
+      zh: "chinoise", zho: "chinoise", chi: "chinoise",
+      fr: "française", fre: "française", fra: "française",
+      pt: "portugaise", por: "portugaise",
+      tr: "turque", tur: "turque",
+      hi: "hindi", hin: "hindi",
+      ru: "russe", rus: "russe",
+      th: "thaïlandaise", tha: "thaïlandaise",
+      sv: "suédoise", swe: "suédoise",
+      da: "danoise", dan: "danoise",
+      no: "norvégienne", nor: "norvégienne",
+      pl: "polonaise", pol: "polonaise",
+      nl: "néerlandaise", nld: "néerlandaise", dut: "néerlandaise",
+      ar: "arabe", ara: "arabe"
+    };
+    return map[c] || "originale";
+  }
+
+  function streamMatchesCountryTagWeb(b, iso) {
+    const c = String(iso || "").trim().toLowerCase();
+    if (!c) return false;
+    const patterns = {
+      ja: /\b(jap|jpn|japanese|japonais|japon)\b|🇯🇵/i,
+      ko: /\b(kor|korean|coréen|coreen|kr)\b|🇰🇷/i,
+      en: /\b(eng|english|anglais|us|uk)\b|🇺🇸|🇬🇧/i,
+      es: /\b(spa|esp|spanish|espagnol|castellano|latino)\b|🇪🇸|🇲🇽/i,
+      de: /\b(ger|deu|german|allemand)\b|🇩🇪/i,
+      it: /\b(ita|italian|italien)\b|🇮🇹/i,
+      zh: /\b(chi|zho|chinese|chinois|mandarin|cantonese)\b|🇨🇳|🇹🇼/i,
+      pt: /\b(por|pt-br|portuguese|portugais|dublado)\b|🇧🇷|🇵🇹/i,
+      tr: /\b(tur|turkish|turc)\b|🇹🇷/i,
+      hi: /\b(hin|hindi)\b|🇮🇳/i,
+      ru: /\b(rus|russian|russe)\b|🇷🇺/i,
+      th: /\b(tha|thai|thaï)\b|🇹🇭/i,
+      sv: /\b(swe|swedish|suédois)\b|🇸🇪/i,
+      da: /\b(dan|danish|danois)\b|🇩🇰/i,
+      no: /\b(nor|norwegian|norvégien)\b|🇳🇴/i,
+      pl: /\b(pol|polish|polonais)\b|🇵🇱/i,
+      nl: /\b(dut|nld|dutch|néerlandais)\b|🇳🇱/i,
+      ar: /\b(ara|arabic|arabe)\b/i,
+      fr: /\b(vff|vfq|vfi|vf2|vf|truefrench|french|fre|fra|français|francais)\b|🇫🇷/i
+    };
+    const rx = patterns[c.slice(0, 2)];
+    return rx ? rx.test(b) : new RegExp(`\\b${c}\\b`, "i").test(b);
+  }
+
+  function streamHasOtherForeignDubOnlyWeb(b, origIso) {
+    if (b.includes("multi") || b.includes("dual") || b.includes("vostfr") || b.includes("subfr") || b.includes("subfrench")) return false;
+    const orig = String(origIso || "").trim().toLowerCase();
+    if (orig && streamMatchesCountryTagWeb(b, orig)) return false;
+    const others = ["de", "es", "it", "ru", "pt", "pl", "tr", "hi", "zh", "ja", "ko", "en"].filter(x => x !== orig);
+    return others.some(iso => {
+      if (iso === "en") return Boolean(orig && orig !== "en") && /\b(eng|english|dub|dubbed)\b/i.test(b);
+      return streamMatchesCountryTagWeb(b, iso);
+    });
+  }
+
+  function selectWebStreamForLanguage(streams, subs, mode, origIso) {
+    const orig = String(origIso || "").trim().toLowerCase();
+    const voName = originalLanguageLabelWeb(orig);
+    if (!streams || !streams.length) {
+      return {
+        streamIndex: 0,
+        hasVf: false,
+        hasVostfr: false,
+        matchedRequested: false,
+        unavailableMessage: orig === "fr"
+          ? "Aucun flux VF n'a pu être trouvé pour ce contenu."
+          : `Aucun flux VF ni VOSTFR (VO ${voName} sous-titrée français) n'a pu être trouvé pour ce contenu.`
+      };
+    }
+    const hasExtFrSubs = (subs || []).some(s => isFrenchLang(s.lang));
+    const blob = s => `${s?.name || ""} ${s?.title || ""} ${s?.description || ""} ${s?.behaviorHints?.filename || ""}`.toLowerCase();
+    const isMulti = b => b.includes("multi") || b.includes("dual");
+    const isExplicitVostfr = b => b.includes("vostfr") || b.includes("subfr") || b.includes("subfrench") || /\bstfr\b/.test(b);
+    const hasFrenchTag = b => b.includes("truefrench") || b.includes("french") || b.includes("français") || b.includes("francais") || b.includes("🇫🇷") || /\b(vff|vfq|vfi|vf2|vfb|vf|fre|fra|fr)\b/.test(b);
+    const isVfAudio = b => {
+      if (isExplicitVostfr(b) && !isMulti(b) && !/\b(vff|vfq|vfi|truefrench|vf)\b/.test(b)) return false;
+      if (isMulti(b) || hasFrenchTag(b)) return true;
+      return orig === "fr" && !streamHasOtherForeignDubOnlyWeb(b, "fr");
+    };
+    const isVfOnly = b => isVfAudio(b) && !isMulti(b) && !isExplicitVostfr(b) && orig !== "fr" && !streamMatchesCountryTagWeb(b, orig);
+    const isValidVostfr = b => {
+      if (orig === "fr") return isVfAudio(b);
+      if (streamHasOtherForeignDubOnlyWeb(b, orig)) return false;
+      if (isExplicitVostfr(b) || isMulti(b)) return true;
+      if (hasExtFrSubs && !isVfOnly(b)) return true;
+      return false;
+    };
+
+    const scoredVf = [];
+    const scoredVostfr = [];
+    streams.forEach((st, idx) => {
+      const b = blob(st);
+      if (isVfAudio(b)) {
+        let sc = 0;
+        if (b.includes("vff") || b.includes("truefrench")) sc += 45;
+        if (isMulti(b)) sc += 40;
+        if (hasFrenchTag(b)) sc += 25;
+        if (b.includes("vfq")) sc -= 5;
+        scoredVf.push({ idx, sc });
+      }
+      if (isValidVostfr(b)) {
+        let sc = 0;
+        if (orig && streamMatchesCountryTagWeb(b, orig)) sc += 55;
+        if (isMulti(b)) sc += 45;
+        if (isExplicitVostfr(b)) sc += 40;
+        if (hasExtFrSubs && !isVfOnly(b)) sc += 20;
+        if (orig && orig !== "en" && /\b(eng|english)\b/.test(b) && !isMulti(b) && !streamMatchesCountryTagWeb(b, orig)) sc -= 35;
+        scoredVostfr.push({ idx, sc });
+      }
+    });
+    scoredVf.sort((a, b) => b.sc - a.sc);
+    scoredVostfr.sort((a, b) => b.sc - a.sc);
+
+    const hasVf = scoredVf.length > 0;
+    const hasVostfr = scoredVostfr.length > 0;
+    if (!hasVf && !hasVostfr) {
+      return {
+        streamIndex: 0,
+        hasVf: false,
+        hasVostfr: false,
+        matchedRequested: false,
+        unavailableMessage: orig === "fr"
+          ? "Aucun flux en version française (VF) n'a pu être trouvé parmi les sources disponibles."
+          : `Aucun flux VF ni VOSTFR (VO ${voName} sous-titrée français) n'a pu être trouvé parmi les sources disponibles.`
+      };
+    }
+    if (mode === "vostfr") {
+      if (hasVostfr) return { streamIndex: scoredVostfr[0].idx, hasVf, hasVostfr: true, matchedRequested: true, unavailableMessage: null };
+      return { streamIndex: scoredVf[0].idx, hasVf: true, hasVostfr: false, matchedRequested: false, unavailableMessage: null };
+    }
+    if (hasVf) return { streamIndex: scoredVf[0].idx, hasVf: true, hasVostfr, matchedRequested: true, unavailableMessage: null };
+    return { streamIndex: scoredVostfr[0].idx, hasVf: false, hasVostfr: true, matchedRequested: false, unavailableMessage: null };
+  }
+
   function findAlternativeWebStreamForMode(mode) {
     const list = state.activeStreams || [];
     if (list.length <= 1) return -1;
-    const blob = s => `${s.name || ""} ${s.title || ""} ${s.description || ""}`.toLowerCase();
-    const isMulti = b => b.includes("multi") || b.includes("dual");
-    const isVostfr = b => b.includes("vostfr") || b.includes("subfr") || b.includes("subfrench") || /\b(vo|jap|jpn)\b/.test(b);
-    const isVf = b => b.includes("truefrench") || b.includes("french") || /\b(vff|vfq|vfi|vf)\b/.test(b);
+    const orig = inferWebOriginalLanguage(
+      state.currentDetail?.originalLanguage || state.currentPreview?.originalLanguage,
+      state.currentDetail?.country || state.currentPreview?.country,
+      state.currentDetail?.language || state.currentPreview?.language,
+      state.currentPreview?.id
+    );
     const others = list.map((_, i) => i).filter(i => i !== state.activeStreamIdx);
-    if (mode === "vostfr") {
-      const m = others.find(i => isMulti(blob(list[i])));
-      if (m !== undefined) return m;
-      const v = others.find(i => isVostfr(blob(list[i])));
-      return v !== undefined ? v : -1;
-    }
-    const m = others.find(i => isMulti(blob(list[i])));
-    if (m !== undefined) return m;
-    const f = others.find(i => { const b = blob(list[i]); return isVf(b) && !b.includes("vostfr"); });
-    return f !== undefined ? f : -1;
+    const mapped = others.map(i => list[i]);
+    const sel = selectWebStreamForLanguage(mapped, state.currentSubtitles || [], mode, orig);
+    if (!sel.matchedRequested) return -1;
+    return others[sel.streamIndex] ?? -1;
   }
   function isFrenchAudioLabel(label) {
     const l = String(label || "").toLowerCase();
@@ -5670,7 +5853,15 @@
     }
   }
 
-  document.getElementById("btn-home-apply-update")?.addEventListener("click", () => applyAppUpdateNow(pendingUpdateVersion));
+  document.getElementById("btn-home-apply-update")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-home-apply-update");
+    if (btn) btn.textContent = "Mise à jour en cours...";
+    if (pendingUpdateVersion) {
+      await applyAppUpdateNow(pendingUpdateVersion);
+    } else {
+      await checkForAppUpdate(true);
+    }
+  });
   document.getElementById("btn-home-dismiss-update")?.addEventListener("click", () => {
     updateDismissedForSession = true;
     renderHomeUpdateBanner(null, "");

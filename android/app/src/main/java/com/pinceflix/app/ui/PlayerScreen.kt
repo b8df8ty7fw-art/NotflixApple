@@ -312,21 +312,14 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     }
 
     fun findAlternativeStreamForMode(mode: PlaybackLanguageMode): Int? {
-        if (activeStreams.size <= 1) return null
-        fun blob(s: StremioStream) = "${s.name.orEmpty()} ${s.title.orEmpty()} ${s.description.orEmpty()}".lowercase()
-        fun isMulti(b: String) = b.contains("multi") || b.contains("dual")
-        fun isVostfr(b: String) = b.contains("vostfr") || b.contains("subfr") || b.contains("subfrench") || Regex("\\b(vo|jap|jpn)\\b").containsMatchIn(b)
-        fun isVf(b: String) = b.contains("truefrench") || b.contains("french") || Regex("\\b(vff|vfq|vfi|vf)\\b").containsMatchIn(b)
-
-        val candidates = activeStreams.indices.filter { it != currentIdx }
-        return when (mode) {
-            PlaybackLanguageMode.VOSTFR ->
-                candidates.firstOrNull { isMulti(blob(activeStreams[it])) }
-                    ?: candidates.firstOrNull { isVostfr(blob(activeStreams[it])) }
-            PlaybackLanguageMode.VF ->
-                candidates.firstOrNull { isMulti(blob(activeStreams[it])) }
-                    ?: candidates.firstOrNull { val b = blob(activeStreams[it]); isVf(b) && !b.contains("vostfr") }
-        }
+        val orig = request.preview.originalLanguage?.lowercase()?.takeIf { it.isNotBlank() }
+        return StremioClient.findAlternativeStreamIndex(
+            streams = activeStreams,
+            currentIdx = currentIdx,
+            mode = mode,
+            originalLanguage = orig,
+            hasExternalFrenchSubs = activeSubtitles.any { it.isFrench }
+        )
     }
 
     fun applyLanguageMode(mode: PlaybackLanguageMode, announceToast: Boolean = false, allowStreamFallback: Boolean = false) {
@@ -794,7 +787,12 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             activeSubtitles = newSubs
             triedAutoStreamSwitchModes = emptySet()
             subEngine.isReadingEnabled = (activeLangMode == PlaybackLanguageMode.VOSTFR) && isVoiceReadingOn
-            val bestNextIdx = StremioClient.pickPreferredStreamIndex(newStreams, activeLangMode)
+            val bestNextIdx = StremioClient.pickPreferredStreamIndex(
+            newStreams,
+            activeLangMode,
+            request.preview.originalLanguage,
+            newSubs.any { it.isFrench }
+        )
             playSourceAt(bestNextIdx, 0.0)
             if (activeLangMode == PlaybackLanguageMode.VOSTFR) {
                 launch {

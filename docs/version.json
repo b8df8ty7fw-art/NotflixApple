@@ -1,8 +1,8 @@
 {
-  "version": "3.45.0",
-  "build": 99,
+  "version": "3.46.0",
+  "build": 100,
   "releaseDate": "2026-12-25",
-  "notes": "v3.45.0 : Épisode suivant garanti dans « Reprendre la lecture » après « Retour à l'accueil » (Chromecast, Apple TV, iOS/iPadOS & Web App), écran de veille Cinéma pur (affiche HD + logo officiel uniquement, zéro bouton, sortie sur n'importe quelle touche), logos officiels des films & séries (typographies originales) dans l'accueil, les fiches et « Au hasard », et unification complète sous la marque Pinceflix.",
+  "notes": "v3.46.0 : Focus verrouillé sur « Autre tirage » dans Au hasard (ne remonte plus sur Accueil), respect strict de la vraie langue originale par pays (JA, KO, EN, ES, DE…) avec message d'erreur explicite si ni VF ni VOSTFR n'est disponible, et bannière de mise à jour sur l'Accueil 100 % fonctionnelle (téléchargement OkHttp + vérification Sources inconnues + suivi direct).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
