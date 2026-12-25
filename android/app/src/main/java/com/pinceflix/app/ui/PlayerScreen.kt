@@ -1,3 +1,4 @@
+@file:kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.pinceflix.app.ui
 
 import android.view.KeyEvent
@@ -73,7 +74,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-@OptIn(UnstableApi::class, ExperimentalComposeUiApi::class)
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Unit) {
     val context = LocalContext.current
