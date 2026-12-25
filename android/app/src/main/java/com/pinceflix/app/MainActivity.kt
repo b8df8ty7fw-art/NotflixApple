@@ -208,8 +208,17 @@ private fun MainShell(appState: AppState) {
                             text = title,
                             icon = icon,
                             selected = appState.selectedTab == idx,
-                            onClick = { appState.recordUserActivity(); appState.selectedTab = idx },
-                            modifier = if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier,
+                            onClick = {
+                                appState.recordUserActivity()
+                                if (idx == 0 && appState.selectedTab == 0) appState.homeScrollToTopNonce++
+                                appState.selectedTab = idx
+                            },
+                            modifier = (if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier),
+                            onFocused = {
+                                if (appState.selectedTab == 0) {
+                                    appState.homeScrollToTopNonce++
+                                }
+                            },
                             fontSize = 14.sp,
                             horizontalPadding = 16.dp,
                             verticalPadding = 9.dp
@@ -266,7 +275,11 @@ private fun MainShell(appState: AppState) {
                     tabs.forEach { (idx, title, icon) ->
                         NavigationBarItem(
                             selected = appState.selectedTab == idx,
-                            onClick = { appState.recordUserActivity(); appState.selectedTab = idx },
+                            onClick = {
+                                appState.recordUserActivity()
+                                if (idx == 0 && appState.selectedTab == 0) appState.homeScrollToTopNonce++
+                                appState.selectedTab = idx
+                            },
                             icon = { Icon(icon, contentDescription = title) },
                             label = { Text(title, fontSize = 10.sp, maxLines = 1) }
                         )

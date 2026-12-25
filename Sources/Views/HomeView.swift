@@ -105,6 +105,9 @@ struct HomeView: View {
     #endif
     @State private var heroIndex: Int = 0
     @State private var showTvUpdateInfo: Bool = false
+    #if os(tvOS)
+    @FocusState private var heroFocusTarget: String?
+    #endif
 
     var body: some View {
         #if os(tvOS)
@@ -165,22 +168,32 @@ struct HomeView: View {
                         }
                         Spacer()
                     } else {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 26) {
-                                // Bannière directe de mise à jour disponible dès l'accueil (sans passer par Réglages)
-                                if let newVer = appState.availableUpdateVersion, !appState.updateDismissedForSession {
-                                    homeUpdateBanner(version: newVer)
-                                        .padding(.horizontal)
-                                }
+                        ScrollViewReader { scrollProxy in
+                            ScrollView {
+                                // L'en-tête Hero reste hors LazyVStack pour ne jamais être démonté au défilement :
+                                // remonter à la télécommande retrouve toujours les dernières sorties sans sauter par-dessus !
+                                VStack(alignment: .leading, spacing: 26) {
+                                    // Ancre absolue en haut de l'Accueil pour que le carrousel Hero remonte entièrement
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .id("home_top_anchor")
 
-                                // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes streaming)
-                            if !appState.heroSlides.isEmpty {
-                                heroCarouselSection()
-                                    .padding(.horizontal)
-                            } else if let hero = appState.homeHero {
-                                heroBanner(hero, badge: nil)
-                                    .padding(.horizontal)
-                            }
+                                    // Bannière directe de mise à jour disponible dès l'accueil (sans passer par Réglages)
+                                    if let newVer = appState.availableUpdateVersion, !appState.updateDismissedForSession {
+                                        homeUpdateBanner(version: newVer)
+                                            .padding(.horizontal)
+                                    }
+
+                                    // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes streaming)
+                                    if !appState.heroSlides.isEmpty {
+                                        heroCarouselSection()
+                                            .padding(.horizontal)
+                                    } else if let hero = appState.homeHero {
+                                        heroBanner(hero, badge: nil)
+                                            .padding(.horizontal)
+                                    }
+
+                                    LazyVStack(alignment: .leading, spacing: 26) {
 
                             // Ligne « Reprendre la lecture »
                             if !appState.continueWatchingItems.isEmpty {
@@ -301,17 +314,38 @@ struct HomeView: View {
                                     }
                                 }
                             }
-                        }
-                        .padding(.vertical)
-                    }
+                            } // LazyVStack
+                            } // VStack
+                            .padding(.vertical)
+                        } // ScrollView
                     #if os(iOS)
                     .refreshable {
                         await appState.refreshHome()
                     }
                     #endif
+                    #if os(tvOS)
+                    .onChange(of: heroFocusTarget) { _, target in
+                        if target != nil {
+                            withAnimation(.easeOut(duration: 0.28)) {
+                                scrollProxy.scrollTo("home_top_anchor", anchor: .top)
+                            }
+                        }
                     }
-                }
-            }
+                    #endif
+                    .onChange(of: appState.homeScrollToTopNonce) { _, _ in
+                        withAnimation(.easeOut(duration: 0.28)) {
+                            scrollProxy.scrollTo("home_top_anchor", anchor: .top)
+                        }
+                    }
+                    .onChange(of: appState.returnToHomeTrigger) { _, _ in
+                        withAnimation(.easeOut(duration: 0.28)) {
+                            scrollProxy.scrollTo("home_top_anchor", anchor: .top)
+                        }
+                    }
+                    } // ScrollViewReader
+                    } // else
+                } // VStack(spacing: 0)
+            } // ZStack
             .onChange(of: appState.activeProfileId) { _, _ in
                 heroIndex = 0
             }
@@ -375,6 +409,7 @@ struct HomeView: View {
                         .font(.subheadline.bold())
                 }
                 #if os(tvOS)
+                .focused($heroFocusTarget, equals: "update")
                 .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true))
                 #else
                 .buttonStyle(.borderedProminent)
@@ -390,6 +425,7 @@ struct HomeView: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 #if os(tvOS)
+                .focused($heroFocusTarget, equals: "update_later")
                 .buttonStyle(PinceflixFocusPillButtonStyle())
                 #else
                 .buttonStyle(.bordered)
@@ -446,6 +482,7 @@ struct HomeView: View {
                         Image(systemName: "chevron.left")
                             .font(.callout.bold())
                     }
+                    .focused($heroFocusTarget, equals: "prev")
                     .buttonStyle(PinceflixFocusPillButtonStyle(horizontalPadding: 14, verticalPadding: 10))
                     #endif
 
@@ -470,6 +507,7 @@ struct HomeView: View {
                         Image(systemName: "chevron.right")
                             .font(.callout.bold())
                     }
+                    .focused($heroFocusTarget, equals: "next")
                     .buttonStyle(PinceflixFocusPillButtonStyle(horizontalPadding: 14, verticalPadding: 10))
                     #endif
                 }
@@ -581,6 +619,9 @@ struct HomeView: View {
                             .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
                     }
+                    #if os(tvOS)
+                    .focused($heroFocusTarget, equals: "play")
+                    #endif
                     .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, cornerRadius: 10, horizontalPadding: isTV ? 34 : 22, verticalPadding: isTV ? 16 : 12))
 
                     Button {
@@ -590,6 +631,9 @@ struct HomeView: View {
                             .font(isTV ? .headline.bold() : .subheadline.bold())
                             .frame(maxWidth: isCompactPhone ? .infinity : nil)
                     }
+                    #if os(tvOS)
+                    .focused($heroFocusTarget, equals: "fav")
+                    #endif
                     .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.isFavorite(item), unfocusedBackground: Color.white.opacity(0.22), cornerRadius: 10, horizontalPadding: isTV ? 28 : 20, verticalPadding: isTV ? 16 : 12))
                 }
                 .padding(.top, 4)

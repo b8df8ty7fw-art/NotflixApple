@@ -1,8 +1,8 @@
 {
-  "version": "3.50.0",
-  "build": 104,
+  "version": "3.51.0",
+  "build": 105,
   "releaseDate": "2026-12-25",
-  "notes": "v3.50.0 : Lignes rallongées jusqu'à 42 titres par section pour un maximum de choix, catalogues complets Films + Séries pour chaque plateforme et thème (incluant K-Drama Films/Séries, Animés Films/Séries, Netflix, Prime Video, Disney+, Apple TV+, Max, Canal+, Paramount+ et tous les genres), miniatures 16:9 d'épisodes intégrées de base (TMDB + Cinemeta) et dates de sortie en français sur les films et chaque épisode.",
+  "notes": "v3.51.0 : Correction du défilement de la page d'Accueil lors de la remontée — l'entête complet avec les dernières sorties (carrousel Hero + logo officiel) remonte désormais proprement et intégralement tout en haut sur Android TV / Chromecast, Apple TV / iOS / iPadOS et Web App.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

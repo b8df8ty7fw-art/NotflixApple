@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.50.0";
+  const APP_VERSION = "3.51.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -1747,7 +1747,18 @@
     startHeroAutoSlide();
   }
 
-  document.getElementById("hero-prev")?.addEventListener("click", () => {
+    document.getElementById("home-hero-carousel")?.addEventListener("focusin", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    document.querySelectorAll('.nav-btn[data-tab="home"]').forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (!document.getElementById("tab-home")?.classList.contains("hidden")) {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    });
+
+    document.getElementById("hero-prev")?.addEventListener("click", () => {
     goToHeroSlide(state.heroIndex - 1);
     startHeroAutoSlide();
   });

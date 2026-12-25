@@ -172,6 +172,7 @@ final class AppState: ObservableObject {
     @Published var showIntroNow: Bool = true
     @Published var pendingDeepLink: DeepLinkTarget?
     @Published var returnToHomeTrigger: Int = 0
+    @Published var homeScrollToTopNonce: Int = 0
     @Published var nuvioEmail: String? = nil
     @Published var isSyncingNuvio: Bool = false
     @Published var nuvioSyncStatus: String = ""

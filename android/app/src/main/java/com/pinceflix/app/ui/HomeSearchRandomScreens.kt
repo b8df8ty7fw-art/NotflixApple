@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -34,6 +35,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -267,7 +273,41 @@ fun HomeScreen(appState: AppState) {
     }
 
     val hPad = if (appState.isTV) 42.dp else 16.dp
+    val listState = rememberLazyListState()
+    val heroPlayFocus = remember { FocusRequester() }
+    val cw = appState.continueWatchingItems
+    val firstVisibleHomeRowId = appState.homeRows.firstOrNull { row -> row.items.any { !appState.isDisliked(it) } }?.id
+    val firstRowKey = when {
+        cw.isNotEmpty() -> "cw"
+        appState.recommendedMoviesForYou.isNotEmpty() -> "rec_m"
+        appState.recommendedSeriesForYou.isNotEmpty() -> "rec_s"
+        firstVisibleHomeRowId != null -> "row_$firstVisibleHomeRowId"
+        else -> ""
+    }
+    fun Modifier.snapHeroOnUp(isFirstRow: Boolean): Modifier {
+        if (!isFirstRow || !appState.isTV || appState.heroSlides.isEmpty()) return this
+        return this.onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp &&
+                (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+            ) {
+                scope.launch {
+                    listState.animateScrollToItem(0, 0)
+                    delay(90)
+                    runCatching { heroPlayFocus.requestFocus() }
+                }
+                true
+            } else {
+                false
+            }
+        }
+    }
+    LaunchedEffect(appState.homeScrollToTopNonce) {
+        if (appState.homeScrollToTopNonce > 0) {
+            listState.animateScrollToItem(0, 0)
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
@@ -283,6 +323,9 @@ fun HomeScreen(appState: AppState) {
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF1F1218))
                         .border(2.dp, Color(0xFFE50914), RoundedCornerShape(16.dp))
+                        .onFocusChanged { st ->
+                            if (st.hasFocus) scope.launch { listState.animateScrollToItem(0, 0) }
+                        }
                         .padding(if (appState.isTV) 20.dp else 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -340,6 +383,9 @@ fun HomeScreen(appState: AppState) {
                         .height(heroH)
                         .clip(RoundedCornerShape(18.dp))
                         .background(Color(0xFF14141D))
+                        .onFocusChanged { st ->
+                            if (st.hasFocus) scope.launch { listState.animateScrollToItem(0, 0) }
+                        }
                 ) {
                     AsyncImage(
                         model = slide.item.background ?: slide.item.poster,
@@ -393,10 +439,13 @@ fun HomeScreen(appState: AppState) {
                                 text = "Lecture",
                                 icon = Icons.Default.PlayArrow,
                                 primary = true,
+                                modifier = Modifier.focusRequester(heroPlayFocus),
+                                onFocused = { scope.launch { listState.animateScrollToItem(0, 0) } },
                                 onClick = { appState.openDetail(slide.item) }
                             )
                             PinceflixFocusButton(
                                 text = if (appState.isFavorite(slide.item)) "✓ Ma liste" else "+ Ma liste",
+                                onFocused = { scope.launch { listState.animateScrollToItem(0, 0) } },
                                 onClick = { appState.toggleFavorite(slide.item) }
                             )
                         }
@@ -406,10 +455,9 @@ fun HomeScreen(appState: AppState) {
         }
 
         // Ligne « Reprendre la lecture »
-        val cw = appState.continueWatchingItems
         if (cw.isNotEmpty()) {
             item {
-                Column {
+                Column(modifier = Modifier.snapHeroOnUp(firstRowKey == "cw")) {
                     Text(
                         "Reprendre la lecture",
                         color = Color.White,
@@ -440,7 +488,7 @@ fun HomeScreen(appState: AppState) {
         // Lignes personnalisées « Films pour vous » et « Séries pour vous » (basées sur vos visionnages, J'aime et Ma liste)
         if (appState.recommendedMoviesForYou.isNotEmpty()) {
             item {
-                Column {
+                Column(modifier = Modifier.snapHeroOnUp(firstRowKey == "rec_m")) {
                     Text(
                         "✨ Films pour vous",
                         color = Color.White,
@@ -462,7 +510,7 @@ fun HomeScreen(appState: AppState) {
         }
         if (appState.recommendedSeriesForYou.isNotEmpty()) {
             item {
-                Column {
+                Column(modifier = Modifier.snapHeroOnUp(firstRowKey == "rec_s")) {
                     Text(
                         "✨ Séries pour vous",
                         color = Color.White,
@@ -487,7 +535,7 @@ fun HomeScreen(appState: AppState) {
         items(appState.homeRows, key = { it.id }) { row ->
             val visible = row.items.filterNot { appState.isDisliked(it) }
             if (visible.isNotEmpty()) {
-                Column {
+                Column(modifier = Modifier.snapHeroOnUp(firstRowKey == "row_${row.id}")) {
                     Text(
                         row.title,
                         color = Color.White,

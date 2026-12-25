@@ -25,6 +25,7 @@ private enum TVMainTab: String, CaseIterable, Identifiable {
 private struct TVRootShell: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedTab: TVMainTab = .home
+    @FocusState private var focusedTopTab: TVMainTab?
 
     var body: some View {
         let tvProfile = appState.activeProfileIsTvMode
@@ -75,11 +76,15 @@ private struct TVRootShell: View {
                             }()
                             Button {
                                 appState.recordUserActivity()
+                                if selectedTab == .home && tab == .home {
+                                    appState.homeScrollToTopNonce += 1
+                                }
                                 selectedTab = tab
                             } label: {
                                 Label(labelText, systemImage: labelIcon)
                                     .font(.callout.bold())
                             }
+                            .focused($focusedTopTab, equals: tab)
                             .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 18, verticalPadding: 11))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -136,9 +141,15 @@ private struct TVRootShell: View {
                 selectedTab = .home
             }
         }
+        .onChange(of: focusedTopTab) { _, tab in
+            if tab != nil && selectedTab == .home {
+                appState.homeScrollToTopNonce += 1
+            }
+        }
         .onChange(of: appState.returnToHomeTrigger) { _, _ in
             appState.recordUserActivity()
             selectedTab = .home
+            appState.homeScrollToTopNonce += 1
         }
     }
 }

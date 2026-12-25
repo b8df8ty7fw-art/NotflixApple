@@ -86,6 +86,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var subtitleBgOpacity by mutableFloatStateOf(0.0f)
     var screensaverDelaySeconds by mutableIntStateOf(300)
     var showScreensaverNow by mutableStateOf(false)
+    var homeScrollToTopNonce by mutableIntStateOf(0)
     var posterCardSize by mutableStateOf(PosterCardSize.STANDARD)
     var lastUserActivityMs by mutableStateOf(System.currentTimeMillis())
     var watchedEpisodeKeys by mutableStateOf<Set<String>>(emptySet())
