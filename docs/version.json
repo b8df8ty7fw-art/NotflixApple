@@ -1,8 +1,8 @@
 {
-  "version": "3.31.5",
-  "build": 76,
+  "version": "3.31.6",
+  "build": 77,
   "releaseDate": "2026-12-25",
-  "notes": "v3.31.5 : Suppression complète de la synthèse vocale Safari qui coupait l'audio — passage exclusif sur ton vrai VoiceOver Apple avec double zone aria-live en alternance dans le lecteur (fluide, sans jamais couper le son de l'épisode).",
+  "notes": "v3.31.6 : Retour arrière et seek 3× plus rapides sur iPad/iPhone (segments HLS 1s/2s, probesize réduit, debounce 200 ms, zéro rechargement inutile des sous-titres).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

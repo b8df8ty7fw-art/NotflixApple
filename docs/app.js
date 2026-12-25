@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.5";
+  const APP_VERSION = "3.31.6";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -2986,10 +2986,11 @@
 
         const chosenSub = resolvePreferredSubTrack();
         if (chosenSub) {
+          const sameExternalLoaded = !chosenSub.isEmbedded && state.selectedSubUrl === chosenSub.url && state.cues.length > 0;
           state.selectedSubUrl = chosenSub.url;
           state.selectedSubIsEmbedded = chosenSub.isEmbedded;
           state.selectedSubLabel = chosenSub.label;
-          loadSubtitleCues(chosenSub.url, chosenSub.isEmbedded);
+          if (!sameExternalLoaded) loadSubtitleCues(chosenSub.url, chosenSub.isEmbedded);
         } else {
           state.selectedSubUrl = null;
           state.selectedSubIsEmbedded = false;
@@ -3147,14 +3148,14 @@
       clearTimeout(remoteSeekDebounceTimer);
       try { videoEl.currentTime = localTarget; } catch {}
     } else {
-      // Hors tampon (ex : retour en arrière avant le point de reprise 13:18) -> debounce 420ms pour grouper plusieurs taps rapides
+      // Hors tampon (ex : retour en arrière avant le point de reprise) -> debounce court 200ms pour réactivité maximale
       pendingRemoteSeekTarget = targetReal;
       clearTimeout(remoteSeekDebounceTimer);
       remoteSeekDebounceTimer = setTimeout(() => {
         const dest = pendingRemoteSeekTarget;
         pendingRemoteSeekTarget = null;
         if (dest != null) seekToRealSeconds(dest);
-      }, 420);
+      }, 200);
     }
 
     clearTimeout(seekFlashTimer);

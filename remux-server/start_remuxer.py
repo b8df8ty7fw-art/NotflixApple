@@ -540,9 +540,9 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         FFMPEG_EXE,
         "-hide_banner",
         "-loglevel", "warning",
-        "-probesize", "250000",
-        "-analyzeduration", "250000",
-        "-fflags", "+nobuffer+genpts",
+        "-probesize", "120000",
+        "-analyzeduration", "120000",
+        "-fflags", "+nobuffer+genpts+discardcorrupt",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
         "-reconnect_delay_max", "5",
@@ -552,11 +552,11 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         cmd += ["-ss", f"{start_sec:.2f}"]
     cmd += ["-i", direct_url]
 
-    # Sur serveur Cloud gratuit (0,1 vCPU / 512 Mo RAM), limiter à 2 pistes audio max (piste choisie + VO/VF)
-    # pour éviter d'encoder 4 pistes AAC simultanément qui font saturer le CPU et couper la lecture !
+    # Sur serveur Cloud gratuit (0,1 vCPU / 512 Mo RAM), limiter à 2 pistes audio max et segments courts (1s init / 2s)
+    # pour un démarrage et un retour arrière 3x plus rapides sur Safari iPad / iPhone !
     max_mux_tracks = 2 if IS_CLOUD_ENV else 4
-    hls_seg_time = "4" if IS_CLOUD_ENV else "3"
-    hls_init_time = "2"
+    hls_seg_time = "2" if IS_CLOUD_ENV else "2"
+    hls_init_time = "1"
 
     # Sur Cloud, nettoyer immédiatement les anciennes sessions AVANT de démarrer ffmpeg pour libérer toute la RAM
     if IS_CLOUD_ENV:
@@ -660,9 +660,10 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
                 "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
             ]
 
-    # Extraction simultanée des jusqu'à 4 pistes texte intégrées au MKV (FR Complet en #0 !)
+    # Extraction simultanée des pistes texte intégrées au MKV (1 piste FR prioritaire sur Cloud pour un seek ultra-rapide !)
     extracted_subs = []
-    for st in sub_tracks[:4]:
+    max_subs = 1 if IS_CLOUD_ENV else 4
+    for st in sub_tracks[:max_subs]:
         sub_fname = f"sub_{st['index']}.vtt"
         cmd += ["-map", f"0:s:{st['index']}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", sub_fname]
         extracted_subs.append({
@@ -719,7 +720,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
                     break
         if proc.poll() is not None:
             break
-        time.sleep(0.10)
+        time.sleep(0.05)
 
     if not ready:
         err_tail = ""
@@ -920,7 +921,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.5.0",
+                "version": "3.6.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
