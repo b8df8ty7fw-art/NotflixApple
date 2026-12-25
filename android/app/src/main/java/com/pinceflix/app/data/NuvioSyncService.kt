@@ -360,21 +360,33 @@ class NuvioSyncService(context: Context) {
     }
 
     suspend fun pushWatchProgress(profileIndex: Int, progress: WatchProgress) {
-        val parts = progress.episodeId?.split(":") ?: emptyList()
-        val season = if (parts.size >= 3) parts[parts.size - 2].toIntOrNull() else null
-        val episode = if (parts.size >= 3) parts[parts.size - 1].toIntOrNull() else null
-        val key = if (season != null && episode != null) "${progress.item.id}_s${season}e${episode}" else progress.item.id
-        val rec = JSONObject()
-            .put("content_id", progress.item.id)
-            .put("content_type", progress.item.type)
-            .put("video_id", progress.episodeId ?: progress.item.id)
-            .put("season", season ?: JSONObject.NULL)
-            .put("episode", episode ?: JSONObject.NULL)
-            .put("position", (progress.positionSeconds * 1000.0).toLong())
-            .put("duration", (progress.durationSeconds * 1000.0).toLong())
-            .put("last_watched", progress.updatedAtMs)
-            .put("progress_key", key)
-        rpcRaw("sync_push_watch_progress", JSONObject().put("p_profile_id", profileIndex).put("p_entries", JSONArray().put(rec)))
+        pushWatchProgressBatch(profileIndex, listOf(progress))
+    }
+
+    suspend fun pushWatchProgressBatch(profileIndex: Int, progresses: List<WatchProgress>) {
+        if (progresses.isEmpty()) return
+        for (chunk in progresses.chunked(50)) {
+            val arr = JSONArray()
+            for (progress in chunk) {
+                val parts = progress.episodeId?.split(":") ?: emptyList()
+                val season = if (parts.size >= 3) parts[parts.size - 2].toIntOrNull() else null
+                val episode = if (parts.size >= 3) parts[parts.size - 1].toIntOrNull() else null
+                val key = if (season != null && episode != null) "${progress.item.id}_s${season}e${episode}" else progress.item.id
+                arr.put(
+                    JSONObject()
+                        .put("content_id", progress.item.id)
+                        .put("content_type", progress.item.type)
+                        .put("video_id", progress.episodeId ?: progress.item.id)
+                        .put("season", season ?: JSONObject.NULL)
+                        .put("episode", episode ?: JSONObject.NULL)
+                        .put("position", (progress.positionSeconds * 1000.0).toLong())
+                        .put("duration", (progress.durationSeconds * 1000.0).toLong())
+                        .put("last_watched", progress.updatedAtMs)
+                        .put("progress_key", key)
+                )
+            }
+            rpcRaw("sync_push_watch_progress", JSONObject().put("p_profile_id", profileIndex).put("p_entries", arr))
+        }
     }
 
     suspend fun pullLibrary(profileIndex: Int): List<MetaPreview> {

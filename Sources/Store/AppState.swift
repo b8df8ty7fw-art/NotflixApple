@@ -1011,6 +1011,16 @@ final class AppState: ObservableObject {
             watchedEpisodeKeys.remove(k)
         }
         persist()
+        if nuvioEmail != nil {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+            let epId = canonId.hasPrefix("tt") ? "\(canonId):\(s):\(e)" : episode.id
+            let canonItem = (canonId != item.id) ? MetaPreview(id: canonId, type: item.type, name: item.name, poster: item.poster, background: item.background, description: item.description, releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres) : item
+            let resetEntry = WatchProgress(item: canonItem, episodeId: epId, episodeTitle: String(format: "S%02dE%02d", s, e), positionSeconds: 0, durationSeconds: 1800, updatedAt: Date())
+            Task.detached(priority: .utility) {
+                try? await NuvioSyncService.shared.pushWatchProgress(profileIndex: profIdx, progress: resetEntry)
+            }
+        }
     }
 
     func isMediaWatched(item: MetaPreview, canonicalId: String? = nil) -> Bool {
@@ -1045,30 +1055,73 @@ final class AppState: ObservableObject {
             watchedEpisodeKeys.remove(k)
         }
         persist()
+        if nuvioEmail != nil {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+            let canonItem = (canonId != item.id) ? MetaPreview(id: canonId, type: item.type, name: item.name, poster: item.poster, background: item.background, description: item.description, releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres) : item
+            let resetEntry = WatchProgress(item: canonItem, episodeId: nil, episodeTitle: nil, positionSeconds: 0, durationSeconds: 6600, updatedAt: Date())
+            Task.detached(priority: .utility) {
+                try? await NuvioSyncService.shared.pushWatchProgress(profileIndex: profIdx, progress: resetEntry)
+            }
+        }
     }
 
     func markSeriesWatched(item: MetaPreview, allEpisodes: [VideoEpisode], canonicalContentId: String? = nil) {
         for k in watchedKeysFor(item: item, season: 0, episode: 0, canonicalId: canonicalContentId) {
             watchedEpisodeKeys.insert(k)
         }
-        for ep in allEpisodes {
-            for k in watchedKeysFor(item: item, season: ep.season ?? 1, episode: ep.episode ?? 1, canonicalId: canonicalContentId) {
+        let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+        let canonItem = (canonId != item.id) ? MetaPreview(id: canonId, type: item.type, name: item.name, poster: item.poster, background: item.background, description: item.description, releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres) : item
+        var batchToPush: [WatchProgress] = []
+        let baseDate = Date().addingTimeInterval(-Double(allEpisodes.count + 4))
+        for (offset, ep) in allEpisodes.enumerated() {
+            let s = ep.season ?? 1
+            let e = ep.episode ?? 1
+            for k in watchedKeysFor(item: item, season: s, episode: e, canonicalId: canonicalContentId) {
                 watchedEpisodeKeys.insert(k)
             }
+            let epId = canonId.hasPrefix("tt") ? "\(canonId):\(s):\(e)" : ep.id
+            batchToPush.append(WatchProgress(item: canonItem, episodeId: epId, episodeTitle: String(format: "S%02dE%02d", s, e), positionSeconds: 1790, durationSeconds: 1800, updatedAt: baseDate.addingTimeInterval(Double(offset))))
         }
-        let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+        batchToPush.append(WatchProgress(item: canonItem, episodeId: nil, episodeTitle: nil, positionSeconds: 6500, durationSeconds: 6600, updatedAt: Date()))
         watchHistory.removeAll { Self.canonicalBaseId($0.item.id) == Self.canonicalBaseId(canonId) }
         persist()
         syncTopShelfCache()
+        if nuvioEmail != nil && !batchToPush.isEmpty {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let chunks = stride(from: 0, to: batchToPush.count, by: 50).map { Array(batchToPush[$0..<min($0 + 50, batchToPush.count)]) }
+            Task.detached(priority: .utility) {
+                for chunk in chunks {
+                    try? await NuvioSyncService.shared.pushWatchProgressBatch(profileIndex: profIdx, progresses: chunk)
+                }
+            }
+        }
     }
 
     func unmarkSeasonWatched(item: MetaPreview, season: Int, allEpisodes: [VideoEpisode], canonicalContentId: String? = nil) {
-        for ep in allEpisodes where (ep.season ?? 1) == season {
-            for k in watchedKeysFor(item: item, season: ep.season ?? season, episode: ep.episode ?? 1, canonicalId: canonicalContentId) {
+        let seasonEps = allEpisodes.filter { ($0.season ?? 1) == season }
+        let canonId = canonicalContentId?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tt") == true ? canonicalContentId! : item.id
+        let canonItem = (canonId != item.id) ? MetaPreview(id: canonId, type: item.type, name: item.name, poster: item.poster, background: item.background, description: item.description, releaseInfo: item.releaseInfo, imdbRating: item.imdbRating, genres: item.genres) : item
+        var batchToPush: [WatchProgress] = []
+        for ep in seasonEps {
+            let s = ep.season ?? season
+            let e = ep.episode ?? 1
+            for k in watchedKeysFor(item: item, season: s, episode: e, canonicalId: canonicalContentId) {
                 watchedEpisodeKeys.remove(k)
             }
+            let epId = canonId.hasPrefix("tt") ? "\(canonId):\(s):\(e)" : ep.id
+            batchToPush.append(WatchProgress(item: canonItem, episodeId: epId, episodeTitle: String(format: "S%02dE%02d", s, e), positionSeconds: 0, durationSeconds: 1800, updatedAt: Date()))
         }
         persist()
+        if nuvioEmail != nil && !batchToPush.isEmpty {
+            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            let chunks = stride(from: 0, to: batchToPush.count, by: 50).map { Array(batchToPush[$0..<min($0 + 50, batchToPush.count)]) }
+            Task.detached(priority: .utility) {
+                for chunk in chunks {
+                    try? await NuvioSyncService.shared.pushWatchProgressBatch(profileIndex: profIdx, progresses: chunk)
+                }
+            }
+        }
     }
 
     func markEpisodesThroughWatched(
@@ -1112,9 +1165,11 @@ final class AppState: ObservableObject {
         }
         if nuvioEmail != nil && !batchToPush.isEmpty {
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
-            let tailBatch = Array(batchToPush.suffix(40))
+            let chunks = stride(from: 0, to: batchToPush.count, by: 50).map { Array(batchToPush[$0..<min($0 + 50, batchToPush.count)]) }
             Task.detached(priority: .utility) {
-                try? await NuvioSyncService.shared.pushWatchProgressBatch(profileIndex: profIdx, progresses: tailBatch)
+                for chunk in chunks {
+                    try? await NuvioSyncService.shared.pushWatchProgressBatch(profileIndex: profIdx, progresses: chunk)
+                }
             }
         }
         if let idx = allEpisodes.firstIndex(where: { $0.id == targetEpisode.id }), idx + 1 < allEpisodes.count {
@@ -1186,9 +1241,15 @@ final class AppState: ObservableObject {
         for rec in remoteProgress {
             let posSec = Double(rec.position) / 1000.0
             let durSec = Double(rec.duration) / 1000.0
-            if durSec > 30, (posSec / durSec) >= 0.90, let s = rec.season, let e = rec.episode {
-                let wk = "\(Self.canonicalBaseId(rec.contentId)):\(s):\(e)"
+            let baseCid = Self.canonicalBaseId(rec.contentId)
+            if durSec > 30, (posSec / durSec) >= 0.90 {
+                let wk = (rec.season != nil && rec.episode != nil) ? "\(baseCid):\(rec.season!):\(rec.episode!)" : "\(baseCid):0:0"
                 if watchedEpisodeKeys.insert(wk).inserted { watchedUpdated = true }
+                continue
+            }
+            if posSec == 0, durSec >= 1000 {
+                let wk = (rec.season != nil && rec.episode != nil) ? "\(baseCid):\(rec.season!):\(rec.episode!)" : "\(baseCid):0:0"
+                if watchedEpisodeKeys.remove(wk) != nil { watchedUpdated = true }
                 continue
             }
             guard posSec >= 5, durSec > 30, (posSec / durSec) < 0.95 else { continue }
@@ -2144,10 +2205,22 @@ final class AppState: ObservableObject {
                 let catalogByKey = Dictionary(catalogPool.map { ($0.uniqueKey, $0) }, uniquingKeysWith: { first, _ in first })
 
                 // Garder uniquement l'épisode/avancement le plus récent par contenu (film ou série) pour CE profil
+                // + synchroniser l'état « Déjà vu » (épisodes, saisons, séries, films) depuis Nuvio !
                 var latestByContentKey: [String: NuvioWatchProgressRecord] = [:]
                 for rec in remoteProgress {
                     let posSec = Double(rec.position) / 1000.0
                     let durSec = Double(rec.duration) / 1000.0
+                    let baseCid = Self.canonicalBaseId(rec.contentId)
+                    if durSec > 30, (posSec / durSec) >= 0.90 {
+                        let wk = (rec.season != nil && rec.episode != nil) ? "\(baseCid):\(rec.season!):\(rec.episode!)" : "\(baseCid):0:0"
+                        watchedEpisodeKeys.insert(wk)
+                        continue
+                    }
+                    if posSec == 0, durSec >= 1000 {
+                        let wk = (rec.season != nil && rec.episode != nil) ? "\(baseCid):\(rec.season!):\(rec.episode!)" : "\(baseCid):0:0"
+                        watchedEpisodeKeys.remove(wk)
+                        continue
+                    }
                     guard posSec >= 5, durSec > 30 else { continue }
                     let frac = posSec / durSec
                     guard frac < 0.95 else { continue }

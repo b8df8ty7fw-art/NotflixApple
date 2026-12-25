@@ -1,8 +1,8 @@
 {
-  "version": "3.30.0",
-  "build": 70,
+  "version": "3.31.0",
+  "build": 71,
   "releaseDate": "2026-12-25",
-  "notes": "v3.30.0 : Nouvelle passerelle Cloud Render v3.5.0 (ffprobe + copie vidéo 0 % CPU, démarrage MKV en ~2,5 s) branchée automatiquement sur la Web App iPhone / iPad / Mac / PC.",
+  "notes": "v3.31.0 : Synchronisation Nuvio 100 % bidirectionnelle des états « Déjà vu » (épisode, épisodes précédents, saison, série, film, ajout & retrait) sur tous les appareils (Apple TV, iPhone, iPad, Android TV/Chromecast, Web App).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

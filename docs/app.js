@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.30.0";
+  const APP_VERSION = "3.31.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -1402,17 +1402,21 @@
         const ws = getWebWatchedSet();
         const isMovie = meta.type === "movie";
         const seen = ws.has(`${cid}:0:0`);
+        const canonItem = Object.assign({}, preview, { id: cid });
         const actions = [];
         if (isMovie) {
           actions.push({
             label: seen ? "Retirer ce film de « Déjà vu »" : "✓ Marquer ce film comme déjà vu",
             primary: !seen,
             onClick: () => {
-              if (seen) ws.delete(`${cid}:0:0`);
-              else {
+              if (seen) {
+                ws.delete(`${cid}:0:0`);
+                nuvioPushProgressBatch([{ item: canonItem, episodeId: null, position: 0, duration: 6600, updatedAt: Date.now() }]).catch(() => {});
+              } else {
                 ws.add(`${cid}:0:0`);
                 state.history = state.history.filter(h => canonicalBaseMediaId(h.item?.id) !== canonicalBaseMediaId(cid));
                 saveState();
+                nuvioPushProgressBatch([{ item: canonItem, episodeId: null, position: 6500, duration: 6600, updatedAt: Date.now() }]).catch(() => {});
               }
               saveWebWatchedSet(ws);
             }
@@ -1425,11 +1429,16 @@
               label: allSeasonSeen ? `Retirer la saison ${selectedSeason} de « Déjà vu »` : `✓ Marquer toute la saison ${selectedSeason} comme vue`,
               primary: !allSeasonSeen,
               onClick: () => {
-                sEps.forEach(v => {
-                  const k = `${cid}:${selectedSeason}:${v.episode ?? 1}`;
+                const baseTs = Date.now() - (sEps.length + 2) * 1000;
+                const batch = [];
+                sEps.forEach((v, idx) => {
+                  const epN = v.episode ?? 1;
+                  const k = `${cid}:${selectedSeason}:${epN}`;
                   if (allSeasonSeen) ws.delete(k); else ws.add(k);
+                  batch.push({ item: canonItem, episodeId: `${cid}:${selectedSeason}:${epN}`, position: allSeasonSeen ? 0 : 1790, duration: 1800, updatedAt: baseTs + idx * 1000 });
                 });
                 saveWebWatchedSet(ws);
+                nuvioPushProgressBatch(batch).catch(() => {});
                 if (!allSeasonSeen && sEps.length) {
                   state.currentEpisodeId = sEps[sEps.length - 1].id;
                   queueNextEpisodeWebIfAvailable();
@@ -1443,8 +1452,17 @@
             primary: false,
             onClick: () => {
               ws.add(`${cid}:0:0`);
-              videos.forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+              const baseTs = Date.now() - (videos.length + 4) * 1000;
+              const batch = videos.map((v, idx) => {
+                const vs = v.season ?? 1, ve = v.episode ?? 1;
+                ws.add(`${cid}:${vs}:${ve}`);
+                return { item: canonItem, episodeId: `${cid}:${vs}:${ve}`, position: 1790, duration: 1800, updatedAt: baseTs + idx * 1000 };
+              });
+              batch.push({ item: canonItem, episodeId: null, position: 6500, duration: 6600, updatedAt: Date.now() });
+              state.history = state.history.filter(h => canonicalBaseMediaId(h.item?.id) !== canonicalBaseMediaId(cid));
+              saveState();
               saveWebWatchedSet(ws);
+              nuvioPushProgressBatch(batch).catch(() => {});
               renderEpisodes();
             }
           });
@@ -1560,6 +1578,7 @@
         `;
         const openEpWatched = () => {
           const cid = webCanonId();
+          const canonItem = Object.assign({}, preview, { id: cid });
           const curWatched = isWebEpWatched(sNum, epNum);
           openWebWatchedMenu(`S${String(sNum).padStart(2, "0")}E${String(epNum).padStart(2, "0")} • ${frTitle}`, [
             {
@@ -1570,6 +1589,7 @@
                 if (curWatched) ws.delete(`${cid}:${sNum}:${epNum}`);
                 else ws.add(`${cid}:${sNum}:${epNum}`);
                 saveWebWatchedSet(ws);
+                nuvioPushProgressBatch([{ item: canonItem, episodeId: `${cid}:${sNum}:${epNum}`, position: curWatched ? 0 : 1790, duration: 1800, updatedAt: Date.now() - 1000 }]).catch(() => {});
                 if (!curWatched) {
                   state.currentEpisodeId = ep.id;
                   queueNextEpisodeWebIfAvailable();
@@ -1581,11 +1601,18 @@
               label: "Marquer tous les épisodes précédents comme vus",
               onClick: () => {
                 const ws = getWebWatchedSet();
-                videos.filter(v => {
+                const toMark = videos.filter(v => {
                   const vs = v.season ?? 1, ve = v.episode ?? 0;
                   return !(vs === 0 && sNum > 0) && (vs < sNum || (vs === sNum && ve <= epNum));
-                }).forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+                });
+                const baseTs = Date.now() - (toMark.length + 2) * 1000;
+                const batch = toMark.map((v, idx) => {
+                  const vs = v.season ?? 1, ve = v.episode ?? 1;
+                  ws.add(`${cid}:${vs}:${ve}`);
+                  return { item: canonItem, episodeId: `${cid}:${vs}:${ve}`, position: 1790, duration: 1800, updatedAt: baseTs + idx * 1000 };
+                });
                 saveWebWatchedSet(ws);
+                nuvioPushProgressBatch(batch).catch(() => {});
                 state.currentEpisodeId = ep.id;
                 queueNextEpisodeWebIfAvailable();
                 renderEpisodes();
@@ -1596,8 +1623,14 @@
               onClick: () => {
                 const ws = getWebWatchedSet();
                 const sEps = videos.filter(v => (v.season ?? 1) === sNum);
-                sEps.forEach(v => ws.add(`${cid}:${sNum}:${v.episode ?? 1}`));
+                const baseTs = Date.now() - (sEps.length + 2) * 1000;
+                const batch = sEps.map((v, idx) => {
+                  const ve = v.episode ?? 1;
+                  ws.add(`${cid}:${sNum}:${ve}`);
+                  return { item: canonItem, episodeId: `${cid}:${sNum}:${ve}`, position: 1790, duration: 1800, updatedAt: baseTs + idx * 1000 };
+                });
                 saveWebWatchedSet(ws);
+                nuvioPushProgressBatch(batch).catch(() => {});
                 if (sEps.length) {
                   state.currentEpisodeId = sEps[sEps.length - 1].id;
                   queueNextEpisodeWebIfAvailable();
@@ -1609,9 +1642,18 @@
               label: "Marquer toute la série comme vue",
               onClick: () => {
                 const ws = getWebWatchedSet();
-                videos.forEach(v => ws.add(`${cid}:${v.season ?? 1}:${v.episode ?? 1}`));
+                const baseTs = Date.now() - (videos.length + 4) * 1000;
+                const batch = videos.map((v, idx) => {
+                  const vs = v.season ?? 1, ve = v.episode ?? 1;
+                  ws.add(`${cid}:${vs}:${ve}`);
+                  return { item: canonItem, episodeId: `${cid}:${vs}:${ve}`, position: 1790, duration: 1800, updatedAt: baseTs + idx * 1000 };
+                });
                 ws.add(`${cid}:0:0`);
+                batch.push({ item: canonItem, episodeId: null, position: 6500, duration: 6600, updatedAt: Date.now() });
+                state.history = state.history.filter(h => canonicalBaseMediaId(h.item?.id) !== canonicalBaseMediaId(cid));
+                saveState();
                 saveWebWatchedSet(ws);
+                nuvioPushProgressBatch(batch).catch(() => {});
                 renderEpisodes();
               }
             }
@@ -3792,20 +3834,19 @@
     const txt = await r.text();
     return txt ? JSON.parse(txt) : null;
   }
-  async function nuvioPushProgress(entry) {
+  async function nuvioPushProgressBatch(entries) {
     const sess = loadNuvioSession();
-    if (!sess || !entry || !entry.item) return;
+    if (!sess || !Array.isArray(entries) || !entries.length) return;
     const profIdx = activeProfile()?.nuvioProfileIndex || 1;
-    let season = null, episode = null;
-    if (entry.episodeId && entry.episodeId.includes(":")) {
-      const p = entry.episodeId.split(":");
-      const s = Number(p[p.length - 2]), e = Number(p[p.length - 1]);
-      if (Number.isFinite(s) && Number.isFinite(e)) { season = s; episode = e; }
-    }
-    const progressKey = (season != null && episode != null) ? `${entry.item.id}_s${season}e${episode}` : entry.item.id;
-    await nuvioRpc("sync_push_watch_progress", {
-      p_profile_id: profIdx,
-      p_entries: [{
+    const formatted = entries.filter(e => e && e.item).map(entry => {
+      let season = null, episode = null;
+      if (entry.episodeId && String(entry.episodeId).includes(":")) {
+        const p = String(entry.episodeId).split(":");
+        const s = Number(p[p.length - 2]), e = Number(p[p.length - 1]);
+        if (Number.isFinite(s) && Number.isFinite(e)) { season = s; episode = e; }
+      }
+      const progressKey = (season != null && episode != null) ? `${entry.item.id}_s${season}e${episode}` : entry.item.id;
+      return {
         content_id: entry.item.id,
         content_type: entry.item.type,
         video_id: entry.episodeId || entry.item.id,
@@ -3815,8 +3856,18 @@
         duration: Math.round((entry.duration || 0) * 1000),
         last_watched: entry.updatedAt || Date.now(),
         progress_key: progressKey
-      }]
+      };
     });
+    for (let i = 0; i < formatted.length; i += 50) {
+      await nuvioRpc("sync_push_watch_progress", {
+        p_profile_id: profIdx,
+        p_entries: formatted.slice(i, i + 50)
+      });
+    }
+  }
+  async function nuvioPushProgress(entry) {
+    if (!entry || !entry.item) return;
+    await nuvioPushProgressBatch([entry]);
   }
   function looksLikeRawId(title, id) {
     const t = String(title || "").trim();
@@ -4055,8 +4106,20 @@
       const poolMap = new Map([...state.allCatalogItems, ...state.favs].map(i => [`${i.type}:${i.id}`, i]));
       const base = activeProfile() ? baseUrl(activeProfile().manifestUrl) : "";
       const latestByKey = new Map();
+      let webWatchedSet;
+      try { webWatchedSet = new Set(JSON.parse(localStorage.getItem(`pf_watched_${targetProfileId || "default"}`) || "[]")); } catch { webWatchedSet = new Set(); }
       for (const rec of remoteProg) {
         const pos = (rec.position || 0) / 1000, dur = (rec.duration || 0) / 1000;
+        const baseCid = canonicalBaseMediaId(rec.content_id);
+        const wk = (rec.season != null && rec.episode != null) ? `${baseCid}:${rec.season}:${rec.episode}` : `${baseCid}:0:0`;
+        if (dur > 30 && (pos / dur) >= 0.90) {
+          webWatchedSet.add(wk);
+          continue;
+        }
+        if (pos === 0 && dur >= 1000) {
+          webWatchedSet.delete(wk);
+          continue;
+        }
         if (pos < 10 || dur < 30 || (pos / dur) >= 0.94) continue;
         const key = `${rec.content_type}:${rec.content_id}`;
         const ts = rec.last_watched || 0;
@@ -4064,6 +4127,7 @@
         if (prev && (prev.last_watched || 0) >= ts) continue;
         latestByKey.set(key, rec);
       }
+      try { localStorage.setItem(`pf_watched_${targetProfileId || "default"}`, JSON.stringify([...webWatchedSet])); } catch {}
       const freshHist = [];
       await Promise.allSettled(Array.from(latestByKey.entries()).map(async ([key, rec]) => {
         const pos = (rec.position || 0) / 1000, dur = (rec.duration || 0) / 1000;

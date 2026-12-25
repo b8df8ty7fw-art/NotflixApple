@@ -571,6 +571,14 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val e = episode.episode ?: 1
         watchedEpisodeKeys = watchedEpisodeKeys - watchedKeysFor(item, s, e, canonicalContentId).toSet()
         persistProfileScopedData()
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+            val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else episode.id
+            val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+            val reset = WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 0.0, 1800.0, System.currentTimeMillis())
+            viewModelScope.launch { nuvio.pushWatchProgress(idx, reset) }
+        }
     }
 
     fun isMediaWatched(item: MetaPreview, canonicalId: String? = null): Boolean {
@@ -594,27 +602,57 @@ class AppState(application: Application) : AndroidViewModel(application) {
     fun unmarkMovieWatched(item: MetaPreview, canonicalContentId: String? = null) {
         watchedEpisodeKeys = watchedEpisodeKeys - watchedKeysFor(item, 0, 0, canonicalContentId).toSet()
         persistProfileScopedData()
+        if (nuvioEmail != null) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+            val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+            val reset = WatchProgress(canonItem, null, null, 0.0, 6600.0, System.currentTimeMillis())
+            viewModelScope.launch { nuvio.pushWatchProgress(idx, reset) }
+        }
     }
 
     fun markSeriesWatched(item: MetaPreview, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
         val newKeys = watchedEpisodeKeys.toMutableSet()
         newKeys.addAll(watchedKeysFor(item, 0, 0, canonicalContentId))
-        allEpisodes.forEach { ep ->
-            newKeys.addAll(watchedKeysFor(item, ep.season ?: 1, ep.episode ?: 1, canonicalContentId))
-        }
-        watchedEpisodeKeys = newKeys
         val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val batch = mutableListOf<WatchProgress>()
+        val baseMs = System.currentTimeMillis() - (allEpisodes.size + 4) * 1000L
+        allEpisodes.forEachIndexed { offset, ep ->
+            val s = ep.season ?: 1
+            val e = ep.episode ?: 1
+            newKeys.addAll(watchedKeysFor(item, s, e, canonicalContentId))
+            val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else ep.id
+            batch.add(WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 1790.0, 1800.0, baseMs + offset * 1000L))
+        }
+        batch.add(WatchProgress(canonItem, null, null, 6500.0, 6600.0, System.currentTimeMillis()))
+        watchedEpisodeKeys = newKeys
         watchHistory = watchHistory.filterNot { canonicalBaseId(it.item.id) == canonicalBaseId(canonId) }
         persistProfileScopedData()
+        if (nuvioEmail != null && batch.isNotEmpty()) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgressBatch(idx, batch) }
+        }
     }
 
     fun unmarkSeasonWatched(item: MetaPreview, season: Int, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
         val toRemove = mutableSetOf<String>()
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
+        val batch = mutableListOf<WatchProgress>()
         allEpisodes.filter { (it.season ?: 1) == season }.forEach { ep ->
-            toRemove.addAll(watchedKeysFor(item, ep.season ?: season, ep.episode ?: 1, canonicalContentId))
+            val s = ep.season ?: season
+            val e = ep.episode ?: 1
+            toRemove.addAll(watchedKeysFor(item, s, e, canonicalContentId))
+            val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else ep.id
+            batch.add(WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 0.0, 1800.0, System.currentTimeMillis()))
         }
         watchedEpisodeKeys = watchedEpisodeKeys - toRemove
         persistProfileScopedData()
+        if (nuvioEmail != null && batch.isNotEmpty()) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgressBatch(idx, batch) }
+        }
     }
 
     fun markEpisodesThroughWatched(item: MetaPreview, targetEp: VideoEpisode, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
@@ -625,11 +663,23 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val e = ep.episode ?: 0
             !(s == 0 && tS > 0) && (s < tS || (s == tS && e <= tE))
         }
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
         val newKeys = watchedEpisodeKeys.toMutableSet()
-        for (ep in toMark) {
-            newKeys.addAll(watchedKeysFor(item, ep.season ?: 1, ep.episode ?: 1, canonicalContentId))
+        val batch = mutableListOf<WatchProgress>()
+        val baseMs = System.currentTimeMillis() - (toMark.size + 2) * 1000L
+        toMark.forEachIndexed { offset, ep ->
+            val s = ep.season ?: 1
+            val e = ep.episode ?: 1
+            newKeys.addAll(watchedKeysFor(item, s, e, canonicalContentId))
+            val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else ep.id
+            batch.add(WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 1790.0, 1800.0, baseMs + offset * 1000L))
         }
         watchedEpisodeKeys = newKeys
+        if (nuvioEmail != null && batch.isNotEmpty()) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgressBatch(idx, batch) }
+        }
         val pos = allEpisodes.indexOfFirst { it.id == targetEp.id }
         if (pos >= 0 && pos + 1 < allEpisodes.size) {
             queueNextEpisodeInContinueWatching(item, allEpisodes[pos + 1], canonicalContentId)
@@ -641,11 +691,23 @@ class AppState(application: Application) : AndroidViewModel(application) {
     fun markSeasonWatched(item: MetaPreview, season: Int, allEpisodes: List<VideoEpisode>, canonicalContentId: String? = null) {
         val seasonEps = allEpisodes.filter { (it.season ?: 1) == season }
         val lastEp = seasonEps.lastOrNull() ?: return
+        val canonId = canonicalContentId?.trim()?.takeIf { it.startsWith("tt") } ?: item.id
+        val canonItem = if (canonId != item.id) item.copy(id = canonId) else item
         val newKeys = watchedEpisodeKeys.toMutableSet()
-        for (ep in seasonEps) {
-            newKeys.addAll(watchedKeysFor(item, ep.season ?: season, ep.episode ?: 1, canonicalContentId))
+        val batch = mutableListOf<WatchProgress>()
+        val baseMs = System.currentTimeMillis() - (seasonEps.size + 2) * 1000L
+        seasonEps.forEachIndexed { offset, ep ->
+            val s = ep.season ?: season
+            val e = ep.episode ?: 1
+            newKeys.addAll(watchedKeysFor(item, s, e, canonicalContentId))
+            val epId = if (canonId.startsWith("tt")) "$canonId:$s:$e" else ep.id
+            batch.add(WatchProgress(canonItem, epId, "S%02dE%02d".format(s, e), 1790.0, 1800.0, baseMs + offset * 1000L))
         }
         watchedEpisodeKeys = newKeys
+        if (nuvioEmail != null && batch.isNotEmpty()) {
+            val idx = activeProfile?.nuvioProfileIndex ?: 1
+            viewModelScope.launch { nuvio.pushWatchProgressBatch(idx, batch) }
+        }
         val pos = allEpisodes.indexOfFirst { it.id == lastEp.id }
         if (pos >= 0 && pos + 1 < allEpisodes.size) {
             queueNextEpisodeInContinueWatching(item, allEpisodes[pos + 1], canonicalContentId)
@@ -660,13 +722,29 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val remote = nuvio.pullWatchProgress(profIdx)
         if (remote.isEmpty()) return
         val latest = mutableMapOf<String, NuvioProgressRow>()
+        val watchedMutable = watchedEpisodeKeys.toMutableSet()
+        var watchedChanged = false
         for (r in remote) {
             val pos = r.positionMs / 1000.0
             val dur = r.durationMs / 1000.0
+            val baseCid = canonicalBaseId(r.contentId)
+            val wk = if (r.season != null && r.episode != null) "$baseCid:${r.season}:${r.episode}" else "$baseCid:0:0"
+            if (dur > 30.0 && pos / dur >= 0.90) {
+                if (watchedMutable.add(wk)) watchedChanged = true
+                continue
+            }
+            if (pos == 0.0 && dur >= 1000.0) {
+                if (watchedMutable.remove(wk)) watchedChanged = true
+                continue
+            }
             if (pos < 5.0 || dur < 30.0 || pos / dur >= 0.95) continue
             val k = "${r.contentType}:${r.contentId}"
             val prev = latest[k]
             if (prev == null || r.lastWatchedMs > prev.lastWatchedMs) latest[k] = r
+        }
+        if (watchedChanged) {
+            watchedEpisodeKeys = watchedMutable
+            persistProfileScopedData()
         }
         val merged = watchHistory.toMutableList()
         var changed = false
@@ -885,17 +963,29 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val remoteLib = nuvio.pullLibrary(profIdx)
             if (remoteLib.isNotEmpty()) favorites = remoteLib
 
-            // Historique isolé par profil avec résolution affiches/titres FR
+            // Historique isolé par profil avec résolution affiches/titres FR + synchro complète Déjà vu
             val remoteProg = nuvio.pullWatchProgress(profIdx)
             val latest = mutableMapOf<String, NuvioProgressRow>()
+            val watchedMutable = watchedEpisodeKeys.toMutableSet()
             for (r in remoteProg) {
                 val pos = r.positionMs / 1000.0
                 val dur = r.durationMs / 1000.0
+                val baseCid = canonicalBaseId(r.contentId)
+                val wk = if (r.season != null && r.episode != null) "$baseCid:${r.season}:${r.episode}" else "$baseCid:0:0"
+                if (dur > 30.0 && pos / dur >= 0.90) {
+                    watchedMutable.add(wk)
+                    continue
+                }
+                if (pos == 0.0 && dur >= 1000.0) {
+                    watchedMutable.remove(wk)
+                    continue
+                }
                 if (pos < 5.0 || dur < 30.0 || pos / dur >= 0.95) continue
                 val key = "${r.contentType}:${r.contentId}"
                 val prev = latest[key]
                 if (prev == null || r.lastWatchedMs > prev.lastWatchedMs) latest[key] = r
             }
+            watchedEpisodeKeys = watchedMutable
             val localMap = watchHistory.associateBy { it.item.uniqueKey }
             val catalogMap = (homeRows.flatMap { it.items } + favorites).associateBy { it.uniqueKey }
             val base = activeBaseURL
