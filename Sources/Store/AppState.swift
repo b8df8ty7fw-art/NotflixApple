@@ -103,6 +103,12 @@ final class AppState: ObservableObject {
     @Published var screensaverDelaySeconds: Int = 120
     @Published var showScreensaverNow: Bool = false
     @Published var isVideoPlayerActive: Bool = false
+
+    // Détection automatique de mise à jour dès l'ouverture (affichée directement sur l'Accueil)
+    @Published var availableUpdateVersion: String? = nil
+    @Published var availableUpdateNotes: String = ""
+    @Published var availableUpdateURL: URL? = nil
+    @Published var updateDismissedForSession: Bool = false
     @Published var watchedEpisodeKeys: Set<String> = []
     @Published var lastUserActivityAt: Date = Date()
     @Published var audioDelayMs: Int = 0
@@ -216,6 +222,33 @@ final class AppState: ObservableObject {
 
     init() {
         loadSaved()
+        Task { await checkForAppUpdateInBackground() }
+    }
+
+    func checkForAppUpdateInBackground() async {
+        let currentVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.41.0"
+        let urlStr = "https://b8df8ty7fw-art.github.io/Pinceflix/version.json?ts=\(Int(Date().timeIntervalSince1970))"
+        guard let url = URL(string: urlStr) else { return }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            let info = try JSONDecoder().decode(RemoteVersionInfo.self, from: data)
+            if info.version.compare(currentVer, options: .numeric) == .orderedDescending {
+                availableUpdateVersion = info.version
+                availableUpdateNotes = info.notes ?? ""
+                #if os(tvOS)
+                let dl = info.tvosIpaUrl ?? "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-tvOS.ipa"
+                #else
+                let dl = info.iosIpaUrl ?? "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa"
+                #endif
+                availableUpdateURL = URL(string: dl)
+                updateDismissedForSession = false
+            } else {
+                availableUpdateVersion = nil
+                availableUpdateNotes = ""
+            }
+        } catch {
+            // Hors-ligne : silencieux
+        }
     }
 
     var activeProfile: AddonProfile? {

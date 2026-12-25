@@ -920,13 +920,64 @@ button, a.btn-secondary {
 .btn-rate-like { background: rgba(22, 163, 74, 0.88) !important; color: #fff !important; border-color: rgba(74, 222, 128, 0.6) !important; }
 .btn-rate-dislike { background: rgba(220, 38, 38, 0.88) !important; color: #fff !important; border-color: rgba(248, 113, 113, 0.6) !important; }
 
-/* ===== v3.11.0 : Refonte Réglages par catégories + Écran fin d'épisode centré ===== */
+/* ===== v3.41.0 : Bannière Mise à jour Accueil + Réglages 2 colonnes ergonomiques ===== */
+.home-update-banner {
+  margin: 12px 16px 16px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(125, 16, 26, 0.92), rgba(32, 14, 18, 0.96));
+  border: 1.5px solid rgba(229, 9, 20, 0.78);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.home-update-info {
+  flex: 1 1 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.home-update-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+.home-update-notes {
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.84);
+}
+.home-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.settings-split-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px;
+}
+.settings-panels-col {
+  min-width: 0;
+}
+
 .settings-summary-card {
   background: rgba(255,255,255,0.06);
   border: 1px solid rgba(255,255,255,0.10);
   border-radius: 14px;
   padding: 14px 16px;
-  margin: 8px 0 14px;
+  margin: 8px 0 4px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -944,7 +995,15 @@ button, a.btn-secondary {
 .settings-pill.is-on { background: rgba(22,163,74,0.25); color: #86efac; border: 1px solid rgba(74,222,128,0.4); }
 
 .settings-cat-nav {
-  display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 12px; margin-bottom: 6px;
+  position: sticky;
+  top: calc(54px + var(--safe-top));
+  z-index: 15;
+  display: flex; gap: 8px; overflow-x: auto;
+  padding: 10px 16px;
+  margin: 0 -16px 6px;
+  background: rgba(11, 11, 15, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   scrollbar-width: none;
 }
 .settings-cat-nav::-webkit-scrollbar { display: none; }
@@ -952,10 +1011,55 @@ button, a.btn-secondary {
   flex: 0 0 auto; padding: 10px 15px; border-radius: 999px;
   border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.07);
   color: #fff; font-weight: 700; font-size: 13px; cursor: pointer;
+  text-align: left;
+  transition: transform 0.1s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
-.settings-cat-btn.active { background: #fff; color: #0b0b0f; border-color: #fff; }
+.settings-cat-btn.active { background: #e50914; color: #ffffff; border-color: rgba(255,255,255,0.35); }
 .settings-guide-item { font-size: 13px; line-height: 1.5; color: rgba(255,255,255,0.82); padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
 .settings-guide-item:last-child { border-bottom: none; }
+
+@media (min-width: 760px) {
+  .settings-split-layout {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+    padding: 10px 20px 36px;
+    max-width: 1280px;
+    margin: 0 auto;
+  }
+  .settings-sidebar {
+    position: sticky;
+    top: calc(74px + var(--safe-top));
+    padding: 0;
+  }
+  .settings-cat-nav {
+    position: static;
+    flex-direction: column;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+    border-bottom: none;
+    gap: 8px;
+  }
+  .settings-cat-btn {
+    width: 100%;
+    border-radius: 14px;
+    padding: 13px 16px;
+    font-size: 14px;
+    justify-content: flex-start;
+  }
+  .settings-panels-col .section-heading {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .settings-panels-col .settings-card {
+    margin-left: 0;
+    margin-right: 0;
+  }
+}
 
 .nf-next-ep-card.is-ended {
   left: 50%; right: auto; top: 50%; bottom: auto;
@@ -967,26 +1071,33 @@ button, a.btn-secondary {
 .nf-next-ep-card.is-ended .nf-next-ep-head { justify-content: center; gap: 12px; }
 .nf-next-ep-card.is-ended #btn-watch-credits { display: none; }
 
-/* ==================== FOCUS BULLE BLANCHE MOBILE HAUTE-VISIBILITÉ (v3.19.0) ==================== */
-/* Accessibilité déficience visuelle / télécommande TV / clavier : la bulle blanche pure suit le curseur partout ! */
+/* ==================== FOCUS BULLE BLANCHE MOBILE HAUTE-VISIBILITÉ (v3.41.0) ==================== */
+/* Accessibilité déficience visuelle / télécommande TV / clavier : la bulle blanche pure suit le curseur PARTOUT (Accueil, Réglages, Lecteur) ! */
 button:focus-visible,
 a:focus-visible,
 [role="button"]:focus-visible,
 .nav-btn:focus-visible,
 .pill:focus-visible,
+.pill-btn:focus-visible,
 .btn:focus-visible,
 .nf-btn:focus-visible,
+.nf-action-btn:focus-visible,
+.nf-icon-btn:focus-visible,
+.nf-center-btn:focus-visible,
+.detail-action-item:focus-visible,
+.nf-ep-more-btn:focus-visible,
 .season-btn:focus-visible,
 .stream-card:focus-visible,
 .profile-chip:focus-visible,
-.settings-cat-btn:focus-visible {
+.settings-cat-btn:focus-visible,
+.home-update-banner button:focus-visible {
   background: #ffffff !important;
   color: #000000 !important;
   border-color: #ffffff !important;
   outline: 3px solid #ffffff !important;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.92), 0 8px 26px rgba(255, 255, 255, 0.42) !important;
-  transform: scale(1.06);
+  transform: scale(1.05);
   position: relative;
   z-index: 20;
   transition: transform 0.1s ease, background 0.1s ease, box-shadow 0.1s ease;
@@ -995,29 +1106,45 @@ a:focus-visible,
 button:focus-visible *,
 a:focus-visible *,
 .nav-btn:focus-visible *,
+.pill-btn:focus-visible *,
+.nf-action-btn:focus-visible *,
+.nf-icon-btn:focus-visible *,
+.detail-action-item:focus-visible *,
 .stream-card:focus-visible *,
 .profile-chip:focus-visible *,
 .settings-cat-btn:focus-visible * {
   color: #000000 !important;
   fill: #000000 !important;
+  stroke: #000000 !important;
+}
+
+.toggle-row:focus-within,
+select.input:focus-visible,
+input.input:focus-visible {
+  outline: 3px solid #ffffff !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.72) !important;
+  border-radius: 10px;
 }
 
 .poster-card:focus-visible,
 .card:focus-visible,
 .profile-card:focus-visible,
-.episode-card:focus-visible {
+.episode-card:focus-visible,
+.nf-ep-card:focus-visible {
   outline: 4px solid #ffffff !important;
   outline-offset: 3px;
   box-shadow: 0 0 0 4px #ffffff, 0 10px 30px rgba(255, 255, 255, 0.48) !important;
-  transform: scale(1.06);
+  transform: scale(1.04);
   position: relative;
   z-index: 20;
   transition: transform 0.1s ease, box-shadow 0.1s ease;
 }
 
-/* L'onglet/filtre actif (non focalisé) passe en rouge Pinceflix pour que le BLANC appartienne uniquement au curseur */
+/* L'onglet/filtre/catégorie actif (non focalisé) passe en rouge Pinceflix pour que le BLANC appartienne uniquement au curseur */
 .nav-btn.active:not(:focus-visible),
 .pill.active:not(:focus-visible),
+.pill-btn.active:not(:focus-visible),
 .season-btn.active:not(:focus-visible),
 .settings-cat-btn.active:not(:focus-visible) {
   background: #e50914 !important;

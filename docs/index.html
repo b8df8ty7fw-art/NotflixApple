@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.39.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.39.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.39.0" />
-  <link rel="stylesheet" href="styles.css?v=3.39.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.41.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.41.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.41.0" />
+  <link rel="stylesheet" href="styles.css?v=3.41.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.39.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.41.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -99,6 +99,16 @@
     <main id="main-content" class="main-content">
       <!-- ONGLET ACCUEIL -->
       <section id="tab-home" class="tab-panel">
+        <div id="home-update-banner" class="home-update-banner hidden" role="region" aria-label="Mise à jour disponible">
+          <div class="home-update-info">
+            <div id="home-update-title" class="home-update-title">Mise à jour Pinceflix disponible</div>
+            <div id="home-update-notes" class="home-update-notes"></div>
+          </div>
+          <div class="home-update-actions">
+            <button id="btn-home-apply-update" class="btn-primary" type="button">Mettre à jour maintenant</button>
+            <button id="btn-home-dismiss-update" class="btn-secondary" type="button">Plus tard</button>
+          </div>
+        </div>
         <div id="home-hero-carousel" class="hero-carousel hidden" aria-label="Dernières sorties à la une">
           <div class="hero-viewport" id="hero-viewport">
             <div class="hero-track" id="hero-track"></div>
@@ -158,28 +168,33 @@
         </div>
       </section>
 
-      <!-- ONGLET MON PINCEFLIX (RÉGLAGES REFONDUS PAR CATÉGORIES CLAIRES) -->
+      <!-- ONGLET MON PINCEFLIX (RÉGLAGES REFONDUS 2 COLONNES + BULLE BLANCHE) -->
       <section id="tab-settings" class="tab-panel hidden">
-        <div class="settings-summary-card">
-          <div class="settings-summary-top">
-            <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.39.0</span>
-          </div>
-          <div class="settings-pills-row">
-            <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
-            <span id="pill-st-trakt" class="settings-pill">Trakt : non lié</span>
-            <span id="pill-st-simkl" class="settings-pill">Simkl : non lié</span>
-          </div>
-        </div>
+        <div class="settings-split-layout">
+          <aside class="settings-sidebar">
+            <div class="settings-summary-card">
+              <div class="settings-summary-top">
+                <strong id="settings-profile-info">Pinceflix</strong>
+                <span class="settings-ver-badge">v3.41.0</span>
+              </div>
+              <div class="settings-pills-row">
+                <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
+                <span id="pill-st-trakt" class="settings-pill">Trakt : non lié</span>
+                <span id="pill-st-simkl" class="settings-pill">Simkl : non lié</span>
+              </div>
+            </div>
 
-        <nav class="settings-cat-nav" aria-label="Catégories des réglages">
-          <button class="settings-cat-btn active" data-scat="playback" type="button">🎬 Lecture &amp; Audio</button>
-          <button class="settings-cat-btn" data-scat="accounts" type="button">🔄 Comptes &amp; Synchro</button>
-          <button class="settings-cat-btn" data-scat="voiceover" type="button">🔊 VoiceOver &amp; ST</button>
-          <button class="settings-cat-btn" data-scat="profiles" type="button">👤 Profils &amp; Ma liste</button>
-          <button class="settings-cat-btn" data-scat="server" type="button">⚙️ Passerelle MKV</button>
-          <button class="settings-cat-btn" data-scat="guide" type="button">ℹ️ Guide &amp; MàJ</button>
-        </nav>
+            <nav class="settings-cat-nav" aria-label="Catégories des réglages">
+              <button class="settings-cat-btn active" data-scat="playback" type="button">🎬 Lecture &amp; Audio</button>
+              <button class="settings-cat-btn" data-scat="accounts" type="button">🔄 Comptes &amp; Synchro</button>
+              <button class="settings-cat-btn" data-scat="voiceover" type="button">🔊 Voix HD &amp; ST</button>
+              <button class="settings-cat-btn" data-scat="profiles" type="button">👤 Profils &amp; Ma liste</button>
+              <button class="settings-cat-btn" data-scat="server" type="button">⚙️ Passerelle MKV</button>
+              <button class="settings-cat-btn" data-scat="guide" type="button">ℹ️ Guide &amp; MàJ</button>
+            </nav>
+          </aside>
+
+          <div class="settings-panels-col">
 
         <!-- CATÉGORIE 1 : LECTURE & AUDIO -->
         <div class="settings-cat-panel" data-spanel="playback">
@@ -403,7 +418,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.39.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.41.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -413,9 +428,11 @@
           <h2 class="section-heading">Guide rapide de configuration Pinceflix</h2>
           <div class="settings-card">
             <div class="settings-guide-item"><strong>1. Comptes &amp; Synchro :</strong> Scannez le QR Code Nuvio pour importer vos profils AIOStreams. Liez Trakt et/ou Simkl par QR Code pour un suivi multi-appareils complet.</div>
-            <div class="settings-guide-item"><strong>2. VF / VOSTFR &amp; VoiceOver :</strong> Basculez en 1 clic entre VF (sous-titres coupés) et VOSTFR (VO + sous-titres FR lus par votre VoiceOver Apple).</div>
-            <div class="settings-guide-item"><strong>3. Intro / Outro &amp; Fin d'épisode :</strong> Les boutons « Passer l'intro / l'outro » sont 100 % cliquables. À la fin d'un épisode, choisissez librement « Lancer l'épisode suivant » ou « Revenir à l'accueil » (l'enchaînement auto reste activable dans « Lecture &amp; Audio »).</div>
+            <div class="settings-guide-item"><strong>2. VF / VOSTFR &amp; Voix HD :</strong> Basculez en 1 clic entre VF, VOSTFR et Audiodescription FR (AD), avec voix française HD réglable (13 voix, volume, vitesse).</div>
+            <div class="settings-guide-item"><strong>3. Intro / Outro &amp; Fin d'épisode :</strong> Les boutons « Passer l'intro / l'outro » sont 100 % cliquables. À la fin d'un épisode, choisissez librement « Lancer l'épisode suivant » ou « Revenir à l'accueil ».</div>
             <div class="settings-guide-item"><strong>4. Algorithme J'aime 👍 / Pas aimé 👎 :</strong> Notez vos films et séries pour enrichir « Sélectionné pour vous », les suggestions de fin et « Au hasard ».</div>
+          </div>
+        </div>
           </div>
         </div>
       </section>
@@ -688,6 +705,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.39.0"></script>
+  <script src="app.js?v=3.41.0"></script>
 </body>
 </html>

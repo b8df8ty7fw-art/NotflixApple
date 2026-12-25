@@ -2,24 +2,35 @@ package com.pinceflix.app.store
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pinceflix.app.BuildConfig
 import com.pinceflix.app.data.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,10 +107,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var simklStatus by mutableStateOf("")
     var isSyncingSimkl by mutableStateOf(false)
 
-    // Mises à jour APK in-app
+    // Mises à jour APK in-app (détectées dès l'ouverture et proposées sur l'Accueil !)
     var updateStatus by mutableStateOf("")
     var updateDownloadUrl by mutableStateOf<String?>(null)
+    var availableUpdateVersion by mutableStateOf<String?>(null)
+    var availableUpdateNotes by mutableStateOf("")
+    var updateDismissedForSession by mutableStateOf(false)
     var isCheckingUpdate by mutableStateOf(false)
+    var isDownloadingUpdate by mutableStateOf(false)
+    var updateDownloadProgress by mutableIntStateOf(0)
 
     private var nuvioPollJob: Job? = null
     private var traktPollJob: Job? = null
@@ -126,6 +142,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     init {
         loadSaved()
+        checkForUpdate(silent = true)
         if (nuvioEmail != null) {
             viewModelScope.launch { syncWithNuvio(pullProfiles = true) }
         }
@@ -1219,25 +1236,125 @@ class AppState(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkForUpdate() {
+    private fun isRemoteVersionNewer(remote: String, local: String): Boolean {
+        val rParts = remote.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val lParts = local.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val n = maxOf(rParts.size, lParts.size)
+        for (i in 0 until n) {
+            val rv = rParts.getOrElse(i) { 0 }
+            val lv = lParts.getOrElse(i) { 0 }
+            if (rv != lv) return rv > lv
+        }
+        return false
+    }
+
+    fun checkForUpdate(silent: Boolean = false) {
         viewModelScope.launch {
             isCheckingUpdate = true
-            updateStatus = "Vérification des mises à jour..."
+            val curVer = BuildConfig.VERSION_NAME
+            if (!silent) updateStatus = "Vérification des mises à jour..."
             val txt = StremioClient.getString("https://b8df8ty7fw-art.github.io/Pinceflix/version.json?t=${System.currentTimeMillis()}")
             if (txt != null) {
                 try {
                     val o = JSONObject(txt)
-                    val remoteVer = o.optString("version", "3.28.0")
+                    val remoteVer = o.optString("version", curVer)
+                    val notes = o.optString("notes", "")
                     val apkUrl = o.optString("androidApkUrl", "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk")
                     updateDownloadUrl = apkUrl
-                    updateStatus = if (remoteVer != "3.28.0") "Nouvelle version disponible : v$remoteVer" else "Pinceflix est à jour (v3.28.0)."
+                    if (isRemoteVersionNewer(remoteVer, curVer)) {
+                        availableUpdateVersion = remoteVer
+                        availableUpdateNotes = notes
+                        updateDismissedForSession = false
+                        updateStatus = "Nouvelle version disponible : v$remoteVer (installée : v$curVer)"
+                    } else {
+                        availableUpdateVersion = null
+                        availableUpdateNotes = ""
+                        updateStatus = "Pinceflix est à jour (v$curVer)."
+                    }
                 } catch (_: Exception) {
-                    updateStatus = "Pinceflix v3.28.0 installé."
+                    if (!silent) updateStatus = "Version installée : v$curVer."
                 }
             } else {
-                updateStatus = "Impossible de vérifier les mises à jour."
+                if (!silent) updateStatus = "Version installée : v$curVer (vérification hors-ligne impossible)."
             }
             isCheckingUpdate = false
+        }
+    }
+
+    fun downloadAndInstallUpdate(ctx: Context) {
+        if (isDownloadingUpdate) return
+        val apkUrl = updateDownloadUrl
+            ?: "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
+        isDownloadingUpdate = true
+        updateDownloadProgress = 0
+        updateStatus = "Téléchargement de la mise à jour en cours..."
+        viewModelScope.launch {
+            val apkFile = withContext(Dispatchers.IO) {
+                try {
+                    val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+                    val out = File(dir, "pinceflix-update.apk")
+                    if (out.exists()) out.delete()
+                    val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = true
+                        connectTimeout = 12_000
+                        readTimeout = 30_000
+                        setRequestProperty("User-Agent", "PinceflixAndroid/${BuildConfig.VERSION_NAME}")
+                    }
+                    val total = conn.contentLengthLong
+                    conn.inputStream.use { input ->
+                        out.outputStream().use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var copied = 0L
+                            var lastPct = -1
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                output.write(buf, 0, r)
+                                copied += r
+                                if (total > 0) {
+                                    val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        withContext(Dispatchers.Main) { updateDownloadProgress = pct }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (out.length() > 1_000_000L) out else null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            isDownloadingUpdate = false
+            if (apkFile != null) {
+                updateDownloadProgress = 100
+                updateStatus = "Téléchargement terminé — ouverture de l'installeur..."
+                try {
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ctx.startActivity(intent)
+                    return@launch
+                } catch (_: Exception) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+                            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(permIntent)
+                            updateStatus = "Autorisez Pinceflix à installer les mises à jour puis recliquez."
+                            return@launch
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+            updateStatus = "Téléchargement direct impossible — ouvrez Downloader avec le code 4584195."
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            } catch (_: Exception) {}
         }
     }
 

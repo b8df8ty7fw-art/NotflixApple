@@ -78,23 +78,20 @@
   const tmdbSeasonCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.39.0";
-  // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
-  (function autoRefreshStalePwa() {
-    try {
-      const key = "pf_last_auto_reload_v";
-      fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })
-        .then(r => r.ok ? r.json() : null)
-        .then(d => {
-          if (d && d.version && d.version !== APP_VERSION && sessionStorage.getItem(key) !== d.version) {
-            sessionStorage.setItem(key, d.version);
-            const u = new URL(window.location.href);
-            u.searchParams.set("v", d.version);
-            window.location.replace(u.toString());
-          }
-        }).catch(() => {});
-    } catch {}
-  })();
+  const APP_VERSION = "3.41.0";
+  let pendingUpdateVersion = null;
+  let updateDismissedForSession = false;
+
+  function isRemoteVersionNewer(remoteVer, localVer) {
+    const r = String(remoteVer || "").split(".").map(n => parseInt(n, 10) || 0);
+    const l = String(localVer || "").split(".").map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(r.length, l.length); i++) {
+      const rv = r[i] || 0;
+      const lv = l[i] || 0;
+      if (rv !== lv) return rv > lv;
+    }
+    return false;
+  }
   const NUVIO_URL = "https://api.nuvio.tv";
   const NUVIO_APIKEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN";
   const NUVIO_SESSION_KEY = "pinceflix_nuvio_session_web_v1";
@@ -4921,30 +4918,71 @@
     introTimer = setTimeout(finish, 2650);
   }
 
-  // ==================== VÉRIFICATION & MISE À JOUR INTÉGRÉE ====================
-  async function checkForAppUpdate(autoReloadIfNew = false) {
+  // ==================== VÉRIFICATION & MISE À JOUR DIRECTE DÈS L'ACCUEIL ====================
+  async function applyAppUpdateNow(version) {
+    const targetVer = version || pendingUpdateVersion || APP_VERSION;
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch {}
+    const u = new URL(window.location.href);
+    u.searchParams.set("v", targetVer);
+    u.searchParams.set("t", String(Date.now()));
+    window.location.replace(u.toString());
+  }
+
+  function renderHomeUpdateBanner(version, notes) {
+    const banner = document.getElementById("home-update-banner");
+    const titleEl = document.getElementById("home-update-title");
+    const notesEl = document.getElementById("home-update-notes");
+    if (!banner) return;
+    if (!version || updateDismissedForSession) {
+      banner.classList.add("hidden");
+      return;
+    }
+    if (titleEl) titleEl.textContent = `Mise à jour Pinceflix v${version} disponible`;
+    if (notesEl) notesEl.textContent = notes || "Nouvelles améliorations et correctifs prêts à installer.";
+    banner.classList.remove("hidden");
+  }
+
+  async function checkForAppUpdate(applyImmediately = false) {
     const statusEl = document.getElementById("update-status");
-    statusEl.textContent = `Version actuelle : v${APP_VERSION} — Vérification en cours...`;
+    if (statusEl) statusEl.textContent = `Version actuelle : v${APP_VERSION} — Vérification en cours...`;
     try {
       const remote = await fetchJson(`./version.json?ts=${Date.now()}`);
-      if (remote.version && remote.version !== APP_VERSION) {
-        statusEl.textContent = `Nouvelle version v${remote.version} disponible ! ${remote.notes || ""}`;
-        const reloadFlagKey = `pinceflix_reloaded_${remote.version}`;
-        if (autoReloadIfNew && !sessionStorage.getItem(reloadFlagKey)) {
-          sessionStorage.setItem(reloadFlagKey, "1");
-          if ("caches" in window) {
-            const keys = await caches.keys();
-            await Promise.all(keys.map(k => caches.delete(k)));
-          }
-          window.location.replace(`${window.location.pathname}?v=${encodeURIComponent(remote.version)}&t=${Date.now()}`);
+      if (remote.version && isRemoteVersionNewer(remote.version, APP_VERSION)) {
+        pendingUpdateVersion = remote.version;
+        if (statusEl) statusEl.textContent = `Nouvelle version v${remote.version} disponible ! ${remote.notes || ""}`;
+        renderHomeUpdateBanner(remote.version, remote.notes || "");
+        if (applyImmediately) {
+          await applyAppUpdateNow(remote.version);
         }
       } else {
-        statusEl.textContent = `Vous utilisez déjà la dernière version (v${APP_VERSION}).`;
+        pendingUpdateVersion = null;
+        renderHomeUpdateBanner(null, "");
+        if (statusEl) statusEl.textContent = `Vous utilisez déjà la dernière version (v${APP_VERSION}).`;
       }
     } catch {
-      statusEl.textContent = `Version actuelle : v${APP_VERSION} (vérification hors-ligne impossible).`;
+      if (statusEl) statusEl.textContent = `Version actuelle : v${APP_VERSION} (vérification hors-ligne impossible).`;
     }
   }
+
+  document.getElementById("btn-home-apply-update")?.addEventListener("click", () => applyAppUpdateNow(pendingUpdateVersion));
+  document.getElementById("btn-home-dismiss-update")?.addEventListener("click", () => {
+    updateDismissedForSession = true;
+    renderHomeUpdateBanner(null, "");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      checkForAppUpdate(false);
+    }
+  });
 
   // ==================== RÉGLAGES ====================
   const setIntro = document.getElementById("set-intro");
@@ -4987,13 +5025,47 @@
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   if (setAutoNextEp) setAutoNextEp.addEventListener("change", () => { state.settings.autoPlayNextEpisode = setAutoNextEp.checked; saveState(); });
 
-  // Navigation par catégories dans Mon Pinceflix
+  // Navigation par catégories dans Mon Pinceflix (2 colonnes + raccourcis clavier/télécommande sans remonter en haut)
   function openSettingsCategory(cat) {
     document.querySelectorAll(".settings-cat-btn").forEach(b => b.classList.toggle("active", b.dataset.scat === cat));
     document.querySelectorAll(".settings-cat-panel").forEach(p => p.classList.toggle("hidden", p.dataset.spanel !== cat));
   }
-  document.querySelectorAll(".settings-cat-btn").forEach(btn => {
+  const settingsCatBtns = Array.from(document.querySelectorAll(".settings-cat-btn"));
+  settingsCatBtns.forEach((btn, idx) => {
     btn.addEventListener("click", () => openSettingsCategory(btn.dataset.scat || "playback"));
+    btn.addEventListener("focus", () => {
+      if (window.matchMedia && window.matchMedia("(min-width: 760px)").matches) {
+        openSettingsCategory(btn.dataset.scat || "playback");
+      }
+    });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+        if (e.key === "ArrowRight" && window.matchMedia("(min-width: 760px)").matches) {
+          const panel = document.querySelector(`.settings-cat-panel[data-spanel="${btn.dataset.scat}"]`);
+          const firstCtrl = panel?.querySelector("button, input, select, a");
+          if (firstCtrl) { e.preventDefault(); firstCtrl.focus(); }
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          const next = settingsCatBtns[(idx + 1) % settingsCatBtns.length];
+          next?.focus();
+        }
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        const prev = settingsCatBtns[(idx - 1 + settingsCatBtns.length) % settingsCatBtns.length];
+        prev?.focus();
+      }
+    });
+  });
+  document.querySelectorAll(".settings-cat-panel").forEach(panel => {
+    panel.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" && window.matchMedia("(min-width: 760px)").matches) {
+        const tag = (document.activeElement?.tagName || "").toLowerCase();
+        const type = (document.activeElement?.type || "").toLowerCase();
+        if (tag === "input" && (type === "text" || type === "email" || type === "password" || type === "url" || type === "range")) return;
+        const activeBtn = document.querySelector(`.settings-cat-btn[data-scat="${panel.dataset.spanel}"]`);
+        if (activeBtn) { e.preventDefault(); activeBtn.focus(); }
+      }
+    });
   });
   function refreshSettingsStatusPills() {
     const nPill = document.getElementById("pill-st-nuvio");
@@ -6596,7 +6668,7 @@
   refreshSettingsStatusPills();
   initGatewayAutoConfig();
   showProfileScreen(false);
-  checkForAppUpdate(true);
+  checkForAppUpdate(false);
   if (loadNuvioSession()) nuvioSyncAll(true).then(() => pullTrackerCredsFromNuvio()).catch(() => {});
   if (loadTraktSession()) syncTraktNow().catch(() => {});
   if (loadSimklSession()) syncSimklNow().catch(() => {});

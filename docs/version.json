@@ -1,8 +1,8 @@
 {
-  "version": "3.39.0",
-  "build": 92,
+  "version": "3.41.0",
+  "build": 95,
   "releaseDate": "2026-12-25",
-  "notes": "v3.39.0 / Cloud v4.2.0 : Correction définitive de l'audio VOSTFR à la relance (sélection directe de la vraie piste VO dès le 1er /hls/start), réactivation instantanée de Voix ST et des sous-titres en pleine lecture (gestion state interrupted iPadOS), recherche de flux et Audiodescription 4x plus rapides (cache + parallélisation + pré-scan AD), et déploiement du moteur Voix Française HD intégrée (13 voix, volume, vitesse) sur toutes les plateformes (Web, Apple TV/iOS/iPadOS/macOS, Android/Chromecast 4K).",
+  "notes": "v3.41.0 : Détection automatique des mises à jour dès l'ouverture avec bannière directe sur l'accueil (téléchargement + installation 1 clic sur Android TV/Chromecast, mise à jour directe Web/Apple), refonte ergonomique des Réglages en 2 colonnes fixes (navigation gauche/droite fluide sans jamais remonter à l'accueil), et bulle de focus blanche mobile généralisée partout dans les Réglages et la navigation sur toutes les plateformes.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

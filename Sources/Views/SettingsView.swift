@@ -56,7 +56,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         switch self {
         case .accounts: return "Comptes & Synchro"
         case .playback: return "Lecture & Audio"
-        case .accessibility: return "VoiceOver & Sous-titres"
+        case .accessibility: return "Voix HD & Sous-titres"
         case .profiles: return "Profils & Sources"
         case .metadata: return "Affiches, Liste & Goûts"
         case .system: return "Guide & Mises à jour"
@@ -96,6 +96,9 @@ struct SettingsView: View {
     #endif
 
     @State private var selectedCategory: SettingsCategory = .playback
+    #if os(tvOS)
+    @FocusState private var focusedSidebarCat: SettingsCategory?
+    #endif
     @State private var newName = ""
     @State private var newURL = ""
     @State private var nuvioEmailInput = ""
@@ -150,7 +153,8 @@ struct SettingsView: View {
             let nextStr = appState.autoPlayNextEpisode ? "Auto-suivant ON" : "Fin d'épisode manuelle"
             return "\(appState.playbackLanguageMode.shortLabel) • \(nextStr)"
         case .accessibility:
-            return appState.autoReadSubtitles ? "VoiceOver FR actif" : "Lecture vocale coupée"
+            if !appState.autoReadSubtitles { return "Lecture vocale coupée" }
+            return appState.subtitleReadMode == .neural ? "Voix HD FR active" : "VoiceOver FR actif"
         case .profiles:
             let name = appState.activeProfile?.name ?? "Aucun profil"
             return "\(name) (\(appState.profiles.count) profil\(appState.profiles.count > 1 ? "s" : ""))"
@@ -217,10 +221,18 @@ struct SettingsView: View {
                             }
                         }
                         .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: isSelected))
+                        #if os(tvOS)
+                        .focused($focusedSidebarCat, equals: cat)
+                        #endif
                         .accessibilityLabel("\(cat.title), \(subtitle(for: cat))")
                     }
                 }
                 .padding(sidebarPadding)
+                #if os(tvOS)
+                .onChange(of: focusedSidebarCat) { _, newCat in
+                    if let newCat { selectedCategory = newCat }
+                }
+                #endif
             }
             .frame(width: sidebarWidth)
             #if os(tvOS)

@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -219,6 +220,61 @@ fun HomeScreen(appState: AppState) {
         contentPadding = PaddingValues(bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
+        // Bannière de mise à jour automatique dès l'ouverture (directement sur l'Accueil, 1 clic pour installer !)
+        val availVer = appState.availableUpdateVersion
+        if (availVer != null && !appState.updateDismissedForSession) {
+            item(key = "home_update_banner") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad, vertical = 4.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF1F1218))
+                        .border(2.dp, Color(0xFFE50914), RoundedCornerShape(16.dp))
+                        .padding(if (appState.isTV) 20.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = Color(0xFFE50914), modifier = Modifier.size(26.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Mise à jour Pinceflix v$availVer disponible",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = if (appState.isTV) 18.sp else 15.sp
+                            )
+                            val desc = appState.availableUpdateNotes.ifBlank { "Nouvelle version disponible (code Downloader : 4584195)." }
+                            Text(desc, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (appState.isDownloadingUpdate) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LinearProgressIndicator(
+                                progress = { (appState.updateDownloadProgress / 100f).coerceIn(0f, 1f) },
+                                color = Color(0xFFE50914),
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(999.dp))
+                            )
+                            Text("${appState.updateDownloadProgress} %", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PinceflixFocusButton(
+                            text = if (appState.isDownloadingUpdate) "Téléchargement (${appState.updateDownloadProgress} %)…" else "Mettre à jour maintenant",
+                            icon = Icons.Default.Download,
+                            primary = true,
+                            enabled = !appState.isDownloadingUpdate,
+                            onClick = { appState.downloadAndInstallUpdate(context) }
+                        )
+                        PinceflixFocusButton(
+                            text = "Plus tard",
+                            onClick = { appState.updateDismissedForSession = true }
+                        )
+                    }
+                }
+            }
+        }
+
         // Carrousel Hero évolutif
         if (appState.heroSlides.isNotEmpty()) {
             item {

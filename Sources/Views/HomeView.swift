@@ -99,10 +99,12 @@ struct PosterCardView: View {
 
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.openURL) private var openURL
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var hSizeClass
     #endif
     @State private var heroIndex: Int = 0
+    @State private var showTvUpdateInfo: Bool = false
 
     var body: some View {
         #if os(tvOS)
@@ -165,6 +167,12 @@ struct HomeView: View {
                     } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 26) {
+                                // Bannière directe de mise à jour disponible dès l'accueil (sans passer par Réglages)
+                                if let newVer = appState.availableUpdateVersion, !appState.updateDismissedForSession {
+                                    homeUpdateBanner(version: newVer)
+                                        .padding(.horizontal)
+                                }
+
                                 // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes streaming)
                             if !appState.heroSlides.isEmpty {
                                 heroCarouselSection()
@@ -297,6 +305,79 @@ struct HomeView: View {
                     }
                 }
             }
+            .alert("Mise à jour Pinceflix v\(appState.availableUpdateVersion ?? "")", isPresented: $showTvUpdateInfo) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("La nouvelle version v\(appState.availableUpdateVersion ?? "") est disponible.\n\n\(appState.availableUpdateNotes)\n\nInstallez la mise à jour depuis SideStore / AltStore ou GitHub Releases (Pinceflix-tvOS.ipa).")
+            }
+    }
+
+    @ViewBuilder
+    private func homeUpdateBanner(version: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.title2.bold())
+                    .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Mise à jour Pinceflix v\(version) disponible")
+                        .font(.headline.bold())
+                        .foregroundStyle(.white)
+                    if !appState.availableUpdateNotes.isEmpty {
+                        Text(appState.availableUpdateNotes)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    #if os(tvOS)
+                    showTvUpdateInfo = true
+                    #else
+                    if let url = appState.availableUpdateURL ?? URL(string: "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest") {
+                        openURL(url)
+                    }
+                    #endif
+                } label: {
+                    Label("Mettre à jour maintenant", systemImage: "arrow.down.circle.fill")
+                        .font(.subheadline.bold())
+                }
+                #if os(tvOS)
+                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true))
+                #else
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
+                #endif
+
+                Button {
+                    withAnimation {
+                        appState.updateDismissedForSession = true
+                    }
+                } label: {
+                    Text("Plus tard")
+                        .font(.subheadline.weight(.semibold))
+                }
+                #if os(tvOS)
+                .buttonStyle(PinceflixFocusPillButtonStyle())
+                #else
+                .buttonStyle(.bordered)
+                .tint(.white.opacity(0.85))
+                #endif
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(red: 0.16, green: 0.06, blue: 0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.75), lineWidth: 1.5)
+                )
+        )
     }
 
     @ViewBuilder

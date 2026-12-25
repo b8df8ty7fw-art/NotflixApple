@@ -21,6 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -38,7 +41,7 @@ import kotlinx.coroutines.launch
 private enum class AndroidSettingsCat(val title: String, val icon: ImageVector, val color: Color) {
     PLAYBACK("Lecture & Audio", Icons.Default.PlayCircle, Color(0xFFE50914)),
     ACCOUNTS("Comptes & Synchro", Icons.Default.Sync, Color(0xFF2563EB)),
-    ACCESSIBILITY("TalkBack & ST", Icons.Default.RecordVoiceOver, Color(0xFF9333EA)),
+    ACCESSIBILITY("Voix HD & ST", Icons.Default.RecordVoiceOver, Color(0xFF9333EA)),
     PROFILES("Profils & Ma liste", Icons.Default.People, Color(0xFFEA580C)),
     METADATA("TMDB & Goûts", Icons.Default.AutoAwesome, Color(0xFF16A34A)),
     GUIDE("Guide & MàJ", Icons.Default.Info, Color(0xFF64748B))
@@ -64,26 +67,41 @@ fun SettingsScreen(appState: AppState) {
     LaunchedEffect(Unit) { if (appState.updateStatus.isEmpty()) appState.checkForUpdate() }
 
     if (appState.isTV) {
-        // Vue 2 colonnes Android TV / Google TV : 6 catégories à gauche + détails aérés à droite
+        // Vue 2 colonnes Android TV / Google TV : 6 catégories fixes à gauche + détails à droite (1 clic Gauche = retour direct aux catégories, zéro remontée vers l'Accueil !)
+        val catRequesters = remember { AndroidSettingsCat.entries.associateWith { FocusRequester() } }
+        val rightPaneFocus = remember { FocusRequester() }
+        val activeCatFocus = catRequesters[selectedCat] ?: catRequesters.values.first()
+
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 36.dp, vertical = 16.dp),
+                .padding(horizontal = 36.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             LazyColumn(
-                modifier = Modifier.width(340.dp),
+                modifier = Modifier.width(330.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item { SettingsSummaryBanner(appState) }
                 items(AndroidSettingsCat.entries) { cat ->
                     val sel = selectedCat == cat
+                    val req = catRequesters[cat]!!
                     PinceflixFocusRow(
-                        onClick = { selectedCat = cat },
+                        onClick = {
+                            selectedCat = cat
+                            runCatching { rightPaneFocus.requestFocus() }
+                        },
+                        onFocused = {
+                            // Change automatiquement de section dès que le curseur blanc passe dessus (navigation fluide façon Apple TV / Netflix !)
+                            if (selectedCat != cat) selectedCat = cat
+                        },
                         selected = sel,
                         unfocusedBg = Color(0xFF151520),
                         selectedBg = Color(0xFFE50914),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(req)
+                            .focusProperties { right = rightPaneFocus }
                     ) { isFocused ->
                         Box(
                             modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(if (isFocused) cat.color else if (sel) Color.Black.copy(alpha = 0.28f) else cat.color),
@@ -96,7 +114,10 @@ fun SettingsScreen(appState: AppState) {
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(rightPaneFocus)
+                    .focusProperties { left = activeCatFocus },
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(bottom = 36.dp)
             ) {
@@ -117,40 +138,47 @@ fun SettingsScreen(appState: AppState) {
             }
         }
     } else {
-        // Vue Téléphone / Tablette : bandeau état + 6 onglets pilules + panneau sélectionné
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 36.dp)
-        ) {
-            item { SettingsSummaryBanner(appState) }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(AndroidSettingsCat.entries) { cat ->
-                        PinceflixFocusPill(
-                            text = cat.title,
-                            selected = selectedCat == cat,
-                            onClick = { selectedCat = cat },
-                            fontSize = 13.sp,
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 8.dp
-                        )
-                    }
+        // Vue Téléphone / Tablette : bandeau catégories FIXE tout en haut (plus besoin de remonter en haut pour changer de section !)
+        Column(modifier = Modifier.fillMaxSize()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0E0E15))
+            ) {
+                items(AndroidSettingsCat.entries) { cat ->
+                    PinceflixFocusPill(
+                        text = cat.title,
+                        icon = cat.icon,
+                        selected = selectedCat == cat,
+                        onClick = { selectedCat = cat },
+                        fontSize = 13.sp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 8.dp
+                    )
                 }
             }
-            item {
-                CategoryDetailContent(
-                    cat = selectedCat, appState = appState, voiceTester = voiceTester,
-                    nuvioEmailIn = nuvioEmailIn, onNuvioEmail = { nuvioEmailIn = it },
-                    nuvioPassIn = nuvioPassIn, onNuvioPass = { nuvioPassIn = it },
-                    traktIdIn = traktIdIn, onTraktId = { traktIdIn = it },
-                    traktSecIn = traktSecIn, onTraktSec = { traktSecIn = it },
-                    simklIdIn = simklIdIn, onSimklId = { simklIdIn = it },
-                    tmdbIn = tmdbIn, onTmdb = { tmdbIn = it },
-                    newProfName = newProfName, onNewProfName = { newProfName = it },
-                    newProfUrl = newProfUrl, onNewProfUrl = { newProfUrl = it },
-                    onOpenUrl = { u -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
-                )
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 36.dp)
+            ) {
+                item { SettingsSummaryBanner(appState) }
+                item {
+                    CategoryDetailContent(
+                        cat = selectedCat, appState = appState, voiceTester = voiceTester,
+                        nuvioEmailIn = nuvioEmailIn, onNuvioEmail = { nuvioEmailIn = it },
+                        nuvioPassIn = nuvioPassIn, onNuvioPass = { nuvioPassIn = it },
+                        traktIdIn = traktIdIn, onTraktId = { traktIdIn = it },
+                        traktSecIn = traktSecIn, onTraktSec = { traktSecIn = it },
+                        simklIdIn = simklIdIn, onSimklId = { simklIdIn = it },
+                        tmdbIn = tmdbIn, onTmdb = { tmdbIn = it },
+                        newProfName = newProfName, onNewProfName = { newProfName = it },
+                        newProfUrl = newProfUrl, onNewProfUrl = { newProfUrl = it },
+                        onOpenUrl = { u -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+                    )
+                }
             }
         }
     }
@@ -169,7 +197,7 @@ private fun SettingsSummaryBanner(appState: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(appState.activeProfile?.name ?: "Pinceflix", color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp)
             Spacer(Modifier.weight(1f))
-            Text("v3.28.0", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            Text("v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFE50914).copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 3.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -548,9 +576,14 @@ private fun CategoryDetailContent(
                 SettingsCard("Mises à jour de Pinceflix Android") {
                     Text(appState.updateStatus.ifBlank { "Version installée : v${BuildConfig.VERSION_NAME}" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PinceflixFocusButton(text = "Vérifier les mises à jour", primary = true, enabled = !appState.isCheckingUpdate, onClick = { appState.checkForUpdate() })
-                        appState.updateDownloadUrl?.let { dl ->
-                            PinceflixFocusButton(text = "Télécharger l'APK", onClick = { onOpenUrl(dl) })
+                        PinceflixFocusButton(text = "Vérifier les mises à jour", primary = appState.availableUpdateVersion == null, enabled = !appState.isCheckingUpdate, onClick = { appState.checkForUpdate() })
+                        if (appState.availableUpdateVersion != null || appState.updateDownloadUrl != null) {
+                            PinceflixFocusButton(
+                                text = if (appState.isDownloadingUpdate) "Téléchargement (${appState.updateDownloadProgress} %)…" else "Installer la mise à jour",
+                                primary = appState.availableUpdateVersion != null,
+                                enabled = !appState.isDownloadingUpdate,
+                                onClick = { appState.downloadAndInstallUpdate(context) }
+                            )
                         }
                         PinceflixFocusButton(text = "Rejouer l'intro", onClick = { appState.showIntroNow = true })
                     }
