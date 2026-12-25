@@ -7,8 +7,11 @@ Serveur Apple HLS Multi-Audio PINCEFLIX v3.0 (Local PC + Cloud Gratuit Hugging F
 - En-tête X-Subs-Complete: 1/0 sur sub_*.vtt + /proxy/sub avec décompression gzip & UTF-8/cp1252.
 - Endpoint /sub/extract?url=... pour permettre à l'App Native (VLCKit iOS/iPadOS/tvOS) de lire les sous-titres MKV via VoiceOver !
 """
+import asyncio
+import collections
 import gzip
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -48,6 +51,67 @@ PROBE_CACHE: dict[str, tuple[float, dict]] = {}
 REDIRECT_CACHE: dict[str, tuple[float, str]] = {}
 PREWARM_IN_FLIGHT: set[str] = set()
 PREWARM_LOCK = threading.Lock()
+TTS_CACHE: "collections.OrderedDict[str, bytes]" = collections.OrderedDict()
+TTS_CACHE_LOCK = threading.Lock()
+TTS_MAX_CACHE = 260
+ALLOWED_TTS_VOICES = {
+    "fr-FR-HenriNeural",
+    "fr-FR-DeniseNeural",
+    "fr-FR-EloiseNeural",
+    "fr-FR-RemyMultilingualNeural",
+}
+
+
+def synthesize_french_tts(text: str, voice: str = "fr-FR-HenriNeural", rate: float = 1.0) -> bytes:
+    """Synthèse vocale française HD (Microsoft Edge Neural + repli instantané gTTS) avec cache LRU en RAM."""
+    clean = re.sub(r"\s+", " ", (text or "")).strip()[:320]
+    if not clean:
+        return b""
+    safe_voice = voice if voice in ALLOWED_TTS_VOICES else "fr-FR-HenriNeural"
+    safe_rate = max(0.75, min(1.5, float(rate or 1.0)))
+    pct = int(round((safe_rate - 1.0) * 100))
+    rate_str = f"{pct:+d}%"
+    cache_key = f"{safe_voice}|{rate_str}|{clean}"
+
+    with TTS_CACHE_LOCK:
+        hit = TTS_CACHE.get(cache_key)
+        if hit:
+            TTS_CACHE.move_to_end(cache_key)
+            return hit
+
+    mp3_bytes = b""
+    try:
+        import edge_tts
+
+        async def _run_edge() -> bytes:
+            comm = edge_tts.Communicate(clean, voice=safe_voice, rate=rate_str)
+            out = bytearray()
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    out.extend(chunk["data"])
+            return bytes(out)
+
+        mp3_bytes = asyncio.run(asyncio.wait_for(_run_edge(), timeout=4.5))
+    except Exception as e:
+        log(f"[TTS] edge-tts fallback gTTS ({e})")
+
+    if not mp3_bytes:
+        try:
+            from gtts import gTTS
+            bio = io.BytesIO()
+            gTTS(clean, lang="fr").write_to_fp(bio)
+            mp3_bytes = bio.getvalue()
+        except Exception as e:
+            log(f"[TTS] gTTS erreur: {e}")
+            return b""
+
+    if mp3_bytes:
+        with TTS_CACHE_LOCK:
+            TTS_CACHE[cache_key] = mp3_bytes
+            TTS_CACHE.move_to_end(cache_key)
+            while len(TTS_CACHE) > TTS_MAX_CACHE:
+                TTS_CACHE.popitem(last=False)
+    return mp3_bytes
 
 TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "utf8"}
 FORCED_KEYWORDS = ("forced", "forc", "signs", "songs", "panneau", "chanson", "texte", "ecrit", "écrit")
@@ -1027,7 +1091,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.9.0",
+                "version": "4.0.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
@@ -1037,7 +1101,32 @@ class HLSHandler(BaseHTTPRequestHandler):
                 "subExtract": True,
                 "fastSubExtract": True,
                 "prewarm": True,
+                "neuralTts": True,
             })
+            return
+
+        if path == "/tts":
+            qs = urllib.parse.parse_qs(parsed.query)
+            text = (qs.get("text") or [""])[0]
+            voice = (qs.get("voice") or ["fr-FR-HenriNeural"])[0]
+            rate_raw = (qs.get("rate") or ["1.0"])[0]
+            try:
+                rate = float(rate_raw)
+            except Exception:
+                rate = 1.0
+            if not text.strip():
+                self.send_error(400, "Missing text")
+                return
+            mp3 = synthesize_french_tts(text, voice=voice, rate=rate)
+            if not mp3:
+                self.send_error(502, "TTS unavailable")
+                return
+            self.send_bytes(
+                mp3,
+                "audio/mpeg",
+                no_cache=False,
+                extra_headers={"Cache-Control": "public, max-age=86400"},
+            )
             return
 
         if path == "/hls/prewarm":

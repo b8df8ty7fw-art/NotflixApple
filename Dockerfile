@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir av
+RUN pip install --no-cache-dir av edge-tts gTTS
 
 WORKDIR /app
 COPY remux-server/start_remuxer.py /app/remux-server/start_remuxer.py

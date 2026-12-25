@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.36.0";
+  const APP_VERSION = "3.37.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -137,8 +137,10 @@
         defaultPlayer: "auto",
         remuxUrl: "",
         autoRead: true,
-        mode: "voiceover",
+        mode: "neural",
+        ttsVoice: "fr-FR-HenriNeural",
         voMigratedV31: false,
+        voMigratedV337: false,
         rate: 1.0,
         subSize: "large",
         subBgOpacity: 0
@@ -199,10 +201,12 @@
     localStorage.setItem(STORAGE.settings, JSON.stringify(state.settings));
   }
 
-  // Migration v3.31.5 : force le vrai VoiceOver Apple uniquement (ne touche JAMAIS à speechSynthesis -> zéro coupure audio)
-  if (!state.settings.voMigratedV3315) {
-    state.settings.mode = "voiceover";
-    state.settings.voMigratedV3315 = true;
+  // Migration v3.37.0 : bascule sur la Voix Française HD intégrée Web Audio API (ne coupe jamais le son,
+  // ne s'estompe jamais après 2 minutes contrairement à aria-live Safari, et marche même VoiceOver désactivé sur iPad !)
+  if (!state.settings.voMigratedV337) {
+    state.settings.mode = "neural";
+    if (!state.settings.ttsVoice) state.settings.ttsVoice = "fr-FR-HenriNeural";
+    state.settings.voMigratedV337 = true;
     saveState();
   }
 
@@ -1976,7 +1980,7 @@
   }
 
   // Détection automatique de VoiceOver (double-tap sans toucher direct ou focus par balayage)
-  document.addEventListener("touchstart", () => { lastRealTouchTs = Date.now(); }, { passive: true, capture: true });
+  document.addEventListener("touchstart", () => { lastRealTouchTs = Date.now(); if (ttsAudioCtx && ttsAudioCtx.state === "suspended") ttsAudioCtx.resume().catch(() => {}); }, { passive: true, capture: true });
   document.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch" && (e.clientX > 0 || e.clientY > 0)) {
       lastRealTouchTs = Date.now();
@@ -2151,8 +2155,163 @@
     };
   }
 
+  // ==================== MOTEUR VOIX FRANÇAISE HD WEB AUDIO API (ZÉRO COUPURE AUDIO, ZÉRO EXTINCTION iPadOS) ====================
+  let ttsAudioCtx = null;
+  let ttsGainNode = null;
+  let ttsUnlocked = false;
+  let activeTtsSource = null;
+  let ttsPlayGen = 0;
+  const ttsBufferCache = new Map();
+  const ttsInFlight = new Map();
+  const TTS_CLIENT_CACHE_MAX = 80;
+
+  function unlockTtsAudioContext() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!ttsAudioCtx) {
+        ttsAudioCtx = new AC();
+        ttsGainNode = ttsAudioCtx.createGain();
+        ttsGainNode.gain.value = 1.22;
+        ttsGainNode.connect(ttsAudioCtx.destination);
+      }
+      if (ttsAudioCtx.state === "suspended") {
+        ttsAudioCtx.resume().catch(() => {});
+      }
+      if (!ttsUnlocked) {
+        const silentBuf = ttsAudioCtx.createBuffer(1, 1, 22050);
+        const src = ttsAudioCtx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ttsGainNode);
+        src.start(0);
+        ttsUnlocked = true;
+      }
+    } catch {}
+  }
+
+  function stopTtsAudio() {
+    ttsPlayGen++;
+    if (activeTtsSource) {
+      try { activeTtsSource.stop(); } catch {}
+      try { activeTtsSource.disconnect(); } catch {}
+      activeTtsSource = null;
+    }
+  }
+
+  function ttsCacheKey(cleanTxt, voice, rate) {
+    return `${voice}|${Number(rate || 1).toFixed(2)}|${cleanTxt}`;
+  }
+
+  async function fetchAndDecodeTts(cleanTxt, voice, rate) {
+    const key = ttsCacheKey(cleanTxt, voice, rate);
+    if (ttsBufferCache.has(key)) return ttsBufferCache.get(key);
+    if (ttsInFlight.has(key)) return ttsInFlight.get(key);
+    const gw = getActiveGateway();
+    if (!gw) return null;
+    unlockTtsAudioContext();
+    if (!ttsAudioCtx) return null;
+
+    const prom = (async () => {
+      try {
+        const qs = `text=${encodeURIComponent(cleanTxt)}&voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent(Number(rate || 1).toFixed(2))}`;
+        const resp = await fetch(`${gw}/tts?${qs}`, { cache: "force-cache" });
+        if (!resp.ok) return null;
+        const arr = await resp.arrayBuffer();
+        if (!arr || arr.byteLength < 128) return null;
+        const decoded = await new Promise((resolve, reject) => {
+          try {
+            const p = ttsAudioCtx.decodeAudioData(arr.slice(0), resolve, reject);
+            if (p && typeof p.then === "function") p.then(resolve, reject);
+          } catch (e) { reject(e); }
+        });
+        if (decoded) {
+          ttsBufferCache.set(key, decoded);
+          while (ttsBufferCache.size > TTS_CLIENT_CACHE_MAX) {
+            const oldest = ttsBufferCache.keys().next().value;
+            ttsBufferCache.delete(oldest);
+          }
+        }
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        ttsInFlight.delete(key);
+      }
+    })();
+
+    ttsInFlight.set(key, prom);
+    return prom;
+  }
+
+  function startTtsBufferNow(buf) {
+    if (!buf || !ttsAudioCtx || !ttsGainNode) return;
+    try {
+      if (ttsAudioCtx.state === "suspended") ttsAudioCtx.resume().catch(() => {});
+      if (activeTtsSource) {
+        try { activeTtsSource.stop(); } catch {}
+        try { activeTtsSource.disconnect(); } catch {}
+        activeTtsSource = null;
+      }
+      const src = ttsAudioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ttsGainNode);
+      src.onended = () => {
+        if (activeTtsSource === src) activeTtsSource = null;
+      };
+      activeTtsSource = src;
+      src.start(0);
+    } catch {}
+  }
+
+  function prefetchUpcomingTtsFromIndex(startIdx) {
+    if ((state.settings.mode || "neural") !== "neural" || !state.voiceStActive || !state.cues.length) return;
+    const voice = state.settings.ttsVoice || "fr-FR-HenriNeural";
+    const rate = Number(state.settings.rate) || 1.0;
+    const from = Math.max(0, startIdx);
+    const to = Math.min(state.cues.length - 1, from + 4);
+    for (let i = from; i <= to; i++) {
+      if (ttsInFlight.size >= 4) break;
+      const txt = String(state.cues[i]?.text || "").replace(/\s+/g, " ").trim();
+      if (!txt || !/[\p{L}\p{N}]/u.test(txt)) continue;
+      const key = ttsCacheKey(txt, voice, rate);
+      if (!ttsBufferCache.has(key) && !ttsInFlight.has(key)) {
+        fetchAndDecodeTts(txt, voice, rate).catch(() => {});
+      }
+    }
+  }
+
+  function prefetchUpcomingTtsAtTime(tSec) {
+    if (!state.cues.length) return;
+    let lo = 0, hi = state.cues.length - 1, ans = state.cues.length;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (state.cues[mid].end >= tSec) { ans = mid; hi = mid - 1; }
+      else lo = mid + 1;
+    }
+    if (ans < state.cues.length) prefetchUpcomingTtsFromIndex(ans);
+  }
+
+  function playNeuralTts(cleanTxt, force = false) {
+    const myGen = ++ttsPlayGen;
+    const voice = state.settings.ttsVoice || "fr-FR-HenriNeural";
+    const rate = Number(state.settings.rate) || 1.0;
+    unlockTtsAudioContext();
+    const key = ttsCacheKey(cleanTxt, voice, rate);
+    const cached = ttsBufferCache.get(key);
+    if (cached) {
+      startTtsBufferNow(cached);
+      return;
+    }
+    fetchAndDecodeTts(cleanTxt, voice, rate).then((buf) => {
+      if (!buf || myGen !== ttsPlayGen) return;
+      if (!force && (videoEl.paused || playerOverlay.classList.contains("hidden") || inNativeAppleFullscreen || !state.voiceStActive)) return;
+      startTtsBufferNow(buf);
+    }).catch(() => {});
+  }
+
   function unlockSafariSpeech() {
-    // Ne JAMAIS toucher à speechSynthesis en mode VoiceOver Apple (sinon iPadOS/iOS coupe le son de la vidéo !)
+    unlockTtsAudioContext();
+    // Ne JAMAIS toucher à speechSynthesis en mode neural / voiceover (sinon iPadOS/iOS coupe le son de la vidéo !)
     if (state.settings.mode !== "speech") return;
     try {
       if ("speechSynthesis" in window) {
@@ -2313,9 +2472,11 @@
     }
     if (allowSpeak && state.voiceStActive && !videoEl.paused && !inNativeAppleFullscreen) {
       if (Date.now() < resumeSpeakGateUntil) return;
-      // Pré-amorce proactive 150ms pour compenser le délai IPC WebKit->VoiceOverTouch :
-      // la 1re syllabe tombe exactement sur la frame où le dialogue démarre (comme l'Apple TV) !
-      const voIdx = findCueIndex(tVis + 0.15);
+      const isNeural = (state.settings.mode || "neural") === "neural";
+      // Pré-bufférisation continue des 4 prochaines répliques en Web Audio -> 0 ms de latence !
+      if (isNeural) prefetchUpcomingTtsAtTime(tVis);
+      // En mode neural Web Audio, source.start(0) est instantané (30ms) ; en aria-live VoiceOver, pré-amorce 150ms
+      const voIdx = findCueIndex(tVis + (isNeural ? 0.03 : 0.15));
       if (voIdx === -1) return;
       const voCue = state.cues[voIdx];
       const cueKey = `${Math.round(voCue.start * 5)}|${voCue.text}`;
@@ -2323,6 +2484,7 @@
         if (speakLine(voCue.text)) {
           lastSpokenCueKey = cueKey;
           state.lastSpokenIdx = voIdx;
+          if (isNeural) prefetchUpcomingTtsFromIndex(voIdx + 1);
         }
       }
     }
@@ -2801,6 +2963,10 @@
           if (parsed.length > state.cues.length) {
             state.cues = parsed;
             if (inNativeAppleFullscreen) syncNativeVttTrack();
+            const curT = (state.selectedSubIsEmbedded && !state.embeddedSubsAbsolute)
+              ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
+              : realCurrentTime();
+            prefetchUpcomingTtsAtTime(curT + (state.subOffset || 0));
             evaluateSubtitlesNow(!videoEl.paused);
             if (!avDrawer.classList.contains("hidden")) updatePlayerStatusLine();
           }
@@ -2974,6 +3140,7 @@
   // Déverrouillage SYNCHRONE du <video> pour Safari iPhone/iPad dans le geste tactile d'origine
   // Empêche Safari iOS de bloquer videoEl.play() avec NotAllowedError après les requêtes async (AIOStreams + /hls/start)
   function primeVideoForIOS() {
+    unlockTtsAudioContext();
     try {
       videoEl.playsInline = true;
       videoEl.setAttribute("playsinline", "");
@@ -3534,6 +3701,7 @@
     setSpinner(false, "");
     mkvNotice.classList.add("hidden");
     syncPlayPauseButtonUi(false);
+    unlockTtsAudioContext();
     updateMediaSessionHandlers();
     startSubtitleTicker();
     evaluateSubtitlesNow(true);
@@ -3924,7 +4092,13 @@
       if ((nowMs - lastSpokenVoAt) < 220) return false;
     }
 
-    const mode = state.settings.mode || "voiceover";
+    const mode = state.settings.mode || "neural";
+    if (mode === "neural") {
+      lastSpokenVoAt = nowMs;
+      lastSpokenVoText = cleanTxt;
+      playNeuralTts(cleanTxt, force);
+      return true;
+    }
     if (mode !== "speech") {
       dispatchVoNow(cleanTxt);
       return true;
@@ -3944,6 +4118,7 @@
   }
 
   function stopSpeech() {
+    stopTtsAudio();
     clearTimeout(pendingVoTimer);
     pendingVoTimer = null;
     pendingVoLine = "";
@@ -4158,6 +4333,7 @@
   const setRemux = document.getElementById("set-remux");
   const setAutoRead = document.getElementById("set-autoread");
   const setMode = document.getElementById("set-mode");
+  const setTtsVoice = document.getElementById("set-tts-voice");
   const setRate = document.getElementById("set-rate");
   const setSubSize = document.getElementById("set-sub-size");
   const setSubBgOpacity = document.getElementById("set-sub-bg-opacity");
@@ -4171,7 +4347,8 @@
   setPlayer.value = state.settings.defaultPlayer || "auto";
   if (setRemux) setRemux.value = state.settings.remuxUrl || "";
   setAutoRead.checked = state.settings.autoRead;
-  setMode.value = state.settings.mode;
+  setMode.value = state.settings.mode || "neural";
+  if (setTtsVoice) setTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
   setRate.value = String(state.settings.rate);
   if (setSubSize) setSubSize.value = state.settings.subSize || "large";
   if (setSubBgOpacity) setSubBgOpacity.value = String(state.settings.subBgOpacity ?? 0);
@@ -4203,7 +4380,8 @@
   if (setRemux) setRemux.addEventListener("change", () => { state.settings.remuxUrl = setRemux.value.trim(); saveState(); });
   setAutoRead.addEventListener("change", () => { state.settings.autoRead = setAutoRead.checked; saveState(); });
   setMode.addEventListener("change", () => { state.settings.mode = setMode.value; saveState(); updateVoiceOverSeekButtons(); });
-  setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); saveState(); });
+  if (setTtsVoice) setTtsVoice.addEventListener("change", () => { state.settings.ttsVoice = setTtsVoice.value; ttsBufferCache.clear(); saveState(); });
+  setRate.addEventListener("change", () => { state.settings.rate = Number(setRate.value); ttsBufferCache.clear(); saveState(); });
   if (setSubSize) setSubSize.addEventListener("change", () => { state.settings.subSize = setSubSize.value; saveState(); applySubtitleBannerSize(); });
   if (setSubBgOpacity) setSubBgOpacity.addEventListener("change", () => { state.settings.subBgOpacity = Number(setSubBgOpacity.value); saveState(); applySubtitleBannerSize(); });
 

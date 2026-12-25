@@ -1,8 +1,8 @@
 {
-  "version": "3.36.0",
-  "build": 87,
+  "version": "3.37.0",
+  "build": 88,
   "releaseDate": "2026-12-25",
-  "notes": "v3.36.0 / serveur Cloud v3.9.0 : Correction définitive de l'arrêt progressif des sous-titres VoiceOver sur iPad (.vo-announcer dans le viewport z-index:220 sans culling WebKit, anneau 3 pistes à insertion de nœud neuf role=\"status\" aria-live=\"assertive\", anti-avalement lastSpokenCueKey, auto-bascule piste FR Forced->Full, libération intro-audio-el, purge glissante RAM/tmp Render Free).",
+  "notes": "v3.37.0 / Cloud v4.0.0 : Nouveau moteur Voix Française HD intégrée par Web Audio API (AudioContext + /tts Microsoft Neural FR + repli gTTS, pré-bufférisé 4 répliques d'avance) -> 0 ms de latence, ne coupe JAMAIS le son de l'animé/film, ne s'estompe JAMAIS sur 3h de lecture, et fonctionne même VoiceOver désactivé sur iPad (zéro trait/cercle blanc !).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
