@@ -93,8 +93,11 @@ final class AppState: ObservableObject {
     @Published var autoPlayNextEpisode: Bool = false
     @Published var playbackLanguageMode: PlaybackLanguageMode = .vf
     @Published var autoReadSubtitles: Bool = true
-    @Published var subtitleReadMode: SubtitleReadMode = .voiceOver
+    @Published var subtitleReadMode: SubtitleReadMode = .neural
     @Published var subtitleSpeechRate: Float = 0.54
+    @Published var neuralTtsVoice: String = "fr-FR-HenriNeural"
+    @Published var neuralTtsVolume: Float = 0.65
+    @Published var neuralTtsRate: Float = 1.0
     @Published var subtitleFontScale: Double = 1.15
     @Published var subtitleBackgroundOpacity: Double = 0.0
     @Published var screensaverDelaySeconds: Int = 120
@@ -151,6 +154,10 @@ final class AppState: ObservableObject {
     private let autoReadKey = "notflix_apple_auto_read_subs_v1"
     private let readModeKey = "notflix_apple_read_mode_v1"
     private let voMigratedV31Key = "notflix_apple_vo_migrated_v31"
+    private let voMigratedV339Key = "pinceflix_apple_vo_migrated_v339"
+    private let neuralTtsVoiceKey = "pinceflix_apple_neural_voice_v1"
+    private let neuralTtsVolumeKey = "pinceflix_apple_neural_volume_v1"
+    private let neuralTtsRateKey = "pinceflix_apple_neural_rate_v1"
     private let speechRateKey = "notflix_apple_speech_rate_v1"
     private let subScaleKey = "notflix_apple_sub_scale_v1"
     private let subBgOpacityKey = "pinceflix_sub_bg_opacity_v1"
@@ -480,13 +487,27 @@ final class AppState: ObservableObject {
         } else {
             autoReadSubtitles = true
         }
-        if !UserDefaults.standard.bool(forKey: voMigratedV31Key) {
-            subtitleReadMode = .voiceOver
-            UserDefaults.standard.set(SubtitleReadMode.voiceOver.rawValue, forKey: readModeKey)
+        if !UserDefaults.standard.bool(forKey: voMigratedV339Key) {
+            subtitleReadMode = .neural
+            UserDefaults.standard.set(SubtitleReadMode.neural.rawValue, forKey: readModeKey)
+            UserDefaults.standard.set(true, forKey: voMigratedV339Key)
             UserDefaults.standard.set(true, forKey: voMigratedV31Key)
         } else if let rawMode = UserDefaults.standard.string(forKey: readModeKey),
            let mode = SubtitleReadMode(rawValue: rawMode) {
             subtitleReadMode = mode
+        }
+        if let savedVoice = UserDefaults.standard.string(forKey: neuralTtsVoiceKey), !savedVoice.isEmpty {
+            neuralTtsVoice = savedVoice
+        }
+        if UserDefaults.standard.object(forKey: neuralTtsVolumeKey) != nil {
+            neuralTtsVolume = min(max(UserDefaults.standard.float(forKey: neuralTtsVolumeKey), 0.10), 1.50)
+        } else {
+            neuralTtsVolume = 0.65
+        }
+        if UserDefaults.standard.object(forKey: neuralTtsRateKey) != nil {
+            neuralTtsRate = min(max(UserDefaults.standard.float(forKey: neuralTtsRateKey), 0.75), 1.50)
+        } else {
+            neuralTtsRate = 1.0
         }
         let savedRate = UserDefaults.standard.float(forKey: speechRateKey)
         if savedRate > 0 {
@@ -528,6 +549,9 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(autoReadSubtitles, forKey: "pinceflix_auto_read_\(activeProfileId?.uuidString ?? "default")")
         UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
         UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
+        UserDefaults.standard.set(neuralTtsVoice, forKey: neuralTtsVoiceKey)
+        UserDefaults.standard.set(neuralTtsVolume, forKey: neuralTtsVolumeKey)
+        UserDefaults.standard.set(neuralTtsRate, forKey: neuralTtsRateKey)
         UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
         UserDefaults.standard.set(subtitleBackgroundOpacity, forKey: subBgOpacityKey)
         UserDefaults.standard.set(screensaverDelaySeconds, forKey: screensaverDelayKey)

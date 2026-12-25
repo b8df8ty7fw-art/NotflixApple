@@ -3,6 +3,7 @@ import AVFoundation
 import UIKit
 
 enum SubtitleReadMode: String, Codable, CaseIterable, Identifiable {
+    case neural = "neural"
     case voiceOver = "voiceover"
     case frenchSpeech = "speech"
 
@@ -10,10 +11,32 @@ enum SubtitleReadMode: String, Codable, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .voiceOver: return "VoiceOver Apple (votre voix, ne coupe pas le son — recommandé)"
-        case .frenchSpeech: return "Synthèse vocale intégrée (secours)"
+        case .neural: return "Voix Française HD intégrée (13 voix, volume/vitesse, marche sans VoiceOver — recommandé)"
+        case .voiceOver: return "VoiceOver Apple uniquement"
+        case .frenchSpeech: return "Synthèse vocale Apple (secours)"
         }
     }
+}
+
+struct NeuralFrenchVoiceOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+
+    static let all: [NeuralFrenchVoiceOption] = [
+        .init(id: "fr-FR-HenriNeural", label: "Henri — France (Masculin naturel)"),
+        .init(id: "fr-FR-DeniseNeural", label: "Denise — France (Féminin naturel)"),
+        .init(id: "fr-FR-RemyMultilingualNeural", label: "Rémy — France (Masculin dynamique)"),
+        .init(id: "fr-FR-VivienneMultilingualNeural", label: "Vivienne — France (Féminin chaleureux)"),
+        .init(id: "fr-FR-EloiseNeural", label: "Éloïse — France (Féminin doux)"),
+        .init(id: "fr-FR-YvesNeural", label: "Yves — France (Masculin posé)"),
+        .init(id: "fr-FR-YvetteNeural", label: "Yvette — France (Féminin clair)"),
+        .init(id: "fr-BE-GerardNeural", label: "Gérard — Belgique (Masculin)"),
+        .init(id: "fr-BE-CharlineNeural", label: "Charline — Belgique (Féminin)"),
+        .init(id: "fr-CH-FabriceNeural", label: "Fabrice — Suisse (Masculin)"),
+        .init(id: "fr-CH-ArianeNeural", label: "Ariane — Suisse (Féminin)"),
+        .init(id: "fr-CA-AntoineNeural", label: "Antoine — Québec (Masculin)"),
+        .init(id: "fr-CA-SylvieNeural", label: "Sylvie — Québec (Féminin)")
+    ]
 }
 
 struct SubtitleCue: Identifiable, Equatable {
@@ -161,8 +184,11 @@ final class SubtitleVoiceController: ObservableObject {
     @Published var isLoadingSubtitles: Bool = false
     @Published var statusMessage: String = ""
     @Published var isReadingEnabled: Bool = true
-    @Published var readMode: SubtitleReadMode = .voiceOver
+    @Published var readMode: SubtitleReadMode = .neural
     @Published var speechRate: Float = 0.54
+    @Published var neuralVoiceId: String = "fr-FR-HenriNeural"
+    @Published var neuralVolume: Float = 0.65
+    @Published var neuralRate: Float = 1.0
     @Published var timeOffset: Double = 0.0
     @Published var nativeMKVTracks: [MKVSubtitleTrackInfo] = []
     @Published var selectedNativeMKVTrackNumber: Int? = nil
@@ -175,6 +201,11 @@ final class SubtitleVoiceController: ObservableObject {
     private var lastSpokenText: String = ""
     private var hasConfiguredAudioSession: Bool = false
     private let synthesizer = AVSpeechSynthesizer()
+    private var neuralAudioPlayer: AVAudioPlayer?
+    private var neuralCache: [String: Data] = [:]
+    private var neuralCacheOrder: [String] = []
+    private var neuralInFlight: Set<String> = []
+    private var neuralPlayGen: Int = 0
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
     private var growingRefreshTask: Task<Void, Never>?
@@ -183,11 +214,39 @@ final class SubtitleVoiceController: ObservableObject {
 
     deinit {}
 
-    func configure(enabled: Bool, mode: SubtitleReadMode, rate: Float, offset: Double = 0.0) {
+    func configure(
+        enabled: Bool,
+        mode: SubtitleReadMode,
+        rate: Float,
+        offset: Double = 0.0,
+        neuralVoice: String = "fr-FR-HenriNeural",
+        neuralVolume: Float = 0.65,
+        neuralRate: Float = 1.0
+    ) {
         self.isReadingEnabled = enabled
         self.readMode = mode
         self.speechRate = rate
         self.timeOffset = offset
+        let cleanVoice = neuralVoice.isEmpty ? "fr-FR-HenriNeural" : neuralVoice
+        let clampedRate = min(max(neuralRate, 0.75), 1.50)
+        if self.neuralVoiceId != cleanVoice || abs(self.neuralRate - clampedRate) > 0.01 {
+            clearNeuralCache()
+        }
+        self.neuralVoiceId = cleanVoice
+        self.neuralRate = clampedRate
+        applyNeuralVolume(neuralVolume)
+    }
+
+    func applyNeuralVolume(_ vol: Float) {
+        let clamped = min(max(vol, 0.10), 1.50)
+        self.neuralVolume = clamped
+        self.neuralAudioPlayer?.volume = clamped
+    }
+
+    func clearNeuralCache() {
+        neuralCache.removeAll()
+        neuralCacheOrder.removeAll()
+        neuralInFlight.removeAll()
     }
 
     func clearSubtitles() {
@@ -375,10 +434,15 @@ final class SubtitleVoiceController: ObservableObject {
 
     func testFrenchVoice() {
         configureAudioSession()
-        speak("Bonjour, la lecture vocale des sous-titres en français est prête.")
+        lastSpokenText = ""
+        lastSpokenAt = .distantPast
+        speak("Bonjour, la voix française HD Pinceflix est prête.", force: true)
     }
 
     func stopSpeaking() {
+        neuralPlayGen += 1
+        neuralAudioPlayer?.stop()
+        neuralAudioPlayer = nil
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -409,6 +473,9 @@ final class SubtitleVoiceController: ObservableObject {
         }
 
         let targetTime = seconds + timeOffset
+        if isReadingEnabled && readMode == .neural {
+            prefetchUpcomingNeuralTts(aroundTime: targetTime)
+        }
         if let cue = findCue(at: targetTime) {
             if currentText != cue.text {
                 currentText = cue.text
@@ -449,21 +516,120 @@ final class SubtitleVoiceController: ObservableObject {
         return nil
     }
 
-    private func speak(_ text: String) {
+    private func neuralCacheKey(text: String, voice: String, rate: Float) -> String {
+        return "\(voice)|\(String(format: "%.2f", rate))|\(text)"
+    }
+
+    private func fetchNeuralMp3(text: String, voice: String, rate: Float) async -> Data? {
+        let key = neuralCacheKey(text: text, voice: voice, rate: rate)
+        if let cached = neuralCache[key] { return cached }
+        var comps = URLComponents(string: "https://pinceflix-hls-v3.onrender.com/tts")
+        comps?.queryItems = [
+            URLQueryItem(name: "text", value: text),
+            URLQueryItem(name: "voice", value: voice),
+            URLQueryItem(name: "rate", value: String(format: "%.2f", rate))
+        ]
+        guard let url = comps?.url else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200, data.count > 128 else { return nil }
+            neuralCache[key] = data
+            neuralCacheOrder.append(key)
+            while neuralCacheOrder.count > 80 {
+                let oldest = neuralCacheOrder.removeFirst()
+                neuralCache.removeValue(forKey: oldest)
+            }
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    private func prefetchUpcomingNeuralTts(aroundTime targetTime: Double) {
+        guard !cues.isEmpty, neuralInFlight.count < 4 else { return }
+        var lo = 0
+        var hi = cues.count - 1
+        var ans = cues.count
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if cues[mid].endTime >= targetTime {
+                ans = mid
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        guard ans < cues.count else { return }
+        let voice = neuralVoiceId
+        let rate = neuralRate
+        let upper = min(cues.count - 1, ans + 4)
+        for i in ans...upper {
+            if neuralInFlight.count >= 4 { break }
+            let txt = cues[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !txt.isEmpty, txt.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+            let key = neuralCacheKey(text: txt, voice: voice, rate: rate)
+            if neuralCache[key] != nil || neuralInFlight.contains(key) { continue }
+            neuralInFlight.insert(key)
+            Task { [weak self] in
+                _ = await self?.fetchNeuralMp3(text: txt, voice: voice, rate: rate)
+                self?.neuralInFlight.remove(key)
+            }
+        }
+    }
+
+    private func startNeuralAudioPlayer(data: Data) {
+        do {
+            neuralAudioPlayer?.stop()
+            let player = try AVAudioPlayer(data: data)
+            player.volume = min(max(neuralVolume, 0.10), 1.50)
+            player.prepareToPlay()
+            player.play()
+            neuralAudioPlayer = player
+        } catch {
+            // Repli silencieux si decode échoue
+        }
+    }
+
+    private func playNeuralTts(_ text: String, force: Bool = false) {
+        neuralPlayGen += 1
+        let myGen = neuralPlayGen
+        let voice = neuralVoiceId
+        let rate = neuralRate
+        let key = neuralCacheKey(text: text, voice: voice, rate: rate)
+        if let cached = neuralCache[key] {
+            startNeuralAudioPlayer(data: cached)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            if let data = await self.fetchNeuralMp3(text: text, voice: voice, rate: rate),
+               myGen == self.neuralPlayGen,
+               (force || self.isReadingEnabled) {
+                self.startNeuralAudioPlayer(data: data)
+            }
+        }
+    }
+
+    private func speak(_ text: String, force: Bool = false) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, cleaned.contains(where: { $0.isLetter || $0.isNumber }) else { return }
         let now = Date()
-        if cleaned == lastSpokenText && now.timeIntervalSince(lastSpokenAt) < 3.0 {
-            return
-        }
-        // Protection anti-flood IPC VoiceOver (évite tout engorgement sur pistes ASS animés à effets rapides)
-        if readMode == .voiceOver && now.timeIntervalSince(lastSpokenAt) < 0.25 {
-            return
+        if !force {
+            if cleaned == lastSpokenText && now.timeIntervalSince(lastSpokenAt) < 3.0 {
+                return
+            }
+            if readMode == .voiceOver && now.timeIntervalSince(lastSpokenAt) < 0.25 {
+                return
+            }
         }
         lastSpokenAt = now
         lastSpokenText = cleaned
 
         switch readMode {
+        case .neural:
+            playNeuralTts(cleaned, force: force)
         case .voiceOver:
             // Utilise EXCLUSIVEMENT le vrai VoiceOver Apple forcé en français (fr-FR), sans file bloquante ni latence
             if UIAccessibility.isVoiceOverRunning {

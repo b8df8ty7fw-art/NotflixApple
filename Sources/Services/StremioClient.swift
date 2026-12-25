@@ -209,14 +209,29 @@ final class StremioClient {
         )
     }
 
+    private var streamsCache: [String: (ts: Date, items: [StremioStream])] = [:]
+    private var subsCache: [String: (ts: Date, items: [StremioSubtitle])] = [:]
+
     func fetchStreams(base: String, type: String, id: String) async throws -> [StremioStream] {
+        let cacheKey = "\(base)|\(type)|\(id)"
+        if let hit = streamsCache[cacheKey], Date().timeIntervalSince(hit.ts) < 300, !hit.items.isEmpty {
+            return hit.items
+        }
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let url = "\(base)/stream/\(type)/\(encodedId).json"
         let resp: StreamsResponse = try await fetch(url)
-        return (resp.streams ?? []).filter { $0.playableURL != nil }
+        let valid = (resp.streams ?? []).filter { $0.playableURL != nil }
+        if !valid.isEmpty {
+            streamsCache[cacheKey] = (Date(), valid)
+        }
+        return valid
     }
 
     func fetchSubtitles(base: String, type: String, id: String) async throws -> [StremioSubtitle] {
+        let cacheKey = "\(base)|\(type)|\(id)"
+        if let hit = subsCache[cacheKey], Date().timeIntervalSince(hit.ts) < 300 {
+            return hit.items
+        }
         let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let url = "\(base)/subtitles/\(type)/\(encodedId).json"
         var list = (try? await fetch(url) as SubtitlesResponse)?.subtitles ?? []
@@ -232,10 +247,12 @@ final class StremioClient {
             }
         }
 
-        return list.sorted { lhs, rhs in
+        let sorted = list.sorted { lhs, rhs in
             if lhs.isFrench != rhs.isFrench { return lhs.isFrench }
             return lhs.id < rhs.id
         }
+        subsCache[cacheKey] = (Date(), sorted)
+        return sorted
     }
 
     private var cachedGatewayURL: String?

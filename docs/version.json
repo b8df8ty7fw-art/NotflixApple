@@ -1,8 +1,8 @@
 {
-  "version": "3.38.0",
-  "build": 91,
+  "version": "3.39.0",
+  "build": 92,
   "releaseDate": "2026-12-25",
-  "notes": "v3.38.0 / Cloud v4.1.0 : Reprise d'épisode/film 100 % fiable (zéro retour à 0:00 + synchro Nuvio sans écrasement), avance/retour libre sur toute la durée de l'épisode (re-seek HLS serveur auto), double-tap gauche/droite (-10s/+10s) rétabli, mémoire VF/VOSTFR par série/film, et bouton Audiodescription FR (AD) avec recherche automatique du flux AD.",
+  "notes": "v3.39.0 / Cloud v4.2.0 : Correction définitive de l'audio VOSTFR à la relance (sélection directe de la vraie piste VO dès le 1er /hls/start), réactivation instantanée de Voix ST et des sous-titres en pleine lecture (gestion state interrupted iPadOS), recherche de flux et Audiodescription 4x plus rapides (cache + parallélisation + pré-scan AD), et déploiement du moteur Voix Française HD intégrée (13 voix, volume, vitesse) sur toutes les plateformes (Web, Apple TV/iOS/iPadOS/macOS, Android/Chromecast 4K).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

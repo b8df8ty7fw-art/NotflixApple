@@ -1530,11 +1530,15 @@ struct PlayerScreen: View {
                 .tracking(1.4)
                 .foregroundStyle(.white.opacity(0.55))
 
-            // Lecture vocale VoiceOver (1 clic)
+            // Lecture vocale Voix HD / VoiceOver (1 clic)
             Button {
                 let next = !subtitleController.isReadingEnabled
                 subtitleController.isReadingEnabled = next
-                if !next { subtitleController.stopSpeaking() }
+                if next {
+                    subtitleController.resetSpokenTracking()
+                } else {
+                    subtitleController.stopSpeaking()
+                }
                 appState.autoReadSubtitles = next
                 appState.saveAccessibilitySettings()
                 presentLangToast(next ? "Lecture vocale ST : ON" : "Lecture vocale ST : OFF")
@@ -1554,6 +1558,83 @@ struct PlayerScreen: View {
                 isSelected: subtitleController.isReadingEnabled,
                 accentColor: Color.green.opacity(0.82)
             ))
+
+            if appState.subtitleReadMode == .neural {
+                let curVoiceOpt = NeuralFrenchVoiceOption.all.first(where: { $0.id == appState.neuralTtsVoice }) ?? NeuralFrenchVoiceOption.all[0]
+                Button {
+                    let all = NeuralFrenchVoiceOption.all
+                    let idx = all.firstIndex(where: { $0.id == appState.neuralTtsVoice }) ?? 0
+                    let nextOpt = all[(idx + 1) % all.count]
+                    appState.neuralTtsVoice = nextOpt.id
+                    appState.saveAccessibilitySettings()
+                    subtitleController.configure(
+                        enabled: subtitleController.isReadingEnabled,
+                        mode: appState.subtitleReadMode,
+                        rate: appState.subtitleSpeechRate,
+                        offset: subtitleController.timeOffset,
+                        neuralVoice: appState.neuralTtsVoice,
+                        neuralVolume: appState.neuralTtsVolume,
+                        neuralRate: appState.neuralTtsRate
+                    )
+                    presentLangToast("Voix HD : \(nextOpt.label.components(separatedBy: "—").first?.trimmingCharacters(in: .whitespaces) ?? nextOpt.label)")
+                } label: {
+                    HStack {
+                        Text("Voix HD : \(curVoiceOpt.label.components(separatedBy: "—").first?.trimmingCharacters(in: .whitespaces) ?? "Henri")")
+                            .font(isPlayerTV ? .callout.weight(.semibold) : .subheadline.weight(.semibold))
+                        Spacer()
+                        Text("Changer ›")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                .buttonStyle(PinceflixFocusRowButtonStyle(isSelected: false))
+
+                Text("VOLUME VOIX / ANIMÉ : \(Int((appState.neuralTtsVolume * 100).rounded())) %")
+                    .font(.caption.weight(.black))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.top, 4)
+
+                HStack(spacing: isPlayerTV ? 8 : 5) {
+                    ForEach([Float(0.30), Float(0.50), Float(0.65), Float(0.85), Float(1.00), Float(1.25)], id: \.self) { v in
+                        let sel = abs(appState.neuralTtsVolume - v) < 0.04
+                        Button("\(Int((v * 100).rounded()))%") {
+                            appState.neuralTtsVolume = v
+                            appState.saveAccessibilitySettings()
+                            subtitleController.applyNeuralVolume(v)
+                            presentLangToast("Volume voix : \(Int((v * 100).rounded())) %")
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: sel, horizontalPadding: isPlayerTV ? 12 : 8, verticalPadding: 6))
+                    }
+                }
+
+                Text("VITESSE VOIX HD : \(String(format: "%.2fx", appState.neuralTtsRate))")
+                    .font(.caption.weight(.black))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.top, 4)
+
+                HStack(spacing: isPlayerTV ? 8 : 5) {
+                    ForEach([Float(0.85), Float(1.00), Float(1.15), Float(1.30), Float(1.50)], id: \.self) { rt in
+                        let sel = abs(appState.neuralTtsRate - rt) < 0.03
+                        Button(String(format: "%.2fx", rt)) {
+                            appState.neuralTtsRate = rt
+                            appState.saveAccessibilitySettings()
+                            subtitleController.configure(
+                                enabled: subtitleController.isReadingEnabled,
+                                mode: appState.subtitleReadMode,
+                                rate: appState.subtitleSpeechRate,
+                                offset: subtitleController.timeOffset,
+                                neuralVoice: appState.neuralTtsVoice,
+                                neuralVolume: appState.neuralTtsVolume,
+                                neuralRate: appState.neuralTtsRate
+                            )
+                            presentLangToast("Vitesse voix : \(String(format: "%.2fx", rt))")
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: sel, horizontalPadding: isPlayerTV ? 12 : 8, verticalPadding: 6))
+                    }
+                }
+            }
 
             // Opacité de l'arrière-plan des sous-titres (0 % = transparent par défaut)
             VStack(alignment: .leading, spacing: 8) {
@@ -2836,8 +2917,29 @@ struct PlayerScreen: View {
             subtitleController.configure(
                 enabled: appState.autoReadSubtitles && (activeLanguageMode == .vostfr) && !activeAudioDescMode,
                 mode: appState.subtitleReadMode,
-                rate: appState.subtitleSpeechRate
+                rate: appState.subtitleSpeechRate,
+                neuralVoice: appState.neuralTtsVoice,
+                neuralVolume: appState.neuralTtsVolume,
+                neuralRate: appState.neuralTtsRate
             )
+            // Pré-scan silencieux Audiodescription en arrière-plan pour rendre le bouton AD quasi-instantané
+            if activeStreams.count >= 2 && !activeAudioDescMode {
+                let prewarmUrls = activeStreams.compactMap { st -> (String, Int)? in
+                    guard let u = st.playableURL?.absoluteString, u.hasPrefix("http") else { return nil }
+                    let sc = scoreAdCandidate(st)
+                    return sc >= 40 ? (u, sc) : nil
+                }.sorted { $0.1 > $1.1 }.prefix(10).map(\.0)
+                if !prewarmUrls.isEmpty, let ep = URL(string: "https://pinceflix-hls-v3.onrender.com/hls/prewarm-ad") {
+                    Task.detached(priority: .background) {
+                        var req = URLRequest(url: ep)
+                        req.httpMethod = "POST"
+                        req.timeoutInterval = 8
+                        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                        req.httpBody = try? JSONSerialization.data(withJSONObject: ["urls": prewarmUrls, "lang": "fr"])
+                        _ = try? await URLSession.shared.data(for: req)
+                    }
+                }
+            }
             subtitleController.prepareAudioSession()
             vlc.onInitialLanguageApplied = { applied, matched in
                 if activeAudioDescMode {

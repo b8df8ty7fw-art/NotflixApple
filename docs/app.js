@@ -76,7 +76,9 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.38.0";
+  const webStreamsCache = new Map();
+  const webSubsCache = new Map();
+  const APP_VERSION = "3.39.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -1814,22 +1816,45 @@
       }
 
       const streamType = meta.type === "movie" ? "movie" : "series";
+      const firstSubCand = candidates.find(c => String(c).startsWith("tt")) || candidates[0] || id;
+      const nowCacheTs = Date.now();
+
+      // Lancer la recherche sous-titres EN PARALLÈLE dès le début (gain 1 à 2s sur chaque lancement !)
+      const subPromise = (async () => {
+        const ck = `${streamType}:${firstSubCand}`;
+        const hit = webSubsCache.get(ck);
+        if (hit && (nowCacheTs - hit.ts) < 300000) return hit.data;
+        try {
+          const d = await fetchJson(`${base}/subtitles/${streamType}/${encodeURIComponent(firstSubCand)}.json`);
+          webSubsCache.set(ck, { ts: Date.now(), data: d });
+          return d;
+        } catch { return { subtitles: [] }; }
+      })();
+
       let rawStreams = [];
       let winningId = candidates[0] || id;
       for (const cand of candidates) {
+        const ck = `${streamType}:${cand}`;
+        const hit = webStreamsCache.get(ck);
+        if (hit && (nowCacheTs - hit.ts) < 300000 && hit.streams.length) {
+          rawStreams = hit.streams;
+          winningId = cand;
+          break;
+        }
         try {
           const stData = await fetchJson(`${base}/stream/${streamType}/${encodeURIComponent(cand)}.json`);
           const valid = (stData?.streams || []).filter(s => s.url && /^https?:\/\//i.test(s.url));
-          if (valid.length) { rawStreams = valid; winningId = cand; break; }
+          if (valid.length) {
+            rawStreams = valid;
+            winningId = cand;
+            webStreamsCache.set(ck, { ts: Date.now(), streams: valid });
+            break;
+          }
         } catch {}
       }
 
-      const subTarget = String(winningId).startsWith("tt") ? winningId : (candidates.find(c => String(c).startsWith("tt")) || winningId);
-      const [subRes] = await Promise.allSettled([
-        fetchJson(`${base}/subtitles/${streamType}/${encodeURIComponent(subTarget)}.json`)
-      ]);
-
-      const subs = (subRes.status === "fulfilled" ? (subRes.value.subtitles || []) : [])
+      const subData = await subPromise;
+      const subs = (subData?.subtitles || [])
         .sort((a, b) => (isFrenchLang(b.lang) ? 1 : 0) - (isFrenchLang(a.lang) ? 1 : 0));
       state.currentSubtitles = subs;
       state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
@@ -1862,14 +1887,24 @@
       const subCountEl = document.getElementById("detail-subs-count");
       if (subCountEl) subCountEl.textContent = subs.length ? `ST (${subs.filter(s => isFrenchLang(s.lang)).length} FR)` : "ST (MKV auto)";
 
+      const titlePrefAd = getSavedTitleAdPref(preview);
+      const titlePrefLang = titlePrefAd ? "ad" : (getSavedTitleLangPref(preview) || state.settings.langMode || "vf");
       const isWebFriendly = (s) => /\.(mp4|m4v|m3u8|webm)(\?|$)/i.test(s.url || "") || /\bmp4\b/i.test(s.description || s.title || "");
       const scoreWebStream = (s) => {
         const metaTxt = `${s.name || ""} ${s.description || ""} ${s.title || ""} ${s.url || ""}`;
         let score = 0;
-        if (isWebFriendly(s)) score += 90;
+        if (isWebFriendly(s) && titlePrefLang === "vf") score += 90;
+        else if (isWebFriendly(s)) score += 25;
         if (/\b(x264|h\.?264|avc)\b/i.test(metaTxt)) score += 50;
         if (/\b(1080p|720p)\b/i.test(metaTxt)) score += 35;
-        if (/\b(multi|vff|vfq|truefrench|french|vostfr|vf)\b/i.test(metaTxt)) score += 20;
+        if (titlePrefLang === "vostfr") {
+          if (/\b(multi|dual|vostfr|subfrench|subfr|jap|jpn)\b/i.test(metaTxt)) score += 70;
+          else if (/\b(vff|vfq|truefrench|french|vf)\b/i.test(metaTxt)) score -= 25;
+        } else if (titlePrefLang === "ad") {
+          score += scoreAdCandidateStream(s);
+        } else {
+          if (/\b(multi|vff|vfq|truefrench|french|vf)\b/i.test(metaTxt)) score += 35;
+        }
         if (/\b(2160p|4k|uhd)\b/i.test(metaTxt)) score -= 35;
         if (/\b(remux|bdremux|bluray\s*remux)\b/i.test(metaTxt)) score -= 45;
         if (/\b(dv|dolby\s*vision|dovi|hdr10\+|10bit|10-bit|hevc|x265|h\.?265)\b/i.test(metaTxt)) score -= 18;
@@ -1884,7 +1919,7 @@
         return score;
       };
       const hasRemux = Boolean(getActiveGateway());
-      // Tri Web optimisé : privilégie les flux 1080p/H.264/MP4 fluides (copie directe 0 % CPU sur la passerelle) tout en gardant toutes les sources dans le tiroir
+      // Tri Web optimisé : privilégie les flux adaptés au mode du titre (VOSTFR / VF / AD) et 1080p/H.264 fluides
       const streams = [...rawStreams].sort((a, b) => scoreWebStream(b) - scoreWebStream(a));
       const srcCountEl = document.getElementById("detail-sources-count");
       if (srcCountEl) srcCountEl.textContent = `Sources (${streams.length})`;
@@ -1899,9 +1934,26 @@
         return;
       }
 
-      // Pré-chauffage silencieux (1 seule source, uniquement hors auto-play) pour ne jamais saturer Render Free pendant /hls/start
+      // Pré-chauffage silencieux (1re source + pré-scan AD en arrière-plan) pour rendre le bouton AD quasi-instantané !
       if (hasRemux && !shouldAutoPlay) {
         prewarmTopStreams(streams.slice(0, 1));
+      }
+      if (hasRemux && streams.length >= 2) {
+        const adPrewarmUrls = streams
+          .map(st => ({ url: st.url, sc: scoreAdCandidateStream(st) }))
+          .filter(x => x.url && /^https?:\/\//i.test(x.url) && x.sc >= 40)
+          .sort((a, b) => b.sc - a.sc)
+          .slice(0, 10)
+          .map(x => x.url);
+        if (adPrewarmUrls.length) {
+          setTimeout(() => {
+            fetch(`${getActiveGateway()}/hls/prewarm-ad`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ urls: adPrewarmUrls, lang: "fr" })
+            }).catch(() => {});
+          }, shouldAutoPlay ? 2500 : 400);
+        }
       }
 
       const getLiveResumeSec = () => getSavedResume(preview, state.currentEpisodeId);
@@ -2263,22 +2315,24 @@
     return `${Number(rate || 1).toFixed(2).replace(".", ",")}x`;
   }
 
-  function unlockTtsAudioContext() {
+  function unlockTtsAudioContext(forceWake = false) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      if (!ttsAudioCtx) {
+      if (!ttsAudioCtx || ttsAudioCtx.state === "closed") {
         ttsAudioCtx = new AC();
         ttsGainNode = ttsAudioCtx.createGain();
         ttsGainNode.gain.value = getEffectiveTtsVolume();
         ttsGainNode.connect(ttsAudioCtx.destination);
+        ttsUnlocked = false;
       } else if (ttsGainNode) {
         ttsGainNode.gain.value = getEffectiveTtsVolume();
       }
-      if (ttsAudioCtx.state === "suspended") {
+      // CRITIQUE iPadOS Safari : gère BOTH "suspended" ET "interrupted" !
+      if (ttsAudioCtx.state !== "running") {
         ttsAudioCtx.resume().catch(() => {});
       }
-      if (!ttsUnlocked) {
+      if (!ttsUnlocked || forceWake) {
         const silentBuf = ttsAudioCtx.createBuffer(1, 1, 22050);
         const src = ttsAudioCtx.createBufferSource();
         src.buffer = silentBuf;
@@ -3246,11 +3300,19 @@
     (state.embeddedSubs || []).forEach(s => {
       const isSel = state.selectedSubIsEmbedded && state.selectedSubUrl === s.fullUrl;
       addSubBtn(`${s.label || s.lang || "Sous-titre"} (intégré)`, isSel, async () => {
+        unlockTtsAudioContext(true);
         state.userSubPref = { kind: "embedded", index: s.index };
         state.selectedSubUrl = s.fullUrl;
         state.selectedSubIsEmbedded = true;
         state.selectedSubLabel = s.label;
+        state.lastSpokenIdx = -1;
+        lastSpokenCueKey = "";
+        lastSpokenVoText = "";
+        lastSpokenVoAt = 0;
+        resumeSpeakGateUntil = 0;
         await loadSubtitleCues(s.fullUrl, true);
+        startSubtitleTicker();
+        evaluateSubtitlesNow(!videoEl.paused);
         renderPlayerAvDrawer();
         avDrawer.classList.add("hidden");
         showToast(`Sous-titres : ${s.label || "intégré"}`);
@@ -3260,12 +3322,20 @@
     (state.currentSubtitles || []).filter(s => isFrenchLang(s.lang)).slice(0, 6).forEach((s, idx) => {
       const isSel = !state.selectedSubIsEmbedded && state.selectedSubUrl === s.url;
       addSubBtn(`Français #${idx + 1} (OpenSubtitles)`, isSel, async () => {
+        unlockTtsAudioContext(true);
         clearEmbeddedSubTimers();
         state.userSubPref = { kind: "external", url: s.url };
         state.selectedSubUrl = s.url;
         state.selectedSubIsEmbedded = false;
         state.selectedSubLabel = `Français #${idx + 1}`;
+        state.lastSpokenIdx = -1;
+        lastSpokenCueKey = "";
+        lastSpokenVoText = "";
+        lastSpokenVoAt = 0;
+        resumeSpeakGateUntil = 0;
         await loadSubtitleCues(s.url, false);
+        startSubtitleTicker();
+        evaluateSubtitlesNow(!videoEl.paused);
         renderPlayerAvDrawer();
         avDrawer.classList.add("hidden");
         showToast(`Sous-titres : Français #${idx + 1}`);
@@ -3685,9 +3755,15 @@
     const remuxBase = getActiveGateway();
     const stDesc = `${st.name || ""} ${st.description || ""} ${st.title || ""} ${st.behaviorHints?.filename || ""}`;
     const isOldBrokenRender = Boolean(cloudGatewayVersion && cloudGatewayVersion.startsWith("3.2"));
-    const alreadySafari = /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl)
+    const wantAdEarly = Boolean(opts.wantAudioDesc || state.activeAdMode);
+    const wantedModeEarly = wantAdEarly ? "ad" : (opts.desiredLangMode || state.activeLangMode || "vf");
+    // Si VOSTFR ou AD est demandé, toujours passer par la passerelle Cloud pour sélectionner la vraie piste VO/AD du fichier !
+    const forceGatewayForLang = Boolean(remuxBase && (wantedModeEarly === "vostfr" || wantedModeEarly === "ad") && !/\bvostfr\b/i.test(stDesc));
+    const alreadySafari = !forceGatewayForLang && (
+      /\.(mp4|m4v|m3u8)(\?|$)/i.test(streamUrl)
       || (!opts.forceRemux && (/\.(mp4|m4v)\b/i.test(stDesc) || /\bmp4\b/i.test(stDesc)) && !/\b(mkv|avi|ac3|eac3|dts|truehd)\b/i.test(stDesc))
-      || (!opts.forceRemux && isOldBrokenRender);
+      || (!opts.forceRemux && isOldBrokenRender)
+    );
 
     if (remuxBase && !alreadySafari) {
       currentStreamUsedRemux = true;
@@ -3717,6 +3793,14 @@
         if (opts.audioIdx != null) qs += `&audio=${encodeURIComponent(opts.audioIdx)}`;
         if (opts.isExplicitSeek && opts.startSec != null) qs += `&t=${Math.max(0, Math.floor(opts.startSec))}`;
         else if (opts.startSec && opts.startSec >= 2) qs += `&t=${Math.floor(opts.startSec)}`;
+        const origIso = inferWebOriginalLanguage(state.currentPreview?.originalLanguage, state.currentPreview?.country, state.currentPreview?.language, state.currentPreview?.id) || "";
+        const isAnimNow = state.currentPreview?.type === "anime"
+          || String(state.currentPreview?.id || "").toLowerCase().startsWith("kitsu:")
+          || (state.currentPreview?.genres || []).some(g => String(g).toLowerCase().includes("anim"));
+        // Sélection directe de la bonne piste audio dès le 1er /hls/start (zéro double lancement, jamais de retour en VF sur DBZ VOSTFR !)
+        qs += `&lang=${encodeURIComponent(wantedModeEarly)}`;
+        if (origIso) qs += `&orig=${encodeURIComponent(origIso)}`;
+        if (isAnimNow) qs += `&anim=1`;
         // Toujours utiliser single=1 sur Cloud : démarrage 2x plus rapide, 0 bug Safari audioTracks,
         // et la liste complète audioTracks + sous-titres est quand même renvoyée pour basculer VF/VOSTFR à la demande !
         qs += `&single=1`;
@@ -3763,7 +3847,7 @@
               }));
               return;
             }
-          } else if (state.activeAudioTracks.length > 1) {
+          } else if (state.activeAudioTracks.length > 0) {
             const wantedTrack = (wantedMode === "vf")
               ? pickBestFrenchWebAudio(state.activeAudioTracks, false)
               : pickTrueVoAudioTrack(state.activeAudioTracks);
@@ -3775,6 +3859,19 @@
                 _langAligned: true
               }));
               return;
+            }
+            // Si la 1re source ne possède AUCUNE piste correspondant au mode voulu (ex. flux VF-only alors que le titre est mémorisé en VOSTFR),
+            // basculer automatiquement sur un flux MULTI/VOSTFR au lieu de lancer la VF !
+            if (!wantedTrack && !opts._langStreamSwitched) {
+              const altIdx = findAlternativeWebStreamForMode(wantedMode);
+              if (altIdx >= 0 && altIdx !== safeIdx) {
+                triedCount = Math.max(0, triedCount - 1);
+                playStreamAtIndex(altIdx, Object.assign({}, opts, {
+                  audioIdx: null,
+                  _langStreamSwitched: true
+                }));
+                return;
+              }
             }
           }
         }
@@ -4274,11 +4371,36 @@
     state.voiceStActive = Boolean(nextOn);
     saveProfileVoicePref(state.voiceStActive);
     if (state.voiceStActive) {
+      ttsInFlight.clear();
+      unlockTtsAudioContext(true);
       unlockSafariSpeech();
+      state.lastSpokenIdx = -1;
       lastSpokenCueKey = "";
       lastSpokenVoText = "";
+      lastSpokenVoAt = 0;
+      resumeSpeakGateUntil = 0;
+      // Si les sous-titres avaient été coupés alors qu'on est en VOSTFR, les recharger automatiquement !
+      if (!state.selectedSubUrl && state.activeLangMode === "vostfr") {
+        state.userSubPref = "auto";
+        const sub = resolvePreferredSubTrack();
+        if (sub) {
+          state.selectedSubUrl = sub.url;
+          state.selectedSubIsEmbedded = sub.isEmbedded;
+          state.selectedSubLabel = sub.label;
+          loadSubtitleCues(sub.url, sub.isEmbedded);
+        }
+      }
+      startSubtitleTicker();
+      if (state.cues.length) {
+        const curT = (state.selectedSubIsEmbedded && !state.embeddedSubsAbsolute)
+          ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
+          : realCurrentTime();
+        prefetchUpcomingTtsAtTime(curT + (state.subOffset || 0));
+      }
       evaluateSubtitlesNow(!videoEl.paused);
-    } else stopSpeech();
+    } else {
+      stopSpeech();
+    }
     updateVoiceButton();
     showToast(state.voiceStActive ? "Lecture vocale activée (mémorisée sur ce profil)" : "Lecture vocale coupée (ST écrits conservés)");
   }

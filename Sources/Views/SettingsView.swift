@@ -695,14 +695,50 @@ struct SettingsView: View {
                 appState.saveAccessibilitySettings()
             }
 
-            Picker("Vitesse de lecture vocale", selection: $appState.subtitleSpeechRate) {
-                Text("Lente").tag(Float(0.46))
-                Text("Normale").tag(Float(0.54))
-                Text("Rapide").tag(Float(0.60))
-                Text("Très rapide").tag(Float(0.66))
-            }
-            .onChange(of: appState.subtitleSpeechRate) { _, _ in
-                appState.saveAccessibilitySettings()
+            if appState.subtitleReadMode == .neural {
+                Picker("Voix française HD", selection: $appState.neuralTtsVoice) {
+                    ForEach(NeuralFrenchVoiceOption.all) { opt in
+                        Text(opt.label).tag(opt.id)
+                    }
+                }
+                .onChange(of: appState.neuralTtsVoice) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+
+                Picker("Volume voix / animé", selection: $appState.neuralTtsVolume) {
+                    Text("30 % (Très discret)").tag(Float(0.30))
+                    Text("50 % (Discret)").tag(Float(0.50))
+                    Text("65 % (Équilibré — défaut)").tag(Float(0.65))
+                    Text("85 % (Fort)").tag(Float(0.85))
+                    Text("100 % (Maximum normal)").tag(Float(1.00))
+                    Text("125 % (Amplifié)").tag(Float(1.25))
+                    Text("150 % (Très fort)").tag(Float(1.50))
+                }
+                .onChange(of: appState.neuralTtsVolume) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+
+                Picker("Vitesse de la voix HD", selection: $appState.neuralTtsRate) {
+                    Text("0,75x (Très lente)").tag(Float(0.75))
+                    Text("0,85x (Lente)").tag(Float(0.85))
+                    Text("1,00x (Normale)").tag(Float(1.00))
+                    Text("1,15x (Rapide)").tag(Float(1.15))
+                    Text("1,30x (Très rapide)").tag(Float(1.30))
+                    Text("1,50x (Ultra rapide)").tag(Float(1.50))
+                }
+                .onChange(of: appState.neuralTtsRate) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+            } else {
+                Picker("Vitesse de lecture vocale", selection: $appState.subtitleSpeechRate) {
+                    Text("Lente").tag(Float(0.46))
+                    Text("Normale").tag(Float(0.54))
+                    Text("Rapide").tag(Float(0.60))
+                    Text("Très rapide").tag(Float(0.66))
+                }
+                .onChange(of: appState.subtitleSpeechRate) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
             }
 
             Picker("Taille des sous-titres à l'écran", selection: $appState.subtitleFontScale) {
@@ -730,7 +766,10 @@ struct SettingsView: View {
                 voiceTester.configure(
                     enabled: true,
                     mode: appState.subtitleReadMode,
-                    rate: appState.subtitleSpeechRate
+                    rate: appState.subtitleSpeechRate,
+                    neuralVoice: appState.neuralTtsVoice,
+                    neuralVolume: appState.neuralTtsVolume,
+                    neuralRate: appState.neuralTtsRate
                 )
                 voiceTester.testFrenchVoice()
             }

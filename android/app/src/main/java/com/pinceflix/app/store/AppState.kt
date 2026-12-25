@@ -64,8 +64,11 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var playbackLanguageMode by mutableStateOf(PlaybackLanguageMode.VF)
     var headphoneAudioMode by mutableStateOf(HeadphoneAudioMode.AUTO)
     var autoReadSubtitles by mutableStateOf(true)
-    var subtitleReadMode by mutableStateOf(SubtitleReadMode.TALKBACK)
+    var subtitleReadMode by mutableStateOf(SubtitleReadMode.NEURAL)
     var subtitleSpeechRate by mutableFloatStateOf(1.05f)
+    var neuralTtsVoice by mutableStateOf("fr-FR-HenriNeural")
+    var neuralTtsVolume by mutableFloatStateOf(0.65f)
+    var neuralTtsRate by mutableFloatStateOf(1.0f)
     var subtitleFontScale by mutableFloatStateOf(1.15f)
     var subtitleBgOpacity by mutableFloatStateOf(0.0f)
     var screensaverDelaySeconds by mutableIntStateOf(120)
@@ -139,8 +142,19 @@ class AppState(application: Application) : AndroidViewModel(application) {
         playbackLanguageMode = PlaybackLanguageMode.fromId(prefs.getString("lang_mode", "vf"))
         headphoneAudioMode = HeadphoneAudioMode.fromId(prefs.getString("hp_mode", "auto"))
         autoReadSubtitles = prefs.getBoolean("auto_read_subs", true)
-        subtitleReadMode = SubtitleReadMode.fromId(prefs.getString("sub_read_mode", "talkback"))
+        if (!prefs.getBoolean("vo_migrated_v339", false)) {
+            subtitleReadMode = SubtitleReadMode.NEURAL
+            prefs.edit()
+                .putString("sub_read_mode", SubtitleReadMode.NEURAL.id)
+                .putBoolean("vo_migrated_v339", true)
+                .apply()
+        } else {
+            subtitleReadMode = SubtitleReadMode.fromId(prefs.getString("sub_read_mode", "neural"))
+        }
         subtitleSpeechRate = prefs.getFloat("sub_speech_rate", 1.05f)
+        neuralTtsVoice = prefs.getString("neural_tts_voice", "fr-FR-HenriNeural") ?: "fr-FR-HenriNeural"
+        neuralTtsVolume = prefs.getFloat("neural_tts_volume", 0.65f).coerceIn(0.10f, 1.50f)
+        neuralTtsRate = prefs.getFloat("neural_tts_rate", 1.0f).coerceIn(0.75f, 1.50f)
         subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
         subtitleBgOpacity = prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f)
         screensaverDelaySeconds = prefs.getInt("screensaver_delay_sec", 120)
@@ -165,6 +179,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .putBoolean("auto_read_subs_$k", autoReadSubtitles)
             .putString("sub_read_mode", subtitleReadMode.id)
             .putFloat("sub_speech_rate", subtitleSpeechRate)
+            .putString("neural_tts_voice", neuralTtsVoice)
+            .putFloat("neural_tts_volume", neuralTtsVolume)
+            .putFloat("neural_tts_rate", neuralTtsRate)
             .putFloat("sub_font_scale", subtitleFontScale)
             .putFloat("sub_bg_opacity", subtitleBgOpacity)
             .putInt("screensaver_delay_sec", screensaverDelaySeconds)

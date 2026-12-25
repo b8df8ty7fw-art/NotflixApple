@@ -5,6 +5,9 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaDataSource
+import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,7 +20,14 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SubtitleCue(
     val id: Int,
@@ -165,9 +175,52 @@ class TalkBackSubtitleEngine(private val context: Context) {
     private var announceView: TextView? = null
 
     var isReadingEnabled: Boolean = true
-    var readMode: SubtitleReadMode = SubtitleReadMode.TALKBACK
+    var readMode: SubtitleReadMode = SubtitleReadMode.NEURAL
     var speechRate: Float = 1.05f
+    var neuralVoiceId: String = "fr-FR-HenriNeural"
+    var neuralVolume: Float = 0.65f
+    var neuralRate: Float = 1.0f
     var offsetMs: Long = 0L
+
+    private val neuralPool = Executors.newFixedThreadPool(3)
+    private val neuralCacheLock = Any()
+    private val neuralCache = object : LinkedHashMap<String, ByteArray>(96, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 80
+    }
+    private val neuralInFlight: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val neuralGen = AtomicInteger(0)
+    private var activeMediaPlayer: MediaPlayer? = null
+    private var activeLoudness: LoudnessEnhancer? = null
+
+    fun applyNeuralVolume(vol: Float) {
+        val clamped = vol.coerceIn(0.10f, 1.50f)
+        neuralVolume = clamped
+        mainHandler.post {
+            try {
+                val baseVol = clamped.coerceAtMost(1.0f)
+                activeMediaPlayer?.setVolume(baseVol, baseVol)
+                activeLoudness?.let { le ->
+                    if (clamped > 1.01f) {
+                        le.setTargetGain(((clamped - 1.0f) * 800f).toInt())
+                        le.enabled = true
+                    } else {
+                        le.enabled = false
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun clearNeuralCache() {
+        synchronized(neuralCacheLock) { neuralCache.clear() }
+        neuralInFlight.clear()
+    }
+
+    fun resetSpokenTracking() {
+        lastSpokenKey = ""
+        lastSpokenNormalized = ""
+        lastSpokenAtMs = 0L
+    }
 
     init {
         initTts()
@@ -252,6 +305,9 @@ class TalkBackSubtitleEngine(private val context: Context) {
             val c = cues[i]
             if (target in c.startMs..c.endMs) {
                 if (isReadingEnabled) {
+                    if (readMode == SubtitleReadMode.NEURAL) {
+                        prefetchUpcomingExternalNeuralTts(cues, i + 1)
+                    }
                     speakUnique(key = "ext_${c.id}", text = c.text)
                 }
                 return c.text
@@ -274,23 +330,160 @@ class TalkBackSubtitleEngine(private val context: Context) {
     }
 
     fun testFrenchVoice() {
-        speakNow("Bonjour, la lecture vocale des sous-titres en français par TalkBack est prête.")
+        resetSpokenTracking()
+        speakNow("Bonjour, la voix française HD Pinceflix est prête.", force = true)
     }
 
     fun stopSpeaking() {
+        neuralGen.incrementAndGet()
         mainHandler.post {
+            releaseActiveNeuralPlayer()
             try { tts?.stop() } catch (_: Exception) {}
         }
+    }
+
+    private fun releaseActiveNeuralPlayer() {
+        try { activeLoudness?.release() } catch (_: Exception) {}
+        activeLoudness = null
+        try {
+            activeMediaPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        } catch (_: Exception) {}
+        activeMediaPlayer = null
     }
 
     fun release() {
         stopSpeaking()
         announceView = null
+        try { neuralPool.shutdownNow() } catch (_: Exception) {}
         try {
             tts?.shutdown()
         } catch (_: Exception) {}
         tts = null
         ttsReady = false
+    }
+
+    private fun neuralCacheKey(text: String, voice: String, rate: Float): String =
+        "$voice|${String.format(Locale.US, "%.2f", rate)}|$text"
+
+    private fun fetchNeuralBytesBlocking(text: String, voice: String, rate: Float): ByteArray? {
+        val key = neuralCacheKey(text, voice, rate)
+        synchronized(neuralCacheLock) { neuralCache[key] }?.let { return it }
+        return try {
+            val encText = URLEncoder.encode(text, "UTF-8")
+            val encVoice = URLEncoder.encode(voice, "UTF-8")
+            val encRate = URLEncoder.encode(String.format(Locale.US, "%.2f", rate), "UTF-8")
+            val conn = (URL("https://pinceflix-hls-v3.onrender.com/tts?text=$encText&voice=$encVoice&rate=$encRate").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "PinceflixAndroid/3.39")
+            }
+            if (conn.responseCode != 200) return null
+            val data = conn.inputStream.use { it.readBytes() }
+            if (data.size < 128) return null
+            synchronized(neuralCacheLock) { neuralCache[key] = data }
+            data
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun prefetchUpcomingExternalNeuralTts(cues: List<SubtitleCue>, fromIdx: Int) {
+        if (neuralInFlight.size >= 4 || fromIdx >= cues.size) return
+        val voice = neuralVoiceId.ifBlank { "fr-FR-HenriNeural" }
+        val rate = neuralRate.coerceIn(0.75f, 1.50f)
+        val endIdx = minOf(cues.size - 1, fromIdx + 3)
+        for (i in fromIdx..endIdx) {
+            if (neuralInFlight.size >= 4) break
+            val txt = cues[i].text.trim()
+            if (txt.isEmpty() || !txt.any { it.isLetterOrDigit() }) continue
+            val key = neuralCacheKey(txt, voice, rate)
+            val already = synchronized(neuralCacheLock) { neuralCache.containsKey(key) }
+            if (already || !neuralInFlight.add(key)) continue
+            neuralPool.execute {
+                try {
+                    fetchNeuralBytesBlocking(txt, voice, rate)
+                } finally {
+                    neuralInFlight.remove(key)
+                }
+            }
+        }
+    }
+
+    private fun playMp3BytesOnMain(bytes: ByteArray) {
+        releaseActiveNeuralPlayer()
+        try {
+            val ds = object : MediaDataSource() {
+                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                    if (position >= bytes.size) return -1
+                    val avail = (bytes.size - position).toInt().coerceAtMost(size)
+                    System.arraycopy(bytes, position.toInt(), buffer, offset, avail)
+                    return avail
+                }
+                override fun getSize(): Long = bytes.size.toLong()
+                override fun close() {}
+            }
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(ds)
+                prepare()
+                val vol = neuralVolume.coerceIn(0.10f, 1.50f)
+                val baseVol = vol.coerceAtMost(1.0f)
+                setVolume(baseVol, baseVol)
+                if (vol > 1.01f) {
+                    try {
+                        activeLoudness = LoudnessEnhancer(audioSessionId).apply {
+                            setTargetGain(((vol - 1.0f) * 800f).toInt())
+                            enabled = true
+                        }
+                    } catch (_: Exception) {}
+                }
+                setOnCompletionListener { player ->
+                    if (activeMediaPlayer === player) releaseActiveNeuralPlayer()
+                    else try { player.release() } catch (_: Exception) {}
+                }
+                setOnErrorListener { player, _, _ ->
+                    if (activeMediaPlayer === player) releaseActiveNeuralPlayer()
+                    else try { player.release() } catch (_: Exception) {}
+                    true
+                }
+                start()
+            }
+            activeMediaPlayer = mp
+        } catch (_: Exception) {
+            releaseActiveNeuralPlayer()
+        }
+    }
+
+    private fun speakNeuralAsync(text: String, force: Boolean) {
+        val myGen = neuralGen.incrementAndGet()
+        val voice = neuralVoiceId.ifBlank { "fr-FR-HenriNeural" }
+        val rate = neuralRate.coerceIn(0.75f, 1.50f)
+        val key = neuralCacheKey(text, voice, rate)
+        val cached = synchronized(neuralCacheLock) { neuralCache[key] }
+        if (cached != null) {
+            mainHandler.post {
+                if (myGen == neuralGen.get() && (force || isReadingEnabled)) {
+                    playMp3BytesOnMain(cached)
+                }
+            }
+            return
+        }
+        neuralPool.execute {
+            val bytes = fetchNeuralBytesBlocking(text, voice, rate) ?: return@execute
+            mainHandler.post {
+                if (myGen == neuralGen.get() && (force || isReadingEnabled)) {
+                    playMp3BytesOnMain(bytes)
+                }
+            }
+        }
     }
 
     private var lastSpokenNormalized: String = ""
@@ -300,17 +493,20 @@ class TalkBackSubtitleEngine(private val context: Context) {
         val norm = text.trim().lowercase()
         if (!norm.any { it.isLetterOrDigit() }) return
         if ((key == lastSpokenKey || norm == lastSpokenNormalized) && (now - lastSpokenAtMs) < 4000L) return
-        // Protection anti-flood TalkBack (250 ms) pour pistes ASS animées rapides sur Chromecast 4K
         if (readMode == SubtitleReadMode.TALKBACK && (now - lastSpokenAtMs) < 250L) return
         lastSpokenKey = key
         lastSpokenNormalized = norm
         lastSpokenAtMs = now
-        speakNow(text)
+        speakNow(text, force = false)
     }
 
     @Suppress("DEPRECATION")
-    private fun speakNow(text: String) {
+    private fun speakNow(text: String, force: Boolean = false) {
         if (text.isBlank()) return
+        if (readMode == SubtitleReadMode.NEURAL) {
+            speakNeuralAsync(text, force)
+            return
+        }
         mainHandler.post {
             val frenchSpan = SpannableString(text).apply {
                 setSpan(LocaleSpan(Locale.FRANCE), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

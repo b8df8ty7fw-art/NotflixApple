@@ -6,10 +6,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -367,12 +369,12 @@ private fun CategoryDetailContent(
             }
 
             AndroidSettingsCat.ACCESSIBILITY -> {
-                SettingsCard("Sous-titres vocaux TalkBack FR (Équivalent VoiceOver)") {
-                    val tbActive = voiceTester.isTalkBackRunning()
+                SettingsCard("Voix Française HD intégrée & TalkBack") {
                     Text(
-                        if (tbActive) "✅ TalkBack détecté actif : lecture directe sur votre voix TalkBack française sans couper l'audio !"
-                        else "ℹ️ TalkBack inactif : Pinceflix peut utiliser la synthèse vocale Android FR automatiquement.",
-                        color = if (tbActive) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.75f), fontSize = 12.sp
+                        if (appState.subtitleReadMode == SubtitleReadMode.NEURAL) "✅ Voix Française HD intégrée active : ultra-fluide sur Chromecast 4K (fonctionne même TalkBack désactivé, 13 voix HD, volume & vitesse réglables)."
+                        else if (voiceTester.isTalkBackRunning()) "✅ TalkBack détecté actif : lecture directe sur votre voix TalkBack française."
+                        else "ℹ️ TalkBack inactif : activez la Voix Française HD intégrée (recommandé) ou TalkBack.",
+                        color = Color(0xFF4ADE80), fontSize = 12.sp
                     )
                     PinceflixFocusSwitchRow(
                         title = "Lire automatiquement les sous-titres FR en VOSTFR",
@@ -382,7 +384,11 @@ private fun CategoryDetailContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SubtitleReadMode.entries.forEach { m ->
                             PinceflixFocusPill(
-                                text = if (m == SubtitleReadMode.TALKBACK) "TalkBack (recommandé)" else "Synthèse FR",
+                                text = when (m) {
+                                    SubtitleReadMode.NEURAL -> "Voix HD intégrée (recommandé)"
+                                    SubtitleReadMode.TALKBACK -> "TalkBack"
+                                    SubtitleReadMode.TTS_FR -> "Synthèse FR"
+                                },
                                 selected = appState.subtitleReadMode == m,
                                 onClick = { appState.subtitleReadMode = m; appState.saveSettings() },
                                 fontSize = 13.sp,
@@ -391,17 +397,86 @@ private fun CategoryDetailContent(
                             )
                         }
                     }
-                    Text("Vitesse vocale : %.2fx".format(appState.subtitleSpeechRate), color = Color.White, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0.85f to "Lente", 1.05f to "Normale", 1.25f to "Rapide", 1.45f to "Très rapide").forEach { (r, lbl) ->
-                            PinceflixFocusPill(
-                                text = lbl,
-                                selected = kotlin.math.abs(appState.subtitleSpeechRate - r) < 0.05f,
-                                onClick = { appState.subtitleSpeechRate = r; appState.saveSettings() },
-                                fontSize = 13.sp,
-                                horizontalPadding = 14.dp,
-                                verticalPadding = 8.dp
-                            )
+                    if (appState.subtitleReadMode == SubtitleReadMode.NEURAL) {
+                        val curOpt = NEURAL_FRENCH_VOICES.firstOrNull { it.id == appState.neuralTtsVoice } ?: NEURAL_FRENCH_VOICES.first()
+                        Text("Voix française HD : ${curOpt.label}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            NEURAL_FRENCH_VOICES.forEach { opt ->
+                                val shortName = opt.label.substringBefore("—").trim()
+                                PinceflixFocusPill(
+                                    text = shortName,
+                                    selected = appState.neuralTtsVoice == opt.id,
+                                    onClick = {
+                                        appState.neuralTtsVoice = opt.id
+                                        appState.saveSettings()
+                                        voiceTester.readMode = SubtitleReadMode.NEURAL
+                                        voiceTester.neuralVoiceId = opt.id
+                                        voiceTester.neuralVolume = appState.neuralTtsVolume
+                                        voiceTester.neuralRate = appState.neuralTtsRate
+                                        voiceTester.clearNeuralCache()
+                                        voiceTester.testFrenchVoice()
+                                    },
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 8.dp
+                                )
+                            }
+                        }
+                        Text("Volume voix / animé : ${(appState.neuralTtsVolume * 100).toInt()} %", color = Color.White, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.30f, 0.50f, 0.65f, 0.85f, 1.00f, 1.25f, 1.50f).forEach { v ->
+                                PinceflixFocusPill(
+                                    text = "${(v * 100).toInt()} %",
+                                    selected = kotlin.math.abs(appState.neuralTtsVolume - v) < 0.04f,
+                                    onClick = {
+                                        appState.neuralTtsVolume = v
+                                        appState.saveSettings()
+                                        voiceTester.applyNeuralVolume(v)
+                                    },
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 8.dp
+                                )
+                            }
+                        }
+                        Text("Vitesse voix HD : %.2fx".format(appState.neuralTtsRate), color = Color.White, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.75f, 0.85f, 1.00f, 1.15f, 1.30f, 1.50f).forEach { r ->
+                                PinceflixFocusPill(
+                                    text = "%.2fx".format(r),
+                                    selected = kotlin.math.abs(appState.neuralTtsRate - r) < 0.03f,
+                                    onClick = {
+                                        appState.neuralTtsRate = r
+                                        appState.saveSettings()
+                                        voiceTester.readMode = SubtitleReadMode.NEURAL
+                                        voiceTester.neuralVoiceId = appState.neuralTtsVoice
+                                        voiceTester.neuralVolume = appState.neuralTtsVolume
+                                        voiceTester.neuralRate = r
+                                        voiceTester.clearNeuralCache()
+                                        voiceTester.testFrenchVoice()
+                                    },
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 8.dp
+                                )
+                            }
+                        }
+                    } else {
+                        Text("Vitesse vocale : %.2fx".format(appState.subtitleSpeechRate), color = Color.White, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.85f to "Lente", 1.05f to "Normale", 1.25f to "Rapide", 1.45f to "Très rapide").forEach { (r, lbl) ->
+                                PinceflixFocusPill(
+                                    text = lbl,
+                                    selected = kotlin.math.abs(appState.subtitleSpeechRate - r) < 0.05f,
+                                    onClick = { appState.subtitleSpeechRate = r; appState.saveSettings() },
+                                    fontSize = 13.sp,
+                                    horizontalPadding = 14.dp,
+                                    verticalPadding = 8.dp
+                                )
+                            }
                         }
                     }
                     Text("Taille des sous-titres à l'écran", color = Color.White, fontSize = 13.sp)
@@ -418,12 +493,15 @@ private fun CategoryDetailContent(
                         }
                     }
                     PinceflixFocusButton(
-                        text = "Tester la lecture vocale française",
+                        text = "Tester la voix française maintenant",
                         primary = true,
                         accentColor = Color(0xFF9333EA),
                         onClick = {
                             voiceTester.readMode = appState.subtitleReadMode
                             voiceTester.speechRate = appState.subtitleSpeechRate
+                            voiceTester.neuralVoiceId = appState.neuralTtsVoice
+                            voiceTester.neuralVolume = appState.neuralTtsVolume
+                            voiceTester.neuralRate = appState.neuralTtsRate
                             voiceTester.testFrenchVoice()
                         }
                     )

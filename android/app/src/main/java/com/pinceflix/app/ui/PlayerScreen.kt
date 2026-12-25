@@ -76,14 +76,6 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val subEngine = remember {
-        TalkBackSubtitleEngine(context).apply {
-            isReadingEnabled = appState.autoReadSubtitles && appState.playbackLanguageMode == PlaybackLanguageMode.VOSTFR
-            readMode = appState.subtitleReadMode
-            speechRate = appState.subtitleSpeechRate
-        }
-    }
-
     var activeStreams by remember { mutableStateOf(request.streams) }
     var currentIdx by remember { mutableIntStateOf(request.startIndex) }
     var activeSubtitles by remember { mutableStateOf(request.subtitles) }
@@ -98,6 +90,58 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             if (activeAdMode) PlaybackLanguageMode.VF
             else appState.preferredLanguageMode(request.preview, request.canonicalContentId)
         )
+    }
+
+    val subEngine = remember {
+        TalkBackSubtitleEngine(context).apply {
+            isReadingEnabled = appState.autoReadSubtitles && (activeLangMode == PlaybackLanguageMode.VOSTFR) && !activeAdMode
+            readMode = appState.subtitleReadMode
+            speechRate = appState.subtitleSpeechRate
+            neuralVoiceId = appState.neuralTtsVoice
+            neuralVolume = appState.neuralTtsVolume
+            neuralRate = appState.neuralTtsRate
+        }
+    }
+
+    fun scoreAdCandidate(st: StremioStream): Int {
+        val txt = "${st.name ?: ""} ${st.title ?: ""} ${st.description ?: ""}".lowercase()
+        var s = 0
+        if (Regex("(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description)\\b|\\[\\s*ad\\s*\\])").containsMatchIn(txt)) s += 200
+        if (Regex("\\b(nf|netflix|dsnp|disney|amzn|web-dl|webdl)\\b").containsMatchIn(txt)) s += 70
+        if (Regex("\\b(multi|vff|truefrench|french|vf)\\b").containsMatchIn(txt)) s += 45
+        if (Regex("\\b(1080p|720p)\\b").containsMatchIn(txt)) s += 20
+        if (txt.contains("vostfr") && !txt.contains("multi")) s -= 40
+        return s
+    }
+
+    // Pré-scan silencieux Audiodescription en arrière-plan dès l'ouverture du lecteur Android/Chromecast
+    LaunchedEffect(activeStreams) {
+        if (activeStreams.size >= 2 && !activeAdMode) {
+            val prewarmUrls = activeStreams.mapNotNull { st ->
+                val u = st.url?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                val sc = scoreAdCandidate(st)
+                if (sc >= 40) u to sc else null
+            }.sortedByDescending { it.second }.take(10).map { it.first }
+            if (prewarmUrls.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    try {
+                        val conn = (URL("https://pinceflix-hls-v3.onrender.com/hls/prewarm-ad").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 5000
+                            readTimeout = 8000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json")
+                        }
+                        val body = JSONObject().apply {
+                            put("urls", JSONArray(prewarmUrls))
+                            put("lang", "fr")
+                        }.toString()
+                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                        conn.inputStream.use { it.readBytes() }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
     }
 
     var isVoiceReadingOn by remember { mutableStateOf(appState.autoReadSubtitles) }
@@ -498,17 +542,6 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 }
             )
         }
-    }
-
-    fun scoreAdCandidate(st: StremioStream): Int {
-        val txt = "${st.name ?: ""} ${st.title ?: ""} ${st.description ?: ""}".lowercase()
-        var s = 0
-        if (Regex("(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description)\\b|\\[\\s*ad\\s*\\])").containsMatchIn(txt)) s += 200
-        if (Regex("\\b(nf|netflix|dsnp|disney|amzn|web-dl|webdl)\\b").containsMatchIn(txt)) s += 70
-        if (Regex("\\b(multi|vff|truefrench|french|vf)\\b").containsMatchIn(txt)) s += 45
-        if (Regex("\\b(1080p|720p)\\b").containsMatchIn(txt)) s += 20
-        if (txt.contains("vostfr") && !txt.contains("multi")) s -= 40
-        return s
     }
 
     fun toggleAudioDescriptionMode() {
@@ -1354,7 +1387,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                     lastInteractionMs = System.currentTimeMillis()
                                     isVoiceReadingOn = !isVoiceReadingOn
                                     subEngine.isReadingEnabled = isVoiceReadingOn
-                                    if (!isVoiceReadingOn) subEngine.stopSpeaking()
+                                    if (isVoiceReadingOn) subEngine.resetSpokenTracking() else subEngine.stopSpeaking()
                                     appState.autoReadSubtitles = isVoiceReadingOn
                                     appState.saveSettings()
                                     showToast(if (isVoiceReadingOn) "Lecture vocale activée (mémorisée sur ce profil)" else "Lecture vocale coupée (ST écrits conservés)")
@@ -1604,13 +1637,73 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             onClick = {
                                 isVoiceReadingOn = !isVoiceReadingOn
                                 subEngine.isReadingEnabled = isVoiceReadingOn && activeLangMode == PlaybackLanguageMode.VOSTFR
-                                if (!isVoiceReadingOn) subEngine.stopSpeaking()
+                                if (isVoiceReadingOn) subEngine.resetSpokenTracking() else subEngine.stopSpeaking()
                                 appState.autoReadSubtitles = isVoiceReadingOn
                                 appState.saveSettings()
                                 showToast(if (isVoiceReadingOn) "Lecture vocale activée sur ce profil" else "Lecture vocale coupée sur ce profil")
                             },
                             fontSize = 14.sp
                         )
+                    }
+
+                    if (appState.subtitleReadMode == SubtitleReadMode.NEURAL) {
+                        val curVoice = NEURAL_FRENCH_VOICES.firstOrNull { it.id == appState.neuralTtsVoice } ?: NEURAL_FRENCH_VOICES.first()
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        ) {
+                            PinceflixFocusPill(
+                                text = "Voix : ${curVoice.label.substringBefore("—").trim()} ›",
+                                selected = true,
+                                accentColor = Color(0xFF9333EA),
+                                fontSize = 12.sp,
+                                horizontalPadding = 12.dp,
+                                verticalPadding = 7.dp,
+                                onClick = {
+                                    val idx = NEURAL_FRENCH_VOICES.indexOfFirst { it.id == appState.neuralTtsVoice }.coerceAtLeast(0)
+                                    val nextOpt = NEURAL_FRENCH_VOICES[(idx + 1) % NEURAL_FRENCH_VOICES.size]
+                                    appState.neuralTtsVoice = nextOpt.id
+                                    appState.saveSettings()
+                                    subEngine.neuralVoiceId = nextOpt.id
+                                    subEngine.clearNeuralCache()
+                                    showToast("Voix HD : ${nextOpt.label.substringBefore("—").trim()}")
+                                }
+                            )
+                            Text("Vol :", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                            listOf(0.30f, 0.50f, 0.65f, 0.85f, 1.00f, 1.25f).forEach { v ->
+                                PinceflixFocusPill(
+                                    text = "${(v * 100).toInt()}%",
+                                    selected = kotlin.math.abs(appState.neuralTtsVolume - v) < 0.04f,
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 10.dp,
+                                    verticalPadding = 7.dp,
+                                    onClick = {
+                                        appState.neuralTtsVolume = v
+                                        appState.saveSettings()
+                                        subEngine.applyNeuralVolume(v)
+                                        showToast("Volume voix : ${(v * 100).toInt()} %")
+                                    }
+                                )
+                            }
+                            Text("Vit :", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                            listOf(0.85f, 1.00f, 1.15f, 1.30f, 1.50f).forEach { r ->
+                                PinceflixFocusPill(
+                                    text = "%.2fx".format(r),
+                                    selected = kotlin.math.abs(appState.neuralTtsRate - r) < 0.03f,
+                                    fontSize = 12.sp,
+                                    horizontalPadding = 10.dp,
+                                    verticalPadding = 7.dp,
+                                    onClick = {
+                                        appState.neuralTtsRate = r
+                                        appState.saveSettings()
+                                        subEngine.neuralRate = r
+                                        subEngine.clearNeuralCache()
+                                        showToast("Vitesse voix : %.2fx".format(r))
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     Row(

@@ -49,6 +49,9 @@ HLS_ROOT.mkdir(parents=True, exist_ok=True)
 SESSIONS_LOCK = threading.Lock()
 SESSIONS: dict[str, dict] = {}
 PROBE_CACHE: dict[str, tuple[float, dict]] = {}
+AD_SCAN_CACHE: dict[str, tuple[float, dict]] = {}
+AD_PREWARM_IN_FLIGHT: set[str] = set()
+AD_PREWARM_LOCK = threading.Lock()
 REDIRECT_CACHE: dict[str, tuple[float, str]] = {}
 PREWARM_IN_FLIGHT: set[str] = set()
 PREWARM_LOCK = threading.Lock()
@@ -503,13 +506,67 @@ def probe_media(direct_url: str) -> dict:
     return info
 
 
+def _probe_ad_fast(direct_url: str) -> list[dict]:
+    """Sonde ultra-légère des pistes audio uniquement (64 Ko probesize, 4.5s max) pour accélérer 4x la recherche Audiodescription."""
+    pc = PROBE_CACHE.get(direct_url)
+    if pc and (time.time() - pc[0] < 600):
+        return pc[1].get("audio_tracks") or []
+    if FFPROBE_EXE:
+        cmd = [
+            FFPROBE_EXE,
+            "-v", "quiet",
+            "-print_format", "json",
+            "-select_streams", "a",
+            "-show_entries", "stream=index,codec_name,channels:stream_disposition=visual_impaired,descriptions:stream_tags=language,title,LANGUAGE,TITLE",
+            "-probesize", "65536",
+            "-analyzeduration", "250000",
+            "-user_agent", "Mozilla/5.0",
+            direct_url,
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
+            if res.returncode == 0 and res.stdout.strip():
+                data = json.loads(res.stdout)
+                a_streams = data.get("streams") or []
+                tracks = []
+                for i, s in enumerate(a_streams):
+                    tags = s.get("tags") or {}
+                    disp = s.get("disposition") or {}
+                    lang = (tags.get("language") or tags.get("LANGUAGE") or "").lower()
+                    title = (tags.get("title") or tags.get("TITLE") or "").strip()
+                    is_fr = is_french_meta(lang, title)
+                    is_ad = is_audio_desc_meta(disp, title)
+                    tracks.append({
+                        "index": i,
+                        "lang": lang or "und",
+                        "title": title,
+                        "label": format_audio_label(lang, title, i, is_ad=is_ad),
+                        "codec": (s.get("codec_name") or "").lower(),
+                        "channels": int(s.get("channels") or 0),
+                        "isFrench": is_fr,
+                        "isAudioDesc": is_ad,
+                    })
+                if tracks:
+                    return tracks
+        except Exception:
+            pass
+    info = probe_media(direct_url)
+    return info.get("audio_tracks") or []
+
+
 def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
-    """Sonde en parallèle les sources candidates pour trouver automatiquement la 1re piste Audiodescription FR (AD)."""
+    """Sonde en parallèle (10 workers, 64 Ko/flux) les sources candidates pour trouver quasi-instantanément la 1re piste Audiodescription FR (AD)."""
     clean_urls = [u for u in (urls or []) if isinstance(u, str) and u.startswith(("http://", "https://"))][:14]
     if not clean_urls:
         return {"ok": True, "found": False, "probedCount": 0}
 
     want_fr = (lang or "fr").lower().startswith("fr")
+    scan_key = hashlib.sha1(("|".join(clean_urls) + f"|{lang}").encode("utf-8")).hexdigest()[:16]
+    cached_scan = AD_SCAN_CACHE.get(scan_key)
+    if cached_scan and (time.time() - cached_scan[0] < 1800):
+        out = dict(cached_scan[1])
+        out["cached"] = True
+        return out
 
     def _match_ad(tracks: list[dict]) -> dict | None:
         for tr in tracks or []:
@@ -528,7 +585,7 @@ def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
         if pc and (time.time() - pc[0] < 600):
             hit = _match_ad(pc[1].get("audio_tracks") or [])
             if hit:
-                return {
+                res_obj = {
                     "ok": True,
                     "found": True,
                     "streamIndex": idx,
@@ -538,8 +595,10 @@ def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
                     "probedCount": idx + 1,
                     "cached": True,
                 }
+                AD_SCAN_CACHE[scan_key] = (time.time(), res_obj)
+                return res_obj
 
-    # 2) Sondage parallèle ultra-rapide (5 workers max, arrêt anticipé dès le 1er flux AD FR trouvé)
+    # 2) Sondage parallèle ultra-rapide (10 workers, 64 Ko probesize, arrêt anticipé dès le 1er flux AD FR trouvé)
     found_result = None
     probed_count = 0
     stop_evt = threading.Event()
@@ -551,8 +610,8 @@ def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
             direct = resolve_direct_url(u)
             if stop_evt.is_set():
                 return None
-            info = probe_media(direct)
-            hit = _match_ad(info.get("audio_tracks") or [])
+            tracks = _probe_ad_fast(direct)
+            hit = _match_ad(tracks)
             if hit:
                 stop_evt.set()
                 return {
@@ -561,16 +620,16 @@ def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
                     "streamIndex": idx,
                     "audioIndex": hit["index"],
                     "audioLabel": hit["label"],
-                    "audioTracks": info.get("audio_tracks") or [],
+                    "audioTracks": tracks,
                 }
         except Exception as e:
             log(f"[AD-Scan] Flux #{idx} ignoré : {e}")
         return None
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
         futs = {ex.submit(_probe_one, idx, u): idx for idx, u in enumerate(clean_urls)}
         try:
-            for fut in concurrent.futures.as_completed(futs, timeout=18.0):
+            for fut in concurrent.futures.as_completed(futs, timeout=12.0):
                 probed_count += 1
                 try:
                     res = fut.result()
@@ -585,11 +644,107 @@ def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
 
     if found_result:
         found_result["probedCount"] = probed_count
+        AD_SCAN_CACHE[scan_key] = (time.time(), found_result)
         log(f"[AD-Scan] Trouvé flux #{found_result['streamIndex']} piste #{found_result['audioIndex']} ({found_result['audioLabel']}) après {probed_count} sondes")
         return found_result
 
+    not_found = {"ok": True, "found": False, "probedCount": probed_count}
+    if probed_count >= len(clean_urls):
+        AD_SCAN_CACHE[scan_key] = (time.time(), not_found)
     log(f"[AD-Scan] Aucune audiodescription FR trouvée parmi {len(clean_urls)} sources ({probed_count} sondées)")
-    return {"ok": True, "found": False, "probedCount": probed_count}
+    return not_found
+
+
+def prewarm_ad_scan_async(urls: list[str], lang: str = "fr"):
+    clean_urls = [u for u in (urls or []) if isinstance(u, str) and u.startswith(("http://", "https://"))][:10]
+    if not clean_urls:
+        return
+    scan_key = hashlib.sha1(("|".join(clean_urls) + f"|{lang}").encode("utf-8")).hexdigest()[:16]
+    if scan_key in AD_SCAN_CACHE and (time.time() - AD_SCAN_CACHE[scan_key][0] < 1800):
+        return
+    with AD_PREWARM_LOCK:
+        if scan_key in AD_PREWARM_IN_FLIGHT:
+            return
+        AD_PREWARM_IN_FLIGHT.add(scan_key)
+
+    def _bg():
+        try:
+            find_audio_desc_stream(clean_urls, lang=lang)
+        finally:
+            with AD_PREWARM_LOCK:
+                AD_PREWARM_IN_FLIGHT.discard(scan_key)
+
+    threading.Thread(target=_bg, daemon=True).start()
+
+
+def pick_audio_index_for_mode(tracks: list[dict], default_idx: int, lang_mode: str = "", orig_lang: str = "", is_anim: bool = False) -> int:
+    """Sélectionne directement la bonne piste audio dès le 1er /hls/start (AD, VF non-AD ou vraie VO japonaise/coréenne/etc.)."""
+    if not tracks or not lang_mode:
+        return default_idx
+    lm = lang_mode.strip().lower()
+    clean = [t for t in tracks if "comment" not in (t.get("title") or "").lower() and "director" not in (t.get("title") or "").lower()]
+    pool = clean or tracks
+
+    if lm == "ad":
+        for t in pool:
+            if t.get("isFrench") and t.get("isAudioDesc"):
+                return t["index"]
+        return default_idx
+
+    if lm == "vf":
+        fr_non_ad = [t for t in pool if t.get("isFrench") and not t.get("isAudioDesc")]
+        for t in fr_non_ad:
+            lbl = (t.get("label") or "").lower()
+            if "vff" in lbl or "truefrench" in lbl:
+                return t["index"]
+        for t in fr_non_ad:
+            if "vfq" not in (t.get("label") or "").lower():
+                return t["index"]
+        if fr_non_ad:
+            return fr_non_ad[0]["index"]
+        return default_idx
+
+    if lm == "vostfr":
+        non_ad = [t for t in pool if not t.get("isAudioDesc")]
+        vo_pool = non_ad or pool
+        ol = (orig_lang or "").strip().lower()
+        if ol in ("fr", "fre", "fra"):
+            return pick_audio_index_for_mode(tracks, default_idx, "vf", "", False)
+
+        def _matches_iso(iso: str, tr: dict) -> bool:
+            l = (tr.get("lang") or "").lower()
+            lbl = (tr.get("label") or "").lower()
+            if iso in ("ja", "jp", "jpn"):
+                return l in ("ja", "jpn", "jap") or "japon" in lbl or "japan" in lbl
+            if iso in ("ko", "kor"):
+                return l in ("ko", "kor") or "coréen" in lbl or "korean" in lbl
+            if iso in ("zh", "zho", "chi"):
+                return l in ("zh", "zho", "chi") or "chinois" in lbl or "chinese" in lbl
+            if iso in ("en", "eng"):
+                return l in ("en", "eng") or "anglais" in lbl or "english" in lbl
+            if iso in ("es", "spa"):
+                return l in ("es", "spa") or "espagnol" in lbl or "spanish" in lbl
+            if iso in ("de", "deu", "ger"):
+                return l in ("de", "deu", "ger") or "allemand" in lbl or "german" in lbl
+            if iso in ("it", "ita"):
+                return l in ("it", "ita") or "italien" in lbl or "italian" in lbl
+            return l.startswith(iso) or iso in lbl
+
+        if ol:
+            for t in vo_pool:
+                if _matches_iso(ol, t):
+                    return t["index"]
+        asian = [t for t in vo_pool if _matches_iso("ja", t) or _matches_iso("ko", t) or _matches_iso("zh", t)]
+        if asian and (is_anim or not ol):
+            return asian[0]["index"]
+        if ol != "en":
+            non_fr_en = [t for t in vo_pool if not t.get("isFrench") and not _matches_iso("en", t)]
+            if non_fr_en:
+                return non_fr_en[0]["index"]
+        non_fr = [t for t in vo_pool if not t.get("isFrench")]
+        if non_fr:
+            return non_fr[0]["index"]
+    return default_idx
 
 
 def prewarm_url_async(url: str):
@@ -783,12 +938,12 @@ def build_master_playlist(sess: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0, single_audio: bool = False) -> dict:
+def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float = 0.0, single_audio: bool = False, lang_mode: str = "", orig_lang: str = "", is_anim: bool = False) -> dict:
     direct_url = resolve_direct_url(url)
     info = probe_media(direct_url)
     tracks = info["audio_tracks"]
     sub_tracks = info["subtitle_tracks"]
-    chosen_audio = info["default_audio_idx"]
+    chosen_audio = pick_audio_index_for_mode(tracks, info["default_audio_idx"], lang_mode=lang_mode, orig_lang=orig_lang, is_anim=is_anim)
     if audio_idx is not None and 0 <= audio_idx < max(len(tracks), 1):
         chosen_audio = audio_idx
     start_sec = max(0.0, float(start_sec or 0.0))
@@ -1226,7 +1381,7 @@ class HLSHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        if path == "/hls/find-ad":
+        if path in ("/hls/find-ad", "/hls/prewarm-ad"):
             try:
                 clen = min(int(self.headers.get("Content-Length") or 0), 256 * 1024)
                 raw = self.rfile.read(clen) if clen > 0 else b"{}"
@@ -1236,6 +1391,10 @@ class HLSHandler(BaseHTTPRequestHandler):
                 return
             urls = payload.get("urls") or []
             lang = str(payload.get("lang") or "fr")
+            if path == "/hls/prewarm-ad":
+                prewarm_ad_scan_async(urls, lang=lang)
+                self.send_json({"ok": True, "queued": True})
+                return
             try:
                 res = find_audio_desc_stream(urls, lang=lang)
                 self.send_json(res)
@@ -1252,7 +1411,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "4.1.0",
+                "version": "4.2.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
@@ -1264,6 +1423,8 @@ class HLSHandler(BaseHTTPRequestHandler):
                 "prewarm": True,
                 "neuralTts": True,
                 "audioDescFinder": True,
+                "fastAdPrewarm": True,
+                "directLangStart": True,
             })
             return
 
@@ -1348,13 +1509,24 @@ class HLSHandler(BaseHTTPRequestHandler):
             audio_raw = (qs.get("audio") or [""])[0]
             audio_idx = int(audio_raw) if audio_raw.isdigit() else None
             single_audio = (qs.get("single") or ["0"])[0] == "1"
+            lang_mode = (qs.get("lang") or [""])[0]
+            orig_lang = (qs.get("orig") or [""])[0]
+            is_anim = (qs.get("anim") or ["0"])[0] == "1"
             t_raw = (qs.get("t") or ["0"])[0]
             try:
                 start_sec = max(0.0, float(t_raw))
             except Exception:
                 start_sec = 0.0
             try:
-                sess = start_hls_session(target_url, audio_idx=audio_idx, start_sec=start_sec, single_audio=single_audio)
+                sess = start_hls_session(
+                    target_url,
+                    audio_idx=audio_idx,
+                    start_sec=start_sec,
+                    single_audio=single_audio,
+                    lang_mode=lang_mode,
+                    orig_lang=orig_lang,
+                    is_anim=is_anim,
+                )
                 mux_tracks = sess.get("mux_audio_tracks") or []
                 self.send_json({
                     "ok": True,

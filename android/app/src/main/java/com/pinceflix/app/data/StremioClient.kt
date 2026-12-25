@@ -297,10 +297,18 @@ object StremioClient {
         return if (canonId != prev.id) prev.copy(id = canonId) else prev
     }
 
+    private val streamsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<StremioStream>>>()
+    private val subsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<StremioSubtitle>>>()
+
     suspend fun fetchStreams(base: String, type: String, id: String): List<StremioStream> {
+        val cacheKey = "$base|$type|$id"
+        val now = System.currentTimeMillis()
+        streamsCache[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < 300_000L && cached.isNotEmpty()) return cached
+        }
         val encId = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
         val txt = getString("$base/stream/$type/$encId.json") ?: return emptyList()
-        return try {
+        val parsed = try {
             val arr = JSONObject(txt).optJSONArray("streams") ?: return emptyList()
             val out = mutableListOf<StremioStream>()
             for (i in 0 until arr.length()) {
@@ -319,9 +327,16 @@ object StremioClient {
         } catch (_: Exception) {
             emptyList()
         }
+        if (parsed.isNotEmpty()) streamsCache[cacheKey] = now to parsed
+        return parsed
     }
 
     suspend fun fetchSubtitles(base: String, type: String, id: String): List<StremioSubtitle> = coroutineScope {
+        val cacheKey = "$base|$type|$id"
+        val now = System.currentTimeMillis()
+        subsCache[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < 300_000L) return@coroutineScope cached
+        }
         val encId = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
         val urls = listOf(
             "$base/subtitles/$type/$encId.json",
@@ -335,7 +350,9 @@ object StremioClient {
                 if (seen.add(sub.url)) all.add(sub)
             }
         }
-        all.sortedByDescending { it.isFrench }
+        val sorted = all.sortedByDescending { it.isFrench }
+        subsCache[cacheKey] = now to sorted
+        sorted
     }
 
     suspend fun fetchHeroReleases(apiKey: String?): List<HeroSlide> = coroutineScope {

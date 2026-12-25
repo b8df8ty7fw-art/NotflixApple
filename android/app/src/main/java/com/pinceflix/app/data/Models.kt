@@ -12,13 +12,32 @@ enum class PlaybackLanguageMode(val id: String, val shortLabel: String, val labe
 }
 
 enum class SubtitleReadMode(val id: String, val label: String) {
-    TALKBACK("talkback", "TalkBack Android (votre voix, ne coupe pas l'audio — recommandé)"),
-    TTS_FR("tts_fr", "Synthèse vocale Android FR (fonctionne même sans TalkBack)");
+    NEURAL("neural", "Voix Française HD intégrée (13 voix, fluide Chromecast 4K, marche sans TalkBack — recommandé)"),
+    TALKBACK("talkback", "TalkBack Android uniquement"),
+    TTS_FR("tts_fr", "Synthèse vocale Android FR (secours)");
 
     companion object {
-        fun fromId(id: String?): SubtitleReadMode = entries.firstOrNull { it.id == id } ?: TALKBACK
+        fun fromId(id: String?): SubtitleReadMode = entries.firstOrNull { it.id == id } ?: NEURAL
     }
 }
+
+data class NeuralVoiceOption(val id: String, val label: String)
+
+val NEURAL_FRENCH_VOICES = listOf(
+    NeuralVoiceOption("fr-FR-HenriNeural", "Henri — France (Masculin naturel)"),
+    NeuralVoiceOption("fr-FR-DeniseNeural", "Denise — France (Féminin naturel)"),
+    NeuralVoiceOption("fr-FR-RemyMultilingualNeural", "Rémy — France (Masculin dynamique)"),
+    NeuralVoiceOption("fr-FR-VivienneMultilingualNeural", "Vivienne — France (Féminin chaleureux)"),
+    NeuralVoiceOption("fr-FR-EloiseNeural", "Éloïse — France (Féminin doux)"),
+    NeuralVoiceOption("fr-FR-YvesNeural", "Yves — France (Masculin posé)"),
+    NeuralVoiceOption("fr-FR-YvetteNeural", "Yvette — France (Féminin clair)"),
+    NeuralVoiceOption("fr-BE-GerardNeural", "Gérard — Belgique (Masculin)"),
+    NeuralVoiceOption("fr-BE-CharlineNeural", "Charline — Belgique (Féminin)"),
+    NeuralVoiceOption("fr-CH-FabriceNeural", "Fabrice — Suisse (Masculin)"),
+    NeuralVoiceOption("fr-CH-ArianeNeural", "Ariane — Suisse (Féminin)"),
+    NeuralVoiceOption("fr-CA-AntoineNeural", "Antoine — Québec (Masculin)"),
+    NeuralVoiceOption("fr-CA-SylvieNeural", "Sylvie — Québec (Féminin)")
+)
 
 enum class HeadphoneAudioMode(val id: String, val label: String) {
     AUTO("auto", "Auto (Casque / Bluetooth détecté — recommandé)"),
