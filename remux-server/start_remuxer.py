@@ -548,6 +548,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         "-probesize", "1500000",
         "-analyzeduration", "1000000",
         "-fflags", "+discardcorrupt",
+        "-copyts",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
         "-reconnect_delay_max", "5",
@@ -592,7 +593,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         else:
             cmd += ["-map", "0:a:0?"]
 
-    cmd += ["-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "1024", "-muxdelay", "0", "-muxpreload", "0"]
+    cmd += ["-max_muxing_queue_size", "1024", "-muxdelay", "0", "-muxpreload", "0"]
 
     need_init_mp4 = False
     playlist_name = "master.m3u8" if use_multi else "index.m3u8"
@@ -702,6 +703,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         "mux_audio_tracks": mux_tracks,
         "subtitle_tracks": extracted_subs,
         "start_sec": start_sec,
+        "subs_absolute": True,
         "duration": info["duration"],
         "last_access": time.time(),
     }
@@ -758,6 +760,19 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
             return start_hls_session(url, audio_idx=audio_idx, start_sec=0.0, single_audio=single_audio)
         log(f"[HLS] Échec démarrage session {sid}: {err_tail}")
         raise RuntimeError(f"HLS non démarré ({mode}): {err_tail.strip() or 'flux inaccessible'}")
+
+    # Mesure le timestamp exact de la 1re keyframe de seg_00000.ts (2ms via PyAV) pour caler les sous-titres à 0.000s !
+    try:
+        seg0 = sdir / ("seg_vid_00000.m4s" if use_multi else ("seg_00000.m4s" if need_init_mp4 else "seg_00000.ts"))
+        if seg0.is_file() and seg0.suffix == ".ts":
+            with av.open(str(seg0)) as c0:
+                v0 = next((st for st in c0.streams if st.type == "video" and st.start_time is not None), None)
+                if v0 is not None:
+                    exact_t0 = float(v0.start_time * v0.time_base)
+                    if 0.0 <= exact_t0 < max(info["duration"] + 30.0, 86400.0):
+                        sess["start_sec"] = round(exact_t0, 3)
+    except Exception:
+        pass
 
     with SESSIONS_LOCK:
         SESSIONS[sid] = sess
@@ -843,6 +858,19 @@ def start_sub_extract_session(url: str) -> dict:
         if proc.poll() is not None:
             break
         time.sleep(0.15)
+
+    # Mesure le timestamp exact de la 1re keyframe de seg_00000.ts (2ms via PyAV) pour caler les sous-titres à 0.000s !
+    try:
+        seg0 = sdir / ("seg_vid_00000.m4s" if use_multi else ("seg_00000.m4s" if need_init_mp4 else "seg_00000.ts"))
+        if seg0.is_file() and seg0.suffix == ".ts":
+            with av.open(str(seg0)) as c0:
+                v0 = next((st for st in c0.streams if st.type == "video" and st.start_time is not None), None)
+                if v0 is not None:
+                    exact_t0 = float(v0.start_time * v0.time_base)
+                    if 0.0 <= exact_t0 < max(info["duration"] + 30.0, 86400.0):
+                        sess["start_sec"] = round(exact_t0, 3)
+    except Exception:
+        pass
 
     with SESSIONS_LOCK:
         SESSIONS[sid] = sess
@@ -930,7 +958,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.7.0",
+                "version": "3.8.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
@@ -1019,6 +1047,7 @@ class HLSHandler(BaseHTTPRequestHandler):
                     "audioTracks": sess["audio_tracks"],
                     "subtitleTracks": sess["subtitle_tracks"],
                     "startOffset": sess["start_sec"],
+                    "subsAbsolute": bool(sess.get("subs_absolute")),
                     "duration": sess["duration"],
                 })
             except Exception as e:

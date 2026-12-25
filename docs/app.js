@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.34.2";
+  const APP_VERSION = "3.35.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -166,6 +166,7 @@
     activeMediaTitle: "",
     activeAudioTracks: [],
     embeddedSubs: [],
+    embeddedSubsAbsolute: false,
     selectedSubIsEmbedded: false,
     selectedSubLabel: "",
     userSubPref: "auto",
@@ -2044,10 +2045,11 @@
 
   function startSubtitleTicker() {
     if (subTickerTimer) return;
+    // Horloge 80ms haute précision (0 mutation DOM si réplique inchangée) -> réactivité instantanée identique Apple TV
     subTickerTimer = setInterval(() => {
       if (playerOverlay.classList.contains("hidden") || videoEl.paused) return;
       evaluateSubtitlesNow(true);
-    }, 120);
+    }, 80);
   }
 
   function stopSubtitleTicker() {
@@ -2095,17 +2097,11 @@
   function scheduleHudHide() {
     clearTimeout(hudHideTimer);
     const delayMs = (voiceOverDetected || state.voiceStActive) ? 5000 : 3000;
-    const tryHide = () => {
-      if (videoEl.paused || !avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) return;
-      // Ne JAMAIS masquer le HUD ni déplacer le focus pendant que VoiceOver est au milieu d'une phrase !
-      const remainingVo = estimatedVoEndAt - Date.now();
-      if (state.voiceStActive && remainingVo > 120) {
-        hudHideTimer = setTimeout(tryHide, Math.min(2500, remainingVo + 160));
-        return;
+    hudHideTimer = setTimeout(() => {
+      if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
+        hideHud(true);
       }
-      hideHud(true);
-    };
-    hudHideTimer = setTimeout(tryHide, delayMs);
+    }, delayMs);
   }
 
   function clearEmbeddedSubTimers() {
@@ -2216,7 +2212,9 @@
     }
     if ((!inNativeAppleFullscreen && !forceAttach) || !state.cues.length) return;
 
-    const shift = state.selectedSubIsEmbedded ? -(state.subOffset || 0) : ((state.hlsStartOffset || 0) - (state.subOffset || 0));
+    const shift = (state.selectedSubIsEmbedded && !state.embeddedSubsAbsolute)
+      ? -(state.subOffset || 0)
+      : ((state.hlsStartOffset || 0) - (state.subOffset || 0));
     const lines = ["WEBVTT", ""];
     for (const c of state.cues) {
       const st = c.start - shift;
@@ -2298,26 +2296,32 @@
       if (!subBanner.classList.contains("hidden")) subBanner.classList.add("hidden");
       return;
     }
-    const baseTime = state.selectedSubIsEmbedded
+    const baseTime = (state.selectedSubIsEmbedded && !state.embeddedSubsAbsolute)
       ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
       : realCurrentTime();
-    const idx = findCueIndex(baseTime + (state.subOffset || 0));
+    const tVis = baseTime + (state.subOffset || 0);
+    const idx = findCueIndex(tVis);
     if (idx === -1) {
       if (!subBanner.classList.contains("hidden")) subBanner.classList.add("hidden");
-      return;
-    }
-    const cue = state.cues[idx];
-    if (!inNativeAppleFullscreen) {
-      if (subBanner.textContent !== cue.text) subBanner.textContent = cue.text;
-      if (subBanner.classList.contains("hidden")) subBanner.classList.remove("hidden");
+    } else {
+      const cue = state.cues[idx];
+      if (!inNativeAppleFullscreen) {
+        if (subBanner.textContent !== cue.text) subBanner.textContent = cue.text;
+        if (subBanner.classList.contains("hidden")) subBanner.classList.remove("hidden");
+      }
     }
     if (allowSpeak && state.voiceStActive && !videoEl.paused && !inNativeAppleFullscreen) {
       if (Date.now() < resumeSpeakGateUntil) return;
-      const cueKey = `${Math.round(cue.start * 5)}|${cue.text}`;
+      // Pré-amorce proactive 150ms pour compenser le délai IPC WebKit->VoiceOverTouch :
+      // la 1re syllabe tombe exactement sur la frame où le dialogue démarre (comme l'Apple TV) !
+      const voIdx = findCueIndex(tVis + 0.15);
+      if (voIdx === -1) return;
+      const voCue = state.cues[voIdx];
+      const cueKey = `${Math.round(voCue.start * 5)}|${voCue.text}`;
       if (lastSpokenCueKey !== cueKey) {
         lastSpokenCueKey = cueKey;
-        state.lastSpokenIdx = idx;
-        speakLine(cue.text);
+        state.lastSpokenIdx = voIdx;
+        speakLine(voCue.text);
       }
     }
   }
@@ -3124,6 +3128,7 @@
         state.multiAudioMuxed = Boolean(data.multiAudioMuxed);
         state.muxedAudioIndices = data.muxedAudioIndices || [];
         state.hlsStartOffset = Number(data.startOffset || 0);
+        state.embeddedSubsAbsolute = Boolean(data.subsAbsolute);
         state.hlsTotalDuration = Number(data.duration || 0);
         state.embeddedSubs = (data.subtitleTracks || []).map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
 
@@ -3820,52 +3825,23 @@
     const nowMs = Date.now();
     lastSpokenVoAt = nowMs;
     lastSpokenVoText = cleanTxt;
-    // Calibration réelle du débit VoiceOver français sur iPadOS (~72 ms/caractère + 200 ms par virgule/ponctuation + 480 ms d'amorce)
-    const rate = Math.max(0.75, Math.min(1.5, Number(state.settings.rate) || 1.0));
-    const punctCount = (cleanTxt.match(/[,;:!?…]/g) || []).length;
-    const estMs = Math.round(Math.min(7200, Math.max(1150, (480 + cleanTxt.length * 72 + punctCount * 200) / rate)));
-    estimatedVoEndAt = nowMs + estMs;
   }
 
   function speakLine(text, force = false) {
     const cleanTxt = String(text || "").replace(/\s+/g, " ").trim();
     if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
     const nowMs = Date.now();
+    // 100 % IDENTIQUE à l'Apple TV (SubtitleEngine.swift) :
+    // - Zéro file d'attente artificielle -> réactivité instantanée à la milliseconde sur chaque réplique
+    // - Anti-doublon 3s (calques ASS identiques) + anti-flood 250ms
     if (!force) {
       if (cleanTxt === lastSpokenVoText && (nowMs - lastSpokenVoAt) < 3000) return;
-      if ((nowMs - lastSpokenVoAt) < 220) return;
+      if ((nowMs - lastSpokenVoAt) < 250) return;
     }
 
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
-      // Moteur VoiceOver hybride calibré iPadOS Safari :
-      // - aria-live="assertive" (jamais ignoré par WebKit pendant la lecture vidéo)
-      // - File temporelle réelle (jusqu'à 3,8s d'attente) : laisse TOUJOURS la réplique précédente se finir
-      //   jusqu'à la dernière syllabe avant d'enchaîner la suivante !
-      if (force || nowMs >= estimatedVoEndAt) {
-        clearTimeout(pendingVoTimer);
-        pendingVoTimer = null;
-        pendingVoLine = "";
-        dispatchVoNow(cleanTxt);
-        return;
-      }
-      if (pendingVoLine && pendingVoLine !== cleanTxt) {
-        const comb = `${pendingVoLine}${/[.!?…]$/.test(pendingVoLine) ? " " : ". "}${cleanTxt}`;
-        pendingVoLine = (comb.length <= 145) ? comb : cleanTxt;
-      } else {
-        pendingVoLine = cleanTxt;
-      }
-      if (!pendingVoTimer) {
-        const waitMs = Math.max(120, Math.min(3800, estimatedVoEndAt - nowMs));
-        pendingVoTimer = setTimeout(() => {
-          pendingVoTimer = null;
-          const nextTxt = pendingVoLine;
-          pendingVoLine = "";
-          if (nextTxt && !videoEl.paused && !playerOverlay.classList.contains("hidden") && !inNativeAppleFullscreen && state.voiceStActive) {
-            dispatchVoNow(nextTxt);
-          }
-        }, waitMs);
-      }
+      dispatchVoNow(cleanTxt);
       return;
     }
     if (!("speechSynthesis" in window)) return;
