@@ -233,6 +233,7 @@ final class AppState: ObservableObject {
     private let tvModeMapKey = "pinceflix_tv_mode_profiles_v1"
     private let profileAvatarsMapKey = "pinceflix_profile_avatars_v1"
     private let profileAvatarUrlsMapKey = "pinceflix_profile_avatar_urls_v1"
+    private let profileTmdbKeysMapKey = "pinceflix_profile_tmdb_keys_v1"
     private let tvFavsPrefix = "pinceflix_tv_favs_"
     private let tvLastPrefix = "pinceflix_tv_last_"
 
@@ -479,13 +480,12 @@ final class AppState: ObservableObject {
         activeProfile.map { StremioClient.shared.baseURL(from: $0.manifestURL) }
     }
 
-    /// Clé API TMDB effective : clé spécifique du profil si renseignée, sinon clé globale (ou synchronisée Nuvio).
+    /// Clé API TMDB effective : strictement isolée au profil actif (jamais partagée entre profils).
     var effectiveTmdbApiKey: String? {
         if let pk = activeProfile?.tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !pk.isEmpty {
             return pk
         }
-        let gk = globalTmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        return gk.isEmpty ? nil : gk
+        return nil
     }
 
     private func scopedHistoryKey(for profileId: UUID?) -> String {
@@ -702,6 +702,7 @@ final class AppState: ObservableObject {
         // Restaure les photos d'avatar personnalisées sauvegardées séparément (survit aux synchros Nuvio)
         let savedAvatars = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
         let savedAvatarUrls = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
+        let savedTmdbKeys = UserDefaults.standard.dictionary(forKey: profileTmdbKeysMapKey) as? [String: String] ?? [:]
         for i in profiles.indices {
             if profiles[i].avatarImageBase64 == nil {
                 if let b64 = savedAvatars[profiles[i].id.uuidString], !b64.isEmpty {
@@ -715,6 +716,13 @@ final class AppState: ObservableObject {
                     profiles[i].avatarImageUrl = u
                 } else if let idx = profiles[i].nuvioProfileIndex, let u = savedAvatarUrls["nuvio_\(idx)"], !u.isEmpty {
                     profiles[i].avatarImageUrl = u
+                }
+            }
+            if (profiles[i].tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                if let tk = savedTmdbKeys[profiles[i].id.uuidString], !tk.isEmpty {
+                    profiles[i].tmdbApiKey = tk
+                } else if let idx = profiles[i].nuvioProfileIndex, let tk = savedTmdbKeys["nuvio_\(idx)"], !tk.isEmpty {
+                    profiles[i].tmdbApiKey = tk
                 }
             }
         }
@@ -874,9 +882,31 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func saveScopedTmdbKeyMap(for profile: AddonProfile, key: String?) {
+        var map = UserDefaults.standard.dictionary(forKey: profileTmdbKeysMapKey) as? [String: String] ?? [:]
+        let clean = key?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let clean, !clean.isEmpty {
+            map[profile.id.uuidString] = clean
+            if let idx = profile.nuvioProfileIndex { map["nuvio_\(idx)"] = clean }
+        } else {
+            map.removeValue(forKey: profile.id.uuidString)
+            if let idx = profile.nuvioProfileIndex { map.removeValue(forKey: "nuvio_\(idx)") }
+        }
+        UserDefaults.standard.set(map, forKey: profileTmdbKeysMapKey)
+    }
+
+    func saveActiveProfileTmdbApiKey(_ key: String) {
+        guard let active = activeProfile,
+              let idx = profiles.firstIndex(where: { $0.id == active.id }) else { return }
+        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        profiles[idx].tmdbApiKey = clean.isEmpty ? nil : clean
+        saveScopedTmdbKeyMap(for: profiles[idx], key: profiles[idx].tmdbApiKey)
+        persist()
+    }
+
     func saveGlobalTmdbApiKey(_ key: String) {
-        globalTmdbApiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        UserDefaults.standard.set(globalTmdbApiKey, forKey: globalTmdbKey)
+        // Strictement isolé au profil actif : ne se mélange jamais avec les autres profils
+        saveActiveProfileTmdbApiKey(key)
     }
 
     private func persist() {
@@ -1980,6 +2010,7 @@ final class AppState: ObservableObject {
         )
         profiles.append(profile)
         saveCustomAvatarMap(for: profile, base64: profile.avatarImageBase64, url: profile.avatarImageUrl)
+        saveScopedTmdbKeyMap(for: profile, key: profile.tmdbApiKey)
         activeProfileId = profile.id
         showProfilePicker = false
         persist()
@@ -2029,6 +2060,7 @@ final class AppState: ObservableObject {
         profiles[idx].colorHex = colorHex
         let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].tmdbApiKey = (cleanKey?.isEmpty == false) ? cleanKey : nil
+        saveScopedTmdbKeyMap(for: profiles[idx], key: profiles[idx].tmdbApiKey)
         if updateAvatar {
             let cleanB64 = avatarImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanUrl = avatarImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2551,11 +2583,12 @@ final class AppState: ObservableObject {
                             let savedTvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
                             let savedAvatars = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
                             let savedAvatarUrls = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
+                            let savedTmdbKeys = UserDefaults.standard.dictionary(forKey: profileTmdbKeysMapKey) as? [String: String] ?? [:]
                             profiles.append(AddonProfile(
                                 name: displayName,
                                 manifestURL: manifestURL,
                                 colorHex: colorHex,
-                                tmdbApiKey: nil,
+                                tmdbApiKey: savedTmdbKeys["nuvio_\(rp.profileIndex)"],
                                 nuvioProfileIndex: rp.profileIndex,
                                 isTvMode: savedTvMap["nuvio_\(rp.profileIndex)"],
                                 extraManifestURLs: extraURLs,
@@ -2587,11 +2620,12 @@ final class AppState: ObservableObject {
             let targetProfileId = activeProfile?.id
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
 
-            // 0) Récupérer automatiquement la clé API TMDB + clés Trakt/Simkl depuis Nuvio si non renseignées localement
+            // 0) Récupérer automatiquement la clé API TMDB pour CE profil uniquement + clés Trakt/Simkl
             if effectiveTmdbApiKey == nil,
                let remoteKey = await NuvioSyncService.shared.pullTMDBApiKey(profileIndex: profIdx),
-               !remoteKey.isEmpty {
-                saveGlobalTmdbApiKey(remoteKey)
+               !remoteKey.isEmpty,
+               activeProfile?.id == targetProfileId {
+                saveActiveProfileTmdbApiKey(remoteKey)
             }
             let remoteCreds = await NuvioSyncService.shared.pullTrackerCredentials(profileIndex: profIdx)
             if traktClientId.isEmpty, let tid = remoteCreds.traktClientId, !tid.isEmpty {

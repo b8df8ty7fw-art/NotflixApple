@@ -244,7 +244,6 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     val effectiveTmdbApiKey: String?
         get() = activeProfile?.tmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
-            ?: globalTmdbApiKey.trim().takeIf { it.isNotEmpty() }
 
     val continueWatchingItems: List<WatchProgress>
         get() = deduplicateWatchHistory(
@@ -274,7 +273,10 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val url = p.avatarImageUrl
                 ?: prefs.getString("avatar_url_${p.id}", null)?.takeIf { it.isNotBlank() }
                 ?: p.nuvioProfileIndex?.let { prefs.getString("avatar_url_nuvio_$it", null)?.takeIf { s -> s.isNotBlank() } }
-            p.copy(avatarImageBase64 = b64, avatarImageUrl = url)
+            val scopedTmdb = p.tmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
+                ?: prefs.getString("tmdb_key_${p.id}", null)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: p.nuvioProfileIndex?.let { prefs.getString("tmdb_key_nuvio_$it", null)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            p.copy(avatarImageBase64 = b64, avatarImageUrl = url, tmdbApiKey = scopedTmdb)
         }
         // Réouverture directe sur le dernier profil sélectionné : n'affiche « Qui est-ce ? » que si aucun profil enregistré n'existe !
         val savedId = prefs.getString("active_profile_id", null)
@@ -341,9 +343,25 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
+    fun saveActiveProfileTmdbKey(key: String) {
+        val prof = activeProfile ?: return
+        val clean = key.trim().takeIf { it.isNotEmpty() }
+        val ed = prefs.edit()
+        if (clean != null) {
+            ed.putString("tmdb_key_${prof.id}", clean)
+            prof.nuvioProfileIndex?.let { ed.putString("tmdb_key_nuvio_$it", clean) }
+        } else {
+            ed.remove("tmdb_key_${prof.id}")
+            prof.nuvioProfileIndex?.let { ed.remove("tmdb_key_nuvio_$it") }
+        }
+        ed.apply()
+        profiles = profiles.map { p -> if (p.id == prof.id) p.copy(tmdbApiKey = clean) else p }
+        persistProfileScopedData()
+    }
+
     fun saveGlobalTmdbKey(key: String) {
-        globalTmdbApiKey = key.trim()
-        prefs.edit().putString("global_tmdb", globalTmdbApiKey).apply()
+        // Strictement redirigé vers le profil actif : la clé TMDB ne se mélange jamais entre profils !
+        saveActiveProfileTmdbKey(key)
     }
 
     fun saveTrackerCredentials(traktId: String? = null, traktSecret: String? = null, simklId: String? = null, pushToNuvio: Boolean = true) {
@@ -1333,11 +1351,13 @@ class AppState(application: Application) : AndroidViewModel(application) {
                             val persistedTv = prefs.getBoolean("tv_mode_nuvio_${rp.profileIndex}", false)
                             val savedB64 = prefs.getString("avatar_b64_nuvio_${rp.profileIndex}", null)?.takeIf { it.isNotBlank() }
                             val savedUrl = prefs.getString("avatar_url_nuvio_${rp.profileIndex}", null)?.takeIf { it.isNotBlank() }
+                            val savedTmdb = prefs.getString("tmdb_key_nuvio_${rp.profileIndex}", null)?.trim()?.takeIf { it.isNotEmpty() }
                             current.add(
                                 AddonProfile(
                                     name = rp.name,
                                     manifestURL = rp.manifestURL,
                                     colorHex = color,
+                                    tmdbApiKey = savedTmdb,
                                     nuvioProfileIndex = rp.profileIndex,
                                     isTvMode = persistedTv,
                                     extraManifestURLs = rp.extraManifestURLs,
@@ -1358,7 +1378,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
             }
             val profIdx = activeProfile?.nuvioProfileIndex ?: 1
             val creds = nuvio.pullProviderCredentials(profIdx)
-            if (globalTmdbApiKey.isEmpty() && !creds.tmdbKey.isNullOrBlank()) saveGlobalTmdbKey(creds.tmdbKey)
+            // Clé TMDB strictement isolée au profil actif (jamais partagée entre profils)
+            if (activeProfile?.tmdbApiKey.isNullOrBlank() && !creds.tmdbKey.isNullOrBlank()) saveActiveProfileTmdbKey(creds.tmdbKey)
             if (traktClientId.isEmpty() && !creds.traktClientId.isNullOrBlank()) saveTrackerCredentials(traktId = creds.traktClientId, pushToNuvio = false)
             if (traktClientSecret.isEmpty() && !creds.traktClientSecret.isNullOrBlank()) saveTrackerCredentials(traktSecret = creds.traktClientSecret, pushToNuvio = false)
             if (simklClientId.isEmpty() && !creds.simklClientId.isNullOrBlank()) saveTrackerCredentials(simklId = creds.simklClientId, pushToNuvio = false)

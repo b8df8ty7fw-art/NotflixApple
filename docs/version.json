@@ -1,8 +1,8 @@
 {
-  "version": "3.52.0",
-  "build": 106,
+  "version": "3.53.0",
+  "build": 107,
   "releaseDate": "2026-12-25",
-  "notes": "v3.52.0 : Mémorisation et réouverture automatique du dernier profil sélectionné au lancement + personnalisation de l'icône de profil avec une photo de votre médiathèque (iOS/iPadOS, Android/Android TV, Web App & URL photo sur Apple TV).",
+  "notes": "v3.53.0 : Isolation stricte de la clé API TMDB par profil — la clé saisie sur un profil ne sort jamais de ce profil et ne se mélange plus aux autres profils (Android TV, Apple TV, iOS/iPadOS et Web App).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.52.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.52.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.52.0" />
-  <link rel="stylesheet" href="styles.css?v=3.52.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.53.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.53.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.53.0" />
+  <link rel="stylesheet" href="styles.css?v=3.53.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.52.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.53.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -67,8 +67,8 @@
       <label class="field-label" for="input-prof-url">Lien manifest.json AIOStreams</label>
       <input id="input-prof-url" class="input" type="url" placeholder="https://aiostreams.noplay.fr/stremio/.../manifest.json" autocomplete="off" autocapitalize="none" spellcheck="false" />
 
-      <label class="field-label" for="input-prof-tmdb">Clé API TMDB (pour titres & synopsis 100 % en français)</label>
-      <input id="input-prof-tmdb" class="input" type="text" placeholder="Optionnel : votre clé API TMDB v3 (32 caractères)" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      <label class="field-label" for="input-prof-tmdb">Clé API TMDB (isolée uniquement à ce profil)</label>
+      <input id="input-prof-tmdb" class="input" type="text" placeholder="Optionnel : clé API TMDB dédiée à ce profil (non partagée)" autocomplete="off" autocapitalize="none" spellcheck="false" />
 
       <div class="field-label">Photo de profil (Médiathèque ou lien image)</div>
       <div class="avatar-preview-row">
@@ -185,7 +185,7 @@
             <div class="settings-summary-card">
               <div class="settings-summary-top">
                 <strong id="settings-profile-info">Pinceflix</strong>
-                <span class="settings-ver-badge">v3.52.0</span>
+                <span class="settings-ver-badge">v3.53.0</span>
               </div>
               <div class="settings-pills-row">
                 <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -431,6 +431,18 @@
             <div id="settings-avatar-status" class="status-text" style="padding:0"></div>
           </div>
 
+          <h2 class="section-heading">Clé API TMDB (strictement isolée à ce profil)</h2>
+          <div class="settings-card">
+            <div class="status-text" style="padding:0">Cette clé reste strictement réservée au profil actif et ne sera jamais partagée ni mélangée avec les autres profils.</div>
+            <label class="field-label" for="set-profile-tmdb" id="set-profile-tmdb-label">Clé API TMDB de ce profil</label>
+            <input id="set-profile-tmdb" class="input" type="text" placeholder="Optionnel : clé API TMDB v3 dédiée à ce profil" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <div class="modal-actions">
+              <button id="btn-save-profile-tmdb" class="btn-primary" type="button">Enregistrer pour ce profil</button>
+              <button id="btn-clear-profile-tmdb" class="btn-ghost hidden" type="button">Effacer la clé</button>
+            </div>
+            <div id="settings-tmdb-status" class="status-text" style="padding:0"></div>
+          </div>
+
           <h2 class="section-heading">Interface de ce profil (indépendant)</h2>
           <div class="settings-card">
             <label class="toggle-row">
@@ -479,7 +491,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.52.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.53.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -769,6 +781,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.52.0"></script>
+  <script src="app.js?v=3.53.0"></script>
 </body>
 </html>

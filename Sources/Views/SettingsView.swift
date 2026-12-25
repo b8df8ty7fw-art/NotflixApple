@@ -135,6 +135,10 @@ struct SettingsView: View {
         .onAppear {
             syncInputFieldsFromState()
         }
+        .onChange(of: appState.activeProfileId) { _, _ in
+            tmdbKeyInput = appState.activeProfile?.tmdbApiKey ?? ""
+            profileAvatarUrlInput = appState.activeProfile?.avatarImageUrl ?? ""
+        }
         #if os(iOS)
         .onChange(of: settingsPickedPhoto) { _, newItem in
             guard let newItem, let active = appState.activeProfile else { return }
@@ -158,7 +162,7 @@ struct SettingsView: View {
     }
 
     private func syncInputFieldsFromState() {
-        if tmdbKeyInput.isEmpty { tmdbKeyInput = appState.globalTmdbApiKey }
+        tmdbKeyInput = appState.activeProfile?.tmdbApiKey ?? ""
         if traktIdInput.isEmpty { traktIdInput = appState.traktClientId }
         if traktSecretInput.isEmpty { traktSecretInput = appState.traktClientSecret }
         if simklIdInput.isEmpty { simklIdInput = appState.simklClientId }
@@ -1000,22 +1004,30 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         }
 
-        Section("Affiches & Métadonnées françaises (TMDB)") {
+        Section("Affiches & Métadonnées françaises — Clé TMDB (« \(appState.activeProfile?.name ?? "ce profil") »)") {
+            let profName = appState.activeProfile?.name ?? "ce profil"
             Text(appState.effectiveTmdbApiKey != nil
-                 ? "Clé TMDB active : titres, synopsis, saisons et recommandations HD en français."
-                 : "Résolution automatique en français active (TMDB Public + Cinemeta). Vous pouvez ajouter votre propre clé TMDB (optionnelle) pour encore plus de résultats FR.")
+                 ? "Clé TMDB active uniquement pour « \(profName) » : jamais partagée ni mélangée avec les autres profils."
+                 : "Clé TMDB strictement isolée à « \(profName) » : si un autre profil souhaite une clé, il devra ajouter la sienne.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            TextField("Clé API TMDB (optionnelle, partagée entre profils)", text: $tmdbKeyInput)
+            TextField("Clé API TMDB de « \(profName) » (isolée à ce profil)", text: $tmdbKeyInput)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 #endif
 
-            Button("Enregistrer la clé TMDB et réparer l'historique") {
-                appState.saveGlobalTmdbApiKey(tmdbKeyInput)
+            Button("Enregistrer pour « \(profName) » et actualiser") {
+                appState.saveActiveProfileTmdbApiKey(tmdbKeyInput)
                 Task { await appState.repairWatchHistoryMetadata(force: true) }
+            }
+
+            if appState.effectiveTmdbApiKey != nil {
+                Button("Supprimer la clé TMDB de « \(profName) »", role: .destructive) {
+                    tmdbKeyInput = ""
+                    appState.saveActiveProfileTmdbApiKey("")
+                }
             }
 
             Button(appState.isRepairingMetadata ? "Actualisation des affiches..." : "Actualiser les affiches et titres (Reprendre la lecture)") {

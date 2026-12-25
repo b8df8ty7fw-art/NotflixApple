@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.52.0";
+  const APP_VERSION = "3.53.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -712,7 +712,7 @@
 
   async function enrichMetaFrench(meta) {
     const prof = activeProfile();
-    const key = (prof?.tmdbKey || state.settings.globalTmdbKey || "").trim();
+    const key = (prof?.tmdbKey || "").trim();
     if (!meta || !meta.id) return meta;
 
     const cacheKey = `${meta.type}:${meta.id}`;
@@ -844,6 +844,34 @@
 
   // ==================== AVATARS PERSONNALISÉS (MÉDIATHÈQUE / URL) ====================
   const CUSTOM_AVATARS_KEY = "pinceflix_profile_avatars_v1";
+  const CUSTOM_TMDB_KEY = "pinceflix_profile_tmdb_v1";
+  function loadCustomTmdbMap() {
+    try { return JSON.parse(localStorage.getItem(CUSTOM_TMDB_KEY) || "{}") || {}; } catch { return {}; }
+  }
+  function saveScopedTmdbForProfile(prof, tmdbKey) {
+    if (!prof) return;
+    const clean = String(tmdbKey || "").trim();
+    prof.tmdbKey = clean;
+    const map = loadCustomTmdbMap();
+    if (clean) {
+      map[prof.id] = clean;
+      if (prof.nuvioProfileIndex != null) map[`nuvio_${prof.nuvioProfileIndex}`] = clean;
+    } else {
+      delete map[prof.id];
+      if (prof.nuvioProfileIndex != null) delete map[`nuvio_${prof.nuvioProfileIndex}`];
+    }
+    try { localStorage.setItem(CUSTOM_TMDB_KEY, JSON.stringify(map)); } catch {}
+  }
+  function hydrateScopedTmdbKeys() {
+    const map = loadCustomTmdbMap();
+    state.profiles.forEach(p => {
+      if (!p.tmdbKey) {
+        const saved = map[p.id] || (p.nuvioProfileIndex != null ? map[`nuvio_${p.nuvioProfileIndex}`] : "");
+        if (saved) p.tmdbKey = String(saved).trim();
+      }
+    });
+  }
+  hydrateScopedTmdbKeys();
   function loadCustomAvatarsMap() {
     try { return JSON.parse(localStorage.getItem(CUSTOM_AVATARS_KEY) || "{}") || {}; } catch { return {}; }
   }
@@ -1056,13 +1084,15 @@
     if (state.editingProfileId) {
       const p = state.profiles.find(x => x.id === state.editingProfileId);
       if (p) {
-        p.name = name; p.manifestUrl = url; p.tmdbKey = tmdbKey; p.color = state.selectedColor;
+        p.name = name; p.manifestUrl = url; p.color = state.selectedColor;
+        saveScopedTmdbForProfile(p, tmdbKey);
         saveCustomAvatarForProfile(p, avatarImage);
       }
     } else {
       const id = "prof_" + Date.now();
       const newProf = { id, name, manifestUrl: url, tmdbKey, color: state.selectedColor, avatarImage };
       state.profiles.push(newProf);
+      saveScopedTmdbForProfile(newProf, tmdbKey);
       saveCustomAvatarForProfile(newProf, avatarImage);
       state.activeId = id;
     }
@@ -1175,7 +1205,36 @@
     }
     if (setName) setName.textContent = p.name;
     if (setRem) setRem.classList.toggle("hidden", !getProfileAvatarSrc(p));
+
+    const tmdbIn = document.getElementById("set-profile-tmdb");
+    const tmdbLbl = document.getElementById("set-profile-tmdb-label");
+    const tmdbClear = document.getElementById("btn-clear-profile-tmdb");
+    const tmdbStatus = document.getElementById("settings-tmdb-status");
+    if (tmdbIn) tmdbIn.value = p.tmdbKey || "";
+    if (tmdbLbl) tmdbLbl.textContent = `Clé API TMDB de « ${p.name} » (isolée à ce profil)`;
+    if (tmdbClear) tmdbClear.classList.toggle("hidden", !(p.tmdbKey && p.tmdbKey.trim()));
+    if (tmdbStatus) tmdbStatus.textContent = "";
   }
+
+  document.getElementById("btn-save-profile-tmdb")?.addEventListener("click", () => {
+    const p = activeProfile();
+    if (!p) return;
+    const val = (document.getElementById("set-profile-tmdb")?.value || "").trim();
+    saveScopedTmdbForProfile(p, val);
+    saveState();
+    updateActiveAvatarBtn();
+    const st = document.getElementById("settings-tmdb-status");
+    if (st) st.textContent = val ? `✅ Clé TMDB enregistrée uniquement pour « ${p.name} ».` : `Clé TMDB effacée pour « ${p.name} ».`;
+  });
+  document.getElementById("btn-clear-profile-tmdb")?.addEventListener("click", () => {
+    const p = activeProfile();
+    if (!p) return;
+    saveScopedTmdbForProfile(p, "");
+    saveState();
+    updateActiveAvatarBtn();
+    const st = document.getElementById("settings-tmdb-status");
+    if (st) st.textContent = `Clé TMDB supprimée de « ${p.name} ».`;
+  });
 
   document.getElementById("btn-settings-pick-photo")?.addEventListener("click", () => {
     document.getElementById("input-settings-photo")?.click();
@@ -6597,7 +6656,7 @@
     const normType = type === "movie" ? "movie" : "series";
     const cleanId = String(id || "").trim();
     if (!cleanId) return null;
-    const key = (activeProfile()?.tmdbKey || state.settings.globalTmdbKey || "").trim();
+    const key = (activeProfile()?.tmdbKey || "").trim();
 
     // 1) TMDB API directe FR si clé disponible
     if (key) {
@@ -6683,7 +6742,13 @@
         if (String(r?.provider || "").toLowerCase() === "tmdb") {
           const c = typeof r.credential_json === "string" ? JSON.parse(r.credential_json) : (r.credential_json || {});
           const k = String(c.api_key || c.apiKey || c.key || "").trim();
-          if (k) { state.settings.globalTmdbKey = k; saveState(); return k; }
+          const target = state.profiles.find(p => p.nuvioProfileIndex === profIdx) || activeProfile();
+          if (k && target && !target.tmdbKey) {
+            saveScopedTmdbForProfile(target, k);
+            saveState();
+            updateActiveAvatarBtn();
+            return k;
+          }
         }
       }
     } catch {}
@@ -6774,12 +6839,13 @@
             existing.nuvioProfileIndex = rp.profile_index;
           } else {
             const avatarMap = loadCustomAvatarsMap();
+            const tmdbMap = loadCustomTmdbMap();
             state.profiles.push({
               id: `nuvio_${rp.profile_index}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               name: displayName,
               manifestUrl,
               extraManifestUrls: extraUrls,
-              tmdbKey: "",
+              tmdbKey: tmdbMap[`nuvio_${rp.profile_index}`] || "",
               color: rp.avatar_color_hex || AVATAR_COLORS[Math.max(0, rp.profile_index - 1) % AVATAR_COLORS.length].bg,
               nuvioProfileIndex: rp.profile_index,
               avatarImage: avatarMap[`nuvio_${rp.profile_index}`] || ""
@@ -6797,7 +6863,7 @@
       }
       const targetProfileId = state.activeId;
       const profIdx = activeProfile()?.nuvioProfileIndex || 1;
-      if (!activeProfile()?.tmdbKey && !state.settings.globalTmdbKey) {
+      if (!activeProfile()?.tmdbKey) {
         await pullNuvioTmdbKey(profIdx);
       }
       const remoteLib = (await nuvioRpc("sync_pull_library", { p_profile_id: profIdx, p_limit: 200, p_offset: 0 })) || [];

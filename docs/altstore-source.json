@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.53.0",
+          "date": "2026-12-25",
+          "localizedDescription": "v3.53.0 : Isolation stricte de la clé API TMDB par profil — chaque profil possède sa propre clé TMDB indépendante sans jamais mélanger ni partager entre profils.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.52.0",
           "date": "2026-12-25",
           "localizedDescription": "v3.52.0 : Réouverture automatique directe sur le dernier profil sélectionné au lancement + personnalisation de l'icône de profil avec une photo de votre médiathèque (iPhone, iPad, Mac, Android, Web App & Apple TV).",

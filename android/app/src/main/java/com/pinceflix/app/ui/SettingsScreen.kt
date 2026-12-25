@@ -61,7 +61,9 @@ fun SettingsScreen(appState: AppState) {
     var traktIdIn by remember { mutableStateOf(appState.traktClientId) }
     var traktSecIn by remember { mutableStateOf(appState.traktClientSecret) }
     var simklIdIn by remember { mutableStateOf(appState.simklClientId) }
-    var tmdbIn by remember { mutableStateOf(appState.globalTmdbApiKey) }
+    var tmdbIn by remember(appState.activeProfileId, appState.activeProfile?.tmdbApiKey) {
+        mutableStateOf(appState.activeProfile?.tmdbApiKey ?: "")
+    }
     var newProfName by remember { mutableStateOf("") }
     var newProfUrl by remember { mutableStateOf("") }
 
@@ -722,12 +724,37 @@ private fun CategoryDetailContent(
             }
 
             AndroidSettingsCat.METADATA -> {
-                SettingsCard("Algorithme de goûts & Clé TMDB") {
+                val profName = appState.activeProfile?.name ?: "ce profil"
+                var tmdbSavedMsg by remember(appState.activeProfileId) { mutableStateOf("") }
+                SettingsCard("Algorithme de goûts & Clé TMDB (« $profName »)") {
                     val likes = appState.contentRatings.values.count { it.rating == ContentRating.LIKED }
                     val dislikes = appState.contentRatings.values.count { it.rating == ContentRating.DISLIKED }
-                    Text("Vos votes : $likes J'aime 👍 • $dislikes Je n'aime pas 👎. Vos votes améliorent « Sélectionné pour vous », les suggestions de fin et « Au hasard ».", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
-                    OutlinedTextField(value = tmdbIn, onValueChange = onTmdb, label = { Text("Clé API TMDB (optionnelle, partagée)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    PinceflixFocusButton(text = "Enregistrer la clé TMDB", primary = true, onClick = { appState.saveGlobalTmdbKey(tmdbIn) })
+                    Text("Vos votes : $likes J'aime 👍 • $dislikes Je n'aime pas 👎. Vos votes et recommandations sont strictement propres à « $profName ».", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
+                    Text("Clé TMDB strictement isolée à « $profName » : elle ne sortira jamais de ce profil. Un autre profil devra saisir sa propre clé s'il en souhaite une.", color = Color(0xFF93C5FD), fontSize = 12.sp)
+                    OutlinedTextField(value = tmdbIn, onValueChange = onTmdb, label = { Text("Clé API TMDB de « $profName » (isolée à ce profil)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PinceflixFocusButton(
+                            text = "Enregistrer pour ce profil",
+                            primary = true,
+                            onClick = {
+                                appState.saveActiveProfileTmdbKey(tmdbIn)
+                                tmdbSavedMsg = if (tmdbIn.trim().isNotEmpty()) "Clé TMDB enregistrée uniquement pour « $profName »." else "Clé TMDB effacée pour « $profName »."
+                            }
+                        )
+                        if (!appState.activeProfile?.tmdbApiKey.isNullOrBlank()) {
+                            PinceflixFocusButton(
+                                text = "Effacer la clé",
+                                onClick = {
+                                    onTmdb("")
+                                    appState.saveActiveProfileTmdbKey("")
+                                    tmdbSavedMsg = "Clé TMDB supprimée de « $profName »."
+                                }
+                            )
+                        }
+                    }
+                    if (tmdbSavedMsg.isNotBlank()) {
+                        Text(tmdbSavedMsg, color = Color(0xFF4ADE80), fontSize = 12.sp)
+                    }
                 }
             }
 
