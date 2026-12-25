@@ -244,8 +244,29 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCMediaPlayerDeleg
         findFrenchAudioTrack() != nil
     }
 
+    func isAudioDescriptionTrackName(_ name: String) -> Bool {
+        let pattern = "(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description|audio[\\s._-]*desc|descriptive|dvs|malvoyant|visual(?:ly)?[\\s._-]*impaired|avec[\\s._-]*description)\\b|\\[\\s*ad\\s*\\]|\\(\\s*ad\\s*\\))"
+        return name.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    func findFrenchAudioDescriptionTrack() -> MediaTrackOption? {
+        return audioTracks.first { isFrenchTrackName($0.name) && isAudioDescriptionTrackName($0.name) }
+    }
+
+    @discardableResult
+    func selectFrenchAudioDescriptionIfAvailable() -> MediaTrackOption? {
+        guard let ad = findFrenchAudioDescriptionTrack() else { return nil }
+        disableEmbeddedSubtitles()
+        selectAudioTrack(ad.id)
+        desiredLanguageMode = .vf
+        lastLanguageMatchSucceeded = true
+        return ad
+    }
+
     private func findFrenchAudioTrack() -> MediaTrackOption? {
-        let frClean = audioTracks.filter { isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) }
+        let frAll = audioTracks.filter { isFrenchTrackName($0.name) && !isCommentaryTrack($0.name) }
+        let frNonAd = frAll.filter { !isAudioDescriptionTrackName($0.name) }
+        let frClean = frNonAd.isEmpty ? frAll : frNonAd
         if let vff = frClean.first(where: { let l = $0.name.lowercased(); return l.contains("vff") || l.contains("truefrench") }) {
             return vff
         }

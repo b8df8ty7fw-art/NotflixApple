@@ -218,6 +218,55 @@ class AppState(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
+    private fun titlePrefKeys(item: MetaPreview, canonicalId: String? = null): List<String> {
+        val out = mutableListOf<String>()
+        fun add(k: String) { if (k.isNotBlank() && !out.contains(k)) out.add(k) }
+        if (!canonicalId.isNullOrBlank()) add(canonicalBaseId(canonicalId))
+        add(canonicalBaseId(item.id))
+        val normTitle = item.name.trim().lowercase()
+        if (normTitle.isNotBlank()) add("title:${item.type.lowercase()}:$normTitle")
+        return out
+    }
+
+    fun preferredLanguageMode(item: MetaPreview, canonicalId: String? = null): PlaybackLanguageMode {
+        val raw = prefs.getString("title_lang_prefs_v1", null) ?: return playbackLanguageMode
+        return try {
+            val obj = JSONObject(raw)
+            for (k in titlePrefKeys(item, canonicalId)) {
+                val v = obj.optString(k, "")
+                if (v.isNotBlank()) return PlaybackLanguageMode.fromRaw(v)
+            }
+            playbackLanguageMode
+        } catch (_: Exception) { playbackLanguageMode }
+    }
+
+    fun setPreferredLanguageMode(item: MetaPreview, mode: PlaybackLanguageMode, canonicalId: String? = null) {
+        try {
+            val obj = prefs.getString("title_lang_prefs_v1", null)?.let { JSONObject(it) } ?: JSONObject()
+            for (k in titlePrefKeys(item, canonicalId)) obj.put(k, mode.raw)
+            prefs.edit().putString("title_lang_prefs_v1", obj.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    fun preferredAudioDesc(item: MetaPreview, canonicalId: String? = null): Boolean {
+        val raw = prefs.getString("title_ad_prefs_v1", null) ?: return false
+        return try {
+            val obj = JSONObject(raw)
+            for (k in titlePrefKeys(item, canonicalId)) {
+                if (obj.has(k)) return obj.optBoolean(k, false)
+            }
+            false
+        } catch (_: Exception) { false }
+    }
+
+    fun setPreferredAudioDesc(item: MetaPreview, enabled: Boolean, canonicalId: String? = null) {
+        try {
+            val obj = prefs.getString("title_ad_prefs_v1", null)?.let { JSONObject(it) } ?: JSONObject()
+            for (k in titlePrefKeys(item, canonicalId)) obj.put(k, enabled)
+            prefs.edit().putString("title_ad_prefs_v1", obj.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
     // MARK: - Navigation
 
     fun openDetail(preview: MetaPreview, resumeEpId: String? = null) {
@@ -1006,7 +1055,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
                     }
                 }.awaitAll()
             }
-            watchHistory = deduplicateWatchHistory(resolvedHist).take(25)
+            // Fusion intelligente : ne JAMAIS écraser une reprise locale plus récente avec un état Nuvio en retard !
+            val keptLocal = watchHistory.filter { h ->
+                val baseCid = canonicalBaseId(h.item.id)
+                val se = extractSeasonEpisode(h.episodeId)
+                val wk = if (se != null) "$baseCid:${se.first}:${se.second}" else "$baseCid:0:0"
+                if (watchedEpisodeKeys.contains(wk)) false
+                else h.isUpNext || (h.positionSeconds >= 5.0 && h.durationSeconds > 30.0 && h.progressFraction < 0.95)
+            }
+            watchHistory = deduplicateWatchHistory(resolvedHist + keptLocal).take(25)
             persistProfileScopedData()
             val timeStr = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date())
             nuvioStatus = "Synchronisé avec Nuvio (${profiles.size} profils • $timeStr)"

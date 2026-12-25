@@ -1,8 +1,8 @@
 {
-  "version": "3.37.2",
-  "build": 90,
+  "version": "3.38.0",
+  "build": 91,
   "releaseDate": "2026-12-25",
-  "notes": "v3.37.2 / Cloud v4.0.1 : Ajout du curseur et des raccourcis de vitesse de la voix française HD (0,75x à 1,50x) en direct dans Audio & ST du lecteur ET dans Mon Pinceflix (avec aperçu instantané), en plus des 13 voix HD et du réglage de volume voix/animé.",
+  "notes": "v3.38.0 / Cloud v4.1.0 : Reprise d'épisode/film 100 % fiable (zéro retour à 0:00 + synchro Nuvio sans écrasement), avance/retour libre sur toute la durée de l'épisode (re-seek HLS serveur auto), double-tap gauche/droite (-10s/+10s) rétabli, mémoire VF/VOSTFR par série/film, et bouton Audiodescription FR (AD) avec recherche automatique du flux AD.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -1009,8 +1009,12 @@ struct DetailView: View {
     private func launchPlayer(startIndex: Int, resume: Bool, autoPickLanguageStream: Bool = true) {
         let list = playableStreams
         guard !list.isEmpty else { return }
+        let titleMode = appState.preferredLanguageMode(
+            for: enrichedPreview,
+            canonicalId: (resolvedStreamBaseId?.hasPrefix("tt") == true ? resolvedStreamBaseId : detail?.imdb_id)
+        )
         let chosen = (autoPickLanguageStream && startIndex == 0)
-            ? StremioClient.pickPreferredStreamIndex(list, mode: appState.playbackLanguageMode)
+            ? StremioClient.pickPreferredStreamIndex(list, mode: titleMode)
             : startIndex
         let safeIdx = max(0, min(chosen, list.count - 1))
         let displayTitle: String
@@ -1278,6 +1282,9 @@ struct PlayerScreen: View {
     @State private var activeEpisodeTitle: String?
     @State private var activeTitle: String = ""
     @State private var activeLanguageMode: PlaybackLanguageMode = .vf
+    @State private var activeAudioDescMode: Bool = false
+    @State private var isSearchingAudioDesc: Bool = false
+    @State private var pendingAdAudioIndex: Int? = nil
 
     @State private var currentIndex: Int = 0
     @State private var triedCount: Int = 0
@@ -2126,6 +2133,21 @@ struct PlayerScreen: View {
                                 .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 18, verticalPadding: 10))
                                 .accessibilityLabel("Mode actuel \(activeLanguageMode.shortLabel). Appuyez pour passer en \(activeLanguageMode == .vf ? "VOSTFR" : "VF")")
 
+                                // Bouton 1 clic « AD : ON / OFF » (Audiodescription FR automatique)
+                                Button {
+                                    Task { await toggleAudioDescriptionMode() }
+                                    scheduleAutoHideControls()
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: activeAudioDescMode ? "ear.badge.checkmark" : "ear")
+                                            .font(.title3)
+                                        Text(isSearchingAudioDesc ? "AD : …" : (activeAudioDescMode ? "AD : ON" : "AD : OFF"))
+                                            .font(.caption2.weight(.bold))
+                                    }
+                                }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: activeAudioDescMode, accentColor: .blue, horizontalPadding: 16, verticalPadding: 10))
+                                .accessibilityLabel(activeAudioDescMode ? "Audiodescription française activée. Appuyez pour désactiver." : "Audiodescription française désactivée. Appuyez pour rechercher et activer l'audiodescription.")
+
                                 // Bouton 1 clic « Voix ST : ON / OFF » mémorisé par profil (d'office ON pour Yanis, coupable en 1 clic pour un proche !)
                                 if activeLanguageMode == .vostfr {
                                     Button {
@@ -2805,16 +2827,37 @@ struct PlayerScreen: View {
             activeEpisodeId = request.episodeId
             activeEpisodeTitle = request.episodeTitle
             activeTitle = request.title
-            activeLanguageMode = appState.playbackLanguageMode
+            activeAudioDescMode = appState.preferredAudioDesc(for: request.preview, canonicalId: request.canonicalContentId)
+            activeLanguageMode = activeAudioDescMode
+                ? .vf
+                : appState.preferredLanguageMode(for: request.preview, canonicalId: request.canonicalContentId)
             triedAutoStreamSwitchModes = []
 
             subtitleController.configure(
-                enabled: appState.autoReadSubtitles && (activeLanguageMode == .vostfr),
+                enabled: appState.autoReadSubtitles && (activeLanguageMode == .vostfr) && !activeAudioDescMode,
                 mode: appState.subtitleReadMode,
                 rate: appState.subtitleSpeechRate
             )
             subtitleController.prepareAudioSession()
             vlc.onInitialLanguageApplied = { applied, matched in
+                if activeAudioDescMode {
+                    if let adTrack = vlc.selectFrenchAudioDescriptionIfAvailable() {
+                        pendingAdAudioIndex = nil
+                        applySubtitleStateForMode(.vf)
+                        presentLangToast("Audiodescription FR — \(adTrack.name)")
+                        return
+                    } else if let idx = pendingAdAudioIndex, idx >= 0, idx < vlc.audioTracks.count {
+                        let tr = vlc.audioTracks[idx]
+                        pendingAdAudioIndex = nil
+                        vlc.disableEmbeddedSubtitles()
+                        vlc.selectAudioTrack(tr.id)
+                        applySubtitleStateForMode(.vf)
+                        presentLangToast("Audiodescription FR — \(tr.name)")
+                        return
+                    } else if !isSearchingAudioDesc {
+                        Task { await activateAudioDescriptionFromCloud() }
+                    }
+                }
                 applySubtitleStateForMode(applied)
                 if !matched && !triedAutoStreamSwitchModes.contains(activeLanguageMode) {
                     if let altIdx = findAlternativeStreamForMode(activeLanguageMode) {
@@ -3361,7 +3404,93 @@ struct PlayerScreen: View {
     /// - En VOSTFR : vraie VO (japonais, coréen, anglais, espagnol...) + sous-titres FR VoiceOver
     /// - Si la piste manque sur ce flux : tente d'abord une bascule auto vers un flux MULTI/VOSTFR/VF,
     ///   sinon ouvre automatiquement le sélecteur manuel Audio & Sous-titres style Netflix !
+    private func scoreAdCandidate(_ s: StremioStream) -> Int {
+        let txt = "\(s.name ?? "") \(s.title ?? "") \(s.description ?? "")".lowercased()
+        var score = 0
+        if txt.range(of: "(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description)\\b|\\[\\s*ad\\s*\\])", options: .regularExpression) != nil { score += 200 }
+        if txt.contains("nf") || txt.contains("netflix") || txt.contains("dsnp") || txt.contains("disney") || txt.contains("amzn") || txt.contains("web-dl") || txt.contains("webdl") { score += 70 }
+        if txt.contains("multi") || txt.contains("vff") || txt.contains("truefrench") || txt.contains("french") { score += 45 }
+        if txt.contains("1080p") || txt.contains("720p") { score += 20 }
+        if txt.contains("vostfr") && !txt.contains("multi") { score -= 40 }
+        return score
+    }
+
+    @MainActor
+    private func toggleAudioDescriptionMode() async {
+        if activeAudioDescMode {
+            activeAudioDescMode = false
+            pendingAdAudioIndex = nil
+            appState.setPreferredAudioDesc(false, for: request.preview, canonicalId: request.canonicalContentId)
+            let pref = appState.preferredLanguageMode(for: request.preview, canonicalId: request.canonicalContentId)
+            applyPlayerLanguageMode(pref, showToast: false, allowStreamFallback: true)
+            presentLangToast("Audiodescription désactivée")
+            return
+        }
+        activeAudioDescMode = true
+        activeLanguageMode = .vf
+        appState.setPreferredAudioDesc(true, for: request.preview, canonicalId: request.canonicalContentId)
+        appState.setPreferredLanguageMode(.vf, for: request.preview, canonicalId: request.canonicalContentId)
+        applySubtitleStateForMode(.vf)
+        if let adTrack = vlc.selectFrenchAudioDescriptionIfAvailable() {
+            presentLangToast("Audiodescription FR activée — \(adTrack.name)")
+            return
+        }
+        await activateAudioDescriptionFromCloud()
+    }
+
+    @MainActor
+    private func activateAudioDescriptionFromCloud() async {
+        guard !isSearchingAudioDesc else { return }
+        let candidates: [(idx: Int, url: String, score: Int)] = activeStreams.enumerated().compactMap { i, st in
+            guard let u = st.playableURL?.absoluteString, u.hasPrefix("http") else { return nil }
+            return (i, u, scoreAdCandidate(st))
+        }.sorted { $0.score > $1.score }.prefix(14).map { $0 }
+
+        guard !candidates.isEmpty, let endpoint = URL(string: "https://pinceflix-hls-v3.onrender.com/hls/find-ad") else {
+            activeAudioDescMode = false
+            appState.setPreferredAudioDesc(false, for: request.preview, canonicalId: request.canonicalContentId)
+            presentLangToast("Aucune source disponible pour l'audiodescription")
+            return
+        }
+
+        isSearchingAudioDesc = true
+        presentLangToast("Recherche d'un flux avec Audiodescription FR (\(candidates.count) sources)…")
+        defer { isSearchingAudioDesc = false }
+
+        do {
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 22
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["urls": candidates.map(\.url), "lang": "fr"])
+            let (data, _) = try await URLSession.shared.data(for: req)
+            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+               (json["found"] as? Bool) == true,
+               let relIdx = json["streamIndex"] as? Int,
+               relIdx >= 0, relIdx < candidates.count {
+                let targetIdx = candidates[relIdx].idx
+                pendingAdAudioIndex = json["audioIndex"] as? Int
+                presentLangToast("Audiodescription FR trouvée (source #\(targetIdx + 1)) — bascule…")
+                playSource(at: targetIdx, resetAttempts: false, startAt: vlc.currentTimeSeconds)
+                return
+            }
+            activeAudioDescMode = false
+            appState.setPreferredAudioDesc(false, for: request.preview, canonicalId: request.canonicalContentId)
+            presentLangToast("Aucune audiodescription FR trouvée parmi \(candidates.count) sources")
+        } catch {
+            activeAudioDescMode = false
+            appState.setPreferredAudioDesc(false, for: request.preview, canonicalId: request.canonicalContentId)
+            presentLangToast("Recherche Audiodescription indisponible")
+        }
+    }
+
     private func applyPlayerLanguageMode(_ mode: PlaybackLanguageMode, showToast: Bool = false, allowStreamFallback: Bool = false) {
+        appState.setPreferredLanguageMode(mode, for: request.preview, canonicalId: request.canonicalContentId)
+        if mode == .vostfr && activeAudioDescMode {
+            activeAudioDescMode = false
+            pendingAdAudioIndex = nil
+            appState.setPreferredAudioDesc(false, for: request.preview, canonicalId: request.canonicalContentId)
+        }
         let result = vlc.applyLanguageMode(mode)
         if !result.matchedRequested && allowStreamFallback && !triedAutoStreamSwitchModes.contains(mode) {
             if let altIdx = findAlternativeStreamForMode(mode) {

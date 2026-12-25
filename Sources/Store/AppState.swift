@@ -158,6 +158,54 @@ final class AppState: ObservableObject {
     private let watchedEpsKey = "pinceflix_watched_eps_v1"
     private let audioDelayKey = "notflix_apple_audio_delay_ms_v1"
     private let headphoneAudioModeKey = "notflix_apple_headphone_audio_mode_v1"
+    private let titleLangPrefsKey = "pinceflix_title_lang_prefs_v1"
+    private let titleAdPrefsKey = "pinceflix_title_ad_prefs_v1"
+
+    private func titlePrefKeys(for item: MetaPreview, canonicalId: String? = nil) -> [String] {
+        var keys: [String] = []
+        let add: (String) -> Void = { k in
+            if !k.isEmpty && !keys.contains(k) { keys.append(k) }
+        }
+        if let cid = canonicalId, !cid.isEmpty { add(Self.canonicalBaseId(cid)) }
+        add(Self.canonicalBaseId(item.id))
+        let normTitle = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normTitle.isEmpty { add("title:\(item.type.lowercased()):\(normTitle)") }
+        return keys
+    }
+
+    func preferredLanguageMode(for item: MetaPreview, canonicalId: String? = nil) -> PlaybackLanguageMode {
+        let dict = UserDefaults.standard.dictionary(forKey: titleLangPrefsKey) as? [String: String] ?? [:]
+        for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
+            if let raw = dict[k], let mode = PlaybackLanguageMode(rawValue: raw) {
+                return mode
+            }
+        }
+        return playbackLanguageMode
+    }
+
+    func setPreferredLanguageMode(_ mode: PlaybackLanguageMode, for item: MetaPreview, canonicalId: String? = nil) {
+        var dict = UserDefaults.standard.dictionary(forKey: titleLangPrefsKey) as? [String: String] ?? [:]
+        for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
+            dict[k] = mode.rawValue
+        }
+        UserDefaults.standard.set(dict, forKey: titleLangPrefsKey)
+    }
+
+    func preferredAudioDesc(for item: MetaPreview, canonicalId: String? = nil) -> Bool {
+        let dict = UserDefaults.standard.dictionary(forKey: titleAdPrefsKey) as? [String: Bool] ?? [:]
+        for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
+            if let v = dict[k] { return v }
+        }
+        return false
+    }
+
+    func setPreferredAudioDesc(_ enabled: Bool, for item: MetaPreview, canonicalId: String? = nil) {
+        var dict = UserDefaults.standard.dictionary(forKey: titleAdPrefsKey) as? [String: Bool] ?? [:]
+        for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
+            dict[k] = enabled
+        }
+        UserDefaults.standard.set(dict, forKey: titleAdPrefsKey)
+    }
 
     init() {
         loadSaved()
@@ -2342,7 +2390,19 @@ final class AppState: ObservableObject {
                     ))
                 }
 
-                watchHistory = Array(Self.deduplicateWatchHistory(freshHistory).prefix(25))
+                // Fusion intelligente : ne JAMAIS écraser une reprise locale plus récente avec un état Nuvio en retard !
+                let keptLocal = watchHistory.filter { h in
+                    let baseCid = Self.canonicalBaseId(h.item.id)
+                    let wk: String
+                    if let (s, e) = Self.extractSeasonEpisode(from: h.episodeId) {
+                        wk = "\(baseCid):\(s):\(e)"
+                    } else {
+                        wk = "\(baseCid):0:0"
+                    }
+                    if watchedEpisodeKeys.contains(wk) { return false }
+                    return h.isUpNext || (h.positionSeconds >= 5 && h.durationSeconds > 30 && h.progressFraction < 0.95)
+                }
+                watchHistory = Array(Self.deduplicateWatchHistory(freshHistory + keptLocal).prefix(25))
             }
 
             guard activeProfile?.id == targetProfileId else { return }

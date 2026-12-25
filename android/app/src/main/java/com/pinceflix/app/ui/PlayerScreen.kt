@@ -61,8 +61,14 @@ import androidx.media3.ui.PlayerView
 import coil.Coil
 import com.pinceflix.app.data.*
 import com.pinceflix.app.store.AppState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -84,7 +90,15 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     var activeEpId by remember { mutableStateOf(request.episodeId) }
     var activeEpTitle by remember { mutableStateOf(request.episodeTitle) }
     var activeTitle by remember { mutableStateOf(request.title) }
-    var activeLangMode by remember { mutableStateOf(appState.playbackLanguageMode) }
+    var activeAdMode by remember { mutableStateOf(appState.preferredAudioDesc(request.preview, request.canonicalContentId)) }
+    var isSearchingAd by remember { mutableStateOf(false) }
+    var pendingAdAudioIndex by remember { mutableStateOf<Int?>(null) }
+    var activeLangMode by remember {
+        mutableStateOf(
+            if (activeAdMode) PlaybackLanguageMode.VF
+            else appState.preferredLanguageMode(request.preview, request.canonicalContentId)
+        )
+    }
 
     var isVoiceReadingOn by remember { mutableStateOf(appState.autoReadSubtitles) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -257,6 +271,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             return n.contains("comment") || n.contains("director") || n.contains("réalisateur")
         }
 
+        val adRegex = Regex("(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description|audio[\\s._-]*desc|descriptive|dvs|malvoyant|visual(?:ly)?[\\s._-]*impaired|avec[\\s._-]*description)\\b|\\[\\s*ad\\s*\\]|\\(\\s*ad\\s*\\))")
+        fun isAdTrack(roleFlags: Int, label: String?): Boolean {
+            if ((roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) return true
+            val n = label ?: ""
+            return n.isNotBlank() && adRegex.containsMatchIn(n)
+        }
+
         fun matchesIsoLang(iso: String, lang: String?, label: String?): Boolean {
             val code = iso.lowercase().trim()
             val l = (lang ?: "").lowercase()
@@ -285,11 +306,11 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
         }
 
-        data class AudioCandidate(val group: Tracks.Group, val groupIdx: Int, val idx: Int, val lang: String?, val label: String?)
+        data class AudioCandidate(val group: Tracks.Group, val groupIdx: Int, val idx: Int, val lang: String?, val label: String?, val roleFlags: Int)
         val allAudio = audioGroups.flatMapIndexed { gi, g ->
             (0 until g.length).map { i ->
                 val f = g.getTrackFormat(i)
-                AudioCandidate(g, gi, i, f.language, f.label)
+                AudioCandidate(g, gi, i, f.language, f.label, f.roleFlags)
             }
         }
         val cleanAudio = allAudio.filterNot { isCommentaryTrack(it.label) }.ifEmpty { allAudio }
@@ -301,11 +322,15 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             request.preview.id.lowercase().startsWith("mal:") ||
             request.preview.genres.any { it.contains("anim", ignoreCase = true) }
 
-        fun pickBestFrenchAudio(): AudioCandidate? {
-            val frList = cleanAudio.filter { isFrTrack(it.lang, it.label) }
-            return frList.firstOrNull { (it.label ?: "").lowercase().let { n -> n.contains("vff") || n.contains("truefrench") } }
-                ?: frList.firstOrNull { !(it.label ?: "").lowercase().contains("vfq") }
-                ?: frList.firstOrNull()
+        fun pickBestFrenchAudio(wantAd: Boolean = false): AudioCandidate? {
+            val frAll = cleanAudio.filter { isFrTrack(it.lang, it.label) }
+            if (wantAd) {
+                return frAll.firstOrNull { isAdTrack(it.roleFlags, it.label) }
+            }
+            val frNonAd = frAll.filterNot { isAdTrack(it.roleFlags, it.label) }.ifEmpty { frAll }
+            return frNonAd.firstOrNull { (it.label ?: "").lowercase().let { n -> n.contains("vff") || n.contains("truefrench") } }
+                ?: frNonAd.firstOrNull { !(it.label ?: "").lowercase().contains("vfq") }
+                ?: frNonAd.firstOrNull()
         }
 
         // Retourne null si le fichier ne contient AUCUNE vraie piste VO (ex. fichier VF uniquement pour un contenu non-FR !)
@@ -336,7 +361,16 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             return cleanAudio.firstOrNull { !isFrTrack(it.lang, it.label) }
         }
 
-        val frAudio = pickBestFrenchAudio()
+        val frAudio = if (activeAdMode) {
+            pickBestFrenchAudio(wantAd = true)
+                ?: pendingAdAudioIndex?.let { idx -> allAudio.getOrNull(idx) }
+                ?: pickBestFrenchAudio(wantAd = false)
+        } else {
+            pickBestFrenchAudio(wantAd = false)
+        }
+        if (activeAdMode && pendingAdAudioIndex != null && allAudio.isNotEmpty()) {
+            pendingAdAudioIndex = null
+        }
         val voAudio = pickTrueOriginalAudioStrict()
 
         // Vérifier si la langue demandée est réellement absente du fichier courant -> tenter un autre flux MULTI/VOSTFR/VF !
@@ -443,6 +477,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
 
         exoPlayer.trackSelectionParameters = pb.build()
         activeLangMode = effectiveMode
+        if (announceToast) {
+            appState.setPreferredLanguageMode(request.preview, mode, request.canonicalContentId)
+        }
 
         if (openManualFallback) {
             audioSubFallbackNotice = if (mode == PlaybackLanguageMode.VF) {
@@ -460,6 +497,122 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     else -> "VOSTFR — $voName + Sous-titres FR TalkBack"
                 }
             )
+        }
+    }
+
+    fun scoreAdCandidate(st: StremioStream): Int {
+        val txt = "${st.name ?: ""} ${st.title ?: ""} ${st.description ?: ""}".lowercase()
+        var s = 0
+        if (Regex("(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description)\\b|\\[\\s*ad\\s*\\])").containsMatchIn(txt)) s += 200
+        if (Regex("\\b(nf|netflix|dsnp|disney|amzn|web-dl|webdl)\\b").containsMatchIn(txt)) s += 70
+        if (Regex("\\b(multi|vff|truefrench|french|vf)\\b").containsMatchIn(txt)) s += 45
+        if (Regex("\\b(1080p|720p)\\b").containsMatchIn(txt)) s += 20
+        if (txt.contains("vostfr") && !txt.contains("multi")) s -= 40
+        return s
+    }
+
+    fun toggleAudioDescriptionMode() {
+        if (isSearchingAd) return
+        if (activeAdMode) {
+            activeAdMode = false
+            pendingAdAudioIndex = null
+            appState.setPreferredAudioDesc(request.preview, false, request.canonicalContentId)
+            val pref = appState.preferredLanguageMode(request.preview, request.canonicalContentId)
+            applyLanguageMode(pref, announceToast = false, allowStreamFallback = true)
+            showToast("Audiodescription désactivée")
+            return
+        }
+        activeAdMode = true
+        activeLangMode = PlaybackLanguageMode.VF
+        appState.setPreferredAudioDesc(request.preview, true, request.canonicalContentId)
+        appState.setPreferredLanguageMode(request.preview, PlaybackLanguageMode.VF, request.canonicalContentId)
+
+        val adRegex = Regex("(?i)(?:\\b(?:ad|audiodescription|audio[\\s._-]*description|audio[\\s._-]*desc|descriptive|dvs|malvoyant|visual(?:ly)?[\\s._-]*impaired|avec[\\s._-]*description)\\b|\\[\\s*ad\\s*\\]|\\(\\s*ad\\s*\\))")
+        val audioGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        var foundLocal = false
+        for ((gi, g) in audioGroups.withIndex()) {
+            for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                val l = (f.language ?: "").lowercase()
+                val n = (f.label ?: "").lowercase()
+                val isFr = l == "fr" || l == "fre" || l == "fra" || l.startsWith("fr-") || n.contains("french") || n.contains("français") || n.contains("vf")
+                val isAd = ((f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) || adRegex.containsMatchIn(f.label ?: "")
+                if (isFr && isAd) {
+                    val pb = exoPlayer.trackSelectionParameters.buildUpon()
+                    pb.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    pb.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                    pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    exoPlayer.trackSelectionParameters = pb.build()
+                    selectedAudioKey = "$gi:$i"
+                    selectedSubKey = "off"
+                    subEngine.isReadingEnabled = false
+                    subEngine.stopSpeaking()
+                    currentSubtitleText = ""
+                    showToast("Audiodescription FR activée")
+                    foundLocal = true
+                    break
+                }
+            }
+            if (foundLocal) break
+        }
+        if (foundLocal) return
+
+        val candidates = activeStreams.mapIndexedNotNull { idx, st ->
+            val u = st.url?.takeIf { it.startsWith("http") } ?: return@mapIndexedNotNull null
+            Triple(idx, u, scoreAdCandidate(st))
+        }.sortedByDescending { it.third }.take(14)
+
+        if (candidates.isEmpty()) {
+            activeAdMode = false
+            appState.setPreferredAudioDesc(request.preview, false, request.canonicalContentId)
+            showToast("Aucune source disponible pour l'audiodescription")
+            return
+        }
+
+        isSearchingAd = true
+        showToast("Recherche d'un flux avec Audiodescription FR (${candidates.size} sources)…")
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val conn = (URL("https://pinceflix-hls-v3.onrender.com/hls/find-ad").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 8000
+                        readTimeout = 22000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+                    val body = JSONObject().apply {
+                        put("urls", JSONArray(candidates.map { it.second }))
+                        put("lang", "fr")
+                    }.toString()
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    val txt = conn.inputStream.bufferedReader().use { it.readText() }
+                    JSONObject(txt)
+                } catch (_: Exception) { null }
+            }
+            isSearchingAd = false
+            if (res != null && res.optBoolean("found", false)) {
+                val relIdx = res.optInt("streamIndex", -1)
+                if (relIdx in candidates.indices) {
+                    val winIdx = candidates[relIdx].first
+                    pendingAdAudioIndex = res.optInt("audioIndex", -1).takeIf { it >= 0 }
+                    val resumeMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    showToast("Audiodescription FR trouvée (source #${winIdx + 1}) — bascule…")
+                    appliedInitialTracks = false
+                    currentIdx = winIdx
+                    isBuffering = true
+                    currentSubtitleText = ""
+                    activeStreams.getOrNull(winIdx)?.url?.let { u ->
+                        exoPlayer.setMediaItem(MediaItem.fromUri(u), resumeMs)
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                    }
+                    return@launch
+                }
+            }
+            activeAdMode = false
+            appState.setPreferredAudioDesc(request.preview, false, request.canonicalContentId)
+            showToast("Aucune audiodescription FR trouvée parmi ${candidates.size} sources")
         }
     }
 
@@ -1159,11 +1312,32 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             onClick = {
                                 lastInteractionMs = System.currentTimeMillis()
                                 val next = if (activeLangMode == PlaybackLanguageMode.VF) PlaybackLanguageMode.VOSTFR else PlaybackLanguageMode.VF
+                                if (activeAdMode) {
+                                    activeAdMode = false
+                                    pendingAdAudioIndex = null
+                                    appState.setPreferredAudioDesc(request.preview, false, request.canonicalContentId)
+                                }
+                                appState.setPreferredLanguageMode(request.preview, next, request.canonicalContentId)
                                 applyLanguageMode(next, announceToast = true, allowStreamFallback = true)
                             },
                             modifier = Modifier
                                 .focusRequester(langBtnFocus)
                                 .focusProperties { up = playFocus }
+                        )
+
+                        PinceflixFocusPill(
+                            text = if (isSearchingAd) "AD : …" else if (activeAdMode) "AD : ON" else "AD : OFF",
+                            icon = Icons.Default.Hearing,
+                            selected = activeAdMode,
+                            accentColor = Color(0xFF2563EB),
+                            fontSize = 14.sp,
+                            horizontalPadding = 16.dp,
+                            verticalPadding = 11.dp,
+                            onClick = {
+                                lastInteractionMs = System.currentTimeMillis()
+                                toggleAudioDescriptionMode()
+                            },
+                            modifier = Modifier.focusProperties { up = playFocus }
                         )
 
                         // Bouton 1 clic « Voix : ON / OFF » mémorisé par profil (d'office ON pour Yanis, coupable en 1 clic pour un proche !)

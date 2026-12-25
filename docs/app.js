@@ -69,12 +69,14 @@
     activeId: "notflix_pwa_active_v1",
     favs: "notflix_pwa_favs_v1",
     history: "notflix_pwa_history_v1",
-    settings: "notflix_pwa_settings_v1"
+    settings: "notflix_pwa_settings_v1",
+    titleLangs: "pinceflix_title_lang_prefs_v1",
+    titleAds: "pinceflix_title_ad_prefs_v1"
   };
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.37.2";
+  const APP_VERSION = "3.38.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -161,6 +163,11 @@
     selectedSubUrl: null,
     subOffset: 0,
     cues: [],
+    activeLangMode: "vf",
+    activeAdMode: false,
+    isSearchingAd: false,
+    titleLangPrefs: loadJSON(STORAGE.titleLangs, {}),
+    titleAdPrefs: loadJSON(STORAGE.titleAds, {}),
     lastSpokenIdx: -1,
     voiceStActive: true,
     currentStreamUrl: "",
@@ -200,6 +207,57 @@
     localStorage.setItem(STORAGE.favs, JSON.stringify(state.favs));
     localStorage.setItem(STORAGE.history, JSON.stringify(state.history));
     localStorage.setItem(STORAGE.settings, JSON.stringify(state.settings));
+    localStorage.setItem(STORAGE.titleLangs, JSON.stringify(state.titleLangPrefs || {}));
+    localStorage.setItem(STORAGE.titleAds, JSON.stringify(state.titleAdPrefs || {}));
+  }
+
+  function getTitlePrefKeys(item) {
+    const keys = [];
+    const add = (k) => { if (k && !keys.includes(k)) keys.push(k); };
+    const altId = state.currentDetail?.streamLookupId || item?.streamLookupId || item?.imdb_id || "";
+    const cAlt = canonicalBaseMediaId(altId);
+    const cId = canonicalBaseMediaId(item?.id);
+    const cDet = canonicalBaseMediaId(state.currentDetail?.id);
+    if (cAlt && cAlt.startsWith("tt")) add(cAlt);
+    if (cId) add(cId);
+    if (cDet) add(cDet);
+    if (cAlt) add(cAlt);
+    const titleKey = cleanTitleForDedup(item?.name || state.currentDetail?.name);
+    if (titleKey) add(`title:${mediaFamily(item?.type || state.currentDetail?.type)}:${titleKey}`);
+    return keys;
+  }
+
+  function getSavedTitleLangPref(item) {
+    const map = state.titleLangPrefs || {};
+    for (const k of getTitlePrefKeys(item)) {
+      if (map[k] === "vf" || map[k] === "vostfr") return map[k];
+    }
+    return null;
+  }
+
+  function saveTitleLangPref(item, mode) {
+    if (mode !== "vf" && mode !== "vostfr") return;
+    if (!state.titleLangPrefs) state.titleLangPrefs = {};
+    for (const k of getTitlePrefKeys(item)) {
+      state.titleLangPrefs[k] = mode;
+    }
+    saveState();
+  }
+
+  function getSavedTitleAdPref(item) {
+    const map = state.titleAdPrefs || {};
+    for (const k of getTitlePrefKeys(item)) {
+      if (typeof map[k] === "boolean") return map[k];
+    }
+    return false;
+  }
+
+  function saveTitleAdPref(item, enabled) {
+    if (!state.titleAdPrefs) state.titleAdPrefs = {};
+    for (const k of getTitlePrefKeys(item)) {
+      state.titleAdPrefs[k] = Boolean(enabled);
+    }
+    saveState();
   }
 
   // Migration v3.37.0 : bascule sur la Voix Française HD intégrée Web Audio API (ne coupe jamais le son,
@@ -318,9 +376,15 @@
     return result;
   }
 
-  function saveWatchProgress(position, duration) {
-    if (!state.currentPreview || !Number.isFinite(position) || !Number.isFinite(duration)) return;
-    if (position < 5 || duration < 30) return;
+  function saveWatchProgress(position, duration, useKeepalive = false) {
+    if (!state.currentPreview || !Number.isFinite(position) || position < 5) return;
+    let safeDur = Number.isFinite(duration) ? duration : 0;
+    if (safeDur < 30 && state.hlsTotalDuration > 30) safeDur = state.hlsTotalDuration;
+    if (safeDur < 30) {
+      const prevHit = getLatestHistoryEntryForItem(state.currentPreview, state.currentEpisodeId);
+      if (prevHit && Number.isFinite(prevHit.duration) && prevHit.duration >= 30) safeDur = prevHit.duration;
+    }
+    if (safeDur < 30) safeDur = Math.max(position + 120, 1200);
     const rawStreamId = state.currentDetail?.streamLookupId || state.currentPreview.streamLookupId || state.currentPreview.imdb_id || "";
     const canonId = String(rawStreamId).startsWith("tt") ? rawStreamId : state.currentPreview.id;
     let epId = state.currentEpisodeId || null;
@@ -336,28 +400,43 @@
       episodeId: epId,
       episodeTitle: state.currentEpisodeTitle || null,
       position,
-      duration,
+      duration: safeDur,
       updatedAt: Date.now()
     };
     state.history = deduplicateWebHistory([entry, ...state.history]).slice(0, 25);
     saveState();
-    nuvioPushProgress(entry).catch(() => {});
+    nuvioPushProgress(entry, useKeepalive).catch(() => {});
   }
 
-  function getSavedResume(item, episodeId) {
+  function getLatestHistoryEntryForItem(item, episodeId = null) {
+    if (!item) return null;
     const altId = state.currentDetail?.streamLookupId || item.streamLookupId || item.imdb_id || "";
     const keys = new Set([`${item.type}:${item.id}`]);
     if (altId) keys.add(`${item.type}:${altId}`);
+    const baseIds = new Set([canonicalBaseMediaId(item.id), canonicalBaseMediaId(altId)].filter(Boolean));
     const normTitle = normalizeTitleKey(item.name);
     const targetSE = parseWebSE(episodeId);
-    const matchesItem = (h) => keys.has(h.key) || (normTitle && h.item?.type === item.type && normalizeTitleKey(h.item?.name) === normTitle);
-    let hit = null;
+    const matchesItem = (h) => keys.has(h.key)
+      || baseIds.has(canonicalBaseMediaId(h.item?.id))
+      || (normTitle && h.item?.type === item.type && normalizeTitleKey(h.item?.name) === normTitle);
     if (episodeId) {
-      hit = state.history.find(h => h.episodeId === episodeId)
-        || (targetSE ? state.history.find(h => matchesItem(h) && parseWebSE(h.episodeId) === targetSE) : null);
-    } else {
-      hit = state.history.find(h => matchesItem(h) && !h.episodeId);
+      return state.history.find(h => h.episodeId === episodeId)
+        || (targetSE ? state.history.find(h => matchesItem(h) && parseWebSE(h.episodeId) === targetSE) : null)
+        || null;
     }
+    return state.history.find(h => matchesItem(h)) || null;
+  }
+
+  function getSavedResume(item, episodeId) {
+    const hit = episodeId
+      ? getLatestHistoryEntryForItem(item, episodeId)
+      : state.history.find(h => {
+          const altId = state.currentDetail?.streamLookupId || item.streamLookupId || item.imdb_id || "";
+          const baseIds = new Set([canonicalBaseMediaId(item.id), canonicalBaseMediaId(altId)].filter(Boolean));
+          const normTitle = normalizeTitleKey(item.name);
+          const m = baseIds.has(canonicalBaseMediaId(h.item?.id)) || (normTitle && h.item?.type === item.type && normalizeTitleKey(h.item?.name) === normTitle);
+          return m && !h.episodeId;
+        });
     if (!hit || !hit.duration) return 0;
     const frac = hit.position / hit.duration;
     return (hit.position >= 5 && frac < 0.95) ? hit.position : 0;
@@ -709,7 +788,7 @@
 
   function renderContinueWatchingRow() {
     const active = deduplicateWebHistory(
-      state.history.filter(h => h.isUpNext || (h.duration > 30 && h.position >= 15 && (h.position / h.duration) < 0.94))
+      state.history.filter(h => h.isUpNext || (h.duration > 30 && h.position >= 5 && (h.position / h.duration) < 0.94))
     ).filter(h => !(looksLikeRawMediaId(h.item?.name) && !h.item?.poster));
     if (!active.length) return null;
     const block = document.createElement("div");
@@ -1335,12 +1414,14 @@
       const e = Number(parts[parts.length - 1]);
       return (Number.isFinite(s) && Number.isFinite(e)) ? { s, e } : null;
     };
-    const resumeSE = parseSeasonEp(resumeEpisodeId);
+    // Si on rouvre une série sans resumeEpisodeId explicite, reprendre automatiquement le dernier épisode vu dans l'historique !
+    const effectiveResumeEpId = resumeEpisodeId || (videos.length ? (getLatestHistoryEntryForItem(preview)?.episodeId || null) : null);
+    const resumeSE = parseSeasonEp(effectiveResumeEpId);
 
     let selectedEp = null;
     if (videos.length) {
-      if (resumeEpisodeId) {
-        selectedEp = videos.find(v => v.id === resumeEpisodeId)
+      if (effectiveResumeEpId) {
+        selectedEp = videos.find(v => v.id === effectiveResumeEpId)
           || (resumeSE ? videos.find(v => (v.season ?? 1) === resumeSE.s && (v.episode ?? 0) === resumeSE.e) : null);
         if (selectedEp) selectedSeason = selectedEp.season ?? selectedSeason;
       }
@@ -1351,8 +1432,8 @@
 
     let targetId = selectedEp
       ? selectedEp.id
-      : (resumeSE && meta.streamLookupId ? `${meta.streamLookupId}:${resumeSE.s}:${resumeSE.e}` : (resumeEpisodeId || meta.streamLookupId || meta.id));
-    state.currentEpisodeId = selectedEp ? selectedEp.id : (resumeEpisodeId || null);
+      : (resumeSE && meta.streamLookupId ? `${meta.streamLookupId}:${resumeSE.s}:${resumeSE.e}` : (effectiveResumeEpId || meta.streamLookupId || meta.id));
+    state.currentEpisodeId = selectedEp ? selectedEp.id : (effectiveResumeEpId || null);
     state.currentEpisodeTitle = selectedEp
       ? formatEpLabel(selectedEp)
       : (resumeSE ? `S${String(resumeSE.s).padStart(2, "0")}E${String(resumeSE.e).padStart(2, "0")}` : null);
@@ -1823,17 +1904,18 @@
         prewarmTopStreams(streams.slice(0, 1));
       }
 
-      const resumeSec = getSavedResume(preview, state.currentEpisodeId);
+      const getLiveResumeSec = () => getSavedResume(preview, state.currentEpisodeId);
+      const resumeSec = getLiveResumeSec();
       const displayTitle = state.currentEpisodeTitle ? `${meta.name} — ${state.currentEpisodeTitle}` : meta.name;
 
       quickBtn.classList.remove("hidden");
-      quickBtn.textContent = resumeSec > 15
+      quickBtn.textContent = resumeSec >= 5
         ? `▶ Reprendre (${formatShortTime(resumeSec)})`
         : "▶ Lecture";
       quickBtn.onclick = () => {
         primeVideoForIOS();
         unlockSafariSpeech();
-        openPlayerWithList(streams, 0, displayTitle, resumeSec);
+        openPlayerWithList(streams, 0, displayTitle, getLiveResumeSec());
       };
       if (!quickBtn.dataset.watchedBound) {
         quickBtn.dataset.watchedBound = "1";
@@ -1855,13 +1937,13 @@
         b.innerHTML = `<strong>#${idx + 1} • ${escapeHtml(nm)}${badgeHtml}</strong>${desc ? `<small>${escapeHtml(desc)}</small>` : ""}`;
         b.addEventListener("click", () => {
           primeVideoForIOS();
-          openPlayerWithList(streams, idx, displayTitle, resumeSec);
+          openPlayerWithList(streams, idx, displayTitle, getLiveResumeSec());
         });
         listEl.appendChild(b);
       });
 
       if (shouldAutoPlay && streams[0]) {
-        openPlayerWithList(streams, 0, displayTitle, resumeSec);
+        openPlayerWithList(streams, 0, displayTitle, getLiveResumeSec());
       }
     }
 
@@ -2737,33 +2819,46 @@
     if (c === "en" || c === "eng") return isEnglishAudioLabel(l);
     return l.includes(c);
   }
-  function pickBestFrenchWebAudio(tracks) {
-    const frList = tracks.filter(t => isFrenchAudioLabel(t.label) && !isCommentaryAudioLabel(t.label));
-    return frList.find(t => /vff|truefrench/i.test(t.label || ""))
-      || frList.find(t => !/vfq/i.test(t.label || ""))
-      || frList[0]
-      || tracks.find(t => isFrenchAudioLabel(t.label))
+  function isAudioDescTrack(tr) {
+    if (!tr) return false;
+    if (tr.isAudioDesc) return true;
+    const txt = `${tr.label || ""} ${tr.title || ""}`.toLowerCase();
+    return /(?:\b(?:ad|audiodescription|audio[\s._-]*description|audio[\s._-]*desc|descriptive|dvs|malvoyant|visual(?:ly)?[\s._-]*impaired|avec[\s._-]*description)\b|\[\s*ad\s*\]|\(\s*ad\s*\))/i.test(txt);
+  }
+  function pickBestFrenchWebAudio(tracks, wantAd = false) {
+    const frList = (tracks || []).filter(t => (t.isFrench || isFrenchAudioLabel(t.label)) && !isCommentaryAudioLabel(t.label));
+    if (wantAd) {
+      return frList.find(t => isAudioDescTrack(t)) || null;
+    }
+    const nonAd = frList.filter(t => !isAudioDescTrack(t));
+    const pool = nonAd.length ? nonAd : frList;
+    return pool.find(t => /vff|truefrench/i.test(t.label || ""))
+      || pool.find(t => !/vfq/i.test(t.label || ""))
+      || pool[0]
+      || (tracks || []).find(t => isFrenchAudioLabel(t.label) && !isAudioDescTrack(t))
+      || (tracks || []).find(t => isFrenchAudioLabel(t.label))
       || null;
   }
   function pickTrueVoAudioTrack(tracks) {
-    const clean = tracks.filter(t => !isCommentaryAudioLabel(t.label));
-    const pool = clean.length ? clean : tracks;
+    const clean = (tracks || []).filter(t => !isCommentaryAudioLabel(t.label) && !isAudioDescTrack(t));
+    const pool = clean.length ? clean : (tracks || []).filter(t => !isCommentaryAudioLabel(t.label));
+    const finalPool = pool.length ? pool : (tracks || []);
     const origLang = inferWebOriginalLanguage(state.currentPreview?.originalLanguage, state.currentPreview?.country, state.currentPreview?.language, state.currentPreview?.id);
     const isAnim = state.currentPreview?.type === "anime"
       || String(state.currentPreview?.id || "").toLowerCase().startsWith("kitsu:")
       || (state.currentPreview?.genres || []).some(g => String(g).toLowerCase().includes("anim"));
-    if (origLang === "fr") return pickBestFrenchWebAudio(tracks) || pool[0] || null;
+    if (origLang === "fr") return pickBestFrenchWebAudio(tracks, false) || finalPool[0] || null;
     if (origLang) {
-      const exact = pool.find(t => matchesIsoAudioLabel(origLang, t.label));
+      const exact = finalPool.find(t => matchesIsoAudioLabel(origLang, t.label));
       if (exact) return exact;
     }
-    const asian = pool.find(t => isAsianOriginalAudioLabel(t.label));
+    const asian = finalPool.find(t => isAsianOriginalAudioLabel(t.label));
     if (asian && (isAnim || !origLang)) return asian;
     if (origLang !== "en") {
-      const nonEn = pool.find(t => !isFrenchAudioLabel(t.label) && !isEnglishAudioLabel(t.label));
+      const nonEn = finalPool.find(t => !isFrenchAudioLabel(t.label) && !isEnglishAudioLabel(t.label));
       if (nonEn) return nonEn;
     }
-    return pool.find(t => !isFrenchAudioLabel(t.label)) || null;
+    return finalPool.find(t => !isFrenchAudioLabel(t.label)) || null;
   }
   function updateLangToggleButton() {
     const btn = document.getElementById("btn-player-lang-toggle");
@@ -2772,15 +2867,175 @@
     if (lbl) lbl.textContent = isVostfr ? "VOSTFR" : "VF";
     if (btn) btn.classList.toggle("is-active", isVostfr);
   }
+  function updateAdToggleButton() {
+    const btn = document.getElementById("btn-player-ad-toggle");
+    const lbl = document.getElementById("btn-player-ad-label");
+    const avAd = document.getElementById("av-ad-toggle");
+    const on = Boolean(state.activeAdMode);
+    if (lbl) lbl.textContent = state.isSearchingAd ? "AD : …" : (on ? "AD : ON" : "AD : OFF");
+    if (btn) {
+      btn.style.background = on ? "rgba(37, 99, 235, 0.9)" : (state.isSearchingAd ? "rgba(217, 119, 6, 0.85)" : "");
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    if (avAd) avAd.checked = on;
+  }
+  function scoreAdCandidateStream(st) {
+    const txt = `${st?.name || ""} ${st?.description || ""} ${st?.title || ""} ${st?.behaviorHints?.filename || ""}`;
+    let s = 0;
+    if (/(?:\b(?:ad|audiodescription|audio[\s._-]*description)\b|\[\s*ad\s*\])/i.test(txt)) s += 200;
+    if (/\b(nf|netflix|dsnp|disney|amzn|amazon|atvp|appletv|web-dl|webdl)\b/i.test(txt)) s += 70;
+    if (/\b(multi|vff|truefrench|french|vf)\b/i.test(txt)) s += 45;
+    if (/\b(1080p|720p)\b/i.test(txt)) s += 20;
+    if (/\b(2160p|4k|remux)\b/i.test(txt)) s -= 15;
+    if (/\b(vostfr|subfrench)\b/i.test(txt) && !/\bmulti\b/i.test(txt)) s -= 40;
+    return s;
+  }
+  async function activateAudioDescription(allowAutoScan = true) {
+    if (state.isSearchingAd) return;
+    state.activeAdMode = true;
+    state.activeLangMode = "vf";
+    saveTitleAdPref(state.currentPreview, true);
+    saveTitleLangPref(state.currentPreview, "vf");
+    updateLangToggleButton();
+    updateAdToggleButton();
+
+    // Couper les sous-titres + Voix ST (l'audiodescription est déjà en français parlé !)
+    clearEmbeddedSubTimers();
+    state.userSubPref = "off";
+    state.selectedSubUrl = null;
+    state.selectedSubIsEmbedded = false;
+    state.selectedSubLabel = "";
+    state.cues = [];
+    subBanner.classList.add("hidden");
+    syncNativeVttTrack();
+    stopSpeech();
+
+    // 1) Vérifier si la source actuelle possède déjà une piste Audiodescription FR
+    const adTrack = pickBestFrenchWebAudio(state.activeAudioTracks || [], true);
+    if (adTrack) {
+      if (adTrack.index !== state.selectedAudioIdx) {
+        switchAudioTrackLive(adTrack.index, adTrack.label);
+      }
+      renderPlayerAvDrawer();
+      showToast(`Audiodescription FR activée — ${adTrack.label}`);
+      return;
+    }
+
+    if (!allowAutoScan) return;
+    const gw = getActiveGateway();
+    const list = state.activeStreams || [];
+    if (!gw || !list.length) {
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+      showToast("Aucune source disponible pour l'audiodescription");
+      return;
+    }
+
+    // 2) Sondage automatique en parallèle côté Cloud parmi les meilleures sources candidates
+    const indexed = list
+      .map((st, idx) => ({ idx, url: st.url, score: scoreAdCandidateStream(st) }))
+      .filter(x => x.url && /^https?:\/\//i.test(x.url))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 14);
+
+    if (!indexed.length) {
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+      showToast("Aucune source compatible pour l'audiodescription");
+      return;
+    }
+
+    state.isSearchingAd = true;
+    updateAdToggleButton();
+    showToast(`Recherche d'un flux avec Audiodescription FR (${indexed.length} sources)…`, 6000);
+    const myPlayGen = activePlayGeneration;
+    try {
+      const resp = await fetch(`${gw}/hls/find-ad`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urls: indexed.map(x => x.url), lang: "fr" })
+      });
+      const res = await resp.json().catch(() => ({}));
+      state.isSearchingAd = false;
+      if (playerOverlay.classList.contains("hidden") || myPlayGen !== activePlayGeneration) {
+        updateAdToggleButton();
+        return;
+      }
+      if (res && res.ok && res.found && typeof res.streamIndex === "number" && indexed[res.streamIndex]) {
+        const winningStreamIdx = indexed[res.streamIndex].idx;
+        const pos = Math.max(0, Math.floor(realCurrentTime()));
+        updateAdToggleButton();
+        showToast(`Audiodescription FR trouvée (source #${winningStreamIdx + 1}) — bascule…`, 3500);
+        triedCount = 0;
+        playStreamAtIndex(winningStreamIdx, {
+          audioIdx: res.audioIndex,
+          startSec: pos,
+          forceRemux: true,
+          forceSingleAudio: true,
+          isExplicitSeek: true,
+          desiredLangMode: "vf",
+          wantAudioDesc: true,
+          _langAligned: true
+        });
+        return;
+      }
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+      showToast(`Aucune audiodescription FR trouvée parmi ${indexed.length} sources`, 3800);
+    } catch {
+      state.isSearchingAd = false;
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+      showToast("Recherche Audiodescription indisponible", 3000);
+    }
+  }
+  async function toggleAudioDescriptionMode(forceVal = null) {
+    unlockSafariSpeech();
+    const targetOn = (forceVal !== null) ? Boolean(forceVal) : !state.activeAdMode;
+    if (targetOn) {
+      await activateAudioDescription(true);
+    } else {
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+      // Repasser sur la VF normale (non-AD) ou le mode mémorisé
+      const prefMode = getSavedTitleLangPref(state.currentPreview) || "vf";
+      await applyWebLanguageMode(prefMode, true);
+      showToast("Audiodescription désactivée");
+    }
+    scheduleHudHide();
+  }
+  document.getElementById("btn-player-ad-toggle")?.addEventListener("click", () => {
+    toggleAudioDescriptionMode();
+  });
+  document.getElementById("av-ad-toggle")?.addEventListener("change", (e) => {
+    toggleAudioDescriptionMode(Boolean(e.target.checked));
+  });
   document.getElementById("btn-player-lang-toggle")?.addEventListener("click", () => {
     unlockSafariSpeech();
     const nextMode = (state.activeLangMode || "vf") === "vf" ? "vostfr" : "vf";
+    if (state.activeAdMode) {
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+    }
+    saveTitleLangPref(state.currentPreview, nextMode);
     applyWebLanguageMode(nextMode, true);
     scheduleHudHide();
   });
 
   async function applyWebLanguageMode(mode, allowStreamSwitch = true) {
     state.activeLangMode = mode;
+    saveTitleLangPref(state.currentPreview, mode);
+    if (mode === "vostfr" && state.activeAdMode) {
+      state.activeAdMode = false;
+      saveTitleAdPref(state.currentPreview, false);
+      updateAdToggleButton();
+    }
     updateLangToggleButton();
     const tracks = state.activeAudioTracks || [];
 
@@ -2894,6 +3149,7 @@
     if (avVoiceToggle) avVoiceToggle.checked = state.voiceStActive;
     const avSel = document.getElementById("av-tts-voice");
     if (avSel) avSel.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
+    updateAdToggleButton();
     applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
     applyTtsRate(getEffectiveTtsRate(), false, false, false);
     updatePlayerStatusLine();
@@ -2939,6 +3195,19 @@
         b.innerHTML = `<strong>${isSel ? "✓ " : ""}${escapeHtml(tr.label || `Piste ${tr.index + 1}`)}</strong>`;
         b.addEventListener("click", () => {
           state.avFallbackNotice = "";
+          const isAd = isAudioDescTrack(tr);
+          state.activeAdMode = isAd;
+          saveTitleAdPref(state.currentPreview, isAd);
+          updateAdToggleButton();
+          if (isFrenchAudioLabel(tr.label) || tr.isFrench) {
+            state.activeLangMode = "vf";
+            saveTitleLangPref(state.currentPreview, "vf");
+            updateLangToggleButton();
+          } else {
+            state.activeLangMode = "vostfr";
+            saveTitleLangPref(state.currentPreview, "vostfr");
+            updateLangToggleButton();
+          }
           switchAudioTrackLive(tr.index, tr.label);
           renderPlayerAvDrawer();
           avDrawer.classList.add("hidden");
@@ -3147,7 +3416,11 @@
     state.embeddedSubs = [];
     state.selectedSubIsEmbedded = false;
     state.selectedSubLabel = "";
-    state.activeLangMode = state.settings.langMode || "vf";
+    const savedTitleLang = getSavedTitleLangPref(state.currentPreview);
+    const savedTitleAd = getSavedTitleAdPref(state.currentPreview);
+    state.activeAdMode = Boolean(savedTitleAd);
+    state.isSearchingAd = false;
+    state.activeLangMode = state.activeAdMode ? "vf" : (savedTitleLang || state.settings.langMode || "vf");
     state.userSubPref = (state.activeLangMode === "vf") ? "off" : "auto";
     state.multiAudioMuxed = false;
     state.muxedAudioIndices = [];
@@ -3174,6 +3447,7 @@
     nfSubline.textContent = "";
     updateVoiceButton();
     updateLangToggleButton();
+    updateAdToggleButton();
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
     sourcesDrawer.classList.add("hidden");
     avDrawer.classList.add("hidden");
@@ -3183,7 +3457,11 @@
     playerOverlay.classList.remove("hidden");
     showHud(true);
 
-    playStreamAtIndex(startIdx, { startSec: resumeSeconds > 15 ? resumeSeconds : 0 });
+    playStreamAtIndex(startIdx, {
+      startSec: resumeSeconds >= 5 ? resumeSeconds : 0,
+      desiredLangMode: state.activeLangMode,
+      wantAudioDesc: state.activeAdMode
+    });
     resetPlayerNetflixOverlays();
     loadWebSkipSegments();
     preloadWebEndSuggestions();
@@ -3458,24 +3736,55 @@
         state.hlsStartOffset = Number(data.startOffset || 0);
         state.embeddedSubsAbsolute = Boolean(data.subsAbsolute);
         state.hlsTotalDuration = Number(data.duration || 0);
+        if (state.hlsTotalDuration > 1) {
+          nfSeek.max = String(state.hlsTotalDuration);
+          nfTimeDur.textContent = formatShortTime(state.hlsTotalDuration);
+          if (!isSeekingSlider) {
+            const initCur = Math.min(state.hlsStartOffset, state.hlsTotalDuration);
+            nfSeek.value = String(initCur);
+            nfTimeCur.textContent = formatShortTime(initCur);
+          }
+        }
         state.embeddedSubs = (data.subtitleTracks || []).map(st => Object.assign({}, st, { fullUrl: `${remuxBase}${st.url}` }));
 
-        // Si aucune piste précise n'était imposée (1er lancement ou bascule VF/VOSTFR), vérifier que la piste audio
-        // sélectionnée par le serveur correspond BIEN au mode voulu (VF ou VOSTFR/VO japonaise) !
-        const wantedMode = opts.desiredLangMode || state.activeLangMode || "vf";
-        if (opts.audioIdx == null && !opts._langAligned && state.activeAudioTracks.length > 1) {
-          const wantedTrack = (wantedMode === "vf")
-            ? pickBestFrenchWebAudio(state.activeAudioTracks)
-            : pickTrueVoAudioTrack(state.activeAudioTracks);
-          if (wantedTrack && wantedTrack.index !== state.selectedAudioIdx) {
-            triedCount = Math.max(0, triedCount - 1);
-            playStreamAtIndex(safeIdx, Object.assign({}, opts, {
-              audioIdx: wantedTrack.index,
-              forceSingleAudio: true,
-              _langAligned: true
-            }));
-            return;
+        // Si aucune piste précise n'était imposée (1er lancement ou bascule VF/VOSTFR/AD), vérifier que la piste audio
+        // sélectionnée par le serveur correspond BIEN au mode voulu (AD, VF ou VOSTFR/VO) !
+        const wantAd = Boolean(opts.wantAudioDesc || state.activeAdMode);
+        const wantedMode = wantAd ? "vf" : (opts.desiredLangMode || state.activeLangMode || "vf");
+        if (opts.audioIdx == null && !opts._langAligned && state.activeAudioTracks.length > 0) {
+          if (wantAd) {
+            const adTr = pickBestFrenchWebAudio(state.activeAudioTracks, true);
+            if (adTr && adTr.index !== state.selectedAudioIdx) {
+              triedCount = Math.max(0, triedCount - 1);
+              playStreamAtIndex(safeIdx, Object.assign({}, opts, {
+                audioIdx: adTr.index,
+                forceSingleAudio: true,
+                _langAligned: true
+              }));
+              return;
+            }
+          } else if (state.activeAudioTracks.length > 1) {
+            const wantedTrack = (wantedMode === "vf")
+              ? pickBestFrenchWebAudio(state.activeAudioTracks, false)
+              : pickTrueVoAudioTrack(state.activeAudioTracks);
+            if (wantedTrack && wantedTrack.index !== state.selectedAudioIdx) {
+              triedCount = Math.max(0, triedCount - 1);
+              playStreamAtIndex(safeIdx, Object.assign({}, opts, {
+                audioIdx: wantedTrack.index,
+                forceSingleAudio: true,
+                _langAligned: true
+              }));
+              return;
+            }
           }
+        }
+        if (wantAd && !pickBestFrenchWebAudio(state.activeAudioTracks, true) && !opts._adAutoScanned) {
+          // Si le titre est mémorisé en AD mais la 1re source n'a pas de piste AD, lancer la recherche auto en arrière-plan
+          setTimeout(() => {
+            if (state.activeAdMode && !playerOverlay.classList.contains("hidden") && myGen === activePlayGeneration) {
+              activateAudioDescription(true);
+            }
+          }, 250);
         }
         if (wantedMode === "vf") {
           state.userSubPref = "off";
@@ -3601,6 +3910,35 @@
   let pendingRemoteSeekTarget = null;
   let isRemoteSeeking = false;
 
+  function getLocalSeekableBounds() {
+    let start = 0;
+    let end = 0;
+    try {
+      const sk = videoEl.seekable;
+      if (sk && sk.length > 0) {
+        start = sk.start(0);
+        end = sk.end(sk.length - 1);
+      }
+    } catch {}
+    if ((!Number.isFinite(end) || end <= 0) && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+      end = videoEl.duration;
+    }
+    if (!Number.isFinite(start) || start < 0) start = 0;
+    if (!Number.isFinite(end) || end < 0) end = 0;
+    return { start, end };
+  }
+
+  function canSeekLocally(localTarget) {
+    if (localTarget < 0 || videoEl.readyState < 1) return false;
+    const { start, end } = getLocalSeekableBounds();
+    if (currentStreamUsedRemux) {
+      // Sur HLS Cloud EVENT (duration=Infinity), n'autoriser le seek local QUE dans la fenêtre déjà réellement remuxée !
+      if (end <= start + 0.5) return false;
+      return localTarget >= start + 0.25 && localTarget <= end - 1.5;
+    }
+    return end <= 0 || localTarget <= end - 0.5;
+  }
+
   function seekToRealSeconds(targetReal) {
     stopSpeech();
     state.lastSpokenIdx = -1;
@@ -3610,9 +3948,8 @@
     const clamped = Math.max(0, totalDur > 1 ? Math.min(totalDur - 1, targetReal) : targetReal);
     const offset = state.hlsStartOffset || 0;
     const localTarget = clamped - offset;
-    const localDur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
 
-    if (localTarget >= 0 && videoEl.readyState >= 1 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
+    if (canSeekLocally(localTarget)) {
       isRemoteSeeking = false;
       try { videoEl.currentTime = localTarget; } catch {}
       nfTimeCur.textContent = formatShortTime(clamped);
@@ -3620,8 +3957,8 @@
       return;
     }
 
-    // Si l'utilisateur recule AVANT le point de reprise (hlsStartOffset) ou saute hors tampon :
-    // verrouiller la barre sur la destination (isRemoteSeeking = true) et relancer le flux HLS serveur à la seconde exacte (y compris 0:00 !)
+    // Si l'utilisateur recule AVANT la fenêtre en mémoire OU avance AU-DELÀ des segments déjà remuxés :
+    // verrouiller la barre sur la destination et relancer immédiatement le flux HLS serveur à la seconde exacte !
     if (getActiveGateway() && state.activeStreams.length) {
       isRemoteSeeking = true;
       state.pendingResumeSeconds = 0;
@@ -3634,7 +3971,10 @@
         startSec: Math.floor(clamped),
         forceRemux: true,
         forceSingleAudio: true,
-        isExplicitSeek: true
+        isExplicitSeek: true,
+        desiredLangMode: state.activeLangMode,
+        wantAudioDesc: state.activeAdMode,
+        _langAligned: true
       });
     } else {
       isRemoteSeeking = false;
@@ -3649,27 +3989,32 @@
       seekAccumDelta = delta;
     }
     const baseReal = pendingRemoteSeekTarget != null ? pendingRemoteSeekTarget : realCurrentTime();
-    const targetReal = Math.max(0, baseReal + delta);
+    const totalDur = realDuration();
+    const targetReal = Math.max(0, totalDur > 1 ? Math.min(totalDur - 1, baseReal + delta) : baseReal + delta);
     const offset = state.hlsStartOffset || 0;
     const localTarget = targetReal - offset;
-    const localDur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
 
-    if (localTarget >= 0 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
+    if (canSeekLocally(localTarget)) {
       pendingRemoteSeekTarget = null;
       clearTimeout(remoteSeekDebounceTimer);
+      stopSpeech();
       state.lastSpokenIdx = -1;
       lastSpokenCueKey = "";
       lastSpokenVoText = "";
       try { videoEl.currentTime = localTarget; } catch {}
+      nfTimeCur.textContent = formatShortTime(targetReal);
+      nfSeek.value = String(targetReal);
     } else {
-      // Hors tampon (ex : retour en arrière avant le point de reprise) -> debounce court 200ms pour réactivité maximale
+      // Hors tampon (avant OU après la fenêtre remuxée) -> debounce court 320ms pour cumuler -20s/-30s/+20s/+30s
       pendingRemoteSeekTarget = targetReal;
+      nfTimeCur.textContent = formatShortTime(targetReal);
+      nfSeek.value = String(targetReal);
       clearTimeout(remoteSeekDebounceTimer);
       remoteSeekDebounceTimer = setTimeout(() => {
         const dest = pendingRemoteSeekTarget;
         pendingRemoteSeekTarget = null;
         if (dest != null) seekToRealSeconds(dest);
-      }, 200);
+      }, 320);
     }
 
     clearTimeout(seekFlashTimer);
@@ -3685,7 +4030,7 @@
     seekFlashTimer = setTimeout(() => {
       el.classList.add("hidden");
       seekAccumDelta = 0;
-    }, 600);
+    }, 650);
   }
 
   playerStage.addEventListener("click", (e) => {
@@ -3699,11 +4044,42 @@
       return;
     }
 
-    // ZÉRO double-tap -10s/+10s sur l'écran vidéo : ne fait JAMAIS avancer ni reculer par erreur !
-    // Taper l'écran affiche/masque uniquement le HUD (avec Mettre en pause en 1er bouton central + -10s / +10s dédiés).
+    // Si VoiceOver Apple système est actif en mode "voiceover", éviter tout double-tap accidentel
+    if (voiceOverDetected && state.settings.mode === "voiceover") {
+      clearTimeout(singleTapHudTimer);
+      if (nfHud.classList.contains("hud-hidden")) showHud(true);
+      else hideHud(true);
+      return;
+    }
+
+    // Double-tap gauche (< 35 %) = -10s, double-tap droite (> 65 %) = +10s (cumulables) ; tap simple = afficher/masquer HUD !
+    const rect = playerStage.getBoundingClientRect();
+    const xRatio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+    const side = xRatio < 0.35 ? "left" : (xRatio > 0.65 ? "right" : "center");
+    const now = Date.now();
+
+    if (side !== "center" && lastStageTapSide === side && (now - lastStageTapTs) < 330) {
+      clearTimeout(singleTapHudTimer);
+      lastStageTapTs = now;
+      triggerDoubleTapSeek(side === "left" ? -10 : 10);
+      return;
+    }
+
+    lastStageTapTs = now;
+    lastStageTapSide = side;
     clearTimeout(singleTapHudTimer);
-    if (nfHud.classList.contains("hud-hidden")) showHud(true);
-    else hideHud(true);
+
+    if (side === "center") {
+      if (nfHud.classList.contains("hud-hidden")) showHud(true);
+      else hideHud(true);
+      return;
+    }
+
+    // Attendre 230ms sur les bords gauche/droite pour distinguer tap simple vs début d'un double-tap
+    singleTapHudTimer = setTimeout(() => {
+      if (nfHud.classList.contains("hud-hidden")) showHud(true);
+      else hideHud(true);
+    }, 230);
   });
 
   // Contrôles centraux style Netflix : mise à jour visuelle instantanée + reprise fluide sans conflit VoiceOver
@@ -3770,18 +4146,24 @@
     commitSliderSeek(Number(nfSeek.value));
   });
 
+  function applyPendingDirectResumeIfNeeded() {
+    if (state.hlsStartOffset === 0 && state.pendingResumeSeconds >= 5 && Number.isFinite(videoEl.duration) && state.pendingResumeSeconds < videoEl.duration - 5) {
+      const target = state.pendingResumeSeconds;
+      state.pendingResumeSeconds = 0;
+      try { videoEl.currentTime = target; } catch {}
+    }
+  }
+
   videoEl.addEventListener("canplay", () => {
     clearTimeout(waitingSpinnerTimer);
     isRemoteSeeking = false;
+    applyPendingDirectResumeIfNeeded();
     mkvNotice.classList.add("hidden");
     setSpinner(false, "");
   });
 
   videoEl.addEventListener("loadedmetadata", () => {
-    if (state.hlsStartOffset === 0 && state.pendingResumeSeconds > 15 && Number.isFinite(videoEl.duration) && state.pendingResumeSeconds < videoEl.duration - 10) {
-      try { videoEl.currentTime = state.pendingResumeSeconds; } catch {}
-      state.pendingResumeSeconds = 0;
-    }
+    applyPendingDirectResumeIfNeeded();
   });
 
   let stallRecoveryTimer = null;
@@ -4026,8 +4408,13 @@
     state.currentSubtitles = subs;
     state.selectedSubUrl = (subs.find(s => isFrenchLang(s.lang)) || subs[0])?.url || null;
     state.selectedSubLabel = "";
-    state.activeLangMode = state.settings.langMode || "vf";
+    const savedNextLang = getSavedTitleLangPref(state.currentPreview);
+    const savedNextAd = getSavedTitleAdPref(state.currentPreview);
+    state.activeAdMode = Boolean(savedNextAd);
+    state.activeLangMode = state.activeAdMode ? "vf" : (savedNextLang || state.activeLangMode || state.settings.langMode || "vf");
     state.userSubPref = (state.activeLangMode === "vf") ? "off" : "auto";
+    updateLangToggleButton();
+    updateAdToggleButton();
     state.multiAudioMuxed = false;
     state.muxedAudioIndices = [];
     state.activeStreams = streams;
@@ -4044,13 +4431,31 @@
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
     resetPlayerNetflixOverlays();
     loadWebSkipSegments();
-    playStreamAtIndex(0);
+    playStreamAtIndex(0, { desiredLangMode: state.activeLangMode, wantAudioDesc: state.activeAdMode });
     await loadSubtitleCues(state.selectedSubUrl);
   });
 
+  function refreshOpenDetailResumeButton() {
+    if (!state.currentPreview) return;
+    const quickBtn = document.getElementById("btn-quick-play");
+    if (quickBtn && !detailOverlay.classList.contains("hidden")) {
+      const rSec = getSavedResume(state.currentPreview, state.currentEpisodeId);
+      quickBtn.textContent = rSec >= 5 ? `▶ Reprendre (${formatShortTime(rSec)})` : "▶ Lecture";
+    }
+    const oldCw = document.getElementById("continue-watching-row");
+    const newCw = renderContinueWatchingRow();
+    if (oldCw && newCw) oldCw.replaceWith(newCw);
+    else if (!oldCw && newCw) {
+      const homeRows = document.getElementById("home-rows");
+      if (homeRows) homeRows.prepend(newCw);
+    }
+  }
+
   function closePlayer() {
-    saveWatchProgress(realCurrentTime(), realDuration());
-    trackerScrobble("stop", realCurrentTime(), realDuration()).catch(() => {});
+    const curPos = realCurrentTime();
+    const curDur = realDuration();
+    saveWatchProgress(curPos, curDur, true);
+    trackerScrobble("stop", curPos, curDur).catch(() => {});
     resetPlayerNetflixOverlays();
     stopSubtitleTicker();
     clearTimeout(playbackCheckTimer);
@@ -4062,6 +4467,7 @@
     playerOverlay.classList.add("hidden");
     setBackgroundInertForPlayer(false);
     state.activeStreams = [];
+    state.isSearchingAd = false;
     videoEl.pause();
     videoEl.querySelectorAll("track").forEach(tr => tr.remove());
     videoEl.removeAttribute("src");
@@ -4071,6 +4477,7 @@
     mkvNotice.classList.add("hidden");
     sourcesDrawer.classList.add("hidden");
     avDrawer.classList.add("hidden");
+    refreshOpenDetailResumeButton();
   }
 
   document.getElementById("btn-close-player").addEventListener("click", closePlayer);
@@ -4116,7 +4523,7 @@
     }
 
     const now = Date.now();
-    if (!videoEl.paused && now - state.lastProgressSaveTs > 10000) {
+    if (!videoEl.paused && now - state.lastProgressSaveTs > 5000) {
       state.lastProgressSaveTs = now;
       saveWatchProgress(cur, dur);
     }
@@ -4654,19 +5061,21 @@
       return sess.accessToken;
     } catch { return sess.accessToken; }
   }
-  async function nuvioRpc(name, params = {}) {
+  async function nuvioRpc(name, params = {}, keepalive = false) {
     const tok = await getNuvioToken();
     if (!tok) throw new Error("Non connecté à Nuvio");
-    const r = await fetch(`${NUVIO_URL}/rest/v1/rpc/${name}`, {
+    const fetchOpts = {
       method: "POST",
       headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${tok}`, "Content-Type": "application/json" },
       body: JSON.stringify(params)
-    });
+    };
+    if (keepalive) fetchOpts.keepalive = true;
+    const r = await fetch(`${NUVIO_URL}/rest/v1/rpc/${name}`, fetchOpts);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const txt = await r.text();
     return txt ? JSON.parse(txt) : null;
   }
-  async function nuvioPushProgressBatch(entries) {
+  async function nuvioPushProgressBatch(entries, keepalive = false) {
     const sess = loadNuvioSession();
     if (!sess || !Array.isArray(entries) || !entries.length) return;
     const profIdx = activeProfile()?.nuvioProfileIndex || 1;
@@ -4694,12 +5103,12 @@
       await nuvioRpc("sync_push_watch_progress", {
         p_profile_id: profIdx,
         p_entries: formatted.slice(i, i + 50)
-      });
+      }, keepalive);
     }
   }
-  async function nuvioPushProgress(entry) {
+  async function nuvioPushProgress(entry, keepalive = false) {
     if (!entry || !entry.item) return;
-    await nuvioPushProgressBatch([entry]);
+    await nuvioPushProgressBatch([entry], keepalive);
   }
   function looksLikeRawId(title, id) {
     const t = String(title || "").trim();
@@ -4977,10 +5386,20 @@
         freshHist.push({ key, item, episodeId: epId, episodeTitle: epTitle, position: pos, duration: dur, updatedAt: ts });
       }));
       if (state.activeId !== targetProfileId) return;
-      state.history = deduplicateWebHistory(freshHist).slice(0, 25);
+      // Fusion intelligente : ne JAMAIS écraser une reprise locale plus récente avec un état Nuvio en retard !
+      const keptLocal = (state.history || []).filter(h => {
+        if (!h || !h.item) return false;
+        const baseCid = canonicalBaseMediaId(h.item.id);
+        const se = parseWebSE(h.episodeId);
+        const wk = se ? `${baseCid}:${se}` : `${baseCid}:0:0`;
+        if (webWatchedSet.has(wk)) return false;
+        return h.isUpNext || (h.position >= 5 && h.duration > 30 && (h.position / h.duration) < 0.95);
+      });
+      state.history = deduplicateWebHistory([...freshHist, ...keptLocal]).slice(0, 25);
       await repairWebHistoryMetadata();
       state.history = deduplicateWebHistory(state.history).slice(0, 25);
       saveState();
+      refreshOpenDetailResumeButton();
       const oldCw = document.getElementById("continue-watching-row");
       const newCw = renderContinueWatchingRow();
       if (oldCw && newCw) oldCw.replaceWith(newCw);
@@ -6059,8 +6478,19 @@
   if (loadNuvioSession()) nuvioSyncAll(true).then(() => pullTrackerCredsFromNuvio()).catch(() => {});
   if (loadTraktSession()) syncTraktNow().catch(() => {});
   if (loadSimklSession()) syncSimklNow().catch(() => {});
+  function persistActivePlaybackProgress() {
+    if (!playerOverlay.classList.contains("hidden") && state.currentPreview) {
+      const cur = realCurrentTime();
+      const dur = realDuration();
+      if (cur >= 5) saveWatchProgress(cur, dur, true);
+    }
+  }
+  window.addEventListener("pagehide", persistActivePlaybackProgress);
+  window.addEventListener("beforeunload", persistActivePlaybackProgress);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && loadNuvioSession()) {
+    if (document.visibilityState === "hidden") {
+      persistActivePlaybackProgress();
+    } else if (document.visibilityState === "visible" && loadNuvioSession()) {
       nuvioSyncAll(false).catch(() => {});
     }
   });

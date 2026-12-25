@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.37.2" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.37.2" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.37.2" />
-  <link rel="stylesheet" href="styles.css?v=3.37.2" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.38.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.38.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.38.0" />
+  <link rel="stylesheet" href="styles.css?v=3.38.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.37.2" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.38.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -163,7 +163,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.37.2</span>
+            <span class="settings-ver-badge">v3.38.0</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -403,7 +403,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.37.2</div>
+            <div id="update-status" class="status-text">Version installée : v3.38.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -524,6 +524,10 @@
               <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>
               <span id="btn-player-lang-label">VF</span>
             </button>
+            <button id="btn-player-ad-toggle" class="nf-action-btn" type="button" aria-label="Activer ou désactiver l'audiodescription française automatique">
+              <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6.5 15l2-6 2 6"/><line x1="7.2" y1="13" x2="9.8" y2="13"/><path d="M13.5 9h2a2.5 2.5 0 0 1 0 6h-2z"/></svg>
+              <span id="btn-player-ad-label">AD : OFF</span>
+            </button>
             <button id="btn-player-voice-toggle" class="nf-action-btn" type="button" aria-label="Activer ou couper la lecture vocale des sous-titres sur ce profil">
               <svg class="nf-action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
               <span id="btn-player-voice-label">Voix ST : ON</span>
@@ -596,6 +600,10 @@
         <div class="nf-av-grid">
           <div class="nf-av-col">
             <div class="nf-col-title">Audio (Langue)</div>
+            <label class="toggle-row" style="margin-bottom:10px">
+              <span>Audiodescription FR auto (AD)</span>
+              <input id="av-ad-toggle" type="checkbox" />
+            </label>
             <div id="player-audio-list"></div>
           </div>
           <div class="nf-av-col">
@@ -680,6 +688,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.37.2"></script>
+  <script src="app.js?v=3.38.0"></script>
 </body>
 </html>

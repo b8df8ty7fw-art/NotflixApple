@@ -9,6 +9,7 @@ Serveur Apple HLS Multi-Audio PINCEFLIX v3.0 (Local PC + Cloud Gratuit Hugging F
 """
 import asyncio
 import collections
+import concurrent.futures
 import gzip
 import hashlib
 import io
@@ -199,6 +200,25 @@ def is_french_meta(lang: str, title: str) -> bool:
     ) and "comment" not in t
 
 
+AD_TITLE_RE = re.compile(
+    r"(?i)(?:\b(?:ad|audiodescription|audio[\s._-]*description|audio[\s._-]*desc|descriptive|dvs|malvoyant|visual(?:ly)?[\s._-]*impaired|avec[\s._-]*description)\b|\[\s*ad\s*\]|\(\s*ad\s*\))"
+)
+
+
+def is_audio_desc_meta(disposition, title: str) -> bool:
+    if isinstance(disposition, dict):
+        if bool(disposition.get("visual_impaired")) or bool(disposition.get("descriptions")):
+            return True
+    elif isinstance(disposition, int):
+        # AV_DISPOSITION_VISUAL_IMPAIRED = 0x0080, AV_DISPOSITION_DESCRIPTIONS = 0x20000
+        if bool(disposition & 0x0080) or bool(disposition & 0x20000):
+            return True
+    t = (title or "").strip()
+    if not t:
+        return False
+    return bool(AD_TITLE_RE.search(t))
+
+
 def is_forced_sub(disposition: int, title: str) -> bool:
     if bool(disposition & 0x40):  # AV_DISPOSITION_FORCED
         return True
@@ -211,10 +231,14 @@ def is_full_sub_title(title: str) -> bool:
     return any(k in t for k in FULL_SUB_KEYWORDS)
 
 
-def format_audio_label(lang: str, title: str, idx: int) -> str:
+def format_audio_label(lang: str, title: str, idx: int, is_ad: bool = False) -> str:
     l = (lang or "").strip().lower()
     t = (title or "").strip()
     base = LANG_LABELS.get(l, l.upper() if l else f"Audio #{idx + 1}")
+    if is_ad:
+        if t and AD_TITLE_RE.search(t):
+            return f"{base} — {t[:34]}"
+        return f"{base} — Audiodescription (AD)"
     if t and t.lower() not in (base.lower(), l):
         return f"{base} — {t[:34]}"
     return base
@@ -302,24 +326,33 @@ def _probe_with_ffprobe(direct_url: str) -> dict | None:
             info["has_audio"] = True
             tracks = []
             fr_idx = None
+            fr_ad_fallback_idx = None
             for i, s in enumerate(a_streams):
                 tags = s.get("tags") or {}
+                disp = s.get("disposition") or {}
                 lang = (tags.get("language") or tags.get("LANGUAGE") or "").lower()
                 title = (tags.get("title") or tags.get("TITLE") or "").strip()
                 a_codec = (s.get("codec_name") or "").lower()
                 a_ch = int(s.get("channels") or 0)
+                is_fr = is_french_meta(lang, title)
+                is_ad = is_audio_desc_meta(disp, title)
                 tracks.append({
                     "index": i,
                     "lang": lang or "und",
                     "title": title,
-                    "label": format_audio_label(lang, title, i),
+                    "label": format_audio_label(lang, title, i, is_ad=is_ad),
                     "codec": a_codec,
                     "channels": a_ch,
+                    "isFrench": is_fr,
+                    "isAudioDesc": is_ad,
                 })
-                if fr_idx is None and is_french_meta(lang, title):
-                    fr_idx = i
+                if is_fr:
+                    if not is_ad and fr_idx is None:
+                        fr_idx = i
+                    elif is_ad and fr_ad_fallback_idx is None:
+                        fr_ad_fallback_idx = i
             info["audio_tracks"] = tracks
-            info["default_audio_idx"] = fr_idx if fr_idx is not None else 0
+            info["default_audio_idx"] = fr_idx if fr_idx is not None else (fr_ad_fallback_idx if fr_ad_fallback_idx is not None else 0)
 
         s_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
         sub_tracks = []
@@ -402,12 +435,16 @@ def probe_media(direct_url: str) -> dict:
                 info["has_audio"] = True
                 tracks = []
                 fr_idx = None
+                fr_ad_fallback_idx = None
                 for i, s in enumerate(a_streams):
                     lang = (s.metadata.get("language") or "").lower()
                     title = (s.metadata.get("title") or "").strip()
+                    disp = int(getattr(s, "disposition", 0) or 0)
                     a_codec = (getattr(s.codec_context, "name", None) or "").lower()
                     a_ch = int(getattr(s.codec_context, "channels", 0) or 0)
-                    label = format_audio_label(lang, title, i)
+                    is_fr = is_french_meta(lang, title)
+                    is_ad = is_audio_desc_meta(disp, title)
+                    label = format_audio_label(lang, title, i, is_ad=is_ad)
                     tracks.append({
                         "index": i,
                         "lang": lang or "und",
@@ -415,11 +452,16 @@ def probe_media(direct_url: str) -> dict:
                         "label": label,
                         "codec": a_codec,
                         "channels": a_ch,
+                        "isFrench": is_fr,
+                        "isAudioDesc": is_ad,
                     })
-                    if fr_idx is None and is_french_meta(lang, title):
-                        fr_idx = i
+                    if is_fr:
+                        if not is_ad and fr_idx is None:
+                            fr_idx = i
+                        elif is_ad and fr_ad_fallback_idx is None:
+                            fr_ad_fallback_idx = i
                 info["audio_tracks"] = tracks
-                info["default_audio_idx"] = fr_idx if fr_idx is not None else 0
+                info["default_audio_idx"] = fr_idx if fr_idx is not None else (fr_ad_fallback_idx if fr_ad_fallback_idx is not None else 0)
 
             s_streams = [s for s in container.streams if s.type == "subtitle"]
             sub_tracks = []
@@ -459,6 +501,95 @@ def probe_media(direct_url: str) -> dict:
     if info.get("v_codec") != "unknown":
         PROBE_CACHE[direct_url] = (time.time(), info)
     return info
+
+
+def find_audio_desc_stream(urls: list[str], lang: str = "fr") -> dict:
+    """Sonde en parallèle les sources candidates pour trouver automatiquement la 1re piste Audiodescription FR (AD)."""
+    clean_urls = [u for u in (urls or []) if isinstance(u, str) and u.startswith(("http://", "https://"))][:14]
+    if not clean_urls:
+        return {"ok": True, "found": False, "probedCount": 0}
+
+    want_fr = (lang or "fr").lower().startswith("fr")
+
+    def _match_ad(tracks: list[dict]) -> dict | None:
+        for tr in tracks or []:
+            if not tr.get("isAudioDesc"):
+                continue
+            if want_fr and not (tr.get("isFrench") or is_french_meta(tr.get("lang", ""), tr.get("title", ""))):
+                continue
+            return tr
+        return None
+
+    # 1) Vérification instantanée dans le PROBE_CACHE (< 2 ms)
+    for idx, u in enumerate(clean_urls):
+        rc = REDIRECT_CACHE.get(u)
+        direct = rc[1] if (rc and time.time() - rc[0] < 300) else u
+        pc = PROBE_CACHE.get(direct)
+        if pc and (time.time() - pc[0] < 600):
+            hit = _match_ad(pc[1].get("audio_tracks") or [])
+            if hit:
+                return {
+                    "ok": True,
+                    "found": True,
+                    "streamIndex": idx,
+                    "audioIndex": hit["index"],
+                    "audioLabel": hit["label"],
+                    "audioTracks": pc[1].get("audio_tracks") or [],
+                    "probedCount": idx + 1,
+                    "cached": True,
+                }
+
+    # 2) Sondage parallèle ultra-rapide (5 workers max, arrêt anticipé dès le 1er flux AD FR trouvé)
+    found_result = None
+    probed_count = 0
+    stop_evt = threading.Event()
+
+    def _probe_one(idx: int, u: str):
+        if stop_evt.is_set():
+            return None
+        try:
+            direct = resolve_direct_url(u)
+            if stop_evt.is_set():
+                return None
+            info = probe_media(direct)
+            hit = _match_ad(info.get("audio_tracks") or [])
+            if hit:
+                stop_evt.set()
+                return {
+                    "ok": True,
+                    "found": True,
+                    "streamIndex": idx,
+                    "audioIndex": hit["index"],
+                    "audioLabel": hit["label"],
+                    "audioTracks": info.get("audio_tracks") or [],
+                }
+        except Exception as e:
+            log(f"[AD-Scan] Flux #{idx} ignoré : {e}")
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+        futs = {ex.submit(_probe_one, idx, u): idx for idx, u in enumerate(clean_urls)}
+        try:
+            for fut in concurrent.futures.as_completed(futs, timeout=18.0):
+                probed_count += 1
+                try:
+                    res = fut.result()
+                except Exception:
+                    res = None
+                if res and res.get("found") and found_result is None:
+                    found_result = res
+                    stop_evt.set()
+                    break
+        except concurrent.futures.TimeoutError:
+            stop_evt.set()
+
+    if found_result:
+        found_result["probedCount"] = probed_count
+        log(f"[AD-Scan] Trouvé flux #{found_result['streamIndex']} piste #{found_result['audioIndex']} ({found_result['audioLabel']}) après {probed_count} sondes")
+        return found_result
+
+    log(f"[AD-Scan] Aucune audiodescription FR trouvée parmi {len(clean_urls)} sources ({probed_count} sondées)")
+    return {"ok": True, "found": False, "probedCount": probed_count}
 
 
 def prewarm_url_async(url: str):
@@ -1030,7 +1161,7 @@ class HLSHandler(BaseHTTPRequestHandler):
 
     def send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.send_header("Access-Control-Expose-Headers", "X-Subs-Complete")
 
@@ -1092,6 +1223,27 @@ class HLSHandler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path == "/hls/find-ad":
+            try:
+                clen = min(int(self.headers.get("Content-Length") or 0), 256 * 1024)
+                raw = self.rfile.read(clen) if clen > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8", errors="replace"))
+            except Exception as e:
+                self.send_json({"ok": False, "error": f"JSON invalide: {e}"}, status=400)
+                return
+            urls = payload.get("urls") or []
+            lang = str(payload.get("lang") or "fr")
+            try:
+                res = find_audio_desc_stream(urls, lang=lang)
+                self.send_json(res)
+            except Exception as e:
+                self.send_json({"ok": False, "error": str(e)}, status=500)
+            return
+        self.send_error(404, "Not found")
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -1100,7 +1252,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "4.0.1",
+                "version": "4.1.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
@@ -1111,6 +1263,7 @@ class HLSHandler(BaseHTTPRequestHandler):
                 "fastSubExtract": True,
                 "prewarm": True,
                 "neuralTts": True,
+                "audioDescFinder": True,
             })
             return
 

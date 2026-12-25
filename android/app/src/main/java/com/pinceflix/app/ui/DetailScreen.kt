@@ -124,7 +124,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
         isLoading = false
         if ((autoPlayNow || pendingAutoLaunch) && foundStreams.isNotEmpty()) {
             pendingAutoLaunch = false
-            val bestIdx = StremioClient.pickPreferredStreamIndex(foundStreams, appState.playbackLanguageMode)
+            val prefLang = appState.preferredLanguageMode(preview, detail?.streamId)
+            val bestIdx = StremioClient.pickPreferredStreamIndex(foundStreams, prefLang)
             launchPlayer(bestIdx, resume = resumeSeconds >= 5.0)
         }
     }
@@ -248,7 +249,8 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                         primary = true,
                         onClick = {
                             if (streams.isNotEmpty()) {
-                                val bestIdx = StremioClient.pickPreferredStreamIndex(streams, appState.playbackLanguageMode)
+                                val prefLang = appState.preferredLanguageMode(preview, detail?.streamId)
+                                val bestIdx = StremioClient.pickPreferredStreamIndex(streams, prefLang)
                                 launchPlayer(bestIdx, resume = resumeSeconds >= 5.0)
                             } else {
                                 pendingAutoLaunch = true
