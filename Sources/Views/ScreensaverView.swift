@@ -42,7 +42,7 @@ struct OfficialTitleLogoView: View {
                 candidate = await StremioClient.shared.fetchOfficialLogo(for: item, apiKey: appState.effectiveTmdbApiKey)
             }
             resolvedLogoURL = candidate
-            guard let raw = candidate, let url = URL(string: raw) else {
+            guard let raw = candidate else {
                 failed = true
                 return
             }
@@ -50,19 +50,10 @@ struct OfficialTitleLogoView: View {
                 logoImage = cached
                 return
             }
-            do {
-                let (data, resp) = try await URLSession.shared.data(from: url)
-                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    failed = true
-                    return
-                }
-                if let uiImg = UIImage(data: data), uiImg.size.width > 12, uiImg.size.height > 12 {
-                    PosterImageCache.shared.store(uiImg, for: raw)
-                    logoImage = uiImg
-                } else {
-                    failed = true
-                }
-            } catch {
+            if let uiImg = await PosterImageCache.shared.load(urlString: raw),
+               uiImg.size.width > 12, uiImg.size.height > 12 {
+                logoImage = uiImg
+            } else {
                 failed = true
             }
         }
