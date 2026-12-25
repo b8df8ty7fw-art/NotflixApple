@@ -11,13 +11,16 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.32.1" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.32.1" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.32.1" />
-  <link rel="stylesheet" href="styles.css?v=3.32.1" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.33.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.33.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.33.0" />
+  <link rel="stylesheet" href="styles.css?v=3.33.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.32.1" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.33.0" preload="auto"></audio>
+  <!-- Moteur VoiceOver Apple persistant (toujours monté à la racine hors display:none et hors aria-modal) -->
+  <div id="vo-live" lang="fr" class="vo-announcer" aria-live="assertive" aria-atomic="true"></div>
+  <div id="vo-live-b" lang="fr" class="vo-announcer" aria-live="assertive" aria-atomic="true"></div>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -157,7 +160,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.32.1</span>
+            <span class="settings-ver-badge">v3.33.0</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -365,7 +368,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.32.1</div>
+            <div id="update-status" class="status-text">Version installée : v3.33.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -423,10 +426,8 @@
     <div class="player-stage" id="player-stage">
       <video id="video-el" playsinline webkit-playsinline preload="auto" aria-hidden="true" tabindex="-1"></video>
 
-      <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; en plein écran natif, la piste WebVTT native prend le relais) -->
+      <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; la lecture VoiceOver passe par #vo-live/#vo-live-b à la racine) -->
       <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
-      <!-- Zone VoiceOver unique en aria-live="polite" : finit TOUJOURS de lire chaque réplique sans jamais la couper en cours de route ! -->
-      <div id="vo-live" lang="fr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
       <!-- Feedback visuel discret double-tap gauche/droite (-10s / +10s) -->
       <div id="seek-flash-left" class="seek-flash seek-flash-left hidden" aria-hidden="true">
@@ -438,8 +439,8 @@
         <span id="seek-flash-right-txt">+10s</span>
       </div>
 
-      <!-- Toast de confirmation instantané (audio, sous-titres, raccourcis) -->
-      <div id="nf-toast" class="nf-toast hidden" role="status" aria-live="polite"></div>
+      <!-- Toast visuel discret (aria-hidden pour ne jamais couper la lecture VoiceOver des sous-titres) -->
+      <div id="nf-toast" class="nf-toast hidden" aria-hidden="true"></div>
 
       <!-- Indicateur de chargement épuré style Netflix (sans texte technique) -->
       <div id="nf-spinner" class="nf-spinner hidden" aria-label="Chargement en cours">
@@ -552,7 +553,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
-        <div id="av-live-status" class="av-live-status" role="status" aria-live="polite"></div>
+        <div id="av-live-status" class="av-live-status"></div>
         <div class="nf-av-grid">
           <div class="nf-av-col">
             <div class="nf-col-title">Audio (Langue)</div>
@@ -606,6 +607,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.32.1"></script>
+  <script src="app.js?v=3.33.0"></script>
 </body>
 </html>

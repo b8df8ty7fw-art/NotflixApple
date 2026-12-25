@@ -25,6 +25,18 @@ html, body {
   position: absolute; width: 1px; height: 1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
 }
+.vo-announcer {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0.001;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
 
 .brand-logo {
   color: var(--red); font-weight: 900; letter-spacing: 0.06em;

@@ -1,8 +1,8 @@
 {
-  "version": "3.32.1",
-  "build": 80,
+  "version": "3.33.0",
+  "build": 81,
   "releaseDate": "2026-12-25",
-  "notes": "v3.32.1 : Anti-coupure des phrases VoiceOver en cours de route (passage en aria-live=\"polite\", suppression du vidage textContent=\"\" qui tranchait la réplique, masquage aria-hidden sur les compteurs temps).",
+  "notes": "v3.33.0 : Refonte complète du moteur VoiceOver sous-titres Web App à l'identique de l'Apple TV (#vo-live/#vo-live-b persistants hors display:none, inertage complet de #detail-overlay aria-modal pendant la lecture, suppression des conflits aria-live/track/nfSeek, fusion des répliques ASS simultanées et horloge haute précision 120ms).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

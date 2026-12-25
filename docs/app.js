@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.32.1";
+  const APP_VERSION = "3.33.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -104,6 +104,11 @@
   let heroAutoTimer = null;
   let toastHideTimer = null;
   let voAnnounceToggle = false;
+  let subTickerTimer = null;
+  let subLoadGen = 0;
+  let lastSpokenCueKey = "";
+  let lastSpokenVoAt = 0;
+  let lastSpokenVoText = "";
 
   const ICON_PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   const ICON_PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
@@ -1944,8 +1949,57 @@
     subBanner.style.boxShadow = bgOp > 0.01 ? "0 4px 20px rgba(0,0,0,0.75)" : "none";
   }
 
+  function setBackgroundInertForPlayer(isOpen) {
+    // CRITIQUE iOS/iPadOS VoiceOver : #detail-overlay porte aria-modal="true".
+    // S'il reste actif derrière #player-overlay, WebKit masque #player-overlay ET #vo-live à VoiceOver !
+    // On rend donc l'arrière-plan (#app-shell, #profile-screen, #detail-overlay) totalement inerte pendant la lecture.
+    const bgEls = [appShell, profileScreen, detailOverlay];
+    bgEls.forEach(el => {
+      if (!el) return;
+      if (isOpen) {
+        el.setAttribute("aria-hidden", "true");
+        el.inert = true;
+      } else {
+        el.removeAttribute("aria-hidden");
+        el.inert = false;
+      }
+    });
+    if (detailOverlay) {
+      if (isOpen) detailOverlay.removeAttribute("aria-modal");
+      else detailOverlay.setAttribute("aria-modal", "true");
+    }
+  }
+
+  function syncHudTimelineNow() {
+    if (isSeekingSlider || isRemoteSeeking) return;
+    const cur = realCurrentTime();
+    const dur = realDuration();
+    if (dur > 1) {
+      nfSeek.max = String(dur);
+      nfSeek.value = String(Math.min(cur, dur));
+      nfTimeCur.textContent = formatShortTime(cur);
+      nfTimeDur.textContent = formatShortTime(dur);
+    }
+  }
+
+  function startSubtitleTicker() {
+    if (subTickerTimer) return;
+    subTickerTimer = setInterval(() => {
+      if (playerOverlay.classList.contains("hidden") || videoEl.paused) return;
+      evaluateSubtitlesNow(true);
+    }, 120);
+  }
+
+  function stopSubtitleTicker() {
+    if (subTickerTimer) {
+      clearInterval(subTickerTimer);
+      subTickerTimer = null;
+    }
+  }
+
   function showHud(autoHide = true) {
     clearTimeout(hudHideTimer);
+    syncHudTimelineNow();
     nfHud.classList.remove("hud-hidden");
     nfHud.removeAttribute("aria-hidden");
     nfHud.inert = false;
@@ -2056,6 +2110,7 @@
     mkvNotice.classList.add("hidden");
     subBanner.classList.add("hidden");
     subBanner.textContent = "";
+    setBackgroundInertForPlayer(true);
     playerOverlay.classList.remove("hidden");
     setSpinner(true, "");
     showHud(true);
@@ -2076,13 +2131,14 @@
   }
 
   function syncNativeVttTrack() {
-    // Attache une vraie piste WebVTT au <video> pour le plein écran natif Apple (webkitEnterFullscreen)
+    // N'injecte la piste WebVTT native sur <video> QUE pendant le plein écran natif Apple :
+    // hors plein écran natif, injecter/remplacer <track default> toutes les 5s perturbait l'arbre AX Safari et coupait VoiceOver !
     videoEl.querySelectorAll("track").forEach(tr => tr.remove());
     if (activeVttBlobUrl) {
       URL.revokeObjectURL(activeVttBlobUrl);
       activeVttBlobUrl = null;
     }
-    if (!state.cues.length) return;
+    if (!inNativeAppleFullscreen || !state.cues.length) return;
 
     const shift = state.selectedSubIsEmbedded ? -(state.subOffset || 0) : ((state.hlsStartOffset || 0) - (state.subOffset || 0));
     const lines = ["WEBVTT", ""];
@@ -2105,7 +2161,7 @@
     videoEl.appendChild(track);
     setTimeout(() => {
       if (videoEl.textTracks && videoEl.textTracks[0]) {
-        videoEl.textTracks[0].mode = inNativeAppleFullscreen ? "showing" : "hidden";
+        videoEl.textTracks[0].mode = "showing";
       }
     }, 60);
   }
@@ -2161,9 +2217,9 @@
     }
   }
 
-  function evaluateSubtitlesNow() {
+  function evaluateSubtitlesNow(allowSpeak = false) {
     if (!state.cues.length || !state.selectedSubUrl) {
-      subBanner.classList.add("hidden");
+      if (!subBanner.classList.contains("hidden")) subBanner.classList.add("hidden");
       return;
     }
     const baseTime = state.selectedSubIsEmbedded
@@ -2171,13 +2227,21 @@
       : realCurrentTime();
     const idx = findCueIndex(baseTime + (state.subOffset || 0));
     if (idx === -1) {
-      subBanner.classList.add("hidden");
+      if (!subBanner.classList.contains("hidden")) subBanner.classList.add("hidden");
       return;
     }
     const cue = state.cues[idx];
     if (!inNativeAppleFullscreen) {
-      subBanner.textContent = cue.text;
-      subBanner.classList.remove("hidden");
+      if (subBanner.textContent !== cue.text) subBanner.textContent = cue.text;
+      if (subBanner.classList.contains("hidden")) subBanner.classList.remove("hidden");
+    }
+    if (allowSpeak && state.voiceStActive && !videoEl.paused) {
+      const cueKey = `${Math.round(cue.start * 5)}|${cue.text}`;
+      if (lastSpokenCueKey !== cueKey) {
+        lastSpokenCueKey = cueKey;
+        state.lastSpokenIdx = idx;
+        speakLine(cue.text);
+      }
     }
   }
 
@@ -2449,6 +2513,14 @@
     }
 
     const chosenVo = voTrack || tracks[0];
+    const willRestartHls = Boolean(chosenVo && chosenVo.index !== state.selectedAudioIdx && !(state.multiAudioMuxed && activeHlsInstance && activeHlsInstance.audioTracks && activeHlsInstance.audioTracks.length > 1));
+    if (willRestartHls) {
+      // Laisse playStreamAtIndex() charger proprement la piste sub_0.vtt de la NOUVELLE session HLS (évite toute course avec l'ancienne session)
+      state.userSubPref = "auto";
+      switchAudioTrackLive(chosenVo.index, chosenVo.label);
+      showToast(`VOSTFR — ${chosenVo?.label || "VO"} + sous-titres FR`);
+      return;
+    }
     if (chosenVo && chosenVo.index !== state.selectedAudioIdx) {
       switchAudioTrackLive(chosenVo.index, chosenVo.label);
     }
@@ -2611,23 +2683,27 @@
 
   async function loadSubtitleCues(url, isEmbedded = false) {
     clearEmbeddedSubTimers();
+    const mySubGen = ++subLoadGen;
     state.cues = [];
     state.lastSpokenIdx = -1;
+    lastSpokenCueKey = "";
     state.selectedSubIsEmbedded = isEmbedded;
     if (!url) { syncNativeVttTrack(); updatePlayerStatusLine(); return; }
 
     let isDone = false;
     const loadOnce = async () => {
+      if (mySubGen !== subLoadGen) return true;
       try {
         const { text, complete } = await fetchSubtitleWithMeta(url, isEmbedded);
+        if (mySubGen !== subLoadGen) return true;
         if (complete) isDone = true;
         if (text) {
           const parsed = parseSubtitles(text);
           if (parsed.length > state.cues.length) {
             state.cues = parsed;
-            syncNativeVttTrack();
-            evaluateSubtitlesNow();
-            updatePlayerStatusLine();
+            if (inNativeAppleFullscreen) syncNativeVttTrack();
+            evaluateSubtitlesNow(!videoEl.paused);
+            if (!avDrawer.classList.contains("hidden")) updatePlayerStatusLine();
           }
         }
       } catch {}
@@ -2635,17 +2711,18 @@
     };
 
     await loadOnce();
+    if (mySubGen !== subLoadGen) return;
     if (isEmbedded && !isDone) {
       const schedulePoll = (delay) => {
         embeddedSubRefreshTimers.push(setTimeout(async () => {
-          if (state.selectedSubUrl !== url || playerOverlay.classList.contains("hidden")) return;
+          if (mySubGen !== subLoadGen || state.selectedSubUrl !== url || playerOverlay.classList.contains("hidden")) return;
           const finished = await loadOnce();
-          if (!finished) schedulePoll(5000);
+          if (!finished && mySubGen === subLoadGen) schedulePoll(5000);
         }, delay));
       };
       [600, 1800, 4000].forEach(d => {
         embeddedSubRefreshTimers.push(setTimeout(() => {
-          if (state.selectedSubUrl === url && !playerOverlay.classList.contains("hidden") && !isDone) loadOnce();
+          if (mySubGen === subLoadGen && state.selectedSubUrl === url && !playerOverlay.classList.contains("hidden") && !isDone) loadOnce();
         }, d));
       });
       schedulePoll(7000);
@@ -2681,6 +2758,7 @@
     state.voiceStActive = loadProfileVoicePref();
     state.cues = [];
     state.lastSpokenIdx = -1;
+    lastSpokenCueKey = "";
 
   applySubtitleBannerSize();
     document.getElementById("player-title").textContent = title;
@@ -2692,6 +2770,7 @@
     avDrawer.classList.add("hidden");
     subBanner.classList.add("hidden");
     subBanner.textContent = "";
+    setBackgroundInertForPlayer(true);
     playerOverlay.classList.remove("hidden");
     showHud(true);
 
@@ -3109,6 +3188,9 @@
   let isRemoteSeeking = false;
 
   function seekToRealSeconds(targetReal) {
+    state.lastSpokenIdx = -1;
+    lastSpokenCueKey = "";
+    lastSpokenVoText = "";
     const totalDur = realDuration();
     const clamped = Math.max(0, totalDur > 1 ? Math.min(totalDur - 1, targetReal) : targetReal);
     const offset = state.hlsStartOffset || 0;
@@ -3160,6 +3242,9 @@
     if (localTarget >= 0 && (localDur <= 0 || localTarget <= localDur - 0.5)) {
       pendingRemoteSeekTarget = null;
       clearTimeout(remoteSeekDebounceTimer);
+      state.lastSpokenIdx = -1;
+      lastSpokenCueKey = "";
+      lastSpokenVoText = "";
       try { videoEl.currentTime = localTarget; } catch {}
     } else {
       // Hors tampon (ex : retour en arrière avant le point de reprise) -> debounce court 200ms pour réactivité maximale
@@ -3316,6 +3401,8 @@
     setSpinner(false, "");
     mkvNotice.classList.add("hidden");
     btnPlayPause.innerHTML = ICON_PAUSE_SVG;
+    startSubtitleTicker();
+    evaluateSubtitlesNow(true);
     scheduleHudHide();
   });
   function scheduleStallRecovery() {
@@ -3400,8 +3487,12 @@
   function setVoiceReadingForProfile(nextOn) {
     state.voiceStActive = Boolean(nextOn);
     saveProfileVoicePref(state.voiceStActive);
-    if (state.voiceStActive) unlockSafariSpeech();
-    else stopSpeech();
+    if (state.voiceStActive) {
+      unlockSafariSpeech();
+      lastSpokenCueKey = "";
+      lastSpokenVoText = "";
+      evaluateSubtitlesNow(!videoEl.paused);
+    } else stopSpeech();
     updateVoiceButton();
     showToast(state.voiceStActive ? "Lecture vocale activée (mémorisée sur ce profil)" : "Lecture vocale coupée (ST écrits conservés)");
   }
@@ -3516,6 +3607,9 @@
     state.hlsStartOffset = 0;
     state.hlsTotalDuration = 0;
     state.selectedAudioIdx = null;
+    state.lastSpokenIdx = -1;
+    lastSpokenCueKey = "";
+    lastSpokenVoText = "";
     triedCount = 0;
     document.getElementById("player-title").textContent = state.activeMediaTitle;
     btnNextEpisode.classList.toggle("hidden", !getNextEpisodeObj());
@@ -3529,11 +3623,14 @@
     saveWatchProgress(realCurrentTime(), realDuration());
     trackerScrobble("stop", realCurrentTime(), realDuration()).catch(() => {});
     resetPlayerNetflixOverlays();
+    stopSubtitleTicker();
     clearTimeout(playbackCheckTimer);
     clearTimeout(hudHideTimer);
     clearEmbeddedSubTimers();
+    subLoadGen++;
     destroyHls();
     playerOverlay.classList.add("hidden");
+    setBackgroundInertForPlayer(false);
     state.activeStreams = [];
     videoEl.pause();
     videoEl.querySelectorAll("track").forEach(tr => tr.remove());
@@ -3562,6 +3659,7 @@
 
   videoEl.addEventListener("pause", () => {
     btnPlayPause.innerHTML = ICON_PLAY_SVG;
+    stopSubtitleTicker();
     stopSpeech();
     saveWatchProgress(realCurrentTime(), realDuration());
     trackerScrobble("pause", realCurrentTime(), realDuration()).catch(() => {});
@@ -3576,7 +3674,8 @@
     const cur = realCurrentTime();
     const dur = realDuration();
 
-    if (!isSeekingSlider && !isRemoteSeeking && dur > 1) {
+    // Ne jamais muter le slider/temps quand le HUD est masqué (évite les événements AXValueChanged 4x/sec dans WebKit VoiceOver !)
+    if (!nfHud.classList.contains("hud-hidden") && !isSeekingSlider && !isRemoteSeeking && dur > 1) {
       nfSeek.max = String(dur);
       nfSeek.value = String(Math.min(cur, dur));
       nfTimeCur.textContent = formatShortTime(cur);
@@ -3589,24 +3688,7 @@
       saveWatchProgress(cur, dur);
     }
     evaluateWebSkipAndEndOverlays(cur, dur, false);
-
-    if (!state.cues.length) return;
-    const baseTime = state.selectedSubIsEmbedded
-      ? (Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0)
-      : cur;
-    const t = baseTime + state.subOffset;
-    const idx = findCueIndex(t);
-    if (idx === -1) { subBanner.classList.add("hidden"); return; }
-    const cue = state.cues[idx];
-    if (!inNativeAppleFullscreen) {
-      subBanner.textContent = cue.text;
-      subBanner.classList.remove("hidden");
-    }
-
-    if (state.voiceStActive && !videoEl.paused && state.lastSpokenIdx !== idx) {
-      state.lastSpokenIdx = idx;
-      speakLine(cue.text);
-    }
+    evaluateSubtitlesNow(true);
   });
 
   function findCueIndex(t) {
@@ -3634,19 +3716,31 @@
       || fr[0];
     return preferred || null;
   }
-  let lastSpokenVoText = "";
-  function speakLine(text) {
+  function speakLine(text, force = false) {
     const cleanTxt = String(text || "").replace(/\s+/g, " ").trim();
     if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
+    const nowMs = Date.now();
+    // Même garde-fou exact que l'Apple TV (SubtitleEngine.swift) :
+    // 1) Anti-doublon 3s pour les calques ASS identiques
+    // 2) Anti-flood 250ms pour les micro-effets ASS/VTT
+    if (!force) {
+      if (cleanTxt === lastSpokenVoText && (nowMs - lastSpokenVoAt) < 3000) return;
+      if ((nowMs - lastSpokenVoAt) < 250) return;
+    }
+    lastSpokenVoAt = nowMs;
+    lastSpokenVoText = cleanTxt;
+
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
-      // Vrai VoiceOver Apple en aria-live="polite" :
-      // NE JAMAIS vider textContent="" avant d'écrire (sinon iPadOS coupe la phrase en cours de route !)
-      // Remplacement direct dans #vo-live -> VoiceOver termine proprement chaque réplique et enchaîne la suivante.
-      if (!voLive) return;
-      const payload = (cleanTxt === lastSpokenVoText) ? `${cleanTxt}\u200B` : cleanTxt;
-      lastSpokenVoText = cleanTxt;
-      voLive.textContent = payload;
+      // Moteur VoiceOver Apple identique à l'Apple TV (UIAccessibility.post .announcement queueAnnouncement:false) :
+      // - 2 régions aria-live="assertive" persistantes à la racine de <body> (jamais dans display:none ni aria-modal)
+      // - 1 seule mutation atomique directe sur la région active (JAMAIS de vidage textContent="" qui coupe la phrase !)
+      // - Zéro autre aria-live actif pendant la lecture (avLiveStatus & nfToast silencieux)
+      voAnnounceToggle = !voAnnounceToggle;
+      const target = (voAnnounceToggle ? voLive : voLiveB) || voLive || voLiveB;
+      if (!target) return;
+      const payload = (target.textContent === cleanTxt) ? `${cleanTxt}\u200B` : cleanTxt;
+      target.textContent = payload;
       return;
     }
     if (!("speechSynthesis" in window)) return;
@@ -3663,8 +3757,38 @@
   }
 
   function stopSpeech() {
+    lastSpokenCueKey = "";
     lastSpokenVoText = "";
     if (state.settings.mode === "speech" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
+
+  function normalizeParsedCues(list) {
+    if (!list || !list.length) return [];
+    const sorted = [...list].sort((a, b) => (a.start - b.start) || (a.end - b.end));
+    const merged = [];
+    for (const c of sorted) {
+      const txt = String(c.text || "").replace(/\s+/g, " ").trim();
+      if (!txt) continue;
+      const prev = merged[merged.length - 1];
+      if (prev) {
+        // 1) Déduplique les calques ASS/VTT identiques superposés ou collés (< 0.4s)
+        if (prev.text === txt && c.start <= prev.end + 0.4) {
+          prev.end = Math.max(prev.end, c.end);
+          continue;
+        }
+        // 2) Fusionne 2 répliques simultanées (début à <= 0.35s) en une seule phrase fluide -> évite qu'elles se coupent mutuellement dans VoiceOver !
+        if (Math.abs(c.start - prev.start) <= 0.35) {
+          if (!prev.text.includes(txt)) {
+            const sep = /[.!?…]$/.test(prev.text) ? " " : ". ";
+            prev.text = `${prev.text}${sep}${txt}`;
+          }
+          prev.end = Math.max(prev.end, c.end);
+          continue;
+        }
+      }
+      merged.push({ start: c.start, end: c.end, text: txt });
+    }
+    return merged;
   }
 
   function parseSubtitles(raw) {
@@ -3686,7 +3810,7 @@
       const text = cleanSubText(lines.slice(tIdx + 1).join(" "));
       if (text) out.push({ start, end, text });
     }
-    return out.sort((a, b) => a.start - b.start);
+    return normalizeParsedCues(out);
   }
 
   function parseASS(text) {
@@ -3709,7 +3833,7 @@
       const txt = cleanSubText(cols[9].replace(/\\N|\\n|\\h/g, " "));
       if (txt) out.push({ start, end, text: txt });
     }
-    return out.sort((a, b) => a.start - b.start);
+    return normalizeParsedCues(out);
   }
 
   function cleanSubText(s) {
@@ -3898,7 +4022,7 @@
 
   document.getElementById("btn-test-voice").addEventListener("click", () => {
     unlockSafariSpeech();
-    speakLine("Bonjour, la lecture vocale des sous-titres en français est prête.");
+    speakLine("Bonjour, la lecture vocale des sous-titres en français est prête.", true);
   });
   document.getElementById("btn-refresh-catalogs").addEventListener("click", () => { switchTab("home"); loadHome(); });
   document.getElementById("btn-clear-history")?.addEventListener("click", () => {
@@ -5187,11 +5311,13 @@
     // 1. Bouton CLIQUABLE Passer Intro / Récap / Outro (JAMAIS de saut auto !)
     const activeSeg = !cardOpen ? webSkipSegments.find(s => !webDismissedSkipIds.has(s.id) && cur >= s.start && cur < Math.max(s.start + 2, s.end - 1.5)) : null;
     if (activeSeg && btnSkipSeg) {
-      btnSkipSeg.textContent = `${activeSeg.label} ⏭`;
-      btnSkipSeg.dataset.segId = activeSeg.id;
-      btnSkipSeg.dataset.segEnd = String(activeSeg.end);
-      btnSkipSeg.classList.remove("hidden");
-    } else if (btnSkipSeg) {
+      if (btnSkipSeg.dataset.segId !== activeSeg.id || btnSkipSeg.classList.contains("hidden")) {
+        btnSkipSeg.textContent = `${activeSeg.label} ⏭`;
+        btnSkipSeg.dataset.segId = activeSeg.id;
+        btnSkipSeg.dataset.segEnd = String(activeSeg.end);
+        btnSkipSeg.classList.remove("hidden");
+      }
+    } else if (btnSkipSeg && !btnSkipSeg.classList.contains("hidden")) {
       btnSkipSeg.classList.add("hidden");
     }
 
@@ -5321,6 +5447,7 @@
   document.getElementById("btn-end-like")?.addEventListener("click", () => { setItemRating(state.currentPreview, "liked"); updateEndRatingButtons(); });
   document.getElementById("btn-end-dislike")?.addEventListener("click", () => { setItemRating(state.currentPreview, "disliked"); updateEndRatingButtons(); });
   videoEl.addEventListener("ended", () => {
+    stopSubtitleTicker();
     queueNextEpisodeWebIfAvailable();
     evaluateWebSkipAndEndOverlays(realDuration(), Math.max(realDuration(), 180), true);
   });
