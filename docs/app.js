@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.31.3";
+  const APP_VERSION = "3.31.4";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -2732,6 +2732,7 @@
   let iosVideoPrimed = false;
   let awaitingUserTap = false;
   let currentStreamUsedRemux = false;
+  let activePlayGeneration = 0;
 
   // Déverrouillage SYNCHRONE du <video> pour Safari iPhone/iPad dans le geste tactile d'origine
   // Empêche Safari iOS de bloquer videoEl.play() avec NotAllowedError après les requêtes async (AIOStreams + /hls/start)
@@ -2885,6 +2886,7 @@
 
   async function playStreamAtIndex(idx, opts = {}) {
     if (!state.activeStreams.length || playerOverlay.classList.contains("hidden")) return;
+    const myGen = ++activePlayGeneration;
     destroyHls();
     clearTimeout(playbackCheckTimer);
 
@@ -2946,7 +2948,7 @@
         clearTimeout(startFetchTimeout);
         httpStatus = resp.status;
         const data = await resp.json().catch(() => ({}));
-        if (ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
+        if (myGen !== activePlayGeneration || ctrl.signal.aborted || playerOverlay.classList.contains("hidden")) return;
         if (!resp.ok || !data.ok || !data.playlistUrl) {
           errMsg = data.error || `HTTP ${resp.status}`;
           throw new Error(errMsg);
@@ -3002,21 +3004,22 @@
         const hlsUrl = `${remuxBase}${data.playlistUrl}`;
         attachHlsOrDirect(hlsUrl, true);
         playbackCheckTimer = setTimeout(() => {
-          if (awaitingUserTap) return;
+          if (myGen !== activePlayGeneration || awaitingUserTap) return;
           if ((videoEl.readyState < 1 || videoEl.error) && !playerOverlay.classList.contains("hidden")) {
             tryNextSourceOrFallback("délai dépassé");
           }
         }, 26000);
       } catch (err) {
         clearTimeout(startFetchTimeout);
-        if (ctrl.signal.aborted && playerOverlay.classList.contains("hidden")) return;
-        if (playerOverlay.classList.contains("hidden")) return;
+        // CRITIQUE : si cette requête a été annulée par un nouveau seek / switch audio / fermeture, NE JAMAIS déclencher tryNextSourceOrFallback !
+        if (myGen !== activePlayGeneration || ctrl.signal.aborted || (err && err.name === "AbortError") || playerOverlay.classList.contains("hidden")) return;
         const isOldRender502 = httpStatus === 502 && /transcode-h264\(unknown/i.test(errMsg);
         // Retry cold-start UNIQUEMENT en cas d'erreur réseau/timeout (httpStatus === 0 ou 503/504), JAMAIS sur un 502 FFmpeg
         if (!opts._retriedColdStart && (httpStatus === 0 || httpStatus === 503 || httpStatus === 504)) {
           setSpinner(true, "Réveil du serveur Cloud…");
           nfSubline.textContent = "Réveil du serveur Cloud…";
           const awake = await wakeCloudGateway(true);
+          if (myGen !== activePlayGeneration) return;
           if (awake && !playerOverlay.classList.contains("hidden")) {
             triedCount = Math.max(0, triedCount - 1);
             playStreamAtIndex(safeIdx, Object.assign({}, opts, { _retriedColdStart: true, forceSingleAudio: true }));

@@ -1,8 +1,8 @@
 {
-  "version": "3.31.3",
-  "build": 74,
+  "version": "3.31.4",
+  "build": 75,
   "releaseDate": "2026-12-25",
-  "notes": "v3.31.3 : Correctif majeur lecture vocale des sous-titres sur iPad/iPhone Web App — zone VoiceOver déplacée dans le lecteur (aria-modal) + mode Automatique (lit automatiquement en français même si VoiceOver est éteint, et passe sur ton vrai VoiceOver sans coupure audio dès qu'il est activé).",
+  "notes": "v3.31.4 : Correctif critique du bug AbortError en cascade lors d'un retour arrière ou changement VF/VOSTFR sur iPad/iPhone (suppression définitive du cadre d'erreur + écran noir).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
