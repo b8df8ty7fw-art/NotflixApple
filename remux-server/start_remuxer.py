@@ -457,11 +457,11 @@ def _audio_encode_args(track_meta: dict, out_idx: int | None = None) -> list[str
     )
     bitrate = "128k" if IS_CLOUD_ENV else "192k"
     if out_idx is None:
-        return ["-c:a", "copy"] if is_direct_aac else ["-c:a", "aac", "-ac", "2", "-b:a", bitrate, "-ar", "48000"]
+        return ["-c:a", "copy"] if is_direct_aac else ["-c:a", "aac", "-ac", "2", "-b:a", bitrate, "-ar", "48000", "-af", "aresample=async=1"]
     sel = f":a:{out_idx}"
     if is_direct_aac:
         return [f"-c{sel}", "copy"]
-    return [f"-c{sel}", "aac", f"-ac{sel}", "2", f"-b{sel}", bitrate, f"-ar{sel}", "48000"]
+    return [f"-c{sel}", "aac", f"-ac{sel}", "2", f"-b{sel}", bitrate, f"-ar{sel}", "48000", f"-filter{sel}", "aresample=async=1"]
 
 
 def build_master_playlist(sess: dict) -> str:
@@ -536,19 +536,28 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
     v_codec = info["v_codec"]
     pix_fmt = info["pix_fmt"]
 
+    will_copy_video = (
+        (v_codec in ("h264", "unknown") and pix_fmt in ("yuv420p", "yuvj420p", "unknown"))
+        or v_codec in ("hevc", "h265")
+    )
+
     cmd = [
         FFMPEG_EXE,
         "-hide_banner",
         "-loglevel", "warning",
-        "-probesize", "120000",
-        "-analyzeduration", "120000",
-        "-fflags", "+nobuffer+genpts+discardcorrupt",
+        "-probesize", "1500000",
+        "-analyzeduration", "1000000",
+        "-fflags", "+discardcorrupt",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
         "-reconnect_delay_max", "5",
         "-user_agent", "Mozilla/5.0",
     ]
     if start_sec >= 2.0:
+        if will_copy_video:
+            # CRITIQUE SYNCHRO A/V : -noaccurate_seek avant -ss cale vidéo ET audio sur la MÊME keyframe !
+            # Sans ce flag, ffmpeg coupe l'audio à start_sec mais démarre la vidéo 2-4s plus tôt -> décalage A/V !
+            cmd += ["-noaccurate_seek"]
         cmd += ["-ss", f"{start_sec:.2f}"]
     cmd += ["-i", direct_url]
 
@@ -583,7 +592,7 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
         else:
             cmd += ["-map", "0:a:0?"]
 
-    cmd += ["-avoid_negative_ts", "make_zero"]
+    cmd += ["-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "1024", "-muxdelay", "0", "-muxpreload", "0"]
 
     need_init_mp4 = False
     playlist_name = "master.m3u8" if use_multi else "index.m3u8"
@@ -921,7 +930,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.6.0",
+                "version": "3.7.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,

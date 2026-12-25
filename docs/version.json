@@ -1,8 +1,8 @@
 {
-  "version": "3.33.1",
-  "build": 82,
+  "version": "3.34.0",
+  "build": 83,
   "releaseDate": "2026-12-25",
-  "notes": "v3.33.1 : Suppression totale du trait blanc VoiceOver aux bords de l'iPad (focus parqué hors-écran + suppression aria-label global), pause/reprise 100% fiable (ticker sur play+playing, délai anti-collision 350ms, masquage HUD propre) et anneau VoiceOver 3 pistes aria-live=\"polite\" + spinner aria-hidden sans aucune coupure de phrase.",
+  "notes": "v3.34.0 / serveur Cloud v3.7.0 : Synchro audio/vidéo parfaite sur MKV (-noaccurate_seek, suppression +genpts, -muxdelay 0, aresample=async=1), file temporelle VoiceOver anti-coupure en aria-live=\"assertive\" (ne perd jamais le fil et laisse finir chaque phrase) et bouton Plein écran natif Apple (AVPlayerViewController + <track kind=\"captions\"> sans aucun cadre blanc VoiceOver).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

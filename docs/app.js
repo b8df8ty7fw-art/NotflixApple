@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.33.1";
+  const APP_VERSION = "3.34.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -109,6 +109,9 @@
   let lastSpokenCueKey = "";
   let lastSpokenVoAt = 0;
   let lastSpokenVoText = "";
+  let estimatedVoEndAt = 0;
+  let pendingVoLine = "";
+  let pendingVoTimer = null;
   let resumeSpeakGateUntil = 0;
   let waitingSpinnerTimer = null;
 
@@ -1891,8 +1894,7 @@
   const voFocusPark = document.getElementById("vo-focus-park");
   const voLive = document.getElementById("vo-live");
   const voLiveB = document.getElementById("vo-live-b");
-  const voLiveC = document.getElementById("vo-live-c");
-  const voLivePool = [voLive, voLiveB, voLiveC].filter(Boolean);
+  const voLivePool = [voLive, voLiveB].filter(Boolean);
   const avVoiceToggle = document.getElementById("av-voice-toggle");
   const btnNextEpisode = document.getElementById("btn-next-episode");
   const sourceStatusEl = document.getElementById("player-source-status");
@@ -2167,7 +2169,7 @@
     const blob = new Blob([lines.join("\n")], { type: "text/vtt" });
     activeVttBlobUrl = URL.createObjectURL(blob);
     const track = document.createElement("track");
-    track.kind = "subtitles";
+    track.kind = "captions";
     track.label = "Français";
     track.srclang = "fr";
     track.src = activeVttBlobUrl;
@@ -2177,7 +2179,7 @@
       if (videoEl.textTracks && videoEl.textTracks[0]) {
         videoEl.textTracks[0].mode = "showing";
       }
-    }, 60);
+    }, 40);
   }
 
   function renderPlayerSourcesDrawer() {
@@ -2249,7 +2251,7 @@
       if (subBanner.textContent !== cue.text) subBanner.textContent = cue.text;
       if (subBanner.classList.contains("hidden")) subBanner.classList.remove("hidden");
     }
-    if (allowSpeak && state.voiceStActive && !videoEl.paused) {
+    if (allowSpeak && state.voiceStActive && !videoEl.paused && !inNativeAppleFullscreen) {
       if (Date.now() < resumeSpeakGateUntil) return;
       const cueKey = `${Math.round(cue.start * 5)}|${cue.text}`;
       if (lastSpokenCueKey !== cueKey) {
@@ -3554,12 +3556,41 @@
     });
   });
 
-  // Plein écran Bureau PC/Mac (conserve notre lecteur Netflix complet avec sous-titres adaptés & VoiceOver)
-  btnDesktopFs?.addEventListener("click", () => {
+  // Plein écran Bureau PC/Mac + Plein écran natif Apple iPad/iPhone (AVPlayerViewController : 0 cadre blanc VoiceOver + sous-titres natifs)
+  function triggerAdaptiveFullscreen() {
     try {
+      if (typeof videoEl.webkitEnterFullscreen === "function") {
+        inNativeAppleFullscreen = true;
+        stopSpeech();
+        subBanner.classList.add("hidden");
+        syncNativeVttTrack();
+        setTimeout(() => {
+          try { videoEl.webkitEnterFullscreen(); } catch { inNativeAppleFullscreen = false; }
+        }, 70);
+        return;
+      }
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       else if (playerOverlay.requestFullscreen) playerOverlay.requestFullscreen().catch(() => {});
     } catch {}
+  }
+  btnDesktopFs?.addEventListener("click", triggerAdaptiveFullscreen);
+  document.getElementById("btn-native-fullscreen")?.addEventListener("click", triggerAdaptiveFullscreen);
+
+  videoEl.addEventListener("webkitbeginfullscreen", () => {
+    inNativeAppleFullscreen = true;
+    stopSpeech();
+    subBanner.classList.add("hidden");
+    syncNativeVttTrack();
+  });
+  videoEl.addEventListener("webkitendfullscreen", () => {
+    inNativeAppleFullscreen = false;
+    videoEl.querySelectorAll("track").forEach(tr => tr.remove());
+    lastSpokenCueKey = "";
+    lastSpokenVoText = "";
+    if (!videoEl.paused) {
+      startSubtitleTicker();
+      evaluateSubtitlesNow(true);
+    }
   });
 
   // Raccourcis clavier PC/Mac dans le lecteur
@@ -3756,31 +3787,61 @@
       || fr[0];
     return preferred || null;
   }
+  function dispatchVoNow(cleanTxt) {
+    if (!voLivePool.length) return;
+    voAnnounceIdx = (voAnnounceIdx + 1) % voLivePool.length;
+    const target = voLivePool[voAnnounceIdx];
+    const payload = (target.textContent === cleanTxt) ? `${cleanTxt}\u200B` : cleanTxt;
+    target.textContent = payload;
+    const nowMs = Date.now();
+    lastSpokenVoAt = nowMs;
+    lastSpokenVoText = cleanTxt;
+    // Estime la durée de prononciation française de VoiceOver (~46 ms/caractère + 380 ms d'amorce, bornée 0,95s–4,4s)
+    const rate = Math.max(0.75, Math.min(1.5, Number(state.settings.rate) || 1.0));
+    const estMs = Math.round(Math.min(4400, Math.max(950, (380 + cleanTxt.length * 46) / rate)));
+    estimatedVoEndAt = nowMs + estMs;
+  }
+
   function speakLine(text, force = false) {
     const cleanTxt = String(text || "").replace(/\s+/g, " ").trim();
     if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
     const nowMs = Date.now();
-    // Même garde-fou exact que l'Apple TV (SubtitleEngine.swift) :
-    // 1) Anti-doublon 3s pour les calques ASS identiques
-    // 2) Anti-flood 250ms pour les micro-effets ASS/VTT
     if (!force) {
       if (cleanTxt === lastSpokenVoText && (nowMs - lastSpokenVoAt) < 3000) return;
-      if ((nowMs - lastSpokenVoAt) < 250) return;
+      if ((nowMs - lastSpokenVoAt) < 220) return;
     }
-    lastSpokenVoAt = nowMs;
-    lastSpokenVoText = cleanTxt;
 
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
-      // Anneau VoiceOver 3 pistes persistantes en aria-live="polite" à la racine de <body> :
-      // - Ne coupe JAMAIS la phrase en cours quand la suivante arrive 0,5s plus tôt (contrairement à assertive)
-      // - Chaque piste utilisée reste intacte le temps que VoiceOver finisse de la lire (zéro mutation sur le nœud actif)
-      // - Zéro vidage textContent="" pendant la lecture, zéro conflit aria-modal / avLiveStatus / spinner
-      if (!voLivePool.length) return;
-      voAnnounceIdx = (voAnnounceIdx + 1) % voLivePool.length;
-      const target = voLivePool[voAnnounceIdx];
-      const payload = (target.textContent === cleanTxt) ? `${cleanTxt}\u200B` : cleanTxt;
-      target.textContent = payload;
+      // Moteur VoiceOver hybride optimal pour iPadOS Safari :
+      // - Utilise aria-live="assertive" (JAMAIS ignoré ni perdu par WebKit pendant la lecture vidéo)
+      // - File temporelle intelligente côté client : si la réplique précédente n'a pas encore fini,
+      //   attend proprement sa fin (max 1,8s) avant de lancer la suivante -> ZERO coupure ET ZERO perte de fil !
+      if (force || nowMs >= estimatedVoEndAt) {
+        clearTimeout(pendingVoTimer);
+        pendingVoTimer = null;
+        pendingVoLine = "";
+        dispatchVoNow(cleanTxt);
+        return;
+      }
+      // Si une phrase est déjà en attente, fusionne si court sinon garde la plus récente pour rester synchro
+      if (pendingVoLine && pendingVoLine !== cleanTxt) {
+        const comb = `${pendingVoLine}${/[.!?…]$/.test(pendingVoLine) ? " " : ". "}${cleanTxt}`;
+        pendingVoLine = (comb.length <= 125) ? comb : cleanTxt;
+      } else {
+        pendingVoLine = cleanTxt;
+      }
+      if (!pendingVoTimer) {
+        const waitMs = Math.max(120, Math.min(1800, estimatedVoEndAt - nowMs));
+        pendingVoTimer = setTimeout(() => {
+          pendingVoTimer = null;
+          const nextTxt = pendingVoLine;
+          pendingVoLine = "";
+          if (nextTxt && !videoEl.paused && !playerOverlay.classList.contains("hidden") && !inNativeAppleFullscreen && state.voiceStActive) {
+            dispatchVoNow(nextTxt);
+          }
+        }, waitMs);
+      }
       return;
     }
     if (!("speechSynthesis" in window)) return;
@@ -3797,6 +3858,10 @@
   }
 
   function stopSpeech() {
+    clearTimeout(pendingVoTimer);
+    pendingVoTimer = null;
+    pendingVoLine = "";
+    estimatedVoEndAt = 0;
     lastSpokenCueKey = "";
     lastSpokenVoText = "";
     if (state.settings.mode === "speech" && "speechSynthesis" in window) window.speechSynthesis.cancel();
