@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.51.0";
+  const APP_VERSION = "3.52.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -842,6 +842,68 @@
   const btnToggleManage = document.getElementById("btn-toggle-manage");
   const btnManageBottom = document.getElementById("btn-manage-bottom");
 
+  // ==================== AVATARS PERSONNALISÉS (MÉDIATHÈQUE / URL) ====================
+  const CUSTOM_AVATARS_KEY = "pinceflix_profile_avatars_v1";
+  function loadCustomAvatarsMap() {
+    try { return JSON.parse(localStorage.getItem(CUSTOM_AVATARS_KEY) || "{}") || {}; } catch { return {}; }
+  }
+  function saveCustomAvatarForProfile(prof, imageSrc) {
+    if (!prof) return;
+    const clean = String(imageSrc || "").trim();
+    prof.avatarImage = clean || "";
+    const map = loadCustomAvatarsMap();
+    if (clean) {
+      map[prof.id] = clean;
+      if (prof.nuvioProfileIndex != null) map[`nuvio_${prof.nuvioProfileIndex}`] = clean;
+    } else {
+      delete map[prof.id];
+      if (prof.nuvioProfileIndex != null) delete map[`nuvio_${prof.nuvioProfileIndex}`];
+    }
+    try { localStorage.setItem(CUSTOM_AVATARS_KEY, JSON.stringify(map)); } catch {}
+  }
+  function getProfileAvatarSrc(prof) {
+    if (!prof) return "";
+    if (prof.avatarImage && String(prof.avatarImage).trim()) return String(prof.avatarImage).trim();
+    const map = loadCustomAvatarsMap();
+    if (map[prof.id]) return map[prof.id];
+    if (prof.nuvioProfileIndex != null && map[`nuvio_${prof.nuvioProfileIndex}`]) return map[`nuvio_${prof.nuvioProfileIndex}`];
+    return "";
+  }
+  function renderAvatarInnerHtml(prof) {
+    const src = getProfileAvatarSrc(prof);
+    if (src) {
+      return `<img class="avatar-photo-img" src="${escapeHtml(src)}" alt="" onerror="this.remove()" />`;
+    }
+    return smileySvg();
+  }
+  function compressImageFileToDataUrl(file, maxDim = 256) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Lecture image impossible"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Format image non supporté"));
+        img.onload = () => {
+          const w = img.naturalWidth || img.width || 0;
+          const h = img.naturalHeight || img.height || 0;
+          if (!w || !h) return reject(new Error("Image vide"));
+          const side = Math.min(w, h);
+          const target = Math.min(side, maxDim);
+          const sx = Math.floor((w - side) / 2);
+          const sy = Math.floor((h - side) / 2);
+          const canvas = document.createElement("canvas");
+          canvas.width = target;
+          canvas.height = target;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+          resolve(canvas.toDataURL("image/jpeg", 0.84));
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function renderProfileScreen() {
     profileTitle.textContent = state.manageMode ? "Gérer les profils" : "Qui est-ce ?";
     btnToggleManage.textContent = state.manageMode ? "Terminé" : "Modifier";
@@ -858,7 +920,7 @@
       btn.setAttribute("aria-label", state.manageMode ? `Modifier le profil ${prof.name}` : `Ouvrir le profil ${prof.name}${tvMode ? " (Mode TV en direct)" : ""}`);
       btn.innerHTML = `
         <div class="avatar-box" style="background:${prof.color || "#b91c1c"}">
-          ${smileySvg()}
+          ${renderAvatarInnerHtml(prof)}
           ${tvMode ? '<span class="profile-tv-badge" aria-hidden="true">TV</span>' : ""}
           ${state.manageMode ? '<div class="avatar-edit-overlay" aria-hidden="true">✎</div>' : ""}
         </div>
@@ -904,6 +966,21 @@
   const inputProfTmdb = document.getElementById("input-prof-tmdb");
   const colorPicker = document.getElementById("color-picker");
   const btnDeleteProfile = document.getElementById("btn-delete-profile");
+  const modalAvatarPreview = document.getElementById("modal-avatar-preview");
+  const inputProfPhoto = document.getElementById("input-prof-photo");
+  const btnPickProfPhoto = document.getElementById("btn-pick-prof-photo");
+  const btnClearProfPhoto = document.getElementById("btn-clear-prof-photo");
+  const inputProfAvatarUrl = document.getElementById("input-prof-avatar-url");
+
+  function refreshModalAvatarPreview() {
+    if (!modalAvatarPreview) return;
+    modalAvatarPreview.style.background = state.selectedColor || "#b91c1c";
+    const img = String(state.selectedAvatarImage || "").trim();
+    modalAvatarPreview.innerHTML = img
+      ? `<img class="avatar-photo-img" src="${escapeHtml(img)}" alt="" onerror="this.remove()" />`
+      : smileySvg();
+    btnClearProfPhoto?.classList.toggle("hidden", !img);
+  }
 
   function renderColorPicker() {
     colorPicker.innerHTML = "";
@@ -913,10 +990,40 @@
       b.className = "color-swatch" + (state.selectedColor === c.bg ? " selected" : "");
       b.style.background = c.bg;
       b.setAttribute("aria-label", c.label);
-      b.addEventListener("click", () => { state.selectedColor = c.bg; renderColorPicker(); });
+      b.addEventListener("click", () => { state.selectedColor = c.bg; renderColorPicker(); refreshModalAvatarPreview(); });
       colorPicker.appendChild(b);
     });
   }
+
+  btnPickProfPhoto?.addEventListener("click", () => inputProfPhoto?.click());
+  inputProfPhoto?.addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 256);
+      state.selectedAvatarImage = dataUrl;
+      if (inputProfAvatarUrl) inputProfAvatarUrl.value = "";
+      refreshModalAvatarPreview();
+    } catch (e) {
+      alert("Impossible d'importer cette image : " + (e?.message || e));
+    }
+  });
+  btnClearProfPhoto?.addEventListener("click", () => {
+    state.selectedAvatarImage = "";
+    if (inputProfAvatarUrl) inputProfAvatarUrl.value = "";
+    refreshModalAvatarPreview();
+  });
+  inputProfAvatarUrl?.addEventListener("input", () => {
+    const val = inputProfAvatarUrl.value.trim();
+    if (val) {
+      state.selectedAvatarImage = val;
+      refreshModalAvatarPreview();
+    } else if (!String(state.selectedAvatarImage || "").startsWith("data:")) {
+      state.selectedAvatarImage = "";
+      refreshModalAvatarPreview();
+    }
+  });
 
   function openProfileModal(prof) {
     state.editingProfileId = prof ? prof.id : null;
@@ -925,8 +1032,12 @@
     inputProfUrl.value = prof ? prof.manifestUrl : "";
     inputProfTmdb.value = prof ? (prof.tmdbKey || "") : "";
     state.selectedColor = prof ? (prof.color || AVATAR_COLORS[0].bg) : AVATAR_COLORS[state.profiles.length % AVATAR_COLORS.length].bg;
+    const existingImg = prof ? getProfileAvatarSrc(prof) : "";
+    state.selectedAvatarImage = existingImg;
+    if (inputProfAvatarUrl) inputProfAvatarUrl.value = existingImg.startsWith("data:") ? "" : existingImg;
     btnDeleteProfile.classList.toggle("hidden", !prof);
     renderColorPicker();
+    refreshModalAvatarPreview();
     profileModal.classList.remove("hidden");
     inputProfName.focus();
   }
@@ -937,21 +1048,28 @@
     const name = inputProfName.value.trim() || "Profil";
     const url = inputProfUrl.value.trim();
     const tmdbKey = inputProfTmdb.value.trim();
+    const avatarImage = String(state.selectedAvatarImage || "").trim();
     if (!url) {
       alert("Veuillez coller le lien manifest.json de votre profil AIOStreams.");
       return;
     }
     if (state.editingProfileId) {
       const p = state.profiles.find(x => x.id === state.editingProfileId);
-      if (p) { p.name = name; p.manifestUrl = url; p.tmdbKey = tmdbKey; p.color = state.selectedColor; }
+      if (p) {
+        p.name = name; p.manifestUrl = url; p.tmdbKey = tmdbKey; p.color = state.selectedColor;
+        saveCustomAvatarForProfile(p, avatarImage);
+      }
     } else {
       const id = "prof_" + Date.now();
-      state.profiles.push({ id, name, manifestUrl: url, tmdbKey, color: state.selectedColor });
+      const newProf = { id, name, manifestUrl: url, tmdbKey, color: state.selectedColor, avatarImage };
+      state.profiles.push(newProf);
+      saveCustomAvatarForProfile(newProf, avatarImage);
       state.activeId = id;
     }
     saveState();
     profileModal.classList.add("hidden");
     renderProfileScreen();
+    updateActiveAvatarBtn();
   });
 
   btnDeleteProfile.addEventListener("click", () => {
@@ -1042,12 +1160,53 @@
     const btn = document.getElementById("btn-switch-profile");
     if (!p) return;
     btn.style.background = p.color || "#b91c1c";
-    btn.innerHTML = smileySvg();
+    btn.innerHTML = renderAvatarInnerHtml(p);
     const tv = isProfileTvMode(p);
     btn.setAttribute("aria-label", `Profil actif : ${p.name}${tv ? " (Mode TV en direct)" : ""}. Appuyer pour changer de profil`);
     const modeInfo = tv ? "📺 Mode TV Freebox" : (p.tmdbKey ? "TMDB FR activé" : "Mode Streaming");
     document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name} • ${modeInfo}`;
+
+    const setPrev = document.getElementById("settings-avatar-preview");
+    const setName = document.getElementById("settings-avatar-name");
+    const setRem = document.getElementById("btn-settings-remove-photo");
+    if (setPrev) {
+      setPrev.style.background = p.color || "#b91c1c";
+      setPrev.innerHTML = renderAvatarInnerHtml(p);
+    }
+    if (setName) setName.textContent = p.name;
+    if (setRem) setRem.classList.toggle("hidden", !getProfileAvatarSrc(p));
   }
+
+  document.getElementById("btn-settings-pick-photo")?.addEventListener("click", () => {
+    document.getElementById("input-settings-photo")?.click();
+  });
+  document.getElementById("input-settings-photo")?.addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    const p = activeProfile();
+    if (!file || !p) return;
+    const statusEl = document.getElementById("settings-avatar-status");
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 256);
+      saveCustomAvatarForProfile(p, dataUrl);
+      saveState();
+      updateActiveAvatarBtn();
+      renderProfileScreen();
+      if (statusEl) statusEl.textContent = `✅ Photo de profil enregistrée pour ${p.name} !`;
+    } catch (e) {
+      if (statusEl) statusEl.textContent = "❌ Impossible de lire cette image.";
+    }
+  });
+  document.getElementById("btn-settings-remove-photo")?.addEventListener("click", () => {
+    const p = activeProfile();
+    if (!p) return;
+    saveCustomAvatarForProfile(p, "");
+    saveState();
+    updateActiveAvatarBtn();
+    renderProfileScreen();
+    const statusEl = document.getElementById("settings-avatar-status");
+    if (statusEl) statusEl.textContent = "Photo supprimée (icône couleur rétablie).";
+  });
 
   document.getElementById("btn-switch-profile").addEventListener("click", () => showProfileScreen(false));
   document.getElementById("btn-open-profiles").addEventListener("click", () => showProfileScreen(false));
@@ -6614,6 +6773,7 @@
             if (rp.avatar_color_hex) existing.color = rp.avatar_color_hex;
             existing.nuvioProfileIndex = rp.profile_index;
           } else {
+            const avatarMap = loadCustomAvatarsMap();
             state.profiles.push({
               id: `nuvio_${rp.profile_index}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               name: displayName,
@@ -6621,7 +6781,8 @@
               extraManifestUrls: extraUrls,
               tmdbKey: "",
               color: rp.avatar_color_hex || AVATAR_COLORS[Math.max(0, rp.profile_index - 1) % AVATAR_COLORS.length].bg,
-              nuvioProfileIndex: rp.profile_index
+              nuvioProfileIndex: rp.profile_index,
+              avatarImage: avatarMap[`nuvio_${rp.profile_index}`] || ""
             });
           }
         }
@@ -6632,6 +6793,7 @@
         }
         saveState();
         renderProfileScreen();
+        updateActiveAvatarBtn();
       }
       const targetProfileId = state.activeId;
       const profIdx = activeProfile()?.nuvioProfileIndex || 1;
@@ -7859,7 +8021,12 @@
   updateTrackersUi();
   refreshSettingsStatusPills();
   initGatewayAutoConfig();
-  showProfileScreen(false);
+  // Réouverture directe sur le dernier profil sélectionné : n'affiche « Qui est-ce ? » que si aucun profil enregistré n'existe !
+  if (state.activeId && state.profiles.some(p => p.id === state.activeId)) {
+    selectProfile(state.activeId);
+  } else {
+    showProfileScreen(false);
+  }
   checkForAppUpdate(false);
   if (loadNuvioSession()) nuvioSyncAll(true).then(() => pullTrackerCredsFromNuvio()).catch(() => {});
   if (loadTraktSession()) syncTraktNow().catch(() => {});

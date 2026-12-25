@@ -1,8 +1,8 @@
 {
-  "version": "3.51.0",
-  "build": 105,
+  "version": "3.52.0",
+  "build": 106,
   "releaseDate": "2026-12-25",
-  "notes": "v3.51.0 : Correction du défilement de la page d'Accueil lors de la remontée — l'entête complet avec les dernières sorties (carrousel Hero + logo officiel) remonte désormais proprement et intégralement tout en haut sur Android TV / Chromecast, Apple TV / iOS / iPadOS et Web App.",
+  "notes": "v3.52.0 : Mémorisation et réouverture automatique du dernier profil sélectionné au lancement + personnalisation de l'icône de profil avec une photo de votre médiathèque (iOS/iPadOS, Android/Android TV, Web App & URL photo sur Apple TV).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

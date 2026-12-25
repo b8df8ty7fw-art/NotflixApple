@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.51.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.51.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.51.0" />
-  <link rel="stylesheet" href="styles.css?v=3.51.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.52.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.52.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.52.0" />
+  <link rel="stylesheet" href="styles.css?v=3.52.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.51.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.52.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -70,7 +70,18 @@
       <label class="field-label" for="input-prof-tmdb">Clé API TMDB (pour titres & synopsis 100 % en français)</label>
       <input id="input-prof-tmdb" class="input" type="text" placeholder="Optionnel : votre clé API TMDB v3 (32 caractères)" autocomplete="off" autocapitalize="none" spellcheck="false" />
 
-      <div class="field-label">Couleur d'avatar</div>
+      <div class="field-label">Photo de profil (Médiathèque ou lien image)</div>
+      <div class="avatar-preview-row">
+        <div id="modal-avatar-preview" class="avatar-preview-box" style="background:#b91c1c"></div>
+        <div class="avatar-preview-actions">
+          <input id="input-prof-photo" type="file" accept="image/*" class="hidden" />
+          <button id="btn-pick-prof-photo" class="btn-secondary" type="button">📷 Choisir dans ma médiathèque</button>
+          <button id="btn-clear-prof-photo" class="btn-ghost hidden" type="button">Supprimer la photo</button>
+        </div>
+      </div>
+      <input id="input-prof-avatar-url" class="input" type="url" placeholder="Ou coller un lien URL d'image (optionnel)" autocomplete="off" autocapitalize="none" spellcheck="false" />
+
+      <div class="field-label">Couleur d'avatar (si pas de photo)</div>
       <div id="color-picker" class="color-picker" role="radiogroup" aria-label="Couleur de l'avatar"></div>
 
       <div class="modal-actions">
@@ -174,7 +185,7 @@
             <div class="settings-summary-card">
               <div class="settings-summary-top">
                 <strong id="settings-profile-info">Pinceflix</strong>
-                <span class="settings-ver-badge">v3.51.0</span>
+                <span class="settings-ver-badge">v3.52.0</span>
               </div>
               <div class="settings-pills-row">
                 <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -403,6 +414,23 @@
 
         <!-- CATÉGORIE 4 : PROFILS & MA LISTE -->
         <div class="settings-cat-panel hidden" data-spanel="profiles">
+          <h2 class="section-heading">Photo &amp; Icône du profil actif</h2>
+          <div class="settings-card">
+            <div class="avatar-preview-row">
+              <div id="settings-avatar-preview" class="avatar-preview-box" style="background:#b91c1c"></div>
+              <div class="avatar-preview-actions">
+                <strong id="settings-avatar-name">Profil actif</strong>
+                <div class="status-text" style="padding:0;color:#4ade80">Profil enregistré : rouvert automatiquement au lancement de Pinceflix.</div>
+              </div>
+            </div>
+            <input id="input-settings-photo" type="file" accept="image/*" class="hidden" />
+            <div class="modal-actions">
+              <button id="btn-settings-pick-photo" class="btn-primary" type="button">📷 Choisir une photo de ma médiathèque</button>
+              <button id="btn-settings-remove-photo" class="btn-ghost hidden" type="button">Supprimer la photo</button>
+            </div>
+            <div id="settings-avatar-status" class="status-text" style="padding:0"></div>
+          </div>
+
           <h2 class="section-heading">Interface de ce profil (indépendant)</h2>
           <div class="settings-card">
             <label class="toggle-row">
@@ -451,7 +479,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.51.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.52.0</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -741,6 +769,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.51.0"></script>
+  <script src="app.js?v=3.52.0"></script>
 </body>
 </html>

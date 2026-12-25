@@ -90,7 +90,9 @@ data class AddonProfile(
     val tmdbApiKey: String? = null,
     val nuvioProfileIndex: Int? = null,
     val isTvMode: Boolean = false,
-    val extraManifestURLs: List<String> = emptyList()
+    val extraManifestURLs: List<String> = emptyList(),
+    val avatarImageBase64: String? = null,
+    val avatarImageUrl: String? = null
 )
 
 data class TvChannelItem(

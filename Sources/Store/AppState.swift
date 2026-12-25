@@ -231,6 +231,8 @@ final class AppState: ObservableObject {
     private let titleLangPrefsKey = "pinceflix_title_lang_prefs_v1"
     private let titleAdPrefsKey = "pinceflix_title_ad_prefs_v1"
     private let tvModeMapKey = "pinceflix_tv_mode_profiles_v1"
+    private let profileAvatarsMapKey = "pinceflix_profile_avatars_v1"
+    private let profileAvatarUrlsMapKey = "pinceflix_profile_avatar_urls_v1"
     private let tvFavsPrefix = "pinceflix_tv_favs_"
     private let tvLastPrefix = "pinceflix_tv_last_"
 
@@ -697,11 +699,34 @@ final class AppState: ObservableObject {
            let decoded = try? JSONDecoder().decode([AddonProfile].self, from: data) {
             profiles = decoded
         }
+        // Restaure les photos d'avatar personnalisées sauvegardées séparément (survit aux synchros Nuvio)
+        let savedAvatars = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
+        let savedAvatarUrls = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
+        for i in profiles.indices {
+            if profiles[i].avatarImageBase64 == nil {
+                if let b64 = savedAvatars[profiles[i].id.uuidString], !b64.isEmpty {
+                    profiles[i].avatarImageBase64 = b64
+                } else if let idx = profiles[i].nuvioProfileIndex, let b64 = savedAvatars["nuvio_\(idx)"], !b64.isEmpty {
+                    profiles[i].avatarImageBase64 = b64
+                }
+            }
+            if profiles[i].avatarImageUrl == nil {
+                if let u = savedAvatarUrls[profiles[i].id.uuidString], !u.isEmpty {
+                    profiles[i].avatarImageUrl = u
+                } else if let idx = profiles[i].nuvioProfileIndex, let u = savedAvatarUrls["nuvio_\(idx)"], !u.isEmpty {
+                    profiles[i].avatarImageUrl = u
+                }
+            }
+        }
+        // Réouverture directe sur le dernier profil sélectionné : ne réaffiche « Qui est-ce ? » que si aucun profil enregistré n'existe !
         if let idStr = UserDefaults.standard.string(forKey: activeKey),
-           let uuid = UUID(uuidString: idStr) {
+           let uuid = UUID(uuidString: idStr),
+           profiles.contains(where: { $0.id == uuid }) {
             activeProfileId = uuid
+            showProfilePicker = false
         } else {
             activeProfileId = profiles.first?.id
+            showProfilePicker = true
         }
         globalTmdbApiKey = UserDefaults.standard.string(forKey: globalTmdbKey) ?? ""
         traktClientId = UserDefaults.standard.string(forKey: traktClientIdKey) ?? ""
@@ -709,6 +734,7 @@ final class AppState: ObservableObject {
         simklClientId = UserDefaults.standard.string(forKey: simklClientIdKey) ?? ""
         nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
         loadProfileScopedData(for: activeProfileId)
+        loadTvScopedData(for: activeProfile)
         if let arr = UserDefaults.standard.stringArray(forKey: searchesKey) {
             recentSearches = arr
         }
@@ -1938,31 +1964,78 @@ final class AppState: ObservableObject {
         persist()
     }
 
-    func addProfile(name: String, manifestURL: String, colorHex: String = "#B91C1C", tmdbApiKey: String? = nil) async {
+    func addProfile(name: String, manifestURL: String, colorHex: String = "#B91C1C", tmdbApiKey: String? = nil, avatarImageBase64: String? = nil, avatarImageUrl: String? = nil) async {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAvatarUrl = avatarImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanURL.isEmpty else { return }
         let profile = AddonProfile(
             name: cleanName.isEmpty ? "Profil AIOStreams" : cleanName,
             manifestURL: cleanURL,
             colorHex: colorHex,
-            tmdbApiKey: (cleanKey?.isEmpty == false) ? cleanKey : nil
+            tmdbApiKey: (cleanKey?.isEmpty == false) ? cleanKey : nil,
+            avatarImageBase64: (avatarImageBase64?.isEmpty == false) ? avatarImageBase64 : nil,
+            avatarImageUrl: (cleanAvatarUrl?.isEmpty == false) ? cleanAvatarUrl : nil
         )
         profiles.append(profile)
+        saveCustomAvatarMap(for: profile, base64: profile.avatarImageBase64, url: profile.avatarImageUrl)
         activeProfileId = profile.id
         showProfilePicker = false
         persist()
         await refreshHome()
     }
 
-    func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String, tmdbApiKey: String?) {
+    private func saveCustomAvatarMap(for profile: AddonProfile, base64: String?, url: String?) {
+        var b64Map = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
+        var urlMap = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
+        let cleanB64 = base64?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUrl = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanB64, !cleanB64.isEmpty {
+            b64Map[profile.id.uuidString] = cleanB64
+            if let idx = profile.nuvioProfileIndex { b64Map["nuvio_\(idx)"] = cleanB64 }
+        } else {
+            b64Map.removeValue(forKey: profile.id.uuidString)
+            if let idx = profile.nuvioProfileIndex { b64Map.removeValue(forKey: "nuvio_\(idx)") }
+        }
+        if let cleanUrl, !cleanUrl.isEmpty {
+            urlMap[profile.id.uuidString] = cleanUrl
+            if let idx = profile.nuvioProfileIndex { urlMap["nuvio_\(idx)"] = cleanUrl }
+        } else {
+            urlMap.removeValue(forKey: profile.id.uuidString)
+            if let idx = profile.nuvioProfileIndex { urlMap.removeValue(forKey: "nuvio_\(idx)") }
+        }
+        UserDefaults.standard.set(b64Map, forKey: profileAvatarsMapKey)
+        UserDefaults.standard.set(urlMap, forKey: profileAvatarUrlsMapKey)
+    }
+
+    func updateProfileAvatar(_ profile: AddonProfile, base64: String?, imageUrl: String? = nil, colorHex: String? = nil) {
+        guard let idx = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        let cleanB64 = base64?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUrl = imageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        profiles[idx].avatarImageBase64 = (cleanB64?.isEmpty == false) ? cleanB64 : nil
+        profiles[idx].avatarImageUrl = (cleanUrl?.isEmpty == false) ? cleanUrl : nil
+        if let colorHex, !colorHex.isEmpty {
+            profiles[idx].colorHex = colorHex
+        }
+        saveCustomAvatarMap(for: profiles[idx], base64: profiles[idx].avatarImageBase64, url: profiles[idx].avatarImageUrl)
+        persist()
+    }
+
+    func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String, tmdbApiKey: String?, avatarImageBase64: String? = nil, avatarImageUrl: String? = nil, updateAvatar: Bool = false) {
         guard let idx = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[idx].name = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? profile.name : name.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].manifestURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].colorHex = colorHex
         let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].tmdbApiKey = (cleanKey?.isEmpty == false) ? cleanKey : nil
+        if updateAvatar {
+            let cleanB64 = avatarImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanUrl = avatarImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+            profiles[idx].avatarImageBase64 = (cleanB64?.isEmpty == false) ? cleanB64 : nil
+            profiles[idx].avatarImageUrl = (cleanUrl?.isEmpty == false) ? cleanUrl : nil
+            saveCustomAvatarMap(for: profiles[idx], base64: profiles[idx].avatarImageBase64, url: profiles[idx].avatarImageUrl)
+        }
         persist()
     }
 
@@ -2476,6 +2549,8 @@ final class AppState: ObservableObject {
                         // 3) Création d'un profil Nuvio distinct (ex. restauration du profil #1 en tête)
                         else {
                             let savedTvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+                            let savedAvatars = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
+                            let savedAvatarUrls = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
                             profiles.append(AddonProfile(
                                 name: displayName,
                                 manifestURL: manifestURL,
@@ -2483,7 +2558,9 @@ final class AppState: ObservableObject {
                                 tmdbApiKey: nil,
                                 nuvioProfileIndex: rp.profileIndex,
                                 isTvMode: savedTvMap["nuvio_\(rp.profileIndex)"],
-                                extraManifestURLs: extraURLs
+                                extraManifestURLs: extraURLs,
+                                avatarImageBase64: savedAvatars["nuvio_\(rp.profileIndex)"],
+                                avatarImageUrl: savedAvatarUrls["nuvio_\(rp.profileIndex)"]
                             ))
                         }
                     }

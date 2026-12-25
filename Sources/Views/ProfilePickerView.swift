@@ -1,7 +1,46 @@
 import SwiftUI
+import UIKit
+#if os(iOS)
+import PhotosUI
+#endif
+
+/// Utilitaire de recadrage carré + compression JPEG 256×256 pour stocker une photo de médiathèque légère en Base64.
+enum ProfilePhotoHelper {
+    static func compressToSquareBase64(_ data: Data, maxDimension: CGFloat = 256, quality: CGFloat = 0.82) -> String? {
+        guard let image = UIImage(data: data) else { return nil }
+        let origSize = image.size
+        guard origSize.width > 0 && origSize.height > 0 else { return nil }
+        let side = min(origSize.width, origSize.height)
+        let target = min(side, maxDimension)
+        let scale = target / side
+        let drawWidth = origSize.width * scale
+        let drawHeight = origSize.height * scale
+        let origin = CGPoint(x: (target - drawWidth) / 2.0, y: (target - drawHeight) / 2.0)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: target, height: target), format: format)
+        let square = renderer.image { _ in
+            image.draw(in: CGRect(origin: origin, size: CGSize(width: drawWidth, height: drawHeight)))
+        }
+        guard let jpeg = square.jpegData(compressionQuality: quality) else { return nil }
+        return jpeg.base64EncodedString()
+    }
+
+    static func decodeBase64Image(_ raw: String?) -> UIImage? {
+        guard var str = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty else { return nil }
+        if let comma = str.firstIndex(of: ","), str.hasPrefix("data:") {
+            str = String(str[str.index(after: comma)...])
+        }
+        guard let data = Data(base64Encoded: str, options: .ignoreUnknownCharacters) else { return nil }
+        return UIImage(data: data)
+    }
+}
 
 struct ProfileAvatarView: View {
     let colorHex: String
+    var avatarImageBase64: String? = nil
+    var avatarImageUrl: String? = nil
     let size: CGFloat
     let isEditing: Bool
 
@@ -11,15 +50,20 @@ struct ProfileAvatarView: View {
                 .fill(Color(hex: colorHex))
                 .frame(width: size, height: size)
 
-            // Smiley Netflix-style
-            VStack(spacing: size * 0.12) {
-                HStack(spacing: size * 0.24) {
-                    Circle().fill(.white.opacity(0.92)).frame(width: size * 0.11, height: size * 0.11)
-                    Circle().fill(.white.opacity(0.92)).frame(width: size * 0.11, height: size * 0.11)
+            if let uiImg = ProfilePhotoHelper.decodeBase64Image(avatarImageBase64) {
+                Image(uiImage: uiImg)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.12))
+            } else if let urlStr = avatarImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !urlStr.isEmpty {
+                CachedAsyncImage(urlString: urlStr) {
+                    defaultSmiley
                 }
-                SmileArc()
-                    .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
-                    .frame(width: size * 0.44, height: size * 0.18)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.12))
+            } else {
+                defaultSmiley
             }
 
             if isEditing {
@@ -30,6 +74,19 @@ struct ProfileAvatarView: View {
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(.white)
             }
+        }
+    }
+
+    private var defaultSmiley: some View {
+        // Smiley Netflix-style
+        VStack(spacing: size * 0.12) {
+            HStack(spacing: size * 0.24) {
+                Circle().fill(.white.opacity(0.92)).frame(width: size * 0.11, height: size * 0.11)
+                Circle().fill(.white.opacity(0.92)).frame(width: size * 0.11, height: size * 0.11)
+            }
+            SmileArc()
+                .stroke(.white.opacity(0.92), style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
+                .frame(width: size * 0.44, height: size * 0.18)
         }
     }
 }
@@ -59,6 +116,11 @@ struct ProfilePickerView: View {
     @State private var draftURL = ""
     @State private var draftTmdbKey = ""
     @State private var draftColor = "#B91C1C"
+    @State private var draftAvatarBase64: String? = nil
+    @State private var draftAvatarUrl: String = ""
+    #if os(iOS)
+    @State private var pickedPhotoItem: PhotosPickerItem? = nil
+    #endif
     @State private var showNuvioLogin = false
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
@@ -192,7 +254,51 @@ struct ProfilePickerView: View {
                                 #endif
                         }
 
-                        Section("Couleur d'avatar") {
+                        Section("Photo & Icône du profil") {
+                            HStack(spacing: 16) {
+                                ProfileAvatarView(
+                                    colorHex: draftColor,
+                                    avatarImageBase64: draftAvatarBase64,
+                                    avatarImageUrl: draftAvatarUrl.isEmpty ? nil : draftAvatarUrl,
+                                    size: 86,
+                                    isEditing: false
+                                )
+                                VStack(alignment: .leading, spacing: 8) {
+                                    #if os(iOS)
+                                    PhotosPicker(selection: $pickedPhotoItem, matching: .images, photoLibrary: .shared()) {
+                                        Label("Choisir dans ma médiathèque", systemImage: "photo.on.rectangle.angled")
+                                            .font(.subheadline.bold())
+                                    }
+                                    #endif
+                                    if draftAvatarBase64 != nil || !draftAvatarUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        Button("Supprimer la photo", role: .destructive) {
+                                            draftAvatarBase64 = nil
+                                            draftAvatarUrl = ""
+                                        }
+                                        .font(.caption.bold())
+                                    } else {
+                                        Text("Personnalisez votre profil avec une photo.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 4)
+
+                            TextField("Ou lien URL d'une photo (optionnel)", text: $draftAvatarUrl)
+                                #if os(iOS)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                                .onChange(of: draftAvatarUrl) { _, newVal in
+                                    if !newVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        draftAvatarBase64 = nil
+                                    }
+                                }
+                        }
+
+                        Section("Couleur d'avatar (si pas de photo)") {
                             HStack(spacing: 12) {
                                 ForEach(palette, id: \.self) { hex in
                                     Button {
@@ -213,12 +319,30 @@ struct ProfilePickerView: View {
                         Section {
                             Button("Enregistrer") {
                                 if let existing = editingProfile {
-                                    appState.updateProfile(existing, name: draftName, manifestURL: draftURL, colorHex: draftColor, tmdbApiKey: draftTmdbKey)
+                                    appState.updateProfile(
+                                        existing,
+                                        name: draftName,
+                                        manifestURL: draftURL,
+                                        colorHex: draftColor,
+                                        tmdbApiKey: draftTmdbKey,
+                                        avatarImageBase64: draftAvatarBase64,
+                                        avatarImageUrl: draftAvatarUrl,
+                                        updateAvatar: true
+                                    )
                                     if appState.activeProfileId == existing.id {
                                         Task { await appState.refreshHome() }
                                     }
                                 } else {
-                                    Task { await appState.addProfile(name: draftName, manifestURL: draftURL, colorHex: draftColor, tmdbApiKey: draftTmdbKey) }
+                                    Task {
+                                        await appState.addProfile(
+                                            name: draftName,
+                                            manifestURL: draftURL,
+                                            colorHex: draftColor,
+                                            tmdbApiKey: draftTmdbKey,
+                                            avatarImageBase64: draftAvatarBase64,
+                                            avatarImageUrl: draftAvatarUrl
+                                        )
+                                    }
                                 }
                                 showEditor = false
                             }
@@ -232,6 +356,21 @@ struct ProfilePickerView: View {
                             }
                         }
                     }
+                    #if os(iOS)
+                    .onChange(of: pickedPhotoItem) { _, newItem in
+                        guard let newItem else { return }
+                        Task {
+                            if let data = try? await newItem.loadTransferable(type: Data.self),
+                               let b64 = ProfilePhotoHelper.compressToSquareBase64(data) {
+                                await MainActor.run {
+                                    draftAvatarBase64 = b64
+                                    draftAvatarUrl = ""
+                                    pickedPhotoItem = nil
+                                }
+                            }
+                        }
+                    }
+                    #endif
                     .navigationTitle(editingProfile == nil ? "Ajouter un profil" : "Modifier le profil")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -376,6 +515,8 @@ struct ProfilePickerView: View {
                     draftURL = profile.manifestURL
                     draftTmdbKey = profile.tmdbApiKey ?? ""
                     draftColor = profile.colorHex ?? "#B91C1C"
+                    draftAvatarBase64 = profile.avatarImageBase64
+                    draftAvatarUrl = profile.avatarImageUrl ?? ""
                     showEditor = true
                 } else {
                     Task { await appState.selectProfile(profile) }
@@ -385,6 +526,8 @@ struct ProfilePickerView: View {
                     ZStack(alignment: .topTrailing) {
                         ProfileAvatarView(
                             colorHex: profile.colorHex ?? "#B91C1C",
+                            avatarImageBase64: profile.avatarImageBase64,
+                            avatarImageUrl: profile.avatarImageUrl,
                             size: avatarSize,
                             isEditing: isManaging
                         )
@@ -422,6 +565,8 @@ struct ProfilePickerView: View {
                 draftURL = ""
                 draftTmdbKey = ""
                 draftColor = palette[appState.profiles.count % palette.count]
+                draftAvatarBase64 = nil
+                draftAvatarUrl = ""
                 showEditor = true
             } label: {
                 VStack(spacing: 10) {

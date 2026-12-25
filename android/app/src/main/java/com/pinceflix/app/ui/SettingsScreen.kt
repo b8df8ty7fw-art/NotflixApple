@@ -2,6 +2,8 @@ package com.pinceflix.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -601,6 +603,81 @@ private fun CategoryDetailContent(
                 var showAdvancedManual by remember { mutableStateOf(false) }
                 val activeProf = appState.activeProfile
                 val isTvProf = appState.activeProfileIsTvMode
+                var avatarUrlIn by remember(activeProf?.id, activeProf?.avatarImageUrl) { mutableStateOf(activeProf?.avatarImageUrl ?: "") }
+                var avatarMsg by remember { mutableStateOf("") }
+                val settingsPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                    val target = appState.activeProfile ?: return@rememberLauncherForActivityResult
+                    if (uri != null) {
+                        val b64 = ProfilePhotoUtils.encodeUriToSquareBase64(context, uri)
+                        if (b64 != null) {
+                            appState.updateProfileAvatar(target, base64 = b64, imageUrl = null)
+                            avatarUrlIn = ""
+                            avatarMsg = "Photo enregistrée pour « ${target.name} » !"
+                        } else {
+                            avatarMsg = "Impossible de lire cette photo."
+                        }
+                    }
+                }
+
+                if (activeProf != null) {
+                    SettingsCard("Photo & Icône du profil « ${activeProf.name} »") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            ProfileAvatarContent(
+                                profile = activeProf,
+                                letterFontSize = 28.sp,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(activeProf.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("Profil enregistré : rouvert automatiquement au lancement.", color = Color(0xFF4ADE80), fontSize = 12.sp)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PinceflixFocusButton(
+                                text = "Choisir dans ma médiathèque",
+                                icon = Icons.Default.PhotoLibrary,
+                                primary = true,
+                                onClick = {
+                                    runCatching { settingsPhotoPicker.launch("image/*") }
+                                        .onFailure { avatarMsg = "Aucune galerie photo sur cet appareil TV — collez un lien image ci-dessous." }
+                                }
+                            )
+                            if (!activeProf.avatarImageBase64.isNullOrBlank() || !activeProf.avatarImageUrl.isNullOrBlank()) {
+                                PinceflixFocusButton(
+                                    text = "Supprimer la photo",
+                                    icon = Icons.Default.Delete,
+                                    onClick = {
+                                        appState.updateProfileAvatar(activeProf, base64 = null, imageUrl = null)
+                                        avatarUrlIn = ""
+                                        avatarMsg = "Photo supprimée."
+                                    }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = avatarUrlIn,
+                            onValueChange = { avatarUrlIn = it },
+                            label = { Text("Ou coller un lien URL d'image (photo de profil)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (avatarUrlIn.trim().isNotEmpty() && avatarUrlIn.trim() != (activeProf.avatarImageUrl ?: "")) {
+                            PinceflixFocusButton(
+                                text = "Appliquer cette photo URL",
+                                primary = true,
+                                onClick = {
+                                    appState.updateProfileAvatar(activeProf, base64 = null, imageUrl = avatarUrlIn.trim())
+                                    avatarMsg = "Photo URL appliquée !"
+                                }
+                            )
+                        }
+                        if (avatarMsg.isNotBlank()) {
+                            Text(avatarMsg, color = Color(0xFF4ADE80), fontSize = 12.sp)
+                        }
+                    }
+                }
 
                 SettingsCard("Mode d'interface de ce profil (indépendant)") {
                     PinceflixFocusSwitchRow(

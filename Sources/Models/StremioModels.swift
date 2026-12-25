@@ -26,6 +26,8 @@ struct AddonProfile: Identifiable, Codable, Equatable {
     var nuvioProfileIndex: Int? = nil
     var isTvMode: Bool? = nil
     var extraManifestURLs: [String]? = nil
+    var avatarImageBase64: String? = nil
+    var avatarImageUrl: String? = nil
 }
 
 struct TvChannelItem: Codable, Identifiable, Hashable {

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#endif
 
 struct FavoritesView: View {
     @EnvironmentObject var appState: AppState
@@ -108,6 +111,10 @@ struct SettingsView: View {
     @State private var traktIdInput = ""
     @State private var traktSecretInput = ""
     @State private var simklIdInput = ""
+    @State private var profileAvatarUrlInput = ""
+    #if os(iOS)
+    @State private var settingsPickedPhoto: PhotosPickerItem? = nil
+    #endif
 
     private var useSplitLayout: Bool {
         #if os(tvOS)
@@ -128,6 +135,21 @@ struct SettingsView: View {
         .onAppear {
             syncInputFieldsFromState()
         }
+        #if os(iOS)
+        .onChange(of: settingsPickedPhoto) { _, newItem in
+            guard let newItem, let active = appState.activeProfile else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let b64 = ProfilePhotoHelper.compressToSquareBase64(data) {
+                    await MainActor.run {
+                        appState.updateProfileAvatar(active, base64: b64, imageUrl: nil)
+                        profileAvatarUrlInput = ""
+                        settingsPickedPhoto = nil
+                    }
+                }
+            }
+        }
+        #endif
         .task {
             if updateService.statusText.isEmpty {
                 await updateService.check()
@@ -140,6 +162,7 @@ struct SettingsView: View {
         if traktIdInput.isEmpty { traktIdInput = appState.traktClientId }
         if traktSecretInput.isEmpty { traktSecretInput = appState.traktClientSecret }
         if simklIdInput.isEmpty { simklIdInput = appState.simklClientId }
+        profileAvatarUrlInput = appState.activeProfile?.avatarImageUrl ?? ""
     }
 
     private func subtitle(for category: SettingsCategory) -> String {
@@ -828,15 +851,49 @@ struct SettingsView: View {
             }
         }
 
-        Section("Profil actif & Actions") {
+        Section("Profil actif & Photo personnalisée") {
             if let active = appState.activeProfile {
-                HStack {
-                    Label(active.name, systemImage: appState.isProfileTvMode(active) ? "tv.fill" : "person.crop.circle.fill")
-                        .font(.headline)
+                HStack(spacing: 14) {
+                    ProfileAvatarView(
+                        colorHex: active.colorHex ?? "#B91C1C",
+                        avatarImageBase64: active.avatarImageBase64,
+                        avatarImageUrl: active.avatarImageUrl,
+                        size: 56,
+                        isEditing: false
+                    )
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(active.name)
+                            .font(.headline)
+                        Text(appState.isProfileTvMode(active) ? "Mode TV en direct" : "Profil actif (rouvert automatiquement)")
+                            .font(.caption)
+                            .foregroundStyle(appState.isProfileTvMode(active) ? .red : .green)
+                    }
                     Spacer()
-                    Text(appState.isProfileTvMode(active) ? "Mode TV" : "Actif")
-                        .font(.caption.bold())
-                        .foregroundStyle(appState.isProfileTvMode(active) ? .red : .green)
+                }
+                .padding(.vertical, 4)
+
+                #if os(iOS)
+                PhotosPicker(selection: $settingsPickedPhoto, matching: .images, photoLibrary: .shared()) {
+                    Label("Choisir une photo de ma médiathèque", systemImage: "photo.on.rectangle.angled")
+                }
+                #endif
+
+                TextField("Ou coller un lien URL d'image (photo de profil)", text: $profileAvatarUrlInput)
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+                if !profileAvatarUrlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && profileAvatarUrlInput.trimmingCharacters(in: .whitespacesAndNewlines) != (active.avatarImageUrl ?? "") {
+                    Button("Appliquer cette photo URL") {
+                        appState.updateProfileAvatar(active, base64: nil, imageUrl: profileAvatarUrlInput)
+                    }
+                }
+                if active.avatarImageBase64 != nil || (active.avatarImageUrl?.isEmpty == false) {
+                    Button("Supprimer la photo de profil", role: .destructive) {
+                        appState.updateProfileAvatar(active, base64: nil, imageUrl: nil)
+                        profileAvatarUrlInput = ""
+                    }
                 }
             }
             Button("Changer / Gérer les profils") {
@@ -855,7 +912,14 @@ struct SettingsView: View {
         if !appState.profiles.isEmpty {
             Section("Profils synchronisés (\(appState.profiles.count))") {
                 ForEach(appState.profiles) { profile in
-                    HStack {
+                    HStack(spacing: 12) {
+                        ProfileAvatarView(
+                            colorHex: profile.colorHex ?? "#B91C1C",
+                            avatarImageBase64: profile.avatarImageBase64,
+                            avatarImageUrl: profile.avatarImageUrl,
+                            size: 38,
+                            isEditing: false
+                        )
                         Button {
                             Task { await appState.selectProfile(profile) }
                         } label: {

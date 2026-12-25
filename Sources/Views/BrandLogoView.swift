@@ -151,6 +151,8 @@ struct TopBarProfileButton: View {
                     }
                     ProfileAvatarView(
                         colorHex: prof.colorHex ?? "#B91C1C",
+                        avatarImageBase64: prof.avatarImageBase64,
+                        avatarImageUrl: prof.avatarImageUrl,
                         size: avatarSize,
                         isEditing: false
                     )

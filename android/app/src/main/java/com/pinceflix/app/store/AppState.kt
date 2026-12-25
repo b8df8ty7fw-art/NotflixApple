@@ -258,14 +258,33 @@ class AppState(application: Application) : AndroidViewModel(application) {
     init {
         loadSaved()
         checkForUpdate(silent = true)
+        if (!showProfilePicker && activeProfile != null) {
+            viewModelScope.launch { refreshHome() }
+        }
         if (nuvioEmail != null) {
             viewModelScope.launch { syncWithNuvio(pullProfiles = true) }
         }
     }
 
     private fun loadSaved() {
-        profiles = decodeProfiles(prefs.getString("profiles", null))
-        activeProfileId = prefs.getString("active_profile_id", null) ?: profiles.firstOrNull()?.id
+        profiles = decodeProfiles(prefs.getString("profiles", null)).map { p ->
+            val b64 = p.avatarImageBase64
+                ?: prefs.getString("avatar_b64_${p.id}", null)?.takeIf { it.isNotBlank() }
+                ?: p.nuvioProfileIndex?.let { prefs.getString("avatar_b64_nuvio_$it", null)?.takeIf { s -> s.isNotBlank() } }
+            val url = p.avatarImageUrl
+                ?: prefs.getString("avatar_url_${p.id}", null)?.takeIf { it.isNotBlank() }
+                ?: p.nuvioProfileIndex?.let { prefs.getString("avatar_url_nuvio_$it", null)?.takeIf { s -> s.isNotBlank() } }
+            p.copy(avatarImageBase64 = b64, avatarImageUrl = url)
+        }
+        // Réouverture directe sur le dernier profil sélectionné : n'affiche « Qui est-ce ? » que si aucun profil enregistré n'existe !
+        val savedId = prefs.getString("active_profile_id", null)
+        if (savedId != null && profiles.any { it.id == savedId }) {
+            activeProfileId = savedId
+            showProfilePicker = false
+        } else {
+            activeProfileId = profiles.firstOrNull()?.id
+            showProfilePicker = true
+        }
         playIntroOnLaunch = prefs.getBoolean("play_intro", true)
         showIntroNow = playIntroOnLaunch
         introSoundMode = IntroSoundMode.fromId(prefs.getString("intro_sound", "custom"))
@@ -478,6 +497,37 @@ class AppState(application: Application) : AndroidViewModel(application) {
         if (activeProfileId == profile.id) {
             activeProfileId = profiles.firstOrNull()?.id
             loadProfileScopedData(activeProfileId)
+        }
+        persistProfileScopedData()
+    }
+
+    fun updateProfileAvatar(profile: AddonProfile, base64: String?, imageUrl: String? = null, colorHex: String? = null) {
+        val cleanB64 = base64?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val ed = prefs.edit()
+        if (cleanB64 != null) {
+            ed.putString("avatar_b64_${profile.id}", cleanB64)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_b64_nuvio_$it", cleanB64) }
+        } else {
+            ed.remove("avatar_b64_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("avatar_b64_nuvio_$it") }
+        }
+        if (cleanUrl != null) {
+            ed.putString("avatar_url_${profile.id}", cleanUrl)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_url_nuvio_$it", cleanUrl) }
+        } else {
+            ed.remove("avatar_url_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("avatar_url_nuvio_$it") }
+        }
+        ed.apply()
+        profiles = profiles.map { p ->
+            if (p.id == profile.id) {
+                p.copy(
+                    colorHex = colorHex?.takeIf { it.isNotBlank() } ?: p.colorHex,
+                    avatarImageBase64 = cleanB64,
+                    avatarImageUrl = cleanUrl
+                )
+            } else p
         }
         persistProfileScopedData()
     }
@@ -1281,6 +1331,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
                             )
                         } else {
                             val persistedTv = prefs.getBoolean("tv_mode_nuvio_${rp.profileIndex}", false)
+                            val savedB64 = prefs.getString("avatar_b64_nuvio_${rp.profileIndex}", null)?.takeIf { it.isNotBlank() }
+                            val savedUrl = prefs.getString("avatar_url_nuvio_${rp.profileIndex}", null)?.takeIf { it.isNotBlank() }
                             current.add(
                                 AddonProfile(
                                     name = rp.name,
@@ -1288,7 +1340,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
                                     colorHex = color,
                                     nuvioProfileIndex = rp.profileIndex,
                                     isTvMode = persistedTv,
-                                    extraManifestURLs = rp.extraManifestURLs
+                                    extraManifestURLs = rp.extraManifestURLs,
+                                    avatarImageBase64 = savedB64,
+                                    avatarImageUrl = savedUrl
                                 )
                             )
                         }
@@ -1682,6 +1736,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
                         .put("nIdx", p.nuvioProfileIndex ?: -1)
                         .put("isTv", p.isTvMode)
                         .put("extraUrls", JSONArray(p.extraManifestURLs))
+                        .put("avatarB64", p.avatarImageBase64 ?: "")
+                        .put("avatarUrl", p.avatarImageUrl ?: "")
                 )
             }
             return arr.toString()
@@ -1707,7 +1763,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
                         tmdbApiKey = o.optString("tmdb").takeIf { it.isNotBlank() },
                         nuvioProfileIndex = if (nIdx > 0) nIdx else null,
                         isTvMode = o.optBoolean("isTv", false),
-                        extraManifestURLs = extras
+                        extraManifestURLs = extras,
+                        avatarImageBase64 = o.optString("avatarB64").takeIf { it.isNotBlank() },
+                        avatarImageUrl = o.optString("avatarUrl").takeIf { it.isNotBlank() }
                     )
                 }
             } catch (_: Exception) { emptyList() }

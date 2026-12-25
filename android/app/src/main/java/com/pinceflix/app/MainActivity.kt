@@ -343,15 +343,13 @@ private fun ProfileTopRightAvatar(appState: AppState) {
             )
             .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp)
     ) {
-        Box(
+        ProfileAvatarContent(
+            profile = prof,
+            letterFontSize = 13.sp,
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(parseHexColor(prof?.colorHex ?: "#B91C1C")),
-            contentAlignment = Alignment.Center
-        ) {
-            Text((prof?.name ?: "P").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
-        }
+        )
         Text(
             prof?.name ?: "Profil",
             color = if (isFocused) Color.Black else Color.White,
