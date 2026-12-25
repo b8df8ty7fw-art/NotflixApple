@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.32.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.32.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.32.0" />
-  <link rel="stylesheet" href="styles.css?v=3.32.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.32.1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.32.1" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.32.1" />
+  <link rel="stylesheet" href="styles.css?v=3.32.1" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.32.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.32.1" preload="auto"></audio>
 
   <!-- INTRO CINÉMATIQUE PINCEFLIX (LOGO COMPLET -> RESSERREMENT -> ZOOM PINCE P) -->
   <div id="intro-overlay" class="intro-overlay hidden" role="dialog" aria-label="Introduction Pinceflix">
@@ -157,7 +157,7 @@
         <div class="settings-summary-card">
           <div class="settings-summary-top">
             <strong id="settings-profile-info">Pinceflix</strong>
-            <span class="settings-ver-badge">v3.32.0</span>
+            <span class="settings-ver-badge">v3.32.1</span>
           </div>
           <div class="settings-pills-row">
             <span id="pill-st-nuvio" class="settings-pill">Nuvio : non lié</span>
@@ -365,7 +365,7 @@
         <div class="settings-cat-panel hidden" data-spanel="guide">
           <h2 class="section-heading">Mises à jour de l'application</h2>
           <div class="settings-card">
-            <div id="update-status" class="status-text">Version installée : v3.32.0</div>
+            <div id="update-status" class="status-text">Version installée : v3.32.1</div>
             <div class="modal-actions">
               <button id="btn-check-update" class="btn-primary" type="button">Vérifier / Mettre à jour maintenant</button>
               <button id="btn-replay-intro" class="btn-secondary" type="button">Rejouer l'intro</button>
@@ -425,9 +425,8 @@
 
       <!-- Sous-titres haute lisibilité (hors plein écran natif Apple ; en plein écran natif, la piste WebVTT native prend le relais) -->
       <div id="subtitle-banner" class="subtitle-banner size-large hidden" aria-hidden="true"></div>
-      <!-- Double zone VoiceOver live en alternance À L'INTÉRIEUR de #player-overlay (100 % fiable sur iPadOS/iOS, zéro coupure audio) -->
-      <div id="vo-live" lang="fr" role="status" class="sr-only" aria-live="assertive" aria-atomic="true" aria-relevant="additions text"></div>
-      <div id="vo-live-b" lang="fr" role="status" class="sr-only" aria-live="assertive" aria-atomic="true" aria-relevant="additions text"></div>
+      <!-- Zone VoiceOver unique en aria-live="polite" : finit TOUJOURS de lire chaque réplique sans jamais la couper en cours de route ! -->
+      <div id="vo-live" lang="fr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
       <!-- Feedback visuel discret double-tap gauche/droite (-10s / +10s) -->
       <div id="seek-flash-left" class="seek-flash seek-flash-left hidden" aria-hidden="true">
@@ -480,9 +479,9 @@
 
         <div class="nf-hud-bottom">
           <div class="nf-timeline-row">
-            <span id="nf-time-cur" class="nf-time">0:00</span>
+            <span id="nf-time-cur" class="nf-time" aria-hidden="true">0:00</span>
             <input id="nf-seek" class="nf-seek" type="range" min="0" max="100" value="0" step="0.5" aria-label="Position dans la vidéo" />
-            <span id="nf-time-dur" class="nf-time">0:00</span>
+            <span id="nf-time-dur" class="nf-time" aria-hidden="true">0:00</span>
           </div>
           <div class="nf-actions-row">
             <button id="btn-player-lang-toggle" class="nf-action-btn" type="button" aria-label="Basculer entre VF et VOSTFR">
@@ -607,6 +606,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.32.0"></script>
+  <script src="app.js?v=3.32.1"></script>
 </body>
 </html>

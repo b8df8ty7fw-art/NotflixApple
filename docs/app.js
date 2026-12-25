@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.32.0";
+  const APP_VERSION = "3.32.1";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -3634,25 +3634,19 @@
       || fr[0];
     return preferred || null;
   }
+  let lastSpokenVoText = "";
   function speakLine(text) {
-    const cleanTxt = String(text || "").trim();
+    const cleanTxt = String(text || "").replace(/\s+/g, " ").trim();
     if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
-      // Vrai VoiceOver Apple uniquement : double zone aria-live en alternance dans #player-overlay
-      // Zéro appel à speechSynthesis -> ne coupe JAMAIS le son de l'animé/film !
-      const nowMs = Date.now();
-      if (nowMs - lastWebSpokenAt < 180) return;
-      lastWebSpokenAt = nowMs;
-      voAnnounceToggle = !voAnnounceToggle;
-      const activeEl = voAnnounceToggle ? voLive : (voLiveB || voLive);
-      const otherEl = voAnnounceToggle ? voLiveB : voLive;
-      if (otherEl && otherEl !== activeEl) otherEl.textContent = "";
-      if (activeEl) {
-        activeEl.textContent = "";
-        const payload = voAnnounceToggle ? cleanTxt : `${cleanTxt}\u200B`;
-        requestAnimationFrame(() => { activeEl.textContent = payload; });
-      }
+      // Vrai VoiceOver Apple en aria-live="polite" :
+      // NE JAMAIS vider textContent="" avant d'écrire (sinon iPadOS coupe la phrase en cours de route !)
+      // Remplacement direct dans #vo-live -> VoiceOver termine proprement chaque réplique et enchaîne la suivante.
+      if (!voLive) return;
+      const payload = (cleanTxt === lastSpokenVoText) ? `${cleanTxt}\u200B` : cleanTxt;
+      lastSpokenVoText = cleanTxt;
+      voLive.textContent = payload;
       return;
     }
     if (!("speechSynthesis" in window)) return;
@@ -3669,8 +3663,7 @@
   }
 
   function stopSpeech() {
-    if (voLive) voLive.textContent = "";
-    if (voLiveB) voLiveB.textContent = "";
+    lastSpokenVoText = "";
     if (state.settings.mode === "speech" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
