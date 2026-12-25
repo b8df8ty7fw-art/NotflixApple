@@ -641,6 +641,8 @@ button, a.btn-secondary {
 .nf-hud-center {
   display: flex; align-items: center; justify-content: center; gap: 38px;
 }
+.nf-order-back { order: -1; }
+.nf-order-fwd { order: 1; }
 .nf-center-btn {
   position: relative;
   width: 56px; height: 56px; min-height: 56px; padding: 0; border-radius: 999px;

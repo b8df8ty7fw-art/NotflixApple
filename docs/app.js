@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.34.1";
+  const APP_VERSION = "3.34.2";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -2095,11 +2095,17 @@
   function scheduleHudHide() {
     clearTimeout(hudHideTimer);
     const delayMs = (voiceOverDetected || state.voiceStActive) ? 5000 : 3000;
-    hudHideTimer = setTimeout(() => {
-      if (!videoEl.paused && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
-        hideHud(true);
+    const tryHide = () => {
+      if (videoEl.paused || !avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) return;
+      // Ne JAMAIS masquer le HUD ni déplacer le focus pendant que VoiceOver est au milieu d'une phrase !
+      const remainingVo = estimatedVoEndAt - Date.now();
+      if (state.voiceStActive && remainingVo > 120) {
+        hudHideTimer = setTimeout(tryHide, Math.min(2500, remainingVo + 160));
+        return;
       }
-    }, delayMs);
+      hideHud(true);
+    };
+    hudHideTimer = setTimeout(tryHide, delayMs);
   }
 
   function clearEmbeddedSubTimers() {
@@ -2200,15 +2206,15 @@
     return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${r}`;
   }
 
-  function syncNativeVttTrack() {
-    // N'injecte la piste WebVTT native sur <video> QUE pendant le plein écran natif Apple :
+  function syncNativeVttTrack(forceAttach = false) {
+    // N'injecte la piste WebVTT native sur <video> QUE pour le plein écran natif Apple :
     // hors plein écran natif, injecter/remplacer <track default> toutes les 5s perturbait l'arbre AX Safari et coupait VoiceOver !
     videoEl.querySelectorAll("track").forEach(tr => tr.remove());
     if (activeVttBlobUrl) {
       URL.revokeObjectURL(activeVttBlobUrl);
       activeVttBlobUrl = null;
     }
-    if (!inNativeAppleFullscreen || !state.cues.length) return;
+    if ((!inNativeAppleFullscreen && !forceAttach) || !state.cues.length) return;
 
     const shift = state.selectedSubIsEmbedded ? -(state.subOffset || 0) : ((state.hlsStartOffset || 0) - (state.subOffset || 0));
     const lines = ["WEBVTT", ""];
@@ -3356,35 +3362,11 @@
       return;
     }
 
-    // CRITIQUE VOICEOVER : lorsque VoiceOver ou la lecture vocale est active,
-    // NE JAMAIS déclencher d'avance/retour aléatoire par double-tap sur les côtés !
-    // Les boutons dédiés -10s / +10s et Mettre en pause / Reprendre sont disponibles immédiatement dans le HUD.
-    const voSafeMode = Boolean(voiceOverDetected || state.voiceStActive);
-    const rect = playerStage.getBoundingClientRect();
-    const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
-    const side = relX < 0.36 ? "left" : (relX > 0.64 ? "right" : "center");
-    const now = Date.now();
-
-    if (!voSafeMode && side !== "center" && lastStageTapSide === side && (now - lastStageTapTs) < 320) {
-      clearTimeout(singleTapHudTimer);
-      lastStageTapTs = now;
-      triggerDoubleTapSeek(side === "left" ? -10 : 10);
-      return;
-    }
-
-    lastStageTapTs = now;
-    lastStageTapSide = side;
+    // ZÉRO double-tap -10s/+10s sur l'écran vidéo : ne fait JAMAIS avancer ni reculer par erreur !
+    // Taper l'écran affiche/masque uniquement le HUD (avec Mettre en pause en 1er bouton central + -10s / +10s dédiés).
     clearTimeout(singleTapHudTimer);
-    if (voSafeMode) {
-      if (nfHud.classList.contains("hud-hidden")) showHud(true);
-      else hideHud(true);
-      return;
-    }
-    const delay = (side !== "center") ? 230 : 0;
-    singleTapHudTimer = setTimeout(() => {
-      if (nfHud.classList.contains("hud-hidden")) showHud(true);
-      else hideHud(true);
-    }, delay);
+    if (nfHud.classList.contains("hud-hidden")) showHud(true);
+    else hideHud(true);
   });
 
   // Contrôles centraux style Netflix : mise à jour visuelle instantanée + reprise fluide sans conflit VoiceOver
@@ -3392,11 +3374,13 @@
     e.stopPropagation();
     togglePlayPauseClean();
   });
-  btnSeekBack.addEventListener("click", () => {
+  btnSeekBack.addEventListener("click", (e) => {
+    e.stopPropagation();
     seekToRealSeconds(realCurrentTime() - 10);
     scheduleHudHide();
   });
-  btnSeekFwd.addEventListener("click", () => {
+  btnSeekFwd.addEventListener("click", (e) => {
+    e.stopPropagation();
     seekToRealSeconds(realCurrentTime() + 10);
     scheduleHudHide();
   });
@@ -3599,17 +3583,13 @@
     });
   });
 
-  // Plein écran Bureau PC/Mac + Plein écran natif Apple iPad/iPhone (AVPlayerViewController : 0 cadre blanc VoiceOver + sous-titres natifs)
-  function triggerAdaptiveFullscreen() {
+  // Plein écran Bureau PC/Mac + Plein écran natif Apple iPad/iPhone (appel SYNCHRONE obligatoire dans le geste tactile Safari !)
+  function triggerAdaptiveFullscreen(e) {
+    if (e) e.stopPropagation();
     try {
       if (typeof videoEl.webkitEnterFullscreen === "function") {
-        inNativeAppleFullscreen = true;
-        stopSpeech();
-        subBanner.classList.add("hidden");
-        syncNativeVttTrack();
-        setTimeout(() => {
-          try { videoEl.webkitEnterFullscreen(); } catch { inNativeAppleFullscreen = false; }
-        }, 70);
+        syncNativeVttTrack(true);
+        videoEl.webkitEnterFullscreen();
         return;
       }
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -3840,9 +3820,10 @@
     const nowMs = Date.now();
     lastSpokenVoAt = nowMs;
     lastSpokenVoText = cleanTxt;
-    // Estime la durée de prononciation française de VoiceOver (~46 ms/caractère + 380 ms d'amorce, bornée 0,95s–4,4s)
+    // Calibration réelle du débit VoiceOver français sur iPadOS (~72 ms/caractère + 200 ms par virgule/ponctuation + 480 ms d'amorce)
     const rate = Math.max(0.75, Math.min(1.5, Number(state.settings.rate) || 1.0));
-    const estMs = Math.round(Math.min(4400, Math.max(950, (380 + cleanTxt.length * 46) / rate)));
+    const punctCount = (cleanTxt.match(/[,;:!?…]/g) || []).length;
+    const estMs = Math.round(Math.min(7200, Math.max(1150, (480 + cleanTxt.length * 72 + punctCount * 200) / rate)));
     estimatedVoEndAt = nowMs + estMs;
   }
 
@@ -3857,10 +3838,10 @@
 
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
-      // Moteur VoiceOver hybride optimal pour iPadOS Safari :
-      // - Utilise aria-live="assertive" (JAMAIS ignoré ni perdu par WebKit pendant la lecture vidéo)
-      // - File temporelle intelligente côté client : si la réplique précédente n'a pas encore fini,
-      //   attend proprement sa fin (max 1,8s) avant de lancer la suivante -> ZERO coupure ET ZERO perte de fil !
+      // Moteur VoiceOver hybride calibré iPadOS Safari :
+      // - aria-live="assertive" (jamais ignoré par WebKit pendant la lecture vidéo)
+      // - File temporelle réelle (jusqu'à 3,8s d'attente) : laisse TOUJOURS la réplique précédente se finir
+      //   jusqu'à la dernière syllabe avant d'enchaîner la suivante !
       if (force || nowMs >= estimatedVoEndAt) {
         clearTimeout(pendingVoTimer);
         pendingVoTimer = null;
@@ -3868,15 +3849,14 @@
         dispatchVoNow(cleanTxt);
         return;
       }
-      // Si une phrase est déjà en attente, fusionne si court sinon garde la plus récente pour rester synchro
       if (pendingVoLine && pendingVoLine !== cleanTxt) {
         const comb = `${pendingVoLine}${/[.!?…]$/.test(pendingVoLine) ? " " : ". "}${cleanTxt}`;
-        pendingVoLine = (comb.length <= 125) ? comb : cleanTxt;
+        pendingVoLine = (comb.length <= 145) ? comb : cleanTxt;
       } else {
         pendingVoLine = cleanTxt;
       }
       if (!pendingVoTimer) {
-        const waitMs = Math.max(120, Math.min(1800, estimatedVoEndAt - nowMs));
+        const waitMs = Math.max(120, Math.min(3800, estimatedVoEndAt - nowMs));
         pendingVoTimer = setTimeout(() => {
           pendingVoTimer = null;
           const nextTxt = pendingVoLine;

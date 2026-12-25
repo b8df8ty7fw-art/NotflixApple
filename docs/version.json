@@ -1,8 +1,8 @@
 {
-  "version": "3.34.1",
-  "build": 84,
+  "version": "3.34.2",
+  "build": 85,
   "releaseDate": "2026-12-25",
-  "notes": "v3.34.1 : Suppression du double-tap aléatoire -10s/+10s en mode VoiceOver (boutons dédiés -10s / Pause / +10s toujours accessibles + MediaSession pour le double-tap à 2 doigts Magic Tap) et correction complète du bouton Passer l'intro/récap/outro (vrai seekToRealSeconds + stopSpeech + focus propre sans bug VoiceOver).",
+  "notes": "v3.34.2 : Calibration exacte de la cadence VoiceOver FR (72ms/car + pauses ponctuation + plafond 3,8s + report du masquage HUD pendant une phrase -> zéro coupure), suppression définitive du double-tap -10s/+10s sur l'écran (Pause toujours 1er bouton central), et ouverture synchrone du Plein écran natif Apple (0 contour blanc VoiceOver).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
