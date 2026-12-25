@@ -78,7 +78,7 @@
   const tmdbSeasonCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.41.0";
+  const APP_VERSION = "3.42.0";
   let pendingUpdateVersion = null;
   let updateDismissedForSession = false;
 

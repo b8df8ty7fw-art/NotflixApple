@@ -1,8 +1,8 @@
 {
-  "version": "3.41.0",
-  "build": 95,
+  "version": "3.42.0",
+  "build": 96,
   "releaseDate": "2026-12-25",
-  "notes": "v3.41.0 : Détection automatique des mises à jour dès l'ouverture avec bannière directe sur l'accueil (téléchargement + installation 1 clic sur Android TV/Chromecast, mise à jour directe Web/Apple), refonte ergonomique des Réglages en 2 colonnes fixes (navigation gauche/droite fluide sans jamais remonter à l'accueil), et bulle de focus blanche mobile généralisée partout dans les Réglages et la navigation sur toutes les plateformes.",
+  "notes": "v3.42.0 : Recalibrage complet zéro-latence de la Voix HD sur Chromecast 4K / Android TV (extracteur MKV anticipé MKVSubtitleStreamer sur l'appareil, pré-décodage MP3→PCM en arrière-plan, suppression automatique du silence d'amorce ~140 ms, AudioTrack persistant faible latence, HTTP/2 persistant et boucle de synchro 50 ms avec avance calibrée +65 ms — fluidité identique à l'Apple TV et la Web App).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

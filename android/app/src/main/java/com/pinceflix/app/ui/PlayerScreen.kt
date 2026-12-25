@@ -725,6 +725,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         appliedInitialTracks = false
         isBuffering = true
         currentSubtitleText = ""
+        subEngine.stopSpeaking()
+        subEngine.resetSpokenTracking()
+        subEngine.startNativeMkvLookahead(url)
         exoPlayer.setMediaItem(MediaItem.fromUri(url), (startSec * 1000.0).toLong().coerceAtLeast(0L))
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -792,6 +795,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 if (!playing) {
                     subEngine.stopSpeaking()
                     persistProgressNow()
+                } else {
+                    subEngine.prefetchAround(exoPlayer.currentPosition.coerceAtLeast(0L), useExternalSubs)
                 }
                 val pos = exoPlayer.currentPosition / 1000.0
                 val dur = exoPlayer.duration / 1000.0
@@ -822,12 +827,23 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
 
             override fun onCues(cueGroup: CueGroup) {
-                // Sous-titres intégrés MKV : lecture TalkBack FR instantanée (latence 0 ms) !
+                // Sous-titres intégrés MKV : si MKVSubtitleStreamer est déjà en avance (mode Voix HD),
+                // le lookahead 50 ms gère déjà la Voix HD sans latence -> évite toute double lecture !
                 if (selectedSubKey == "off" || useExternalSubs) return
+                val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val handledByLookahead = (subEngine.readMode == SubtitleReadMode.NEURAL) && subEngine.hasMkvLookaheadCoverage(posMs)
                 val joined = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString(" ").trim()
-                currentSubtitleText = if (joined.isNotEmpty()) {
-                    subEngine.onEmbeddedCueText(joined, exoPlayer.isPlaying)
-                } else ""
+                if (!handledByLookahead) {
+                    currentSubtitleText = if (joined.isNotEmpty()) {
+                        subEngine.onEmbeddedCueText(joined, exoPlayer.isPlaying, suppressSpeechIfLookahead = false)
+                    } else ""
+                } else if (joined.isNotEmpty()) {
+                    // Garde le texte visuel parfaitement synchro avec ExoPlayer sans re-déclencher la voix
+                    val clean = subEngine.onEmbeddedCueText(joined, exoPlayer.isPlaying, suppressSpeechIfLookahead = true)
+                    if (clean.isNotEmpty() && clean != currentSubtitleText) {
+                        currentSubtitleText = clean
+                    }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -888,14 +904,28 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
+    // Boucle haute-précision 50 ms dédiée UNIQUEMENT à la synchro Voix HD / Sous-titres (0 recomposition HUD) :
+    // Précharge 6 répliques en avance (PCM pré-décodé) et déclenche avec +65 ms d'avance pour une synchro parfaite Apple TV / Web App !
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            delay(50)
+            if (selectedSubKey != "off") {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val (nextSub, handled) = subEngine.resolveSubtitleAt(pos, exoPlayer.isPlaying, useExternal = useExternalSubs)
+                if (handled && nextSub != currentSubtitleText) {
+                    currentSubtitleText = nextSub
+                }
+            }
+        }
+    }
+
     // Boucle économe CPU/RAM (optimisée Chromecast 4K + TalkBack !) :
     // - ZÉRO recomposition Compose quand le HUD est masqué (ne met à jour currentPosMs QUE quand showControls == true, à 1 Hz)
-    // - Met à jour currentSubtitleText et activeSkipSegment UNIQUEMENT quand leur valeur change réellement !
     LaunchedEffect(exoPlayer) {
         var lastSaveAt = System.currentTimeMillis()
         var lastHudSyncAt = 0L
         while (true) {
-            delay(200)
+            delay(250)
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration.coerceAtLeast(0L)
             val now = System.currentTimeMillis()
@@ -906,13 +936,6 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 if (dur > 0L) durationMs = dur
             } else if (dur > 0L && durationMs == 0L) {
                 durationMs = dur
-            }
-
-            if (selectedSubKey != "off" && useExternalSubs) {
-                val nextSub = subEngine.resolveExternalSubtitleAt(pos, exoPlayer.isPlaying)
-                if (nextSub != currentSubtitleText) {
-                    currentSubtitleText = nextSub
-                }
             }
 
             // Bouton cliquable Passer Intro/Récap/Outro : ne recompose QUE sur transition entrée/sortie de segment !
@@ -1075,6 +1098,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                             val target = (exoPlayer.currentPosition + 15_000L).coerceAtMost((exoPlayer.duration - 1000L).coerceAtLeast(0L))
                             exoPlayer.seekTo(target)
+                            subEngine.stopSpeaking()
+                            subEngine.resetSpokenTracking()
+                            subEngine.prefetchAround(target, useExternalSubs)
                             currentPosMs = target
                             showToast("+15 s (${formatMs(target)})")
                             return@onPreviewKeyEvent true
@@ -1082,6 +1108,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         KeyEvent.KEYCODE_MEDIA_REWIND -> {
                             val target = (exoPlayer.currentPosition - 15_000L).coerceAtLeast(0L)
                             exoPlayer.seekTo(target)
+                            subEngine.stopSpeaking()
+                            subEngine.resetSpokenTracking()
+                            subEngine.prefetchAround(target, useExternalSubs)
                             currentPosMs = target
                             showToast("-15 s (${formatMs(target)})")
                             return@onPreviewKeyEvent true
@@ -1089,6 +1118,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && noOverlayOpen) {
                             val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
                             exoPlayer.seekTo(target)
+                            subEngine.stopSpeaking()
+                            subEngine.resetSpokenTracking()
+                            subEngine.prefetchAround(target, useExternalSubs)
                             currentPosMs = target
                             showToast("-10 s (${formatMs(target)})")
                             return@onPreviewKeyEvent true
@@ -1097,6 +1129,9 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             val maxPos = if (exoPlayer.duration > 1000L) exoPlayer.duration - 1000L else exoPlayer.currentPosition + 10_000L
                             val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxPos)
                             exoPlayer.seekTo(target)
+                            subEngine.stopSpeaking()
+                            subEngine.resetSpokenTracking()
+                            subEngine.prefetchAround(target, useExternalSubs)
                             currentPosMs = target
                             showToast("+10 s (${formatMs(target)})")
                             return@onPreviewKeyEvent true
@@ -2130,6 +2165,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                                 appState.saveSettings()
                                                 subEngine.neuralRate = r
                                                 subEngine.clearNeuralCache()
+                                                subEngine.prefetchAround(exoPlayer.currentPosition.coerceAtLeast(0L), useExternalSubs)
                                                 showToast("Vitesse voix : %.2fx".format(r))
                                             }
                                         )
@@ -2152,6 +2188,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                                 appState.saveSettings()
                                                 subEngine.neuralVoiceId = opt.id
                                                 subEngine.clearNeuralCache()
+                                                subEngine.prefetchAround(exoPlayer.currentPosition.coerceAtLeast(0L), useExternalSubs)
                                                 showToast("Voix HD : ${opt.label.substringBefore("—").trim()}")
                                             },
                                             modifier = Modifier.fillMaxWidth()
