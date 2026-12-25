@@ -198,10 +198,12 @@ fun PosterCard(
                 .background(if (focused) Color.White else Color.Transparent)
                 .padding(horizontal = if (focused) 8.dp else 0.dp, vertical = if (focused) 3.dp else 0.dp)
         )
-        if (!subtitleNote.isNullOrBlank()) {
+        val effectiveNote = subtitleNote?.takeIf { it.isNotBlank() }
+            ?: StremioClient.formatFrenchDate(item.releaseInfo)
+        if (!effectiveNote.isNullOrBlank()) {
             Text(
-                subtitleNote,
-                color = Color.White.copy(alpha = 0.65f),
+                effectiveNote,
+                color = Color.White.copy(alpha = 0.62f),
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

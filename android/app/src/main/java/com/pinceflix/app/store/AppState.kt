@@ -569,8 +569,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val moviePool = tmdbMovieRecs.filter { it.type == "movie" } + allHome.filter { it.type == "movie" }
         val seriesPool = tmdbSeriesRecs.filter { it.type != "movie" } + allHome.filter { it.type != "movie" }
 
-        val rankedMovies = rankByUserTaste(moviePool, excluded).take(18)
-        val rankedSeries = rankByUserTaste(seriesPool, excluded).take(18)
+        val rankedMovies = rankByUserTaste(moviePool, excluded).take(32)
+        val rankedSeries = rankByUserTaste(seriesPool, excluded).take(32)
         if (rankedMovies.isNotEmpty()) recommendedMoviesForYou = rankedMovies
         if (rankedSeries.isNotEmpty()) recommendedSeriesForYou = rankedSeries
 
@@ -1071,8 +1071,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
             }
             manifest = loaded
             val base = StremioClient.baseURL(prof.manifestURL)
-            val maxAddonRows = if (isTV) 8 else 10
-            val maxItems = if (isTV) 16 else 22
+            val maxAddonRows = if (isTV) 10 else 12
+            val maxItems = 42
             val visibleCats = loaded.catalogs
                 .filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }
                 .filterNot { StremioClient.shouldExcludeHomeCatalog(StremioClient.translateCatalogTitle(it.name, it.type), it.id) }

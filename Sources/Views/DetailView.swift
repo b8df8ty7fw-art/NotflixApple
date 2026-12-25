@@ -157,8 +157,9 @@ struct DetailView: View {
                                         .fontWeight(.bold)
                                         .foregroundStyle(.green)
                                 }
-                                if let year = detail?.releaseInfo ?? preview.releaseInfo, !year.isEmpty {
-                                    Text(year)
+                                if let rawYear = detail?.releaseInfo ?? preview.releaseInfo,
+                                   let formattedDate = StremioClient.formatFrenchDate(rawYear) {
+                                    Text(formattedDate)
                                 }
                                 if let genres = detail?.genres ?? preview.genres, !genres.isEmpty {
                                     Text(genres.prefix(3).joined(separator: " • "))
@@ -685,8 +686,12 @@ struct DetailView: View {
                                                             .font(.subheadline.bold())
                                                             .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
                                                             .lineLimit(2)
-                                                        if let rt = fr?.runtime, rt > 0 {
-                                                            Text("\(rt) min")
+                                                        let epMetaLine = [
+                                                            StremioClient.formatFrenchDate(fr?.air_date ?? ep.released),
+                                                            (fr?.runtime ?? 0) > 0 ? "\(fr!.runtime!) min" : nil
+                                                        ].compactMap { $0 }.joined(separator: " • ")
+                                                        if !epMetaLine.isEmpty {
+                                                            Text(epMetaLine)
                                                                 .font(.caption2)
                                                                 .foregroundStyle(.secondary)
                                                         }
@@ -788,8 +793,12 @@ struct DetailView: View {
                                                             .font(.subheadline.bold())
                                                             .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
                                                             .lineLimit(2)
-                                                        if let rt = fr?.runtime, rt > 0 {
-                                                            Text("\(rt) min")
+                                                        let epMetaLine = [
+                                                            StremioClient.formatFrenchDate(fr?.air_date ?? ep.released),
+                                                            (fr?.runtime ?? 0) > 0 ? "\(fr!.runtime!) min" : nil
+                                                        ].compactMap { $0 }.joined(separator: " • ")
+                                                        if !epMetaLine.isEmpty {
+                                                            Text(epMetaLine)
                                                                 .font(.caption2)
                                                                 .foregroundStyle(.secondary)
                                                         }
@@ -947,8 +956,12 @@ struct DetailView: View {
                         .foregroundStyle(selectedEpisodeId == ep.id ? .red : .white)
                         .lineLimit(1)
                     Spacer()
-                    if let rt = fr?.runtime, rt > 0 {
-                        Text("\(rt) min")
+                    let tvEpMeta = [
+                        StremioClient.formatFrenchDate(fr?.air_date ?? ep.released),
+                        (fr?.runtime ?? 0) > 0 ? "\(fr!.runtime!) min" : nil
+                    ].compactMap { $0 }.joined(separator: " • ")
+                    if !tvEpMeta.isEmpty {
+                        Text(tvEpMeta)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

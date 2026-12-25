@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.49.0";
+  const APP_VERSION = "3.50.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -674,6 +674,20 @@
   // ==================== ENRICHISSEMENT TMDB FR (AVEC OU SANS CLÉ TMDB) ====================
   const PUBLIC_TMDB_FR_BASE = "https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D";
 
+  function formatFrenchDateWeb(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean) return "";
+    const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) {
+      const mo = parseInt(m[2], 10);
+      const d = parseInt(m[3], 10);
+      const months = ["", "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return `${d} ${months[mo]} ${m[1]}`;
+      return m[1];
+    }
+    return clean;
+  }
+
   function mergeFrenchVideos(baseVideos, frVideos) {
     if (!Array.isArray(baseVideos) || !baseVideos.length) return frVideos || baseVideos;
     if (!Array.isArray(frVideos) || !frVideos.length) return baseVideos;
@@ -690,7 +704,8 @@
         title: frTitle || ep.title,
         name: frTitle || ep.name,
         overview: frOverview || ep.overview,
-        thumbnail: ep.thumbnail || fr.thumbnail
+        thumbnail: ep.thumbnail || fr.thumbnail,
+        released: ep.released || fr.released || ""
       });
     });
   }
@@ -734,12 +749,22 @@
             genres: (det.genres || []).length ? det.genres.map(g => g.name) : translateGenres(meta.genres),
             poster: det.poster_path ? `https://image.tmdb.org/t/p/w500${det.poster_path}` : meta.poster,
             background: det.backdrop_path ? `https://image.tmdb.org/t/p/w1280${det.backdrop_path}` : meta.background,
-            releaseInfo: (det.release_date || det.first_air_date || "").slice(0, 4) || meta.releaseInfo,
+            releaseInfo: formatFrenchDateWeb(det.release_date || det.first_air_date) || meta.releaseInfo,
             streamLookupId: resolvedImdb || meta.id,
             originalLanguage: inferWebOriginalLanguage(det.original_language || meta.originalLanguage, (det.origin_country || [])[0] || meta.country, meta.language, meta.id)
           };
+          let mergedVids = meta.videos;
+          if (!isMovie && resolvedImdb && String(resolvedImdb).startsWith("tt") && (!Array.isArray(mergedVids) || !mergedVids.length || mergedVids.some(v => !v.thumbnail || !v.released))) {
+            try {
+              const cm = await fetchJson(`https://v3-cinemeta.strem.io/meta/series/${encodeURIComponent(resolvedImdb)}.json`);
+              if (cm?.meta?.videos?.length) {
+                mergedVids = mergeFrenchVideos(mergedVids, cm.meta.videos);
+                patch._frVideos = cm.meta.videos;
+              }
+            } catch {}
+          }
           tmdbCache.set(cacheKey, patch);
-          return Object.assign({}, meta, patch);
+          return Object.assign({}, meta, patch, { videos: mergedVids });
         }
       } catch {}
     }
@@ -757,14 +782,25 @@
             genres: (pub.genres || []).length ? translateGenres(pub.genres) : translateGenres(meta.genres),
             poster: pub.poster || meta.poster,
             background: pub.background || meta.background,
-            releaseInfo: pub.releaseInfo || meta.releaseInfo,
+            releaseInfo: formatFrenchDateWeb(pub.releaseInfo) || meta.releaseInfo,
             streamLookupId: pub.imdb_id || meta.imdb_id || meta.id,
             originalLanguage: inferWebOriginalLanguage(pub.original_language || meta.originalLanguage, pub.country || meta.country, pub.language || meta.language, meta.id),
             _frVideos: pub.videos || null
           };
+          let mergedVids = mergeFrenchVideos(meta.videos, pub.videos);
+          const cmId = patch.streamLookupId;
+          if (normType !== "movie" && String(cmId).startsWith("tt") && (!Array.isArray(mergedVids) || !mergedVids.length || mergedVids.some(v => !v.thumbnail || !v.released))) {
+            try {
+              const cm = await fetchJson(`https://v3-cinemeta.strem.io/meta/series/${encodeURIComponent(cmId)}.json`);
+              if (cm?.meta?.videos?.length) {
+                mergedVids = mergeFrenchVideos(mergedVids, cm.meta.videos);
+                patch._frVideos = mergedVids;
+              }
+            } catch {}
+          }
           tmdbCache.set(cacheKey, patch);
           return Object.assign({}, meta, patch, {
-            videos: mergeFrenchVideos(meta.videos, pub.videos)
+            videos: mergedVids
           });
         }
       } catch {}
@@ -787,7 +823,8 @@
           name: ep.name || "",
           overview: ep.overview || "",
           still: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : "",
-          runtime: ep.runtime ? `${ep.runtime} min` : ""
+          runtime: ep.runtime ? `${ep.runtime} min` : "",
+          airDate: ep.air_date || ""
         };
       }
       tmdbSeasonCache.set(cKey, map);
@@ -1066,28 +1103,22 @@
   function shouldExcludeHomeCatalogWeb(title, id = "") {
     const blob = `${title || ""} ${id || ""}`.toLowerCase();
     const banned = [
-      "coréen", "coreen", "korean", "k-drama", "kdrama", "vf cor", "vostfr cor",
-      "bollywood", "hindi", "indien", "indian", "turc", "turkish",
-      "chinois", "chinese", "c-drama", "cdrama", "thaï", "thai",
-      "arabe", "arabic", "russe", "russian", "polonais", "polish",
-      "allemand", "german", "italien", "italian", "espagnol", "spanish",
-      "latino", "portugais", "brazil", "brésil", "bresil",
+      "vf cor", "vostfr cor", "bollywood", "hindi", "indien", "indian", "turc", "turkish",
+      "arabe", "arabic", "russe", "russian", "polonais", "polish", "latino", "dublado",
       "adult", "xxx", "18+", "erotic", "hentai",
       "calendar", "last videos", "watchlist", "cinemeta search", "tmdb.search", "tmdb.year", "tmdb.language"
     ];
     return banned.some(b => blob.includes(b));
   }
 
-  async function fetchBuiltInWebHomeRows(tmdbKey, maxItems = 20) {
+  async function fetchBuiltInWebHomeRows(tmdbKey, maxItems = 42) {
     const key = (tmdbKey || "").trim();
-    const interleave = (a, b, limit) => {
-      const out = [];
-      const seen = new Set();
-      const n = Math.max(a.length, b.length);
-      for (let i = 0; i < n; i++) {
-        if (i < a.length) { const k = `${a[i].type}:${a[i].id}`; if (!seen.has(k)) { seen.add(k); out.push(a[i]); } }
-        if (i < b.length) { const k = `${b[i].type}:${b[i].id}`; if (!seen.has(k)) { seen.add(k); out.push(b[i]); } }
-        if (out.length >= limit) break;
+    const dedupeLimit = (list, limit) => {
+      const seen = new Set(), out = [];
+      for (const m of list) {
+        if (!m || !m.id || !(m.poster || m.background)) continue;
+        const k = `${m.type}:${m.id}`;
+        if (!seen.has(k)) { seen.add(k); out.push(m); if (out.length >= limit) break; }
       }
       return out;
     };
@@ -1095,64 +1126,102 @@
     if (key) {
       const k = encodeURIComponent(key);
       const specs = [
-        { title: "Tendances Films", mUrl: `https://api.themoviedb.org/3/trending/movie/week?api_key=${k}&language=fr-FR` },
-        { title: "Tendances Séries", tUrl: `https://api.themoviedb.org/3/trending/tv/week?api_key=${k}&language=fr-FR` },
-        { title: "Netflix — Films", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
-        { title: "Netflix — Séries", tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
-        { title: "Prime Video", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
-        { title: "Disney+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
-        { title: "Apple TV+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
-        { title: "Max (HBO)", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
-        { title: "Canal+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
-        { title: "Paramount+", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
-        { title: "Action & Aventure", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=28&sort_by=popularity.desc` },
-        { title: "Comédie", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
-        { title: "Science-Fiction & Fantastique", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=878&sort_by=popularity.desc` },
-        { title: "Thriller & Policier", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=53&sort_by=popularity.desc` },
-        { title: "Horreur", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=27&sort_by=popularity.desc` },
-        { title: "Drame", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
-        { title: "Animation & Animes", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc`, tUrl: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
-        { title: "Documentaires", mUrl: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` }
+        { title: "Tendances — Films", type: "movie", base: `https://api.themoviedb.org/3/trending/movie/week?api_key=${k}&language=fr-FR` },
+        { title: "Tendances — Séries", type: "series", base: `https://api.themoviedb.org/3/trending/tv/week?api_key=${k}&language=fr-FR` },
+        { title: "Netflix — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
+        { title: "Netflix — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
+        { title: "Prime Video — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
+        { title: "Prime Video — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
+        { title: "Disney+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
+        { title: "Disney+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
+        { title: "Apple TV+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
+        { title: "Apple TV+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
+        { title: "Max (HBO) — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
+        { title: "Max (HBO) — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
+        { title: "Canal+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
+        { title: "Canal+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
+        { title: "Paramount+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
+        { title: "Paramount+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
+        { title: "K-Drama — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_original_language=ko&sort_by=popularity.desc` },
+        { title: "K-Drama — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_original_language=ko&sort_by=popularity.desc` },
+        { title: "Animés — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
+        { title: "Animés — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
+        { title: "Action & Aventure — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=28&sort_by=popularity.desc` },
+        { title: "Action & Aventure — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10759&sort_by=popularity.desc` },
+        { title: "Comédie — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
+        { title: "Comédie — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
+        { title: "Science-Fiction & Fantastique — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=878&sort_by=popularity.desc` },
+        { title: "Science-Fiction & Fantastique — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10765&sort_by=popularity.desc` },
+        { title: "Thriller & Policier — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=53&sort_by=popularity.desc` },
+        { title: "Thriller & Policier — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=80&sort_by=popularity.desc` },
+        { title: "Horreur & Mystère — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=27&sort_by=popularity.desc` },
+        { title: "Horreur & Mystère — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=9648&sort_by=popularity.desc` },
+        { title: "Drame — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
+        { title: "Drame — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
+        { title: "Romance — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=10749&sort_by=popularity.desc` },
+        { title: "Famille — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=10751&sort_by=popularity.desc` },
+        { title: "Famille — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10751&sort_by=popularity.desc` },
+        { title: "Documentaires — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` },
+        { title: "Documentaires — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` }
       ];
       const res = await Promise.allSettled(specs.map(async (sp) => {
-        const [mRes, tRes] = await Promise.allSettled([
-          sp.mUrl ? fetchJson(sp.mUrl).then(d => (d.results || []).map(x => tmdbResultToMeta(x, "movie", ""))) : Promise.resolve([]),
-          sp.tUrl ? fetchJson(sp.tUrl).then(d => (d.results || []).map(x => tmdbResultToMeta(x, "series", ""))) : Promise.resolve([])
+        const [p1, p2] = await Promise.allSettled([
+          fetchJson(`${sp.base}&page=1`).then(d => (d.results || []).map(x => tmdbResultToMeta(x, sp.type, ""))),
+          fetchJson(`${sp.base}&page=2`).then(d => (d.results || []).map(x => tmdbResultToMeta(x, sp.type, "")))
         ]);
-        const m = mRes.status === "fulfilled" ? mRes.value : [];
-        const t = tRes.status === "fulfilled" ? tRes.value : [];
-        const items = (m.length && t.length) ? interleave(t, m, maxItems) : (m.length ? m.slice(0, maxItems) : t.slice(0, maxItems));
+        const items = dedupeLimit([
+          ...(p1.status === "fulfilled" ? p1.value : []),
+          ...(p2.status === "fulfilled" ? p2.value : [])
+        ], maxItems);
         return { title: sp.title, metas: items };
       }));
       return res.filter(r => r.status === "fulfilled" && r.value.metas.length).map(r => r.value);
     }
 
     const pubSpecs = [
-      { title: "Tendances Films", urlA: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending.json`, typeA: "movie" },
-      { title: "Tendances Séries", urlA: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending.json`, typeA: "series" },
-      { title: "Netflix — Films", urlA: `${STREAMING_CATALOGS_BASE}/catalog/movie/nfx.json`, typeA: "movie" },
-      { title: "Netflix — Séries", urlA: `${STREAMING_CATALOGS_BASE}/catalog/series/nfx.json`, typeA: "series" },
-      { title: "Prime Video", urlA: `${STREAMING_CATALOGS_BASE}/catalog/movie/amp.json`, typeA: "movie", urlB: `${STREAMING_CATALOGS_BASE}/catalog/series/amp.json`, typeB: "series" },
-      { title: "Disney+", urlA: `${STREAMING_CATALOGS_BASE}/catalog/movie/dnp.json`, typeA: "movie", urlB: `${STREAMING_CATALOGS_BASE}/catalog/series/dnp.json`, typeB: "series" },
-      { title: "Apple TV+", urlA: `${STREAMING_CATALOGS_BASE}/catalog/series/atp.json`, typeA: "series", urlB: `${STREAMING_CATALOGS_BASE}/catalog/movie/atp.json`, typeB: "movie" },
-      { title: "Max (HBO)", urlA: `${STREAMING_CATALOGS_BASE}/catalog/series/hbm.json`, typeA: "series", urlB: `${STREAMING_CATALOGS_BASE}/catalog/movie/hbm.json`, typeB: "movie" },
-      { title: "Action & Aventure", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json", typeA: "movie" },
-      { title: "Comédie", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json", typeA: "movie" },
-      { title: "Science-Fiction & Fantastique", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json", typeA: "movie" },
-      { title: "Thriller & Policier", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json", typeA: "movie" },
-      { title: "Horreur", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json", typeA: "movie" },
-      { title: "Drame", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json", typeA: "movie" },
-      { title: "Animation & Animes", urlA: "https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json", typeA: "series", urlB: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json", typeB: "movie" },
-      { title: "Documentaires", urlA: "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Documentary.json", typeA: "movie" }
+      { title: "Tendances — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending/skip=20.json` },
+      { title: "Tendances — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending/skip=20.json` },
+      { title: "Netflix — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/nfx.json` },
+      { title: "Netflix — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/nfx.json` },
+      { title: "Prime Video — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/amp.json` },
+      { title: "Prime Video — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/amp.json` },
+      { title: "Disney+ — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/dnp.json` },
+      { title: "Disney+ — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/dnp.json` },
+      { title: "Apple TV+ — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/atp.json` },
+      { title: "Apple TV+ — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/atp.json` },
+      { title: "Max (HBO) — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/hbm.json` },
+      { title: "Max (HBO) — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/hbm.json` },
+      { title: "K-Drama — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.language/genre=Korean.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.language/genre=Korean&skip=20.json` },
+      { title: "K-Drama — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.language/genre=Korean.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.language/genre=Korean&skip=20.json` },
+      { title: "Animés — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Animation.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Animation&skip=20.json` },
+      { title: "Animés — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Animation.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Animation&skip=20.json` },
+      { title: "Action & Aventure — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Action.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Action&skip=20.json` },
+      { title: "Action & Aventure — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Action%20%26%20Adventure.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Action%20%26%20Adventure&skip=20.json` },
+      { title: "Comédie — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Com%C3%A9die.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Com%C3%A9die&skip=20.json` },
+      { title: "Comédie — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Com%C3%A9die.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Com%C3%A9die&skip=20.json` },
+      { title: "Science-Fiction & Fantastique — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Science-Fiction.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Science-Fiction&skip=20.json` },
+      { title: "Science-Fiction & Fantastique — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique&skip=20.json` },
+      { title: "Thriller & Policier — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Thriller.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Thriller&skip=20.json` },
+      { title: "Thriller & Policier — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Crime.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Crime&skip=20.json` },
+      { title: "Horreur & Mystère — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Horreur.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Horreur&skip=20.json` },
+      { title: "Horreur & Mystère — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Myst%C3%A8re.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Myst%C3%A8re&skip=20.json` },
+      { title: "Drame — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Drame.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Drame&skip=20.json` },
+      { title: "Drame — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Drame.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Drame&skip=20.json` },
+      { title: "Romance — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Romance.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Romance&skip=20.json` },
+      { title: "Famille — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Familial.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Familial&skip=20.json` },
+      { title: "Famille — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Familial.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Familial&skip=20.json` },
+      { title: "Documentaires — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Documentaire.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Documentaire&skip=20.json` },
+      { title: "Documentaires — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Documentaire.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Documentaire&skip=20.json` }
     ];
     const res = await Promise.allSettled(pubSpecs.map(async (sp) => {
       const [aRes, bRes] = await Promise.allSettled([
-        fetchJson(sp.urlA).then(d => (d.metas || []).map(m => Object.assign({ type: sp.typeA }, m))),
-        sp.urlB ? fetchJson(sp.urlB).then(d => (d.metas || []).map(m => Object.assign({ type: sp.typeB }, m))) : Promise.resolve([])
+        fetchJson(sp.url1).then(d => (d.metas || []).map(m => Object.assign({ type: sp.type }, m))),
+        sp.url2 ? fetchJson(sp.url2).then(d => (d.metas || []).map(m => Object.assign({ type: sp.type }, m))) : Promise.resolve([])
       ]);
-      const a = aRes.status === "fulfilled" ? aRes.value : [];
-      const b = bRes.status === "fulfilled" ? bRes.value : [];
-      const items = (a.length && b.length) ? interleave(a, b, maxItems) : (a.concat(b)).slice(0, maxItems);
+      const items = dedupeLimit([
+        ...(aRes.status === "fulfilled" ? aRes.value : []),
+        ...(bRes.status === "fulfilled" ? bRes.value : [])
+      ], maxItems);
       return { title: sp.title, metas: items };
     }));
     return res.filter(r => r.status === "fulfilled" && r.value.metas.length).map(r => r.value);
@@ -1197,12 +1266,12 @@
 
       // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres
       const [builtInRows, addonResults] = await Promise.all([
-        fetchBuiltInWebHomeRows(p.tmdbKey, 20),
+        fetchBuiltInWebHomeRows(p.tmdbKey, 42),
         Promise.allSettled(
           cats.map(cat => fetchJson(`${base}/catalog/${cat.type}/${encodeURIComponent(cat.id)}.json`).then(data => ({
             title: translateCatalogTitle(cat.name || cat.id, cat.type),
             id: cat.id,
-            metas: (data.metas || []).slice(0, 20)
+            metas: (data.metas || []).slice(0, 42)
           })))
         )
       ]);
@@ -1734,7 +1803,7 @@
         ${progHtml}
       </div>
       <span class="poster-title">${escapeHtml(item.name)}</span>
-      ${opts.subnote ? `<span class="poster-subnote">${escapeHtml(opts.subnote)}</span>` : ""}
+      ${(opts.subnote || formatFrenchDateWeb(item.releaseInfo)) ? `<span class="poster-subnote">${escapeHtml(opts.subnote || formatFrenchDateWeb(item.releaseInfo))}</span>` : ""}
     `;
     // Ne jamais lancer automatiquement un épisode au clic sur une affiche : on ouvre d'abord la fiche !
     btn.addEventListener("click", () => openDetail(item, false, opts.resumeEpisodeId || null));
@@ -2169,7 +2238,7 @@
           <div id="detail-title-container">${buildOfficialTitleHtml(meta, "h2", "detail-title", "official-title-logo-detail")}</div>
           <div class="detail-meta">
             ${meta.imdbRating ? `<span class="detail-rating-pill">★ ${escapeHtml(meta.imdbRating)}</span>` : ""}
-            ${meta.releaseInfo ? `<span>${escapeHtml(meta.releaseInfo)}</span>` : ""}
+            ${meta.releaseInfo ? `<span>${escapeHtml(formatFrenchDateWeb(meta.releaseInfo))}</span>` : ""}
             ${genresFr.length ? `<span>${escapeHtml(genresFr.slice(0, 3).join(" • "))}</span>` : ""}
           </div>
           <button id="btn-quick-play" class="detail-play-full hidden" type="button">▶ Lecture</button>
@@ -2400,7 +2469,7 @@
             </div>
             <div class="nf-ep-meta">
               <span class="nf-ep-title">${epNum}. ${escapeHtml(frTitle)}</span>
-              ${fr.runtime ? `<span class="nf-ep-runtime">${escapeHtml(fr.runtime)}</span>` : ""}
+              ${(() => { const parts = [formatFrenchDateWeb(fr.airDate || ep.released), fr.runtime].filter(Boolean); return parts.length ? `<span class="nf-ep-runtime">${escapeHtml(parts.join(" • "))}</span>` : ""; })()}
             </div>
             <button type="button" class="nf-ep-more-btn" aria-label="Options Déjà vu pour l'épisode ${epNum}" title="Marquer comme déjà vu">⋯</button>
           </div>
@@ -7381,7 +7450,7 @@
       };
       for (const b of batches) if (b.status === "fulfilled") (b.value || []).forEach(add);
       (state.allCatalogItems || []).forEach(add);
-      return pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 18);
+      return pool.sort((a, b) => computeTasteScore(b, w) - computeTasteScore(a, w)).slice(0, 32);
     };
 
     const rankedMovies = buildPool(mBatches, true);

@@ -18,6 +18,13 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.50.0",
+          "date": "2026-12-25",
+          "localizedDescription": "v3.50.0 : Lignes rallongées à 42 titres, tous les thèmes en Films + Séries (dont K-Drama & Animés), miniatures d'épisodes 16:9 intégrées de base et dates de sortie en français pour les films et les épisodes.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 49917812
+        },
+        {
           "version": "3.49.0",
           "date": "2026-12-25",
           "localizedDescription": "v3.49.0 : Boutons Regarder et + Ma liste toujours accessibles dans Au hasard (filtres Films / Séries uniquement), tirages personnalisés selon vos goûts, et 2 lignes dédiées « Films pour vous » et « Séries pour vous » sur l'Accueil.",
@@ -100,9 +107,9 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "3.49.0",
+      "version": "3.50.0",
       "versionDate": "2026-12-25",
-      "versionDescription": "v3.49.0 : Boutons Regarder et + Ma liste toujours accessibles dans Au hasard (filtres Films / Séries uniquement), tirages personnalisés selon vos goûts, et 2 lignes dédiées « Films pour vous » et « Séries pour vous » sur l'Accueil.",
+      "versionDescription": "v3.50.0 : Lignes rallongées à 42 titres, tous les thèmes en Films + Séries (dont K-Drama & Animés), miniatures d'épisodes 16:9 intégrées de base et dates de sortie en français pour les films et les épisodes.",
       "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
       "size": 49917812
     }

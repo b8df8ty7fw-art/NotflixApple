@@ -1015,8 +1015,8 @@ final class AppState: ObservableObject {
         let moviePool = mRecs.filter { $0.type == "movie" } + catalogPool.filter { $0.type == "movie" }
         let seriesPool = sRecs.filter { $0.type != "movie" } + catalogPool.filter { $0.type != "movie" }
 
-        let rankedMovies = Array(rankByUserTaste(moviePool, excludingKeys: excluded).prefix(18))
-        let rankedSeries = Array(rankByUserTaste(seriesPool, excludingKeys: excluded).prefix(18))
+        let rankedMovies = Array(rankByUserTaste(moviePool, excludingKeys: excluded).prefix(32))
+        let rankedSeries = Array(rankByUserTaste(seriesPool, excludingKeys: excluded).prefix(32))
 
         if !rankedMovies.isEmpty { recommendedMoviesForYou = rankedMovies }
         if !rankedSeries.isEmpty { recommendedSeriesForYou = rankedSeries }
@@ -2768,7 +2768,7 @@ final class AppState: ObservableObject {
                 .prefix(10))
 
             // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres
-            async let builtInRowsTask = StremioClient.shared.fetchBuiltInHomeRows(apiKey: effectiveTmdbApiKey, maxItems: 22)
+            async let builtInRowsTask = StremioClient.shared.fetchBuiltInHomeRows(apiKey: effectiveTmdbApiKey, maxItems: 42)
             let indexedAddonRows: [(Int, HomeRow)] = await withTaskGroup(of: (Int, HomeRow?).self) { group in
                 for (index, cat) in visibleCatalogs.enumerated() {
                     group.addTask {
@@ -2776,7 +2776,7 @@ final class AppState: ObservableObject {
                         guard !StremioClient.shouldExcludeHomeCatalog(title: frTitle, id: cat.id) else { return (index, nil) }
                         if let metas = try? await StremioClient.shared.fetchCatalog(base: base, type: cat.type, catalogId: cat.id),
                            !metas.isEmpty {
-                            let row = HomeRow(id: cat.uniqueKey, title: frTitle, type: cat.type, items: Array(metas.prefix(22)))
+                            let row = HomeRow(id: cat.uniqueKey, title: frTitle, type: cat.type, items: Array(metas.prefix(42)))
                             return (index, row)
                         }
                         return (index, nil)

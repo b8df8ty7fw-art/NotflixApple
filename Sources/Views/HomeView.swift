@@ -60,8 +60,11 @@ struct PosterCardView: View {
                 .lineLimit(1)
                 .frame(width: posterWidth, alignment: .leading)
 
-            if let subtitleNote, !subtitleNote.isEmpty {
-                Text(subtitleNote)
+            let effectiveNote = (subtitleNote?.isEmpty == false)
+                ? subtitleNote
+                : StremioClient.formatFrenchDate(item.releaseInfo)
+            if let effectiveNote, !effectiveNote.isEmpty {
+                Text(effectiveNote)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

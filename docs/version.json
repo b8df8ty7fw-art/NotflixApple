@@ -1,8 +1,8 @@
 {
-  "version": "3.49.0",
-  "build": 103,
+  "version": "3.50.0",
+  "build": 104,
   "releaseDate": "2026-12-25",
-  "notes": "v3.49.0 : Boutons « Regarder » et « + Ma liste » toujours visibles et sélectionnables dans « Au hasard » (zéro coupure sur TV), retrait du filtre inutile « Tout » (uniquement Films / Séries), tirages aléatoires personnalisés selon vos visionnages et J'aime, et ajout des 2 lignes dédiées « Films pour vous » et « Séries pour vous » sur l'Accueil.",
+  "notes": "v3.50.0 : Lignes rallongées jusqu'à 42 titres par section pour un maximum de choix, catalogues complets Films + Séries pour chaque plateforme et thème (incluant K-Drama Films/Séries, Animés Films/Séries, Netflix, Prime Video, Disney+, Apple TV+, Max, Canal+, Paramount+ et tous les genres), miniatures 16:9 d'épisodes intégrées de base (TMDB + Cinemeta) et dates de sortie en français sur les films et chaque épisode.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

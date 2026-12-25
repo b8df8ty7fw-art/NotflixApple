@@ -226,7 +226,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                     Text(
                         listOfNotNull(
                             displayMeta.imdbRating?.let { "★ $it" },
-                            displayMeta.releaseInfo,
+                            StremioClient.formatFrenchDate(displayMeta.releaseInfo) ?: displayMeta.releaseInfo,
                             displayMeta.genres.take(3).joinToString(" • ").takeIf { it.isNotBlank() }
                         ).joinToString("  •  "),
                         color = Color.White.copy(alpha = 0.8f),
@@ -590,6 +590,16 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
                             fontSize = if (appState.isTV) 16.sp else 14.sp,
                             maxLines = 2
                         )
+                        val epDate = StremioClient.formatFrenchDate(ep.released)
+                        if (!epDate.isNullOrBlank()) {
+                            Text(
+                                "Sortie : $epDate",
+                                color = if (isFocused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.58f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                         if (!ep.overview.isNullOrBlank()) {
                             Text(
                                 ep.overview,

@@ -410,6 +410,16 @@ final class StremioClient {
                     let det: TMDBDetailResponse = try await fetch(detURL)
                     let resolvedImdb = imdbId ?? det.external_ids?.imdb_id ?? det.imdb_id
 
+                    let rawRel = (det.release_date?.isEmpty == false ? det.release_date : nil) ?? (det.first_air_date?.isEmpty == false ? det.first_air_date : nil)
+                    var enrichedVideos = baseDetail.videos
+                    if meta.type != "movie", let imdb = resolvedImdb, imdb.hasPrefix("tt"),
+                       (enrichedVideos?.isEmpty ?? true) || (enrichedVideos?.contains(where: { $0.thumbnail == nil || $0.released == nil }) ?? false) {
+                        if let cmResp: MetaResponse = try? await fetch("https://v3-cinemeta.strem.io/meta/series/\(imdb).json"),
+                           let cmVids = cmResp.meta?.videos, !cmVids.isEmpty {
+                            enrichedVideos = Self.mergeFrenchEpisodes(base: enrichedVideos, french: cmVids)
+                        }
+                    }
+
                     let frDetail = MetaDetail(
                         id: meta.id,
                         type: meta.type,
@@ -417,11 +427,11 @@ final class StremioClient {
                         poster: det.poster_path.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? baseDetail.poster,
                         background: det.backdrop_path.map { "https://image.tmdb.org/t/p/w1280\($0)" } ?? baseDetail.background,
                         description: (det.overview?.isEmpty == false ? det.overview : nil) ?? baseDetail.description,
-                        releaseInfo: String((det.release_date ?? det.first_air_date ?? "").prefix(4)).nilIfEmpty ?? baseDetail.releaseInfo,
+                        releaseInfo: Self.formatFrenchDate(rawRel) ?? baseDetail.releaseInfo,
                         imdbRating: baseDetail.imdbRating,
                         genres: (det.genres?.isEmpty == false ? det.genres?.map(\.name) : nil) ?? translatedGenres,
                         runtime: baseDetail.runtime,
-                        videos: baseDetail.videos,
+                        videos: enrichedVideos,
                         imdb_id: resolvedImdb,
                         original_language: Self.inferOriginalLanguage(
                             raw: det.original_language ?? meta.original_language,
@@ -443,7 +453,15 @@ final class StremioClient {
         // traduit titres, synopsis, genres ET titres/résumés des épisodes pour `tt...` ET `tmdb:...` !
         if meta.id.hasPrefix("tt") || meta.id.hasPrefix("tmdb:") {
             if let pub = await fetchPublicTMDBMeta(type: meta.type, id: meta.id) {
-                let mergedVideos = Self.mergeFrenchEpisodes(base: baseDetail.videos, french: pub.videos)
+                var mergedVideos = Self.mergeFrenchEpisodes(base: baseDetail.videos, french: pub.videos)
+                let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
+                if meta.type != "movie", streamId.hasPrefix("tt"),
+                   (mergedVideos?.isEmpty ?? true) || (mergedVideos?.contains(where: { $0.thumbnail == nil || $0.released == nil }) ?? false) {
+                    if let cmResp: MetaResponse = try? await fetch("https://v3-cinemeta.strem.io/meta/series/\(streamId).json"),
+                       let cmVids = cmResp.meta?.videos, !cmVids.isEmpty {
+                        mergedVideos = Self.mergeFrenchEpisodes(base: mergedVideos, french: cmVids)
+                    }
+                }
                 let merged = MetaDetail(
                     id: meta.id,
                     type: meta.type,
@@ -451,7 +469,7 @@ final class StremioClient {
                     poster: pub.poster ?? baseDetail.poster,
                     background: pub.background ?? baseDetail.background,
                     description: (pub.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? pub.description : nil) ?? baseDetail.description,
-                    releaseInfo: pub.releaseInfo ?? baseDetail.releaseInfo,
+                    releaseInfo: Self.formatFrenchDate(pub.releaseInfo) ?? pub.releaseInfo ?? baseDetail.releaseInfo,
                     imdbRating: baseDetail.imdbRating ?? pub.imdbRating,
                     genres: (pub.genres?.isEmpty == false ? Self.translateGenres(pub.genres) : nil) ?? translatedGenres,
                     runtime: baseDetail.runtime ?? pub.runtime,
@@ -466,7 +484,6 @@ final class StremioClient {
                     country: pub.country ?? meta.country,
                     language: pub.language ?? meta.language
                 )
-                let streamId = pub.imdb_id ?? meta.imdb_id ?? meta.id
                 let tmdbNum = meta.id.hasPrefix("tmdb:") ? Int(meta.id.dropFirst(5)) : nil
                 return (merged, streamId, tmdbNum)
             }
@@ -605,79 +622,99 @@ final class StremioClient {
         return resolved
     }
 
+    static func formatFrenchDate(_ raw: String?) -> String? {
+        guard let clean = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else { return nil }
+        let pattern = "^(\\d{4})-(\\d{2})-(\\d{2})"
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let m = regex.firstMatch(in: clean, range: NSRange(clean.startIndex..., in: clean)),
+           let rY = Range(m.range(at: 1), in: clean),
+           let rM = Range(m.range(at: 2), in: clean),
+           let rD = Range(m.range(at: 3), in: clean),
+           let mo = Int(clean[rM]), let d = Int(clean[rD]), (1...12).contains(mo), (1...31).contains(d) {
+            let months = ["", "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+            return "\(d) \(months[mo]) \(clean[rY])"
+        }
+        return clean
+    }
+
     static let streamingCatalogsBase = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club"
 
     static func shouldExcludeHomeCatalog(title: String, id: String = "") -> Bool {
         let blob = "\(title) \(id)".lowercased()
         let banned = [
-            "coréen", "coreen", "korean", "k-drama", "kdrama", "vf cor", "vostfr cor",
-            "bollywood", "hindi", "indien", "indian", "turc", "turkish",
-            "chinois", "chinese", "c-drama", "cdrama", "thaï", "thai",
-            "arabe", "arabic", "russe", "russian", "polonais", "polish",
-            "allemand", "german", "italien", "italian", "espagnol", "spanish",
-            "latino", "portugais", "brazil", "brésil", "bresil",
+            "vf cor", "vostfr cor", "bollywood", "hindi", "indien", "indian", "turc", "turkish",
+            "arabe", "arabic", "russe", "russian", "polonais", "polish", "latino", "dublado",
             "adult", "xxx", "18+", "erotic", "hentai",
             "calendar", "last videos", "watchlist", "cinemeta search", "tmdb.search", "tmdb.year", "tmdb.language"
         ]
         return banned.contains { blob.contains($0) }
     }
 
-    func fetchBuiltInHomeRows(apiKey: String?, maxItems: Int = 20) async -> [HomeRow] {
+    func fetchBuiltInHomeRows(apiKey: String?, maxItems: Int = 42) async -> [HomeRow] {
         let rawKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        func interleave(_ a: [MetaPreview], _ b: [MetaPreview], limit: Int) -> [MetaPreview] {
-            var out: [MetaPreview] = []
+        func dedupeLimit(_ items: [MetaPreview], limit: Int) -> [MetaPreview] {
             var seen = Set<String>()
-            let n = max(a.count, b.count)
-            for i in 0..<n {
-                if i < a.count, seen.insert(a[i].uniqueKey).inserted { out.append(a[i]) }
-                if i < b.count, seen.insert(b[i].uniqueKey).inserted { out.append(b[i]) }
-                if out.count >= limit { break }
+            var out: [MetaPreview] = []
+            for it in items {
+                guard it.poster != nil || it.background != nil else { continue }
+                if seen.insert(it.uniqueKey).inserted {
+                    out.append(it)
+                    if out.count >= limit { break }
+                }
             }
             return out
         }
 
         if !rawKey.isEmpty {
             let k = rawKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? rawKey
-            let specs: [(String, String, String, String?, String?)] = [
-                ("builtin_trending_movies", "Tendances Films", "movie", "https://api.themoviedb.org/3/trending/movie/week?api_key=\(k)&language=fr-FR", nil),
-                ("builtin_trending_series", "Tendances Séries", "series", nil, "https://api.themoviedb.org/3/trending/tv/week?api_key=\(k)&language=fr-FR"),
-                ("builtin_netflix_movies", "Netflix — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc", nil),
-                ("builtin_netflix_series", "Netflix — Séries", "series", nil, "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc"),
-                ("builtin_prime", "Prime Video", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc"),
-                ("builtin_disney", "Disney+", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc"),
-                ("builtin_appletv", "Apple TV+", "series", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc"),
-                ("builtin_max", "Max (HBO)", "series", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc"),
-                ("builtin_canal", "Canal+", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc"),
-                ("builtin_paramount", "Paramount+", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc"),
-                ("builtin_action", "Action & Aventure", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=28&sort_by=popularity.desc", nil),
-                ("builtin_comedy", "Comédie", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=35&sort_by=popularity.desc", nil),
-                ("builtin_scifi", "Science-Fiction & Fantastique", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=878&sort_by=popularity.desc", nil),
-                ("builtin_thriller", "Thriller & Policier", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=53&sort_by=popularity.desc", nil),
-                ("builtin_horror", "Horreur", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=27&sort_by=popularity.desc", nil),
-                ("builtin_drama", "Drame", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=18&sort_by=popularity.desc", nil),
-                ("builtin_anime", "Animation & Animes", "series", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=16&sort_by=popularity.desc", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=16&sort_by=popularity.desc"),
-                ("builtin_doc", "Documentaires", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=99&sort_by=popularity.desc", nil)
+            let specs: [(String, String, String, String)] = [
+                ("builtin_trend_m", "Tendances — Films", "movie", "https://api.themoviedb.org/3/trending/movie/week?api_key=\(k)&language=fr-FR"),
+                ("builtin_trend_s", "Tendances — Séries", "series", "https://api.themoviedb.org/3/trending/tv/week?api_key=\(k)&language=fr-FR"),
+                ("builtin_nfx_m", "Netflix — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc"),
+                ("builtin_nfx_s", "Netflix — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc"),
+                ("builtin_amp_m", "Prime Video — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc"),
+                ("builtin_amp_s", "Prime Video — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc"),
+                ("builtin_dnp_m", "Disney+ — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc"),
+                ("builtin_dnp_s", "Disney+ — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc"),
+                ("builtin_atp_m", "Apple TV+ — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc"),
+                ("builtin_atp_s", "Apple TV+ — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc"),
+                ("builtin_hbm_m", "Max (HBO) — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc"),
+                ("builtin_hbm_s", "Max (HBO) — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc"),
+                ("builtin_cnp_m", "Canal+ — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc"),
+                ("builtin_cnp_s", "Canal+ — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc"),
+                ("builtin_pmp_m", "Paramount+ — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc"),
+                ("builtin_pmp_s", "Paramount+ — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc"),
+                ("builtin_kdrama_m", "K-Drama — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_original_language=ko&sort_by=popularity.desc"),
+                ("builtin_kdrama_s", "K-Drama — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_original_language=ko&sort_by=popularity.desc"),
+                ("builtin_anime_m", "Animés — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=16&sort_by=popularity.desc"),
+                ("builtin_anime_s", "Animés — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=16&sort_by=popularity.desc"),
+                ("builtin_action_m", "Action & Aventure — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=28&sort_by=popularity.desc"),
+                ("builtin_action_s", "Action & Aventure — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=10759&sort_by=popularity.desc"),
+                ("builtin_comedy_m", "Comédie — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=35&sort_by=popularity.desc"),
+                ("builtin_comedy_s", "Comédie — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=35&sort_by=popularity.desc"),
+                ("builtin_scifi_m", "Science-Fiction & Fantastique — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=878&sort_by=popularity.desc"),
+                ("builtin_scifi_s", "Science-Fiction & Fantastique — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=10765&sort_by=popularity.desc"),
+                ("builtin_thriller_m", "Thriller & Policier — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=53&sort_by=popularity.desc"),
+                ("builtin_thriller_s", "Thriller & Policier — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=80&sort_by=popularity.desc"),
+                ("builtin_horror_m", "Horreur & Mystère — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=27&sort_by=popularity.desc"),
+                ("builtin_horror_s", "Horreur & Mystère — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=9648&sort_by=popularity.desc"),
+                ("builtin_drama_m", "Drame — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=18&sort_by=popularity.desc"),
+                ("builtin_drama_s", "Drame — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=18&sort_by=popularity.desc"),
+                ("builtin_romance_m", "Romance — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=10749&sort_by=popularity.desc"),
+                ("builtin_family_m", "Famille — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=10751&sort_by=popularity.desc"),
+                ("builtin_family_s", "Famille — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=10751&sort_by=popularity.desc"),
+                ("builtin_doc_m", "Documentaires — Films", "movie", "https://api.themoviedb.org/3/discover/movie?api_key=\(k)&language=fr-FR&with_genres=99&sort_by=popularity.desc"),
+                ("builtin_doc_s", "Documentaires — Séries", "series", "https://api.themoviedb.org/3/discover/tv?api_key=\(k)&language=fr-FR&with_genres=99&sort_by=popularity.desc")
             ]
             return await withTaskGroup(of: (Int, HomeRow?).self) { group in
                 for (idx, sp) in specs.enumerated() {
                     group.addTask {
-                        var mItems: [MetaPreview] = []
-                        var tItems: [MetaPreview] = []
-                        if let mUrl = sp.3, let resp: TMDBListResponse = try? await self.fetch(mUrl) {
-                            mItems = (resp.results ?? []).map { $0.toMetaPreview(type: "movie") }
-                        }
-                        if let tUrl = sp.4, let resp: TMDBListResponse = try? await self.fetch(tUrl) {
-                            tItems = (resp.results ?? []).map { $0.toMetaPreview(type: "series") }
-                        }
-                        let combined: [MetaPreview]
-                        if !mItems.isEmpty && !tItems.isEmpty {
-                            combined = interleave(tItems, mItems, limit: maxItems)
-                        } else if !mItems.isEmpty {
-                            combined = Array(mItems.prefix(maxItems))
-                        } else {
-                            combined = Array(tItems.prefix(maxItems))
-                        }
+                        async let p1: TMDBListResponse? = try? self.fetch("\(sp.3)&page=1")
+                        async let p2: TMDBListResponse? = try? self.fetch("\(sp.3)&page=2")
+                        let a = (await p1?.results ?? []).map { $0.toMetaPreview(type: sp.2) }
+                        let b = (await p2?.results ?? []).map { $0.toMetaPreview(type: sp.2) }
+                        let combined = dedupeLimit(a + b, limit: maxItems)
                         guard !combined.isEmpty else { return (idx, nil) }
                         return (idx, HomeRow(id: sp.0, title: sp.1, type: sp.2, items: combined))
                     }
@@ -691,34 +728,51 @@ final class StremioClient {
         }
 
         let pubSpecs: [(String, String, String, String, String?)] = [
-            ("builtin_trending_movies", "Tendances Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.trending.json", nil),
-            ("builtin_trending_series", "Tendances Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.trending.json", nil),
-            ("builtin_netflix_movies", "Netflix — Films", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/nfx.json", nil),
-            ("builtin_netflix_series", "Netflix — Séries", "series", "\(Self.streamingCatalogsBase)/catalog/series/nfx.json", nil),
-            ("builtin_prime", "Prime Video", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/amp.json", "\(Self.streamingCatalogsBase)/catalog/series/amp.json"),
-            ("builtin_disney", "Disney+", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/dnp.json", "\(Self.streamingCatalogsBase)/catalog/series/dnp.json"),
-            ("builtin_appletv", "Apple TV+", "series", "\(Self.streamingCatalogsBase)/catalog/series/atp.json", "\(Self.streamingCatalogsBase)/catalog/movie/atp.json"),
-            ("builtin_max", "Max (HBO)", "series", "\(Self.streamingCatalogsBase)/catalog/series/hbm.json", "\(Self.streamingCatalogsBase)/catalog/movie/hbm.json"),
-            ("builtin_action", "Action & Aventure", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json", nil),
-            ("builtin_comedy", "Comédie", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json", nil),
-            ("builtin_scifi", "Science-Fiction & Fantastique", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json", nil),
-            ("builtin_thriller", "Thriller & Policier", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json", nil),
-            ("builtin_horror", "Horreur", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json", nil),
-            ("builtin_drama", "Drame", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json", nil),
-            ("builtin_anime", "Animation & Animes", "series", "https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json"),
-            ("builtin_doc", "Documentaires", "movie", "https://v3-cinemeta.strem.io/catalog/movie/top/genre=Documentary.json", nil)
+            ("builtin_trend_m", "Tendances — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.trending.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.trending/skip=20.json"),
+            ("builtin_trend_s", "Tendances — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.trending.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.trending/skip=20.json"),
+            ("builtin_nfx_m", "Netflix — Films", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/nfx.json", nil),
+            ("builtin_nfx_s", "Netflix — Séries", "series", "\(Self.streamingCatalogsBase)/catalog/series/nfx.json", nil),
+            ("builtin_amp_m", "Prime Video — Films", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/amp.json", nil),
+            ("builtin_amp_s", "Prime Video — Séries", "series", "\(Self.streamingCatalogsBase)/catalog/series/amp.json", nil),
+            ("builtin_dnp_m", "Disney+ — Films", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/dnp.json", nil),
+            ("builtin_dnp_s", "Disney+ — Séries", "series", "\(Self.streamingCatalogsBase)/catalog/series/dnp.json", nil),
+            ("builtin_atp_m", "Apple TV+ — Films", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/atp.json", nil),
+            ("builtin_atp_s", "Apple TV+ — Séries", "series", "\(Self.streamingCatalogsBase)/catalog/series/atp.json", nil),
+            ("builtin_hbm_m", "Max (HBO) — Films", "movie", "\(Self.streamingCatalogsBase)/catalog/movie/hbm.json", nil),
+            ("builtin_hbm_s", "Max (HBO) — Séries", "series", "\(Self.streamingCatalogsBase)/catalog/series/hbm.json", nil),
+            ("builtin_kdrama_m", "K-Drama — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.language/genre=Korean.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.language/genre=Korean&skip=20.json"),
+            ("builtin_kdrama_s", "K-Drama — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.language/genre=Korean.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.language/genre=Korean&skip=20.json"),
+            ("builtin_anime_m", "Animés — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Animation.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Animation&skip=20.json"),
+            ("builtin_anime_s", "Animés — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Animation.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Animation&skip=20.json"),
+            ("builtin_action_m", "Action & Aventure — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Action.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Action&skip=20.json"),
+            ("builtin_action_s", "Action & Aventure — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Action%20%26%20Adventure.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Action%20%26%20Adventure&skip=20.json"),
+            ("builtin_comedy_m", "Comédie — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Com%C3%A9die.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Com%C3%A9die&skip=20.json"),
+            ("builtin_comedy_s", "Comédie — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Com%C3%A9die.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Com%C3%A9die&skip=20.json"),
+            ("builtin_scifi_m", "Science-Fiction & Fantastique — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Science-Fiction.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Science-Fiction&skip=20.json"),
+            ("builtin_scifi_s", "Science-Fiction & Fantastique — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique&skip=20.json"),
+            ("builtin_thriller_m", "Thriller & Policier — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Thriller.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Thriller&skip=20.json"),
+            ("builtin_thriller_s", "Thriller & Policier — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Crime.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Crime&skip=20.json"),
+            ("builtin_horror_m", "Horreur & Mystère — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Horreur.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Horreur&skip=20.json"),
+            ("builtin_horror_s", "Horreur & Mystère — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Myst%C3%A8re.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Myst%C3%A8re&skip=20.json"),
+            ("builtin_drama_m", "Drame — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Drame.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Drame&skip=20.json"),
+            ("builtin_drama_s", "Drame — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Drame.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Drame&skip=20.json"),
+            ("builtin_romance_m", "Romance — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Romance.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Romance&skip=20.json"),
+            ("builtin_family_m", "Famille — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Familial.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Familial&skip=20.json"),
+            ("builtin_family_s", "Famille — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Familial.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Familial&skip=20.json"),
+            ("builtin_doc_m", "Documentaires — Films", "movie", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Documentaire.json", "\(Self.publicTmdbAddonBase)/catalog/movie/tmdb.top/genre=Documentaire&skip=20.json"),
+            ("builtin_doc_s", "Documentaires — Séries", "series", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Documentaire.json", "\(Self.publicTmdbAddonBase)/catalog/series/tmdb.top/genre=Documentaire&skip=20.json")
         ]
         return await withTaskGroup(of: (Int, HomeRow?).self) { group in
             for (idx, sp) in pubSpecs.enumerated() {
                 group.addTask {
-                    let a = ((try? await self.fetch(sp.3) as CatalogResponse)?.metas ?? [])
-                    let b: [MetaPreview]
-                    if let urlB = sp.4 {
-                        b = ((try? await self.fetch(urlB) as CatalogResponse)?.metas ?? [])
-                    } else {
-                        b = []
-                    }
-                    let combined = (!a.isEmpty && !b.isEmpty) ? interleave(a, b, limit: maxItems) : Array((a + b).prefix(maxItems))
+                    async let p1: CatalogResponse? = try? self.fetch(sp.3)
+                    async let p2: CatalogResponse? = {
+                        guard let u2 = sp.4 else { return nil }
+                        return try? await self.fetch(u2)
+                    }()
+                    let a = await p1?.metas ?? []
+                    let b = await p2?.metas ?? []
+                    let combined = dedupeLimit(a + b, limit: maxItems)
                     guard !combined.isEmpty else { return (idx, nil) }
                     return (idx, HomeRow(id: sp.0, title: sp.1, type: sp.2, items: combined))
                 }
@@ -1216,6 +1270,7 @@ struct TMDBFrenchEpisode: Codable {
     let overview: String?
     let still_path: String?
     let runtime: Int?
+    let air_date: String?
 
     var stillURL: String? {
         still_path.map { "https://image.tmdb.org/t/p/w500\($0)" }
