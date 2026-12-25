@@ -74,7 +74,7 @@
 
   const tmdbCache = new Map();
   const tmdbSeasonCache = new Map();
-  const APP_VERSION = "3.35.0";
+  const APP_VERSION = "3.36.0";
   // Auto-mise à jour propre pour les raccourcis écran d'accueil iPhone (PWA index.html)
   (function autoRefreshStalePwa() {
     try {
@@ -1895,7 +1895,8 @@
   const voFocusPark = document.getElementById("vo-focus-park");
   const voLive = document.getElementById("vo-live");
   const voLiveB = document.getElementById("vo-live-b");
-  const voLivePool = [voLive, voLiveB].filter(Boolean);
+  const voLiveC = document.getElementById("vo-live-c");
+  const voLivePool = [voLive, voLiveB, voLiveC].filter(Boolean);
   const avVoiceToggle = document.getElementById("av-voice-toggle");
   const btnNextEpisode = document.getElementById("btn-next-episode");
   const sourceStatusEl = document.getElementById("player-source-status");
@@ -2319,9 +2320,10 @@
       const voCue = state.cues[voIdx];
       const cueKey = `${Math.round(voCue.start * 5)}|${voCue.text}`;
       if (lastSpokenCueKey !== cueKey) {
-        lastSpokenCueKey = cueKey;
-        state.lastSpokenIdx = voIdx;
-        speakLine(voCue.text);
+        if (speakLine(voCue.text)) {
+          lastSpokenCueKey = cueKey;
+          state.lastSpokenIdx = voIdx;
+        }
       }
     }
   }
@@ -2771,11 +2773,27 @@
     state.selectedSubIsEmbedded = isEmbedded;
     if (!url) { syncNativeVttTrack(); updatePlayerStatusLine(); return; }
 
+    let activeUrl = url;
     let isDone = false;
+    let checkedAltTracks = false;
+    const tryFallbackExternal = () => {
+      if (state.cues.length > 0 || state.userSubPref !== "auto") return false;
+      const frExt = (state.currentSubtitles || []).find(s => isFrenchLang(s.lang) && s.url && s.url !== activeUrl)
+        || (state.currentSubtitles || []).find(s => s.url && s.url !== activeUrl);
+      if (frExt && frExt.url) {
+        state.selectedSubUrl = frExt.url;
+        state.selectedSubIsEmbedded = false;
+        state.selectedSubLabel = isFrenchLang(frExt.lang) ? "Français (Externe)" : (frExt.lang || "Externe");
+        loadSubtitleCues(frExt.url, false);
+        return true;
+      }
+      return false;
+    };
+
     const loadOnce = async () => {
       if (mySubGen !== subLoadGen) return true;
       try {
-        const { text, complete } = await fetchSubtitleWithMeta(url, isEmbedded);
+        const { text, complete } = await fetchSubtitleWithMeta(activeUrl, isEmbedded);
         if (mySubGen !== subLoadGen) return true;
         if (complete) isDone = true;
         if (text) {
@@ -2786,9 +2804,47 @@
             evaluateSubtitlesNow(!videoEl.paused);
             if (!avDrawer.classList.contains("hidden")) updatePlayerStatusLine();
           }
+        } else if (isEmbedded && state.cues.length === 0 && isDone) {
+          tryFallbackExternal();
+          return true;
         }
-      } catch {}
+      } catch {
+        if (isEmbedded && state.cues.length === 0 && mySubGen === subLoadGen) {
+          if (tryFallbackExternal()) return true;
+        }
+      }
       return isDone;
+    };
+
+    const probeBetterFrenchTrackIfForced = async () => {
+      if (checkedAltTracks || mySubGen !== subLoadGen || state.userSubPref !== "auto" || !isEmbedded) return;
+      if (state.cues.length >= 18) return;
+      const alts = (state.embeddedSubs || []).filter(s => s.isFrench && !s.isForced && s.fullUrl && s.fullUrl !== activeUrl);
+      if (!alts.length) return;
+      checkedAltTracks = true;
+      for (const alt of alts) {
+        try {
+          const { text, complete } = await fetchSubtitleWithMeta(alt.fullUrl, true);
+          if (mySubGen !== subLoadGen || state.userSubPref !== "auto") return;
+          if (!text) continue;
+          const parsed = parseSubtitles(text);
+          if (parsed.length >= Math.max(state.cues.length * 3, state.cues.length + 15)) {
+            activeUrl = alt.fullUrl;
+            state.selectedSubUrl = alt.fullUrl;
+            state.selectedSubLabel = alt.label;
+            state.cues = parsed;
+            state.lastSpokenIdx = -1;
+            lastSpokenCueKey = "";
+            isDone = Boolean(complete);
+            if (inNativeAppleFullscreen) syncNativeVttTrack();
+            evaluateSubtitlesNow(!videoEl.paused);
+            updatePlayerStatusLine();
+            if (!avDrawer.classList.contains("hidden")) renderPlayerAvDrawer();
+            return;
+          }
+        } catch {}
+      }
+      checkedAltTracks = false;
     };
 
     await loadOnce();
@@ -2796,21 +2852,33 @@
     if (isEmbedded && !isDone) {
       const schedulePoll = (delay) => {
         embeddedSubRefreshTimers.push(setTimeout(async () => {
-          if (mySubGen !== subLoadGen || state.selectedSubUrl !== url || playerOverlay.classList.contains("hidden")) return;
+          if (mySubGen !== subLoadGen || state.selectedSubUrl !== activeUrl || playerOverlay.classList.contains("hidden")) return;
           const finished = await loadOnce();
-          if (!finished && mySubGen === subLoadGen) schedulePoll(5000);
+          if (!finished && mySubGen === subLoadGen) schedulePoll(3500);
         }, delay));
       };
       [600, 1800, 4000].forEach(d => {
         embeddedSubRefreshTimers.push(setTimeout(() => {
-          if (mySubGen === subLoadGen && state.selectedSubUrl === url && !playerOverlay.classList.contains("hidden") && !isDone) loadOnce();
+          if (mySubGen === subLoadGen && state.selectedSubUrl === activeUrl && !playerOverlay.classList.contains("hidden") && !isDone) {
+            loadOnce();
+          }
         }, d));
       });
-      schedulePoll(7000);
+      [4000, 10000].forEach(d => {
+        embeddedSubRefreshTimers.push(setTimeout(() => {
+          if (mySubGen === subLoadGen && state.selectedSubUrl === activeUrl && !playerOverlay.classList.contains("hidden")) {
+            probeBetterFrenchTrackIfForced();
+          }
+        }, d));
+      });
+      schedulePoll(3500);
+    } else if (isEmbedded && isDone && state.cues.length < 18) {
+      probeBetterFrenchTrackIfForced();
     }
   }
 
   async function openPlayerWithList(streams, startIdx, title, resumeSeconds = 0) {
+    releaseIntroAudio();
     unlockSafariSpeech();
     state.activeStreams = streams;
     state.activeStreamIdx = startIdx;
@@ -2859,7 +2927,6 @@
     resetPlayerNetflixOverlays();
     loadWebSkipSegments();
     preloadWebEndSuggestions();
-    if (state.selectedSubUrl) await loadSubtitleCues(state.selectedSubUrl);
   }
 
   const CLOUD_REMUX_URL = "https://pinceflix-hls-v3.onrender.com";
@@ -3224,7 +3291,11 @@
     state.embeddedSubs = [];
     state.selectedAudioIdx = null;
     state.hlsStartOffset = 0;
+    state.embeddedSubsAbsolute = false;
     state.hlsTotalDuration = 0;
+    if (state.userSubPref !== "off" && state.selectedSubUrl) {
+      loadSubtitleCues(state.selectedSubUrl, false);
+    }
     setSpinner(true, "");
     attachHlsOrDirect(streamUrl, /\.m3u8(\?|$)/i.test(streamUrl));
     playbackCheckTimer = setTimeout(() => {
@@ -3788,6 +3859,9 @@
       saveWatchProgress(cur, dur);
     }
     evaluateWebSkipAndEndOverlays(cur, dur, false);
+    if (!videoEl.paused && !playerOverlay.classList.contains("hidden") && !subTickerTimer) {
+      startSubtitleTicker();
+    }
     evaluateSubtitlesNow(true);
   });
 
@@ -3818,10 +3892,21 @@
   }
   function dispatchVoNow(cleanTxt) {
     if (!voLivePool.length) return;
+    // Anneau 3 pistes dans le viewport (z-index 220, opacité 1) :
+    // 1) Vide uniquement le slot le plus ancien (n'interrompt JAMAIS celui qui vient de parler)
+    // 2) Insère un nouveau nœud <span> dans un conteneur garanti vide -> AXLiveRegionChanged fiable à 100 % sur iPadOS !
     voAnnounceIdx = (voAnnounceIdx + 1) % voLivePool.length;
+    if (voLivePool.length >= 3) {
+      const oldestIdx = (voAnnounceIdx + 1) % voLivePool.length;
+      const oldestEl = voLivePool[oldestIdx];
+      if (oldestEl && oldestEl.firstChild) oldestEl.textContent = "";
+    }
     const target = voLivePool[voAnnounceIdx];
-    const payload = (target.textContent === cleanTxt) ? `${cleanTxt}\u200B` : cleanTxt;
-    target.textContent = payload;
+    if (target.firstChild) target.textContent = "";
+    const sp = document.createElement("span");
+    sp.lang = "fr";
+    sp.textContent = cleanTxt;
+    target.appendChild(sp);
     const nowMs = Date.now();
     lastSpokenVoAt = nowMs;
     lastSpokenVoText = cleanTxt;
@@ -3829,22 +3914,22 @@
 
   function speakLine(text, force = false) {
     const cleanTxt = String(text || "").replace(/\s+/g, " ").trim();
-    if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return;
+    if (!cleanTxt || !/[\p{L}\p{N}]/u.test(cleanTxt)) return true;
     const nowMs = Date.now();
     // 100 % IDENTIQUE à l'Apple TV (SubtitleEngine.swift) :
-    // - Zéro file d'attente artificielle -> réactivité instantanée à la milliseconde sur chaque réplique
-    // - Anti-doublon 3s (calques ASS identiques) + anti-flood 250ms
+    // - Zéro file d'attente artificielle -> réactivité instantanée
+    // - Retourne false si différé par l'anti-flood (220ms) pour qu'evaluateSubtitlesNow retente au tick suivant (80ms) !
     if (!force) {
-      if (cleanTxt === lastSpokenVoText && (nowMs - lastSpokenVoAt) < 3000) return;
-      if ((nowMs - lastSpokenVoAt) < 250) return;
+      if (cleanTxt === lastSpokenVoText && (nowMs - lastSpokenVoAt) < 3000) return true;
+      if ((nowMs - lastSpokenVoAt) < 220) return false;
     }
 
     const mode = state.settings.mode || "voiceover";
     if (mode !== "speech") {
       dispatchVoNow(cleanTxt);
-      return;
+      return true;
     }
-    if (!("speechSynthesis" in window)) return;
+    if (!("speechSynthesis" in window)) return true;
     try {
       if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       window.speechSynthesis.cancel();
@@ -3855,6 +3940,7 @@
       if (bestVoice) u.voice = bestVoice;
       window.speechSynthesis.speak(u);
     } catch {}
+    return true;
   }
 
   function stopSpeech() {
@@ -3864,6 +3950,7 @@
     estimatedVoEndAt = 0;
     lastSpokenCueKey = "";
     lastSpokenVoText = "";
+    voLivePool.forEach(el => { if (el && el.firstChild) el.textContent = ""; });
     if (state.settings.mode === "speech" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
@@ -3961,6 +4048,17 @@
   // ==================== INTRO CINÉMATIQUE & SON ====================
   let introTimer = null;
 
+  function releaseIntroAudio() {
+    try {
+      const audioEl = document.getElementById("intro-audio-el");
+      if (audioEl && audioEl.getAttribute("src")) {
+        audioEl.pause();
+        audioEl.removeAttribute("src");
+        audioEl.load();
+      }
+    } catch {}
+  }
+
   function playIntroSound() {
     const mode = state.settings.introSound || "custom";
     if (mode === "mute") return;
@@ -3969,6 +4067,7 @@
       try {
         const audioEl = document.getElementById("intro-audio-el");
         if (audioEl) {
+          if (!audioEl.getAttribute("src")) audioEl.setAttribute("src", `intro-audio.mp3?v=${APP_VERSION}`);
           audioEl.currentTime = 0;
           audioEl.volume = 1.0;
           audioEl.play().catch(() => {});
@@ -4015,6 +4114,7 @@
 
     const finish = () => {
       clearTimeout(introTimer);
+      releaseIntroAudio();
       clone.classList.add("hidden");
       if (onDone) onDone();
     };

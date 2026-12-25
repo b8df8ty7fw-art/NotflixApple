@@ -15,6 +15,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -50,6 +51,7 @@ PREWARM_LOCK = threading.Lock()
 
 TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "utf8"}
 FORCED_KEYWORDS = ("forced", "forc", "signs", "songs", "panneau", "chanson", "texte", "ecrit", "écrit")
+FULL_SUB_KEYWORDS = ("full", "complet", "complète", "complete", "vostfr", "subfrench", "dialogue", "ass", "srt")
 
 LANG_LABELS = {
     "fre": "Français",
@@ -129,6 +131,11 @@ def is_forced_sub(disposition: int, title: str) -> bool:
         return True
     t = (title or "").lower()
     return any(k in t for k in FORCED_KEYWORDS)
+
+
+def is_full_sub_title(title: str) -> bool:
+    t = (title or "").lower()
+    return any(k in t for k in FULL_SUB_KEYWORDS)
 
 
 def format_audio_label(lang: str, title: str, idx: int) -> str:
@@ -263,9 +270,10 @@ def _probe_with_ffprobe(direct_url: str) -> dict | None:
                 "isForced": forced,
             })
         sub_tracks.sort(key=lambda x: (
-            0 if (x["isFrench"] and not x["isForced"]) else
-            1 if x["isFrench"] else
-            2 if not x["isForced"] else 3,
+            0 if (x["isFrench"] and not x["isForced"] and is_full_sub_title(x["title"])) else
+            1 if (x["isFrench"] and not x["isForced"]) else
+            2 if x["isFrench"] else
+            3 if not x["isForced"] else 4,
             x["index"]
         ))
         info["subtitle_tracks"] = sub_tracks
@@ -361,11 +369,12 @@ def probe_media(direct_url: str) -> dict:
                     "isFrench": is_fr,
                     "isForced": forced,
                 })
-            # Priorité absolue : 0 = Français complet, 1 = Français forcé/panneaux, 2 = autre langue complète, 3 = autre forcé
+            # Priorité absolue : 0 = FR complet explicite, 1 = FR non-forcé, 2 = FR forcé/panneaux, 3 = autre non-forcé, 4 = autre forcé
             sub_tracks.sort(key=lambda x: (
-                0 if (x["isFrench"] and not x["isForced"]) else
-                1 if x["isFrench"] else
-                2 if not x["isForced"] else 3,
+                0 if (x["isFrench"] and not x["isForced"] and is_full_sub_title(x["title"])) else
+                1 if (x["isFrench"] and not x["isForced"]) else
+                2 if x["isFrench"] else
+                3 if not x["isForced"] else 4,
                 x["index"]
             ))
             info["subtitle_tracks"] = sub_tracks
@@ -413,6 +422,12 @@ def stop_session(sid: str):
         return
     proc = sess.get("proc")
     if proc and proc.poll() is None:
+        if sess.get("paused_by_guard") and hasattr(signal, "SIGCONT"):
+            try:
+                os.kill(proc.pid, signal.SIGCONT)
+            except Exception:
+                pass
+            sess["paused_by_guard"] = False
         try:
             proc.terminate()
             proc.wait(timeout=2)
@@ -430,6 +445,73 @@ def stop_session(sid: str):
     sdir = sess.get("dir")
     if sdir and pathlib.Path(sdir).exists():
         shutil.rmtree(sdir, ignore_errors=True)
+
+
+def _cloud_ram_guard_loop():
+    """Régule /tmp et la RAM sur Render Free (512 Mo) pour éviter tout OOM-kill de ffmpeg en milieu d'épisode."""
+    seg_re = re.compile(r"seg_(?:vid_)?(\d+)\.(?:ts|m4s)$")
+    high_water = 190 * 1024 * 1024
+    low_water = 135 * 1024 * 1024
+    prune_water = 90 * 1024 * 1024
+    while True:
+        time.sleep(1.5)
+        try:
+            with SESSIONS_LOCK:
+                snapshot = list(SESSIONS.values())
+            for sess in snapshot:
+                proc = sess.get("proc")
+                sdir_str = sess.get("dir")
+                if not proc or not sdir_str:
+                    continue
+                sdir = pathlib.Path(sdir_str)
+                if not sdir.is_dir():
+                    continue
+                last_seg = int(sess.get("last_seg_num", 0) or 0)
+                seg_files = []
+                total_bytes = 0
+                for entry in sdir.iterdir():
+                    m = seg_re.search(entry.name)
+                    if not m:
+                        continue
+                    try:
+                        sz = entry.stat().st_size
+                    except OSError:
+                        continue
+                    seg_files.append((int(m.group(1)), entry, sz))
+                    total_bytes += sz
+
+                if total_bytes > prune_water and last_seg > 25:
+                    cutoff = last_seg - 25
+                    for idx, fpath, sz in seg_files:
+                        if idx < cutoff:
+                            try:
+                                fpath.unlink()
+                                total_bytes -= sz
+                            except OSError:
+                                pass
+
+                alive = proc.poll() is None
+                paused = bool(sess.get("paused_by_guard"))
+                if paused:
+                    elapsed = time.time() - float(sess.get("paused_at", 0) or 0)
+                    if not alive or total_bytes < low_water or elapsed > 12.0:
+                        if alive and hasattr(signal, "SIGCONT"):
+                            try:
+                                os.kill(proc.pid, signal.SIGCONT)
+                            except Exception:
+                                pass
+                        sess["paused_by_guard"] = False
+                        if alive and total_bytes > high_water:
+                            time.sleep(0.35)
+                elif alive and total_bytes > high_water and hasattr(signal, "SIGSTOP"):
+                    try:
+                        os.kill(proc.pid, signal.SIGSTOP)
+                        sess["paused_by_guard"] = True
+                        sess["paused_at"] = time.time()
+                    except Exception:
+                        pass
+        except Exception as e:
+            log(f"[RAMGuard] Avertissement : {e}")
 
 
 def cleanup_old_sessions(keep_sid: str | None = None):
@@ -670,9 +752,9 @@ def start_hls_session(url: str, audio_idx: int | None = None, start_sec: float =
                 "-hls_segment_filename", "seg_%05d.ts", "index.m3u8",
             ]
 
-    # Extraction simultanée des pistes texte intégrées au MKV (1 piste FR prioritaire sur Cloud pour un seek ultra-rapide !)
+    # Extraction simultanée des pistes texte intégrées au MKV (4 pistes même sur Cloud : ~0 % CPU, garantit la vraie piste FR complète)
     extracted_subs = []
-    max_subs = 1 if IS_CLOUD_ENV else 4
+    max_subs = 4
     for st in sub_tracks[:max_subs]:
         sub_fname = f"sub_{st['index']}.vtt"
         cmd += ["-map", f"0:s:{st['index']}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", sub_fname]
@@ -859,19 +941,6 @@ def start_sub_extract_session(url: str) -> dict:
             break
         time.sleep(0.15)
 
-    # Mesure le timestamp exact de la 1re keyframe de seg_00000.ts (2ms via PyAV) pour caler les sous-titres à 0.000s !
-    try:
-        seg0 = sdir / ("seg_vid_00000.m4s" if use_multi else ("seg_00000.m4s" if need_init_mp4 else "seg_00000.ts"))
-        if seg0.is_file() and seg0.suffix == ".ts":
-            with av.open(str(seg0)) as c0:
-                v0 = next((st for st in c0.streams if st.type == "video" and st.start_time is not None), None)
-                if v0 is not None:
-                    exact_t0 = float(v0.start_time * v0.time_base)
-                    if 0.0 <= exact_t0 < max(info["duration"] + 30.0, 86400.0):
-                        sess["start_sec"] = round(exact_t0, 3)
-    except Exception:
-        pass
-
     with SESSIONS_LOCK:
         SESSIONS[sid] = sess
         cleanup_old_sessions(keep_sid=sid)
@@ -958,7 +1027,7 @@ class HLSHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "ok": True,
                 "service": "pinceflix-hls",
-                "version": "3.8.0",
+                "version": "3.9.0",
                 "cloud": IS_CLOUD_ENV,
                 "ffprobe": bool(FFPROBE_EXE),
                 "hls": True,
@@ -1085,8 +1154,14 @@ class HLSHandler(BaseHTTPRequestHandler):
                     done = "1" if (proc is not None and proc.poll() is not None) else "0"
                     self.serve_file(fpath, "text/vtt; charset=utf-8", no_cache=True, extra_headers={"X-Subs-Complete": done})
                 elif fname.endswith(".ts"):
+                    m = re.search(r"seg_(?:vid_)?(\d+)\.(?:ts|m4s)$", fname)
+                    if sess is not None and m:
+                        sess["last_seg_num"] = max(int(sess.get("last_seg_num", 0) or 0), int(m.group(1)))
                     self.serve_file(fpath, "video/mp2t")
                 elif fname.endswith(".m4s"):
+                    m = re.search(r"seg_(?:vid_)?(\d+)\.(?:ts|m4s)$", fname)
+                    if sess is not None and m:
+                        sess["last_seg_num"] = max(int(sess.get("last_seg_num", 0) or 0), int(m.group(1)))
                     self.serve_file(fpath, "video/iso.segment")
                 elif fname.endswith(".mp4"):
                     self.serve_file(fpath, "video/mp4")
@@ -1120,8 +1195,11 @@ if __name__ == "__main__":
     ip = get_lan_ip()
     port = int(os.environ.get("PORT", os.environ.get("PINCEFLIX_PORT", "8787")))
     log("=" * 72)
-    log(f"Moteur Apple HLS Multi-Audio PINCEFLIX v3.1 (master.m3u8 + prewarm + MKV VoiceOver) port {port}")
+    log(f"Moteur Apple HLS Multi-Audio PINCEFLIX v3.9.0 (master.m3u8 + prewarm + Cloud RAM Guard + MKV VoiceOver) port {port}")
     log(f"  - Accès PC (Bureau)       : http://127.0.0.1:{port}/")
     log(f"  - Accès Wi-Fi iPhone/iPad : http://{ip}:{port}/")
     log("=" * 72)
+    if IS_CLOUD_ENV:
+        threading.Thread(target=_cloud_ram_guard_loop, daemon=True).start()
+        log("[RAMGuard] Protection /tmp & RAM Render Free activée (SIGSTOP/SIGCONT + purge glissante)")
     QuietThreadingHTTPServer(("0.0.0.0", port), HLSHandler).serve_forever()
