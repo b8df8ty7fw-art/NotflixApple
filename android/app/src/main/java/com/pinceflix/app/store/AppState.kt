@@ -82,7 +82,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var playIntroOnLaunch by mutableStateOf(true)
     var introSoundMode by mutableStateOf(IntroSoundMode.CUSTOM)
     var autoPlayFirstStream by mutableStateOf(true)
-    var autoPlayNextEpisode by mutableStateOf(false) // Désactivé par défaut !
+    var autoPlayNextEpisode by mutableStateOf(false) // Désactivé par défaut pour les épisodes longs
+    var autoPlayShortEpisodes by mutableStateOf(true) // Activé par défaut pour les séries < 10 min (ex. Kaamelott)
     var playbackLanguageMode by mutableStateOf(PlaybackLanguageMode.VF)
     var headphoneAudioMode by mutableStateOf(HeadphoneAudioMode.AUTO)
     var autoReadSubtitles by mutableStateOf(true)
@@ -452,6 +453,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 obj.put("intro_sound", prefs.getString("intro_sound", "custom") ?: "custom")
                 obj.put("auto_play_first", prefs.getBoolean("auto_play_first", true))
                 obj.put("auto_play_next_ep", prefs.getBoolean("auto_play_next_ep", false))
+                obj.put("auto_play_short_ep", prefs.getBoolean("auto_play_short_ep", true))
                 obj.put("lang_mode", prefs.getString("lang_mode", "vf") ?: "vf")
                 obj.put("hp_mode", prefs.getString("hp_mode", "auto") ?: "auto")
                 val legacyAutoRead = if (prefs.contains("auto_read_subs_${prof.id}")) {
@@ -496,6 +498,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 introSoundMode = IntroSoundMode.fromId(obj.optString("intro_sound", "custom"))
                 autoPlayFirstStream = obj.optBoolean("auto_play_first", true)
                 autoPlayNextEpisode = obj.optBoolean("auto_play_next_ep", false)
+                autoPlayShortEpisodes = obj.optBoolean("auto_play_short_ep", true)
                 playbackLanguageMode = PlaybackLanguageMode.fromId(obj.optString("lang_mode", "vf"))
                 headphoneAudioMode = HeadphoneAudioMode.fromId(obj.optString("hp_mode", "auto"))
                 autoReadSubtitles = obj.optBoolean("auto_read_subs", false)
@@ -516,6 +519,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         introSoundMode = IntroSoundMode.CUSTOM
         autoPlayFirstStream = true
         autoPlayNextEpisode = false
+        autoPlayShortEpisodes = true
         playbackLanguageMode = PlaybackLanguageMode.VF
         headphoneAudioMode = HeadphoneAudioMode.AUTO
         val k = profile?.id ?: "default"
@@ -538,6 +542,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         obj.put("intro_sound", introSoundMode.id)
         obj.put("auto_play_first", autoPlayFirstStream)
         obj.put("auto_play_next_ep", autoPlayNextEpisode)
+        obj.put("auto_play_short_ep", autoPlayShortEpisodes)
         obj.put("lang_mode", playbackLanguageMode.id)
         obj.put("hp_mode", headphoneAudioMode.id)
         obj.put("auto_read_subs", autoReadSubtitles)
@@ -1834,6 +1839,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 .put("intro_sound", introSoundMode.id)
                 .put("auto_play_first", autoPlayFirstStream)
                 .put("auto_play_next_ep", autoPlayNextEpisode)
+                .put("auto_play_short_ep", autoPlayShortEpisodes)
                 .put("lang_mode", playbackLanguageMode.id)
                 .put("hp_mode", headphoneAudioMode.id)
                 .put("auto_read_subs", autoReadSubtitles)
@@ -1887,6 +1893,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         cfg.put("introSound", rawSettings.optString("intro_sound", "custom"))
         cfg.put("autoPlayFirst", rawSettings.optBoolean("auto_play_first", true))
         cfg.put("autoPlayNextEpisode", rawSettings.optBoolean("auto_play_next_ep", false))
+        cfg.put("autoPlayShortEpisodes", rawSettings.optBoolean("auto_play_short_ep", true))
         cfg.put("langMode", rawSettings.optString("lang_mode", "vf"))
         cfg.put("headphoneAudioMode", rawSettings.optString("hp_mode", "auto"))
         cfg.put("autoReadSubtitles", rawSettings.optBoolean("auto_read_subs", false))
@@ -1963,6 +1970,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         sObj.put("intro_sound", cfg.optString("introSound", "custom").ifBlank { "custom" })
         sObj.put("auto_play_first", cfg.optBoolean("autoPlayFirst", true))
         sObj.put("auto_play_next_ep", cfg.optBoolean("autoPlayNextEpisode", false))
+        sObj.put("auto_play_short_ep", cfg.optBoolean("autoPlayShortEpisodes", true))
         sObj.put("lang_mode", cfg.optString("langMode", "vf").ifBlank { "vf" })
         sObj.put("hp_mode", cfg.optString("headphoneAudioMode", "auto").ifBlank { "auto" })
         sObj.put("auto_read_subs", cfg.optBoolean("autoReadSubtitles", false))

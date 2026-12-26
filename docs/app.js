@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.63.0";
+  const APP_VERSION = "3.64.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -232,6 +232,7 @@
       introSound: "custom",
       autoPlayFirst: true,
       autoPlayNextEpisode: false,
+      autoPlayShortEpisodes: true,
       langMode: "vf",
       defaultPlayer: "auto",
       remuxUrl: "",
@@ -8527,6 +8528,7 @@
   const setIntroSound = document.getElementById("set-intro-sound");
   const setAutoPlay = document.getElementById("set-autoplay");
   const setAutoNextEp = document.getElementById("set-auto-next-ep");
+  const setAutoShortEp = document.getElementById("set-auto-short-ep");
   const setLangMode = document.getElementById("set-lang-mode");
   const setPlayer = document.getElementById("set-player");
   const setRemux = document.getElementById("set-remux");
@@ -8558,6 +8560,7 @@
     applyPosterCardSize();
     if (setAutoPlay) setAutoPlay.checked = Boolean(state.settings.autoPlayFirst);
     if (setAutoNextEp) setAutoNextEp.checked = Boolean(state.settings.autoPlayNextEpisode);
+    if (setAutoShortEp) setAutoShortEp.checked = state.settings.autoPlayShortEpisodes !== false;
     if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
     if (setPlayer) setPlayer.value = state.settings.defaultPlayer || "auto";
     if (setRemux) setRemux.value = state.settings.remuxUrl || "";
@@ -8581,6 +8584,7 @@
   document.getElementById("btn-launch-screensaver")?.addEventListener("click", () => openWebScreensaver());
   setAutoPlay.addEventListener("change", () => { state.settings.autoPlayFirst = setAutoPlay.checked; saveState(); });
   if (setAutoNextEp) setAutoNextEp.addEventListener("change", () => { state.settings.autoPlayNextEpisode = setAutoNextEp.checked; saveState(); });
+  if (setAutoShortEp) setAutoShortEp.addEventListener("change", () => { state.settings.autoPlayShortEpisodes = setAutoShortEp.checked; saveState(); });
 
   // Navigation par catégories dans Mon Pinceflix (2 colonnes + raccourcis clavier/télécommande sans remonter en haut)
   function openSettingsCategory(cat) {
@@ -9391,6 +9395,7 @@
       introSound: s.introSound || "custom",
       autoPlayFirst: s.autoPlayFirst !== false,
       autoPlayNextEpisode: Boolean(s.autoPlayNextEpisode),
+      autoPlayShortEpisodes: s.autoPlayShortEpisodes !== false,
       langMode: s.langMode === "vostfr" ? "vostfr" : "vf",
       autoReadSubtitles: Boolean(s.autoRead),
       subtitleReadMode: s.mode || "neural",
@@ -9451,6 +9456,7 @@
         introSound: cfg.introSound || "custom",
         autoPlayFirst: cfg.autoPlayFirst !== false,
         autoPlayNextEpisode: Boolean(cfg.autoPlayNextEpisode),
+        autoPlayShortEpisodes: cfg.autoPlayShortEpisodes !== false,
         langMode: cfg.langMode === "vostfr" ? "vostfr" : "vf",
         autoRead: Boolean(cfg.autoReadSubtitles),
         mode: cfg.subtitleReadMode || "neural",
@@ -10513,8 +10519,10 @@
       btnSkipSeg.classList.add("hidden");
     }
 
-    // 2. Écran fin d'épisode (sans enchaînement auto par défaut !) OU Suggestions fin de film/série
-    const autoNext = !!state.settings.autoPlayNextEpisode;
+    // 2. Écran fin d'épisode (auto-enchaînement activé par défaut UNIQUEMENT pour les épisodes courts < 10 min ex. Kaamelott !)
+    const realDur = realDuration() > 15 ? realDuration() : dur;
+    const isShortEp = Boolean(nextEp && !state.isLiveTvPlayback && realDur > 15 && realDur < 600);
+    const autoNext = Boolean(state.settings.autoPlayNextEpisode || (state.settings.autoPlayShortEpisodes !== false && isShortEp));
     const badgeEl = document.getElementById("nf-next-ep-badge");
     const btnPlayNext = document.getElementById("btn-play-next-now");
 
@@ -10522,11 +10530,11 @@
       if (nextEp && nextEpCard) {
         btnSkipSeg?.classList.add("hidden");
         nextEpCard.classList.add("is-ended");
-        if (badgeEl) badgeEl.textContent = "ÉPISODE TERMINÉ";
+        if (badgeEl) badgeEl.textContent = isShortEp ? "ÉPISODE COURT TERMINÉ" : "ÉPISODE TERMINÉ";
         if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
         nextEpCard.classList.remove("hidden");
         if (autoNext) {
-          startWebNextEpCountdown(btnPlayNext);
+          startWebNextEpCountdown(btnPlayNext, isShortEp);
         } else {
           cancelWebNextEpCountdown();
           if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement automatique désactivé";
@@ -10538,23 +10546,32 @@
       return;
     }
 
-    if (webEndDismissed || cardOpen || !(dur > 120)) return;
+    if (webEndDismissed || cardOpen || !(dur > 15)) return;
     const remaining = Math.max(0, dur - cur);
     const outro = webSkipSegments.find(s => s.kind === "outro");
     let trigger = false;
-    if (outro) trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
-    else if (nextEp) trigger = (remaining <= 45 && cur > 60);
-    else trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
+    if (isShortEp) {
+      // Épisodes courts (< 10 min) : attendre les 6 dernières secondes ou l'outro pour ne jamais couper la chute !
+      trigger = outro ? (cur >= outro.start || remaining <= 6) : (remaining <= 6 && cur > 10);
+    } else if (dur <= 120) {
+      trigger = false;
+    } else if (outro) {
+      trigger = (outro.end < dur - 12) ? (cur >= outro.end || remaining <= 20) : (cur >= outro.start);
+    } else if (nextEp) {
+      trigger = (remaining <= 45 && cur > 60);
+    } else {
+      trigger = (remaining <= (state.currentPreview?.type === "movie" ? 75 : 40) && cur > 60);
+    }
     if (!trigger) return;
 
     if (nextEp && nextEpCard) {
       btnSkipSeg?.classList.add("hidden");
       nextEpCard.classList.remove("is-ended");
-      if (badgeEl) badgeEl.textContent = "ÉPISODE SUIVANT";
+      if (badgeEl) badgeEl.textContent = isShortEp ? "ÉPISODE SUIVANT (COURT)" : "ÉPISODE SUIVANT";
       if (nextEpTitleEl) nextEpTitleEl.textContent = `S${String(nextEp.season || 1).padStart(2, "0")}E${String(nextEp.episode || 1).padStart(2, "0")} • ${nextEp.title || nextEp.name || ""}`;
       nextEpCard.classList.remove("hidden");
       if (autoNext) {
-        startWebNextEpCountdown(btnPlayNext);
+        startWebNextEpCountdown(btnPlayNext, isShortEp);
       } else {
         cancelWebNextEpCountdown();
         if (nextEpTimerEl) nextEpTimerEl.textContent = "Enchaînement manuel";
@@ -10564,14 +10581,15 @@
       showWebEndSuggestions();
     }
   }
-  function startWebNextEpCountdown(btnPlayNext) {
-    webNextEpSec = 10;
-    if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${webNextEpSec}s`;
+  function startWebNextEpCountdown(btnPlayNext, isShortEp = false) {
+    webNextEpSec = isShortEp ? 3 : 10;
+    const labelPrefix = isShortEp ? "Épisode court • dans " : "dans ";
+    if (nextEpTimerEl) nextEpTimerEl.textContent = `${labelPrefix}${webNextEpSec}s`;
     if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${webNextEpSec}s)`;
     cancelWebNextEpCountdown();
     webNextEpTimer = setInterval(() => {
       webNextEpSec -= 1;
-      if (nextEpTimerEl) nextEpTimerEl.textContent = `dans ${Math.max(0, webNextEpSec)}s`;
+      if (nextEpTimerEl) nextEpTimerEl.textContent = `${labelPrefix}${Math.max(0, webNextEpSec)}s`;
       if (btnPlayNext) btnPlayNext.textContent = `▶ Épisode suivant (${Math.max(0, webNextEpSec)}s)`;
       if (webNextEpSec <= 0) {
         cancelWebNextEpCountdown();

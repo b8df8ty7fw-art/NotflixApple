@@ -2517,8 +2517,10 @@ struct PlayerScreen: View {
                                     .font(isPlayerTV ? .title3.bold() : .headline.bold())
                                     .foregroundStyle(.white)
                                     .multilineTextAlignment(.center)
-                                if appState.autoPlayNextEpisode {
-                                    Text("Lancement automatique dans \(nextEpisodeCountdown) s")
+                                if shouldAutoAdvanceNext {
+                                    Text(isCurrentShortEpisode
+                                         ? "Épisode court (< 10 min) • Lancement automatique dans \(nextEpisodeCountdown) s"
+                                         : "Lancement automatique dans \(nextEpisodeCountdown) s")
                                         .font(.caption.monospacedDigit().bold())
                                         .foregroundStyle(Color(red: 0.95, green: 0.72, blue: 0.20))
                                 } else {
@@ -2536,7 +2538,7 @@ struct PlayerScreen: View {
                                     Task { await loadNextEpisode(nextEp) }
                                 } label: {
                                     Label(
-                                        appState.autoPlayNextEpisode
+                                        shouldAutoAdvanceNext
                                             ? "Lancer l'épisode suivant (\(nextEpisodeCountdown)s)"
                                             : "Lancer l'épisode suivant",
                                         systemImage: "play.fill"
@@ -2664,8 +2666,8 @@ struct PlayerScreen: View {
                                         .tracking(1.2)
                                         .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
                                     Spacer()
-                                    if appState.autoPlayNextEpisode {
-                                        Text("dans \(nextEpisodeCountdown)s")
+                                    if shouldAutoAdvanceNext {
+                                        Text(isCurrentShortEpisode ? "Épisode court • \(nextEpisodeCountdown)s" : "dans \(nextEpisodeCountdown)s")
                                             .font(.caption.monospacedDigit().bold())
                                             .foregroundStyle(.white.opacity(0.75))
                                     } else {
@@ -2688,7 +2690,7 @@ struct PlayerScreen: View {
                                         Task { await loadNextEpisode(nextEp) }
                                     } label: {
                                         Label(
-                                            appState.autoPlayNextEpisode ? "Épisode suivant (\(nextEpisodeCountdown)s)" : "Lancer l'épisode suivant",
+                                            shouldAutoAdvanceNext ? "Épisode suivant (\(nextEpisodeCountdown)s)" : "Lancer l'épisode suivant",
                                             systemImage: "play.fill"
                                         )
                                         .font(isPlayerTV ? .callout.bold() : .caption.bold())
@@ -4033,8 +4035,20 @@ struct PlayerScreen: View {
         dismiss()
     }
 
+    private var isCurrentShortEpisode: Bool {
+        !request.isLiveTv && nextEpisode != nil && vlc.durationSeconds > 15 && vlc.durationSeconds < 600
+    }
+
+    private var shouldAutoAdvanceNext: Bool {
+        appState.autoPlayNextEpisode || (appState.autoPlayShortEpisodes && isCurrentShortEpisode)
+    }
+
     private func evaluateEndOfPlaybackOverlays(seconds: Double, duration: Double, forceEnd: Bool = false) {
         if request.isLiveTv { return }
+        let realDur = vlc.durationSeconds > 15 ? vlc.durationSeconds : duration
+        let shortEp = nextEpisode != nil && realDur > 15 && realDur < 600
+        let autoAdvance = appState.autoPlayNextEpisode || (appState.autoPlayShortEpisodes && shortEp)
+
         // Si la vidéo arrive réellement à la fin (forceEnd), on affiche TOUJOURS l'écran de fin
         // (même si l'utilisateur avait cliqué « Regarder le générique » pendant les crédits) pour éviter un écran noir !
         if forceEnd {
@@ -4062,8 +4076,8 @@ struct PlayerScreen: View {
                     isEpisodeEndedScreen = true
                     showNextEpisodeCard = true
                 }
-                if appState.autoPlayNextEpisode {
-                    startNextEpisodeCountdownIfEnabled(for: nextEp)
+                if autoAdvance {
+                    startNextEpisodeCountdownIfEnabled(for: nextEp, shortEpisode: shortEp)
                 } else {
                     cancelNextEpisodeCountdown()
                 }
@@ -4078,12 +4092,21 @@ struct PlayerScreen: View {
         }
 
         guard !dismissedEndCard, !showNextEpisodeCard, !showEndSuggestions else { return }
-        guard duration > 120 else { return }
+        guard duration > 15 else { return }
         let remaining = max(0, duration - seconds)
         let outroSeg = combinedSkipSegments.first(where: { $0.kind == .outro })
 
         let shouldTrigger: Bool
-        if let outro = outroSeg {
+        if shortEp {
+            // Série à épisodes courts (< 10 min, ex. Kaamelott / Bref) : attendre les 6 dernières secondes ou l'outro
+            if let outro = outroSeg {
+                shouldTrigger = seconds >= outro.startSeconds || remaining <= 6
+            } else {
+                shouldTrigger = remaining <= 6 && seconds > 10
+            }
+        } else if duration <= 120 {
+            shouldTrigger = false
+        } else if let outro = outroSeg {
             // S'il y a une scène post-générique / aperçu après l'outro (>12s avant la fin),
             // laisser d'abord le bouton cliquable « Passer l'outro », puis afficher la carte de fin après l'outro !
             if outro.endSeconds < duration - 12 {
@@ -4105,8 +4128,8 @@ struct PlayerScreen: View {
                 isEpisodeEndedScreen = false
                 showNextEpisodeCard = true
             }
-            if appState.autoPlayNextEpisode {
-                startNextEpisodeCountdownIfEnabled(for: nextEp)
+            if autoAdvance {
+                startNextEpisodeCountdownIfEnabled(for: nextEp, shortEpisode: shortEp)
             } else {
                 cancelNextEpisodeCountdown()
             }
@@ -4118,19 +4141,22 @@ struct PlayerScreen: View {
         }
     }
 
-    private func startNextEpisodeCountdownIfEnabled(for nextEp: VideoEpisode) {
-        guard appState.autoPlayNextEpisode else {
+    private func startNextEpisodeCountdownIfEnabled(for nextEp: VideoEpisode, shortEpisode: Bool = false) {
+        let allowed = appState.autoPlayNextEpisode || (appState.autoPlayShortEpisodes && shortEpisode)
+        guard allowed else {
             cancelNextEpisodeCountdown()
             return
         }
-        nextEpisodeCountdown = 10
+        let startSec = shortEpisode ? 3 : 10
+        nextEpisodeCountdown = startSec
         cancelNextEpisodeCountdown()
         nextEpisodeCountdownTask = Task {
-            for remainingSec in stride(from: 9, through: 0, by: -1) {
+            for remainingSec in stride(from: startSec - 1, through: 0, by: -1) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard showNextEpisodeCard && appState.autoPlayNextEpisode else { return }
+                    let stillAllowed = appState.autoPlayNextEpisode || (appState.autoPlayShortEpisodes && shortEpisode)
+                    guard showNextEpisodeCard && stillAllowed else { return }
                     nextEpisodeCountdown = remainingSec
                     if remainingSec == 0 {
                         showNextEpisodeCard = false

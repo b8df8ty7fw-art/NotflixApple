@@ -996,12 +996,15 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 showControls = false
             }
 
-            // Détection fin d'épisode / fin de film pendant le générique
-            if (!dismissedEndCard && !showNextEpOverlay && !showEndSuggestions && dur > 120_000L) {
+            // Détection fin d'épisode / fin de film pendant le générique (y compris épisodes courts < 10 min ex. Kaamelott)
+            if (!dismissedEndCard && !showNextEpOverlay && !showEndSuggestions && dur > 15_000L) {
                 val durSec = dur / 1000.0
+                val isShortEp = nextEpisode != null && durSec in 15.0..599.9
                 val rem = durSec - sec
                 val outro = skipSegments.firstOrNull { it.kind == SkipSegmentKind.OUTRO }
                 val trigger = when {
+                    isShortEp -> if (outro != null) (sec >= outro.startSeconds || rem <= 6.0) else (rem <= 6.0 && sec > 10.0)
+                    durSec <= 120.0 -> false
                     outro != null -> if (outro.endSeconds < durSec - 12.0) (sec >= outro.endSeconds || rem <= 20.0) else (sec >= outro.startSeconds)
                     nextEpisode != null -> rem <= 45.0 && sec > 60.0
                     else -> rem <= (if (request.preview.type == "movie") 75.0 else 40.0) && sec > 60.0
@@ -1019,13 +1022,18 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         }
     }
 
-    // Compte à rebours UNIQUEMENT si l'utilisateur a activé autoPlayNextEpisode dans les réglages !
-    LaunchedEffect(showNextEpOverlay, appState.autoPlayNextEpisode, nextEpisode?.id) {
-        if (showNextEpOverlay && appState.autoPlayNextEpisode && nextEpisode != null) {
-            nextEpCountdown = 10
-            for (s in 9 downTo 0) {
+    val currentDurSec = (if (durationMs > 0L) durationMs else exoPlayer.duration.coerceAtLeast(0L)) / 1000.0
+    val isCurrentShortEpisode = !isLiveTv && nextEpisode != null && currentDurSec > 15.0 && currentDurSec < 600.0
+    val shouldAutoAdvanceNext = appState.autoPlayNextEpisode || (appState.autoPlayShortEpisodes && isCurrentShortEpisode)
+
+    // Compte à rebours : activé si autoPlayNextEpisode global OU épisode court (< 10 min) avec autoPlayShortEpisodes activé !
+    LaunchedEffect(showNextEpOverlay, shouldAutoAdvanceNext, isCurrentShortEpisode, nextEpisode?.id) {
+        if (showNextEpOverlay && shouldAutoAdvanceNext && nextEpisode != null) {
+            val startSec = if (isCurrentShortEpisode) 3 else 10
+            nextEpCountdown = startSec
+            for (s in (startSec - 1) downTo 0) {
                 delay(1000)
-                if (!showNextEpOverlay || !appState.autoPlayNextEpisode) return@LaunchedEffect
+                if (!showNextEpOverlay || !shouldAutoAdvanceNext) return@LaunchedEffect
                 nextEpCountdown = s
                 if (s == 0) {
                     loadNextEpisodeNow(nextEpisode)
@@ -2364,7 +2372,11 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
-                            if (appState.autoPlayNextEpisode) "dans ${nextEpCountdown}s" else "Enchaînement manuel",
+                            when {
+                                shouldAutoAdvanceNext && isCurrentShortEpisode -> "Épisode court • dans ${nextEpCountdown}s"
+                                shouldAutoAdvanceNext -> "dans ${nextEpCountdown}s"
+                                else -> "Enchaînement manuel"
+                            },
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 12.sp
                         )
@@ -2372,7 +2384,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                     Text(nextEpisode.displayTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusButton(
-                            text = if (appState.autoPlayNextEpisode) "▶ Épisode suivant (${nextEpCountdown}s)" else "▶ Lancer l'épisode suivant",
+                            text = if (shouldAutoAdvanceNext) "▶ Épisode suivant (${nextEpCountdown}s)" else "▶ Lancer l'épisode suivant",
                             primary = true,
                             onClick = { loadNextEpisodeNow(nextEpisode) },
                             modifier = Modifier.focusRequester(nextEpFocus)

@@ -705,13 +705,23 @@ struct SettingsView: View {
     @ViewBuilder
     private var playbackSections: some View {
         Section("Fin d'épisode & Enchaînement") {
-            Toggle("Enchaîner automatiquement l'épisode suivant (10 s)", isOn: $appState.autoPlayNextEpisode)
+            Toggle("Enchaîner automatiquement les épisodes courts (< 10 min)", isOn: $appState.autoPlayShortEpisodes)
+                .onChange(of: appState.autoPlayShortEpisodes) { _, _ in
+                    appState.saveAccessibilitySettings()
+                }
+            Text(appState.autoPlayShortEpisodes
+                 ? "Activé par défaut : enchaîne automatiquement les séries à épisodes courts de moins de 10 min (ex. Kaamelott, Bref…) sans toucher aux séries longues."
+                 : "Désactivé : les épisodes courts (< 10 min) ne s'enchaînent plus automatiquement.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Toggle("Enchaîner automatiquement tous les épisodes (10 s)", isOn: $appState.autoPlayNextEpisode)
                 .onChange(of: appState.autoPlayNextEpisode) { _, _ in
                     appState.saveAccessibilitySettings()
                 }
             Text(appState.autoPlayNextEpisode
-                 ? "Activé : un compte à rebours de 10 secondes lance automatiquement l'épisode suivant (avec boutons « Revenir à l'accueil » et « Regarder le générique »)."
-                 : "Désactivé (recommandé) : à la fin d'un épisode, Pinceflix affiche un écran vous laissant choisir entre « Lancer l'épisode suivant » ou « Revenir à l'accueil » sans jamais enchaîner tout seul.")
+                 ? "Activé : un compte à rebours de 10 secondes lance automatiquement l'épisode suivant sur toutes les séries."
+                 : "Désactivé (recommandé pour les épisodes longs) : à la fin d'un épisode, Pinceflix affiche « Lancer l'épisode suivant » ou « Revenir à l'accueil ».")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

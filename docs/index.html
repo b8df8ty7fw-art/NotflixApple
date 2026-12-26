@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.63.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.63.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.63.0" />
-  <link rel="stylesheet" href="styles.css?v=3.63.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.64.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.64.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.64.0" />
+  <link rel="stylesheet" href="styles.css?v=3.64.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.63.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.64.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -234,10 +234,16 @@
           <h2 class="section-heading">Fin d'épisode &amp; Lecture vidéo</h2>
           <div class="settings-card">
             <label class="toggle-row">
-              <span>Enchaîner automatiquement l'épisode suivant (10 s)</span>
+              <span>Enchaîner automatiquement les épisodes courts (&lt; 10 min)</span>
+              <input id="set-auto-short-ep" type="checkbox" checked />
+            </label>
+            <div class="status-text" style="padding:0 0 8px">Activé par défaut : enchaîne automatiquement les séries à épisodes courts de moins de 10 min (ex. Kaamelott, Bref…) sans toucher aux séries longues.</div>
+
+            <label class="toggle-row">
+              <span>Enchaîner automatiquement tous les épisodes (10 s)</span>
               <input id="set-auto-next-ep" type="checkbox" />
             </label>
-            <div class="status-text" style="padding:0 0 8px">Désactivé par défaut : affiche un écran clair « Lancer l'épisode suivant » ou « Revenir à l'accueil » pour ne jamais perdre le fil d'une série.</div>
+            <div class="status-text" style="padding:0 0 8px">Désactivé par défaut pour les épisodes longs : affiche un écran clair « Lancer l'épisode suivant » ou « Revenir à l'accueil ».</div>
 
             <label class="field-label" for="set-lang-mode">Mode langue par défaut</label>
             <select id="set-lang-mode" class="input">
@@ -897,6 +903,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.63.0"></script>
+  <script src="app.js?v=3.64.0"></script>
 </body>
 </html>

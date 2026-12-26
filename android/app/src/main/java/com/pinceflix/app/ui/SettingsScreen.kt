@@ -327,12 +327,22 @@ private fun CategoryDetailContent(
             AndroidSettingsCat.PLAYBACK -> {
                 SettingsCard("Fin d'épisode & Enchaînement") {
                     PinceflixFocusSwitchRow(
-                        title = "Enchaîner automatiquement l'épisode suivant (10 s)",
-                        subtitle = if (appState.autoPlayNextEpisode) "Activé : lance automatiquement l'épisode suivant après 10 s."
-                        else "Désactivé (recommandé) : affiche « Lancer l'épisode suivant » ou « Revenir à l'accueil » sans jamais enchaîner seul.",
+                        title = "Enchaîner automatiquement les épisodes courts (< 10 min)",
+                        subtitle = if (appState.autoPlayShortEpisodes)
+                            "Activé par défaut : enchaîne automatiquement les séries à épisodes courts (ex. Kaamelott, Bref…) sans affecter les épisodes longs."
+                        else
+                            "Désactivé : les épisodes courts (< 10 min) ne s'enchaînent plus automatiquement.",
+                        checked = appState.autoPlayShortEpisodes,
+                        onCheckedChange = { appState.autoPlayShortEpisodes = it; appState.saveSettings() },
+                        modifier = firstMod.then(leftBackMod)
+                    )
+                    PinceflixFocusSwitchRow(
+                        title = "Enchaîner automatiquement tous les épisodes (10 s)",
+                        subtitle = if (appState.autoPlayNextEpisode) "Activé : lance automatiquement l'épisode suivant après 10 s sur toutes les séries."
+                        else "Désactivé (recommandé pour les épisodes longs) : affiche « Lancer l'épisode suivant » ou « Revenir à l'accueil ».",
                         checked = appState.autoPlayNextEpisode,
                         onCheckedChange = { appState.autoPlayNextEpisode = it; appState.saveSettings() },
-                        modifier = firstMod.then(leftBackMod)
+                        modifier = leftBackMod
                     )
                 }
 

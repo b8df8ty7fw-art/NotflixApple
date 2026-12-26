@@ -138,6 +138,7 @@ final class AppState: ObservableObject {
     @Published var introSoundMode: IntroSoundMode = .custom
     @Published var autoPlayFirstStream: Bool = true
     @Published var autoPlayNextEpisode: Bool = false
+    @Published var autoPlayShortEpisodes: Bool = true
     @Published var playbackLanguageMode: PlaybackLanguageMode = .vf
     @Published var autoReadSubtitles: Bool = true
     @Published var subtitleReadMode: SubtitleReadMode = .neural
@@ -917,6 +918,7 @@ final class AppState: ObservableObject {
         dict["introSoundMode"] = UserDefaults.standard.string(forKey: introSoundKey) ?? IntroSoundMode.custom.rawValue
         dict["autoPlayFirstStream"] = UserDefaults.standard.object(forKey: autoPlayKey) != nil ? UserDefaults.standard.bool(forKey: autoPlayKey) : true
         dict["autoPlayNextEpisode"] = UserDefaults.standard.object(forKey: autoPlayNextEpKey) != nil ? UserDefaults.standard.bool(forKey: autoPlayNextEpKey) : false
+        dict["autoPlayShortEpisodes"] = true
         let legacyLang: String = {
             if let raw = UserDefaults.standard.string(forKey: langModeKey) { return raw }
             if UserDefaults.standard.object(forKey: preferFrAudioKey) != nil {
@@ -969,6 +971,7 @@ final class AppState: ObservableObject {
             introSoundMode = (d["introSoundMode"] as? String).flatMap(IntroSoundMode.init(rawValue:)) ?? .custom
             autoPlayFirstStream = (d["autoPlayFirstStream"] as? Bool) ?? true
             autoPlayNextEpisode = (d["autoPlayNextEpisode"] as? Bool) ?? false
+            autoPlayShortEpisodes = (d["autoPlayShortEpisodes"] as? Bool) ?? true
             playbackLanguageMode = (d["playbackLanguageMode"] as? String).flatMap(PlaybackLanguageMode.init(rawValue:)) ?? .vf
             autoReadSubtitles = (d["autoReadSubtitles"] as? Bool) ?? false
             subtitleReadMode = (d["subtitleReadMode"] as? String).flatMap(SubtitleReadMode.init(rawValue:)) ?? .neural
@@ -989,6 +992,7 @@ final class AppState: ObservableObject {
         introSoundMode = .custom
         autoPlayFirstStream = true
         autoPlayNextEpisode = false
+        autoPlayShortEpisodes = true
         playbackLanguageMode = .vf
         let legacyVoiceKey = "pinceflix_auto_read_\(profile?.id.uuidString ?? "default")"
         if UserDefaults.standard.object(forKey: legacyVoiceKey) != nil {
@@ -1015,6 +1019,7 @@ final class AppState: ObservableObject {
             "introSoundMode": introSoundMode.rawValue,
             "autoPlayFirstStream": autoPlayFirstStream,
             "autoPlayNextEpisode": autoPlayNextEpisode,
+            "autoPlayShortEpisodes": autoPlayShortEpisodes,
             "playbackLanguageMode": playbackLanguageMode.rawValue,
             "autoReadSubtitles": autoReadSubtitles,
             "subtitleReadMode": subtitleReadMode.rawValue,
@@ -3202,6 +3207,7 @@ final class AppState: ObservableObject {
                 "introSoundMode": introSoundMode.rawValue,
                 "autoPlayFirstStream": autoPlayFirstStream,
                 "autoPlayNextEpisode": autoPlayNextEpisode,
+                "autoPlayShortEpisodes": autoPlayShortEpisodes,
                 "playbackLanguageMode": playbackLanguageMode.rawValue,
                 "autoReadSubtitles": autoReadSubtitles,
                 "subtitleReadMode": subtitleReadMode.rawValue,
@@ -3305,6 +3311,7 @@ final class AppState: ObservableObject {
             "introSound": (sDict["introSoundMode"] as? String) ?? "custom",
             "autoPlayFirst": (sDict["autoPlayFirstStream"] as? Bool) ?? true,
             "autoPlayNextEpisode": (sDict["autoPlayNextEpisode"] as? Bool) ?? false,
+            "autoPlayShortEpisodes": (sDict["autoPlayShortEpisodes"] as? Bool) ?? true,
             "langMode": (sDict["playbackLanguageMode"] as? String) ?? "vf",
             "headphoneAudioMode": (sDict["headphoneAudioMode"] as? String) ?? "auto",
             "audioDelayMs": (sDict["audioDelayMs"] as? NSNumber)?.intValue ?? 0,
@@ -3387,6 +3394,7 @@ final class AppState: ObservableObject {
             "introSoundMode": (cfg["introSound"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "custom",
             "autoPlayFirstStream": (cfg["autoPlayFirst"] as? Bool) ?? true,
             "autoPlayNextEpisode": (cfg["autoPlayNextEpisode"] as? Bool) ?? false,
+            "autoPlayShortEpisodes": (cfg["autoPlayShortEpisodes"] as? Bool) ?? true,
             "playbackLanguageMode": (cfg["langMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "vf",
             "autoReadSubtitles": (cfg["autoReadSubtitles"] as? Bool) ?? false,
             "subtitleReadMode": (cfg["subtitleReadMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? SubtitleReadMode.neural.rawValue,
