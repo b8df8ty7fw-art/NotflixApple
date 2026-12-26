@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -218,15 +219,73 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
     var isTimelineFocused by remember { mutableStateOf(false) }
     var lastTimelineSeekMs by remember { mutableLongStateOf(0L) }
     var timelineSeekBurst by remember { mutableIntStateOf(0) }
-    // État exclusif Mode Box TV (Freebox Pop : EPG + Contrôle du direct / Timeshift) — 0 impact sur le streaming !
+    // État exclusif Mode Box TV OQEE / Freebox Pop (Photo 1 tiroir gauche, Photo 2 programmes à venir, Photo 3 HUD minimaliste) — 0 impact sur le streaming !
     val isLiveTv = request.isLiveTv
     val currentTvChannel = request.tvChannel
     var showTvEpgDrawer by remember { mutableStateOf(false) }
-    var tvEpgFilterCat by remember { mutableStateOf("__all__") }
+    var tvDrawerTab by remember { mutableStateOf("all") } // "all" = Toutes les chaînes FR, "favs" = Favoris
+    var tvDrawerHighlightedIdx by remember { mutableIntStateOf(0) }
+    var tvDrawerProgramStripOpen by remember { mutableStateOf(false) }
+    var tvDrawerProgramIdx by remember { mutableIntStateOf(0) }
+    var showTvProgramInfo by remember { mutableStateOf(false) }
     var tvTimeshiftBehindSec by remember { mutableLongStateOf(0L) }
     var tvClockLabel by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date())) }
     val tvEpgDrawerFocus = remember { FocusRequester() }
     val tvGuideBtnFocus = remember { FocusRequester() }
+    val tvRestartBtnFocus = remember { FocusRequester() }
+    val tvRewind10Focus = remember { FocusRequester() }
+    val tvForward10Focus = remember { FocusRequester() }
+    val tvLiveEdgeFocus = remember { FocusRequester() }
+    val tvInfoBtnFocus = remember { FocusRequester() }
+    val tvFavBtnFocus = remember { FocusRequester() }
+    val tvDrawerListState = rememberLazyListState()
+    val tvProgramRowState = rememberLazyListState()
+
+    val tvDrawerChannels = remember(appState.tvChannels, appState.tvFavorites, tvDrawerTab, currentTvChannel?.uniqueKey) {
+        if (tvDrawerTab == "favs" && appState.tvFavorites.isNotEmpty()) {
+            appState.tvFavorites
+        } else {
+            val frOnly = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel(it) }
+            val base = if (frOnly.isNotEmpty()) frOnly else appState.tvChannels
+            if (currentTvChannel != null && base.none { it.uniqueKey == currentTvChannel.uniqueKey }) {
+                listOf(currentTvChannel) + base
+            } else {
+                base
+            }
+        }
+    }
+
+    fun openTvDrawer() {
+        lastInteractionMs = System.currentTimeMillis()
+        showControls = false
+        showTvProgramInfo = false
+        tvDrawerProgramStripOpen = false
+        tvDrawerProgramIdx = 0
+        if (appState.tvEpgMap.isEmpty()) appState.refreshTvEpg(forceFull = true)
+        val curKey = currentTvChannel?.uniqueKey
+        val list = if (tvDrawerTab == "favs" && appState.tvFavorites.isNotEmpty()) appState.tvFavorites else {
+            val frOnly = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel(it) }
+            val base = if (frOnly.isNotEmpty()) frOnly else appState.tvChannels
+            if (currentTvChannel != null && base.none { it.uniqueKey == currentTvChannel.uniqueKey }) listOf(currentTvChannel) + base else base
+        }
+        val idx = list.indexOfFirst { it.uniqueKey == curKey }.let { if (it >= 0) it else 0 }
+        tvDrawerHighlightedIdx = idx
+        showTvEpgDrawer = true
+    }
+
+    LaunchedEffect(showTvEpgDrawer, tvDrawerHighlightedIdx, tvDrawerChannels.size) {
+        if (showTvEpgDrawer && tvDrawerChannels.isNotEmpty()) {
+            val clamped = tvDrawerHighlightedIdx.coerceIn(0, tvDrawerChannels.lastIndex)
+            if (clamped != tvDrawerHighlightedIdx) tvDrawerHighlightedIdx = clamped
+            try { tvDrawerListState.animateScrollToItem(clamped) } catch (_: Exception) {}
+        }
+    }
+
+    LaunchedEffect(tvDrawerProgramStripOpen, tvDrawerProgramIdx) {
+        if (tvDrawerProgramStripOpen) {
+            try { tvProgramRowState.animateScrollToItem(tvDrawerProgramIdx.coerceAtLeast(0)) } catch (_: Exception) {}
+        }
+    }
 
     val exoPlayer = remember {
         // Libérer la RAM du cache d'affiches avant d'ouvrir le décodeur 4K (crucial sur Chromecast 4K / Thomson 2 Go RAM !)
@@ -1085,12 +1144,20 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         showToast("⏪ Contrôle du direct : $label")
     }
 
+    fun restartLiveFromStart() {
+        lastInteractionMs = System.currentTimeMillis()
+        exoPlayer.seekTo(0L)
+        exoPlayer.play()
+        currentPosMs = 0L
+        showToast("↺ Reprise au début du tampon")
+    }
+
     fun returnToLiveEdge() {
         lastInteractionMs = System.currentTimeMillis()
         exoPlayer.seekToDefaultPosition()
         exoPlayer.play()
         tvTimeshiftBehindSec = 0L
-        showToast("🔴 Retour au Direct")
+        showToast("🔴 Retour au direct")
     }
 
     // Focus télécommande GARANTI dès l'ouverture ou fermeture du HUD et des modales (bulle blanche mobile immédiate !)
@@ -1116,7 +1183,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 "epg" -> if (isLiveTv) tvGuideBtnFocus else playFocus
                 "bottom" -> if (isLiveTv) tvGuideBtnFocus else langBtnFocus
                 "av" -> avBtnFocus
-                "sources" -> if (activeStreams.size > 1) sourcesBtnFocus else playFocus
+                "sources" -> if (isLiveTv || activeStreams.size > 1) sourcesBtnFocus else playFocus
                 "timeline" -> if (durationMs > 1000L) timelineFocus else playFocus
                 else -> playFocus
             }
@@ -1144,10 +1211,16 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
         if (now - lastBackHandledMs < 220L) return
         lastBackHandledMs = now
         when {
+            showTvEpgDrawer && tvDrawerProgramStripOpen -> {
+                tvDrawerProgramStripOpen = false
+                tvDrawerProgramIdx = 0
+            }
             showTvEpgDrawer -> {
                 showTvEpgDrawer = false
-                hudInitialFocusTarget = "epg"
-                showControls = true
+                tvDrawerProgramStripOpen = false
+            }
+            showTvProgramInfo -> {
+                showTvProgramInfo = false
             }
             showAudioSubModal -> {
                 showAudioSubModal = false
@@ -1186,6 +1259,82 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                 }
                 if (act == KeyEvent.ACTION_DOWN) {
                     lastInteractionMs = System.currentTimeMillis()
+                    // NAVIGATION TIROIR OQEE LIVE TV (Photo 1 ↑/↓ chaînes + ← Favoris/Toutes + → Photo 2 programmes à venir + OK zapping)
+                    if (isLiveTv && showTvEpgDrawer) {
+                        val listSize = tvDrawerChannels.size
+                        val curCh = tvDrawerChannels.getOrNull(tvDrawerHighlightedIdx)
+                        val curUpcoming = curCh?.let { appState.epgForChannel(it)?.upcomingPrograms() }.orEmpty()
+                        when (code) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (tvDrawerProgramStripOpen) {
+                                    tvDrawerProgramStripOpen = false
+                                    tvDrawerProgramIdx = 0
+                                } else if (listSize > 0) {
+                                    tvDrawerHighlightedIdx = (tvDrawerHighlightedIdx + 1) % listSize
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (tvDrawerProgramStripOpen) {
+                                    tvDrawerProgramStripOpen = false
+                                    tvDrawerProgramIdx = 0
+                                } else if (listSize > 0) {
+                                    tvDrawerHighlightedIdx = if (tvDrawerHighlightedIdx > 0) tvDrawerHighlightedIdx - 1 else listSize - 1
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (!tvDrawerProgramStripOpen) {
+                                    tvDrawerProgramStripOpen = true
+                                    tvDrawerProgramIdx = 0
+                                } else if (curUpcoming.isNotEmpty()) {
+                                    tvDrawerProgramIdx = (tvDrawerProgramIdx + 1).coerceAtMost(curUpcoming.lastIndex)
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                if (tvDrawerProgramStripOpen) {
+                                    if (tvDrawerProgramIdx > 0) {
+                                        tvDrawerProgramIdx--
+                                    } else {
+                                        tvDrawerProgramStripOpen = false
+                                    }
+                                } else {
+                                    if (tvDrawerTab == "all") {
+                                        if (appState.tvFavorites.isNotEmpty()) {
+                                            tvDrawerTab = "favs"
+                                            val fIdx = appState.tvFavorites.indexOfFirst { it.uniqueKey == currentTvChannel?.uniqueKey }
+                                            tvDrawerHighlightedIdx = if (fIdx >= 0) fIdx else 0
+                                        } else {
+                                            showToast("Aucun favori TV — ajoutez des chaînes avec ★")
+                                        }
+                                    } else {
+                                        tvDrawerTab = "all"
+                                        val frOnly = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel(it) }.ifEmpty { appState.tvChannels }
+                                        val aIdx = frOnly.indexOfFirst { it.uniqueKey == currentTvChannel?.uniqueKey }
+                                        tvDrawerHighlightedIdx = if (aIdx >= 0) aIdx else 0
+                                    }
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                                ignoreNextCenterUp = true
+                                val targetCh = tvDrawerChannels.getOrNull(tvDrawerHighlightedIdx)
+                                showTvEpgDrawer = false
+                                tvDrawerProgramStripOpen = false
+                                if (targetCh != null && targetCh.uniqueKey != currentTvChannel?.uniqueKey) {
+                                    appState.openTvChannel(targetCh)
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_BACK -> {
+                                handleBackAction()
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+
                     val noOverlayOpen = !showNextEpOverlay && !showEndSuggestions && !showAudioSubModal && !showSourcesModal && !showTvEpgDrawer
                     when (code) {
                         KeyEvent.KEYCODE_CHANNEL_UP -> if (isLiveTv && noOverlayOpen) {
@@ -1197,7 +1346,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             return@onPreviewKeyEvent true
                         }
                         KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV_CONTENTS_MENU -> if (isLiveTv) {
-                            showTvEpgDrawer = !showTvEpgDrawer
+                            if (showTvEpgDrawer) showTvEpgDrawer = false else openTvDrawer()
                             return@onPreviewKeyEvent true
                         }
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
@@ -1228,7 +1377,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> if (!showControls && noOverlayOpen) {
                             if (isLiveTv) {
-                                seekLiveTimeshift(-15_000L)
+                                seekLiveTimeshift(-10_000L)
                                 return@onPreviewKeyEvent true
                             }
                             val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
@@ -1242,7 +1391,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> if (!showControls && noOverlayOpen) {
                             if (isLiveTv) {
-                                seekLiveTimeshift(+15_000L)
+                                seekLiveTimeshift(+10_000L)
                                 return@onPreviewKeyEvent true
                             }
                             val maxPos = if (exoPlayer.duration > 1000L) exoPlayer.duration - 1000L else exoPlayer.currentPosition + 10_000L
@@ -1257,7 +1406,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> if (!showControls && noOverlayOpen) {
                             if (isLiveTv) {
-                                appState.zapTvChannel(-1)
+                                openTvDrawer()
                                 return@onPreviewKeyEvent true
                             }
                             // 1 clic Flèche Bas quand HUD masqué -> ouvre directement le HUD sur la barre du bas (VF/VOSTFR, AD, Audio & ST) comme sur Apple TV !
@@ -1267,7 +1416,7 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         }
                         KeyEvent.KEYCODE_DPAD_UP -> if (!showControls && noOverlayOpen) {
                             if (isLiveTv) {
-                                appState.zapTvChannel(+1)
+                                openTvDrawer()
                                 return@onPreviewKeyEvent true
                             }
                             hudInitialFocusTarget = "play"
@@ -1408,319 +1557,365 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             )
         }
 
-        // HUD BOX TV STYLE FREEBOX POP (STRICTEMENT EXCLUSIF AU MODE TV — ZÉRO IMPACT SUR FILMS/SÉRIES !)
+        // HUD BOX TV OQEE / FREEBOX POP (PHOTO 3 — STRICTEMENT EXCLUSIF AU MODE TV, ZÉRO IMPACT FILMS/SÉRIES !)
         if (isLiveTv && showControls && !showTvEpgDrawer && !showSourcesModal && !showAudioSubModal) {
             val touchHud = { lastInteractionMs = System.currentTimeMillis() }
             val chEpg = appState.epgForChannel(currentTvChannel)
+            val curP = chEpg?.current
             val chLogo = currentTvChannel?.let { appState.bestLogoForChannel(it) } ?: request.preview.poster
             val isFav = currentTvChannel?.let { appState.isTvFavorite(it) } == true
             val isTimeshifted = tvTimeshiftBehindSec >= 5L
+            val baseProgress = curP?.progressFraction() ?: 0.88f
+            val dotProgress = if (isTimeshifted) (baseProgress - (tvTimeshiftBehindSec / 3600f).coerceAtMost(0.35f)).coerceIn(0.08f, 0.96f) else baseProgress.coerceIn(0.06f, 0.96f)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.92f))))
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.70f),
+                            0.28f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.88f)
+                        )
+                    )
             ) {
-                // Barre haute Box TV (Retour + Chaîne + Heure + Favori)
+                // HAUT GAUCHE : Logo rond blanc + Titre du programme + Sous-titre | HAUT DROITE : Heure (Photo 3)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .padding(horizontal = if (appState.isTV) 28.dp else 14.dp, vertical = 16.dp)
+                        .padding(horizontal = if (appState.isTV) 38.dp else 16.dp, vertical = if (appState.isTV) 28.dp else 16.dp)
                 ) {
-                    PinceflixFocusIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Quitter la chaîne",
-                        unfocusedBg = Color.Black.copy(alpha = 0.65f),
-                        onClick = { onExit() },
-                        onFocused = touchHud,
-                        modifier = Modifier.focusRequester(backBtnFocus)
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (isTimeshifted) Color(0xFFD97706) else Color(0xFFE50914))
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .size(if (appState.isTV) 56.dp else 44.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White))
+                        if (!chLogo.isNullOrBlank()) {
+                            AsyncImage(
+                                model = chLogo,
+                                contentDescription = activeTitle,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(6.dp)
+                            )
+                        } else {
+                            Text(activeTitle.take(3).uppercase(), color = Color(0xFF111827), fontWeight = FontWeight.Black, fontSize = 14.sp)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            if (isTimeshifted) "DIFFÉRÉ -%02d:%02d".format(tvTimeshiftBehindSec / 60, tvTimeshiftBehindSec % 60)
-                            else "EN DIRECT",
+                            curP?.title ?: activeTitle,
                             color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (appState.isTV) 23.sp else 17.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subLine = when {
+                            !curP?.subTitle.isNullOrBlank() -> curP!!.subTitle
+                            curP != null -> activeTitle
+                            else -> currentTvChannel?.category?.ifBlank { "TV en direct" } ?: "TV en direct"
+                        }
+                        Text(
+                            subLine,
+                            color = Color.White.copy(alpha = 0.82f),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = if (appState.isTV) 15.sp else 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(tvClockLabel, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    if (currentTvChannel != null) {
-                        PinceflixFocusPill(
-                            text = if (isFav) "★ Favori TV" else "☆ Favori TV",
-                            selected = isFav,
-                            accentColor = Color(0xFFCA8A04),
-                            fontSize = 12.sp,
-                            horizontalPadding = 13.dp,
-                            verticalPadding = 8.dp,
-                            onFocused = touchHud,
-                            onClick = {
-                                touchHud()
-                                appState.toggleTvFavorite(currentTvChannel)
-                                showToast(if (appState.isTvFavorite(currentTvChannel)) "⭐ Ajouté aux Favoris TV" else "Retiré des Favoris TV")
-                            }
+                    Text(
+                        tvClockLabel,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = if (appState.isTV) 20.sp else 15.sp
+                    )
+                }
+
+                // PANNEAU INFOS PROGRAMME (optionnel sur clic ℹ️ Infos)
+                if (showTvProgramInfo) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(horizontal = if (appState.isTV) 42.dp else 16.dp)
+                            .widthIn(max = 560.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF0E111B).copy(alpha = 0.90f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            curP?.let { "${it.title} • ${it.shortRangeLabel()}" } ?: activeTitle,
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp
                         )
+                        if (!curP?.description.isNullOrBlank()) {
+                            Text(curP!!.description, color = Color.White.copy(alpha = 0.84f), fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            Text("Chaîne : $activeTitle • Diffusion en direct", color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
+                        }
+                        chEpg?.next?.let { nxt ->
+                            Text("À suivre (${nxt.startTimeLabel()}) : ${nxt.title}", color = Color(0xFF93C5FD), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        }
                     }
                 }
 
-                // Bandeau inférieur style Freebox Pop : Logo géant + Programme EPG (Avant / Pendant / Après) + Zapping + Contrôle du direct
+                // BAS DE L'ÉCRAN STYLE OQEE (Photo 3) : Transport -> Timeline En direct -> Icônes centrées (Chaînes, Flux, Infos, Favori, Quitter)
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = if (appState.isTV) 28.dp else 12.dp, vertical = if (appState.isTV) 20.dp else 12.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF0E101B).copy(alpha = 0.94f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
-                        .padding(if (appState.isTV) 18.dp else 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = if (appState.isTV) 38.dp else 14.dp, vertical = if (appState.isTV) 22.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (appState.isTV) 14.dp else 10.dp)
                 ) {
+                    // Ligne 1 : Reprendre du début | -10s  (⏸)  +10s | Revenir au direct
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        // Encadré logo plein cadre style Freebox Pop
-                        Box(
+                        OqeeHudTextButton(
+                            text = if (appState.isTV) "Reprendre du début" else "Début",
+                            leadingIcon = Icons.Default.Replay,
+                            onFocused = touchHud,
+                            onClick = { restartLiveFromStart() },
                             modifier = Modifier
-                                .size(width = if (appState.isTV) 118.dp else 80.dp, height = if (appState.isTV) 74.dp else 54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF1F2335))
-                                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
+                                .focusRequester(tvRestartBtnFocus)
+                                .focusProperties {
+                                    right = tvRewind10Focus
+                                    down = tvGuideBtnFocus
+                                }
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 18.dp else 10.dp)
                         ) {
-                            if (!chLogo.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = chLogo,
-                                    contentDescription = activeTitle,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize().padding(6.dp)
-                                )
-                            } else {
-                                Text(
-                                    activeTitle.take(4).uppercase(),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 18.sp
-                                )
-                            }
+                            OqeeHudCircleIconButton(
+                                icon = Icons.Default.Replay10,
+                                contentDescription = "Reculer de 10 secondes",
+                                sizeDp = if (appState.isTV) 42.dp else 36.dp,
+                                filledWhite = false,
+                                onFocused = touchHud,
+                                onClick = { seekLiveTimeshift(-10_000L) },
+                                modifier = Modifier
+                                    .focusRequester(tvRewind10Focus)
+                                    .focusProperties {
+                                        left = tvRestartBtnFocus
+                                        right = playFocus
+                                        down = sourcesBtnFocus
+                                    }
+                            )
+                            OqeeHudCircleIconButton(
+                                icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Lecture",
+                                sizeDp = if (appState.isTV) 56.dp else 48.dp,
+                                filledWhite = true,
+                                onFocused = touchHud,
+                                onClick = {
+                                    touchHud()
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                },
+                                modifier = Modifier
+                                    .focusRequester(playFocus)
+                                    .focusProperties {
+                                        left = tvRewind10Focus
+                                        right = tvForward10Focus
+                                        down = sourcesBtnFocus
+                                    }
+                            )
+                            OqeeHudCircleIconButton(
+                                icon = Icons.Default.Forward10,
+                                contentDescription = "Avancer de 10 secondes",
+                                sizeDp = if (appState.isTV) 42.dp else 36.dp,
+                                filledWhite = false,
+                                onFocused = touchHud,
+                                onClick = { seekLiveTimeshift(+10_000L) },
+                                modifier = Modifier
+                                    .focusRequester(tvForward10Focus)
+                                    .focusProperties {
+                                        left = playFocus
+                                        right = tvLiveEdgeFocus
+                                        down = tvInfoBtnFocus
+                                    }
+                            )
                         }
 
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if ((currentTvChannel?.channelNumber ?: 0) > 0) {
-                                    Text(
-                                        "${currentTvChannel!!.channelNumber}",
-                                        color = Color(0xFFE50914),
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = if (appState.isTV) 22.sp else 17.sp
-                                    )
+                        OqeeHudTextButton(
+                            text = if (appState.isTV) "Revenir au direct" else "Direct",
+                            trailingIcon = Icons.Default.Refresh,
+                            onFocused = touchHud,
+                            onClick = { returnToLiveEdge() },
+                            modifier = Modifier
+                                .focusRequester(tvLiveEdgeFocus)
+                                .focusProperties {
+                                    left = tvForward10Focus
+                                    down = tvFavBtnFocus
                                 }
-                                Text(
-                                    activeTitle,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = if (appState.isTV) 21.sp else 16.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                currentTvChannel?.category?.takeIf { it.isNotBlank() }?.let { cat ->
-                                    Text(
-                                        "• $cat",
-                                        color = Color.White.copy(alpha = 0.6f),
-                                        fontSize = 12.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-
-                            val curP = chEpg?.current
-                            if (curP != null) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        curP.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (appState.isTV) 16.sp else 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Text(
-                                        "${curP.timeRangeLabel()} (${curP.remainingMinutes()} min restantes)",
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color.White.copy(alpha = 0.22f))
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(curP.progressFraction())
-                                            .background(Color(0xFFE50914))
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    chEpg.previous?.let { prev ->
-                                        Text(
-                                            "Précédent : ${prev.title} (${prev.timeRangeLabel()})",
-                                            color = Color.White.copy(alpha = 0.56f),
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                    }
-                                    chEpg.next?.let { nxt ->
-                                        Text(
-                                            "À suivre : ${nxt.title} (${nxt.timeRangeLabel()})",
-                                            color = Color(0xFF93C5FD),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Text(
-                                    "Diffusion en direct • ↑ / ↓ Zapping rapide • ← / → Retour en arrière (Contrôle du direct)",
-                                    color = Color.White.copy(alpha = 0.7f),
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        )
                     }
 
-                    // Barre d'actions Box TV : Zapping CH-/CH+, Contrôle du direct (-5m / -1m / -10s / Pause / +30s / Direct), Guide EPG, Sources
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        PinceflixFocusButton(
-                            text = "CH -",
-                            icon = Icons.Default.KeyboardArrowDown,
-                            fontSize = 12.sp,
-                            horizontalPadding = 12.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { touchHud(); appState.zapTvChannel(-1) }
-                        )
-                        PinceflixFocusButton(
-                            text = "CH +",
-                            icon = Icons.Default.KeyboardArrowUp,
-                            fontSize = 12.sp,
-                            horizontalPadding = 12.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { touchHud(); appState.zapTvChannel(+1) }
-                        )
-                        PinceflixFocusButton(
-                            text = "-5 min",
-                            fontSize = 12.sp,
-                            horizontalPadding = 11.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { seekLiveTimeshift(-300_000L) }
-                        )
-                        PinceflixFocusButton(
-                            text = "-1 min",
-                            fontSize = 12.sp,
-                            horizontalPadding = 11.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { seekLiveTimeshift(-60_000L) }
-                        )
-                        PinceflixFocusButton(
-                            text = "-10s",
-                            fontSize = 12.sp,
-                            horizontalPadding = 11.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { seekLiveTimeshift(-10_000L) }
-                        )
-                        PinceflixFocusButton(
-                            text = if (isPlaying) "Pause" else "Reprendre",
-                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            primary = true,
-                            fontSize = 12.sp,
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = {
-                                touchHud()
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            },
-                            modifier = Modifier.focusRequester(playFocus)
-                        )
-                        PinceflixFocusButton(
-                            text = "+30s",
-                            fontSize = 12.sp,
-                            horizontalPadding = 11.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { seekLiveTimeshift(+30_000L) }
-                        )
-                        PinceflixFocusPill(
-                            text = "Direct",
-                            icon = Icons.Default.Sensors,
-                            selected = !isTimeshifted,
-                            accentColor = Color(0xFFE50914),
-                            fontSize = 12.sp,
-                            horizontalPadding = 12.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = { returnToLiveEdge() }
-                        )
-                        PinceflixFocusButton(
-                            text = "Guide TV (EPG)",
-                            icon = Icons.Default.ViewList,
-                            primary = false,
-                            fontSize = 12.sp,
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 9.dp,
-                            onFocused = touchHud,
-                            onClick = {
-                                touchHud()
-                                if (appState.tvEpgMap.isEmpty()) appState.refreshTvEpg(forceFull = true)
-                                showTvEpgDrawer = true
-                            },
-                            modifier = Modifier.focusRequester(tvGuideBtnFocus)
-                        )
-                        if (activeStreams.size > 1) {
-                            PinceflixFocusButton(
-                                text = "Flux (${activeStreams.size})",
-                                icon = Icons.Default.Tune,
-                                fontSize = 12.sp,
-                                horizontalPadding = 12.dp,
-                                verticalPadding = 9.dp,
-                                onFocused = touchHud,
-                                onClick = { touchHud(); showSourcesModal = true },
-                                modifier = Modifier.focusRequester(sourcesBtnFocus)
+                    // Ligne 2 : Barre de progression pleine largeur + Pastille rouge "En direct" au-dessus du curseur blanc + Horaires (Photo 3)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(34.dp)) {
+                            val totalW = maxWidth
+                            val dotX = (totalW * dotProgress).coerceIn(18.dp, (totalW - 18.dp).coerceAtLeast(18.dp))
+                            val badgeHalfW = if (isTimeshifted) 56.dp else 32.dp
+                            val badgeX = (dotX - badgeHalfW).coerceIn(0.dp, (totalW - badgeHalfW * 2).coerceAtLeast(0.dp))
+
+                            // Pastille "En direct" ou "Différé -MM:SS" flottant au-dessus du point blanc
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = badgeX, y = 0.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (isTimeshifted) Color(0xFFD97706) else Color(0xFFE50914))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    if (isTimeshifted) "Différé -%02d:%02d".format(tvTimeshiftBehindSec / 60, tvTimeshiftBehindSec % 60)
+                                    else "En direct",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            // Trait horizontal fin blanc/gris
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(bottom = 5.dp)
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.28f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(dotProgress)
+                                        .background(Color.White)
+                                )
+                            }
+
+                            // Point blanc curseur direct
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .offset(x = (dotX - 6.dp).coerceAtLeast(0.dp), y = (-1).dp)
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
+
+                        // Horaires gauche / droite + Rangée d'icônes centrée (Chaînes, Flux TOUJOURS visible, Infos, Favori, Quitter)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                curP?.startTimeLabel() ?: "Direct",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (appState.isTV) 16.sp else 13.sp,
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 14.dp else 8.dp),
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                OqeeHudMiniAction(
+                                    icon = Icons.Default.LiveTv,
+                                    label = "Chaînes",
+                                    active = false,
+                                    onFocused = touchHud,
+                                    onClick = { openTvDrawer() },
+                                    modifier = Modifier
+                                        .focusRequester(tvGuideBtnFocus)
+                                        .focusProperties {
+                                            up = tvRewind10Focus
+                                            right = sourcesBtnFocus
+                                        }
+                                )
+                                OqeeHudMiniAction(
+                                    icon = Icons.Default.Tune,
+                                    label = if (activeStreams.size > 1) "Flux (${activeStreams.size})" else "Flux",
+                                    active = false,
+                                    onFocused = touchHud,
+                                    onClick = { touchHud(); showSourcesModal = true },
+                                    modifier = Modifier
+                                        .focusRequester(sourcesBtnFocus)
+                                        .focusProperties {
+                                            up = playFocus
+                                            left = tvGuideBtnFocus
+                                            right = tvInfoBtnFocus
+                                        }
+                                )
+                                OqeeHudMiniAction(
+                                    icon = Icons.Default.Info,
+                                    label = "Infos",
+                                    active = showTvProgramInfo,
+                                    onFocused = touchHud,
+                                    onClick = { touchHud(); showTvProgramInfo = !showTvProgramInfo },
+                                    modifier = Modifier
+                                        .focusRequester(tvInfoBtnFocus)
+                                        .focusProperties {
+                                            up = tvForward10Focus
+                                            left = sourcesBtnFocus
+                                            right = tvFavBtnFocus
+                                        }
+                                )
+                                OqeeHudMiniAction(
+                                    icon = if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                    label = "Favori",
+                                    active = isFav,
+                                    activeColor = Color(0xFFEAB308),
+                                    onFocused = touchHud,
+                                    onClick = {
+                                        touchHud()
+                                        if (currentTvChannel != null) {
+                                            appState.toggleTvFavorite(currentTvChannel)
+                                            showToast(if (appState.isTvFavorite(currentTvChannel)) "⭐ Ajouté aux Favoris" else "Retiré des Favoris")
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .focusRequester(tvFavBtnFocus)
+                                        .focusProperties {
+                                            up = tvLiveEdgeFocus
+                                            left = tvInfoBtnFocus
+                                            right = backBtnFocus
+                                        }
+                                )
+                                OqeeHudMiniAction(
+                                    icon = Icons.Default.Close,
+                                    label = "Quitter",
+                                    active = false,
+                                    onFocused = touchHud,
+                                    onClick = { onExit() },
+                                    modifier = Modifier
+                                        .focusRequester(backBtnFocus)
+                                        .focusProperties {
+                                            up = tvLiveEdgeFocus
+                                            left = tvFavBtnFocus
+                                        }
+                                )
+                            }
+
+                            Text(
+                                curP?.endTimeLabel() ?: tvClockLabel,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (appState.isTV) 16.sp else 13.sp,
+                                modifier = Modifier.align(Alignment.CenterEnd)
                             )
                         }
                     }
@@ -1728,156 +1923,172 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             }
         }
 
-        // GUIDE TV EPG INTÉGRÉ AU LECTEUR BOX TV (AVANT / EN COURS / APRÈS + ZAPPING 1 CLIC)
+        // TIROIR GAUCHE CHAÎNES OQEE (PHOTO 1 : ↑/↓ chaînes + ← Favoris/Toutes) + BANDEAU BAS PROGRAMMES À VENIR (PHOTO 2 : →/← programmes)
         if (isLiveTv && showTvEpgDrawer) {
-            val epgChannels = remember(appState.tvChannels, appState.tvFavorites, tvEpgFilterCat) {
-                when (tvEpgFilterCat) {
-                    "__favs__" -> appState.tvFavorites
-                    "__all__" -> appState.tvChannels
-                    else -> appState.tvChannels.filter { it.category == tvEpgFilterCat || it.genres.contains(tvEpgFilterCat) }
-                }
+            val highlightedCh = tvDrawerChannels.getOrNull(tvDrawerHighlightedIdx)
+            val highlightedEpg = appState.epgForChannel(highlightedCh)
+            val highlightedUpcoming = remember(highlightedCh?.uniqueKey, highlightedEpg?.schedule?.size) {
+                highlightedEpg?.upcomingPrograms() ?: emptyList()
             }
-            val currentEpg = appState.epgForChannel(currentTvChannel)
+            val focusedProg = highlightedUpcoming.getOrNull(tvDrawerProgramIdx) ?: highlightedEpg?.current
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f))
-                    .padding(if (appState.isTV) 28.dp else 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Ancre de focus télécommande pour capter ↑ ↓ ← → OK Retour en continu
+                Box(
+                    modifier = Modifier
+                        .size(1.dp)
+                        .focusRequester(tvEpgDrawerFocus)
+                        .focusable()
+                )
+
+                // Clic sur la vidéo à droite ferme le tiroir sur tactile
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF10121E))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
-                        .padding(if (appState.isTV) 20.dp else 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("📺 Guide TV (EPG) — Avant • En cours • Après", color = Color.White, fontWeight = FontWeight.Black, fontSize = if (appState.isTV) 20.sp else 16.sp)
-                            Text(
-                                "Sélectionnez n'importe quelle chaîne pour zapper instantanément • ${epgChannels.size} chaînes",
-                                color = Color.White.copy(alpha = 0.68f),
-                                fontSize = 12.sp
-                            )
+                        .clickable {
+                            showTvEpgDrawer = false
+                            tvDrawerProgramStripOpen = false
                         }
-                        PinceflixFocusButton(
-                            text = "Fermer",
-                            icon = Icons.Default.Close,
-                            primary = true,
-                            onClick = { showTvEpgDrawer = false; showControls = true },
-                            modifier = Modifier.focusRequester(tvEpgDrawerFocus)
+                )
+
+                // PANNEAU GAUCHE TRANSLUCIDE STYLE OQEE (Photo 1 & haut-gauche Photo 2)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth(if (appState.isTV) 0.44f else 0.88f)
+                        .fillMaxHeight(if (tvDrawerProgramStripOpen) 0.68f else 1f)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF141720).copy(alpha = 0.94f), Color(0xFF181C26).copy(alpha = 0.88f))
+                            )
                         )
-                    }
-
-                    // Timeline détaillée de la chaîne en cours (Avant / En cours / Après)
-                    if (currentEpg != null && (currentEpg.previous != null || currentEpg.current != null || currentEpg.next != null)) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            listOf(
-                                Triple("PRÉCÉDENT", currentEpg.previous, Color(0xFF1E2235)),
-                                Triple("EN COURS", currentEpg.current, Color(0xFF31131B)),
-                                Triple("À SUIVRE", currentEpg.next, Color(0xFF142238))
-                            ).forEach { (badge, prog, bg) ->
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(bg)
-                                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(badge, color = Color(0xFFFCA5A5), fontSize = 10.sp, fontWeight = FontWeight.Black)
-                                    Text(
-                                        prog?.title ?: "Non communiqué",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        prog?.timeRangeLabel() ?: "—",
-                                        color = Color.White.copy(alpha = 0.68f),
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Filtres rapides du Guide TV
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            PinceflixFocusPill(
-                                text = "Toutes (${appState.tvChannels.size})",
-                                selected = tvEpgFilterCat == "__all__",
-                                fontSize = 12.sp,
-                                onClick = { tvEpgFilterCat = "__all__" }
-                            )
-                        }
-                        if (appState.tvFavorites.isNotEmpty()) {
-                            item {
-                                PinceflixFocusPill(
-                                    text = "⭐ Favoris (${appState.tvFavorites.size})",
-                                    selected = tvEpgFilterCat == "__favs__",
-                                    fontSize = 12.sp,
-                                    onClick = { tvEpgFilterCat = "__favs__" }
-                                )
-                            }
-                        }
-                        items(appState.tvCategories.take(8), key = { "epg_cat_$it" }) { cat ->
-                            PinceflixFocusPill(
-                                text = cat,
-                                selected = tvEpgFilterCat == cat,
-                                fontSize = 12.sp,
-                                onClick = { tvEpgFilterCat = cat }
-                            )
-                        }
-                    }
-
-                    // Liste EPG des chaînes (zapping 1 clic)
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .clickable(enabled = false) {}
+                        .padding(
+                            start = if (appState.isTV) 26.dp else 14.dp,
+                            end = if (appState.isTV) 22.dp else 12.dp,
+                            top = if (appState.isTV) 22.dp else 14.dp,
+                            bottom = if (tvDrawerProgramStripOpen) 8.dp else 18.dp
+                        )
+                ) {
+                    // En-tête : Favoris  ←  [ Toutes les chaînes ] (exact Photo 1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
                     ) {
-                        itemsIndexed(epgChannels, key = { idx, ch -> "epg_${ch.uniqueKey}_$idx" }) { idx, ch ->
-                            val isCurrent = currentTvChannel?.uniqueKey == ch.uniqueKey
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (tvDrawerTab == "favs") Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .clickable {
+                                    if (appState.tvFavorites.isNotEmpty()) {
+                                        tvDrawerTab = "favs"
+                                        tvDrawerHighlightedIdx = 0
+                                        tvDrawerProgramStripOpen = false
+                                    } else {
+                                        showToast("Aucun favori TV — ajoutez des chaînes avec ★")
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                "Favoris",
+                                color = if (tvDrawerTab == "favs") Color.White else Color.White.copy(alpha = 0.72f),
+                                fontWeight = if (tvDrawerTab == "favs") FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = if (appState.isTV) 15.sp else 13.sp
+                            )
+                        }
+
+                        Text(
+                            if (tvDrawerTab == "all") "←" else "→",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (tvDrawerTab == "all") Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .clickable {
+                                    tvDrawerTab = "all"
+                                    tvDrawerProgramStripOpen = false
+                                    val frIdx = tvDrawerChannels.indexOfFirst { it.uniqueKey == currentTvChannel?.uniqueKey }
+                                    tvDrawerHighlightedIdx = if (frIdx >= 0) frIdx else 0
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                "Toutes les chaînes",
+                                color = if (tvDrawerTab == "all") Color.White else Color.White.copy(alpha = 0.72f),
+                                fontWeight = if (tvDrawerTab == "all") FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = if (appState.isTV) 15.sp else 13.sp
+                            )
+                        }
+
+                        Spacer(Modifier.weight(1f))
+                        if (!appState.isTV) {
+                            IconButton(
+                                onClick = { showTvEpgDrawer = false; tvDrawerProgramStripOpen = false },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Fermer", tint = Color.White)
+                            }
+                        }
+                    }
+
+                    // Liste verticale des chaînes en ordre ascendant vers le haut (001 en bas, 002 au-dessus, 003, 004... EXACT Photo 1 & 2 !)
+                    LazyColumn(
+                        state = tvDrawerListState,
+                        reverseLayout = true,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        itemsIndexed(tvDrawerChannels, key = { idx, ch -> "oqee_${tvDrawerTab}_${ch.uniqueKey}_$idx" }) { idx, ch ->
+                            val isSelected = idx == tvDrawerHighlightedIdx
+                            val chNum = if (ch.channelNumber > 0) ch.channelNumber else (idx + 1)
+                            val chNumLabel = "%03d - %s".format(chNum, ch.name)
                             val itemEpg = appState.epgForChannel(ch)
+                            val itemProg = itemEpg?.current
                             val itemLogo = appState.bestLogoForChannel(ch)
-                            PinceflixFocusRow(
-                                selected = isCurrent,
-                                unfocusedBg = Color(0xFF171928),
-                                selectedBg = Color(0xFF2D1219),
-                                onClick = {
-                                    showTvEpgDrawer = false
-                                    if (!isCurrent) appState.openTvChannel(ch)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { isFocused ->
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable {
+                                        if (isSelected && !appState.isTV) {
+                                            showTvEpgDrawer = false
+                                            tvDrawerProgramStripOpen = false
+                                            if (ch.uniqueKey != currentTvChannel?.uniqueKey) appState.openTvChannel(ch)
+                                        } else if (appState.isTV) {
+                                            showTvEpgDrawer = false
+                                            tvDrawerProgramStripOpen = false
+                                            if (ch.uniqueKey != currentTvChannel?.uniqueKey) appState.openTvChannel(ch)
+                                        } else {
+                                            tvDrawerHighlightedIdx = idx
+                                            tvDrawerProgramIdx = 0
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        "${if (ch.channelNumber > 0) ch.channelNumber else idx + 1}",
-                                        color = if (isFocused) Color.Black else Color(0xFFE50914),
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 15.sp,
-                                        modifier = Modifier.width(32.dp)
-                                    )
+                                    // Logo circulaire blanc style OQEE (TF1, .2, .3, .4...)
                                     Box(
                                         modifier = Modifier
-                                            .size(width = 62.dp, height = 40.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isFocused) Color(0xFFE5E7EB) else Color(0xFF23263A)),
+                                            .size(if (appState.isTV) 50.dp else 42.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .border(
+                                                width = if (isSelected) 2.5.dp else 1.5.dp,
+                                                color = if (isSelected) Color(0xFFE50914) else Color.White.copy(alpha = 0.55f),
+                                                shape = CircleShape
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (!itemLogo.isNullOrBlank()) {
@@ -1885,56 +2096,202 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                                 model = itemLogo,
                                                 contentDescription = ch.name,
                                                 contentScale = ContentScale.Fit,
-                                                modifier = Modifier.fillMaxSize().padding(3.dp)
+                                                modifier = Modifier.fillMaxSize().padding(6.dp)
                                             )
                                         } else {
-                                            Text(ch.name.take(3).uppercase(), color = if (isFocused) Color.Black else Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                            Text(ch.name.take(3).uppercase(), color = Color(0xFF111827), fontWeight = FontWeight.Black, fontSize = 12.sp)
                                         }
                                     }
+
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            ch.name,
-                                            color = if (isFocused) Color.Black else Color.White,
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 14.sp,
+                                            itemProg?.title ?: ch.name,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = if (appState.isTV) 17.sp else 14.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        val curP = itemEpg?.current
-                                        if (curP != null) {
-                                            Text(
-                                                "▶ ${curP.title} (${curP.timeRangeLabel()})",
-                                                color = if (isFocused) Color(0xFF1F2937) else Color.White.copy(alpha = 0.88f),
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            itemEpg.next?.let { nxt ->
-                                                Text(
-                                                    "À suivre : ${nxt.title} (${nxt.timeRangeLabel()})",
-                                                    color = if (isFocused) Color(0xFF4B5563) else Color(0xFF93C5FD),
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                        Text(
+                                            chNumLabel,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = if (appState.isTV) 14.sp else 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    if (!appState.isTV && isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFFE50914))
+                                                .clickable {
+                                                    showTvEpgDrawer = false
+                                                    tvDrawerProgramStripOpen = false
+                                                    if (ch.uniqueKey != currentTvChannel?.uniqueKey) appState.openTvChannel(ch)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("Voir", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+
+                                // Photo 1 : Vignette 16:9 du programme en cours sous la chaîne sélectionnée + flèche → pour déplier les programmes à venir !
+                                if (isSelected && !tvDrawerProgramStripOpen) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Spacer(Modifier.width(if (appState.isTV) 64.dp else 56.dp))
+                                        OqeeProgramCard(
+                                            program = itemProg,
+                                            channel = ch,
+                                            logoUrl = itemLogo,
+                                            isCurrent = true,
+                                            isFocused = true,
+                                            cardWidth = if (appState.isTV) 210.dp else 175.dp,
+                                            cardHeight = if (appState.isTV) 118.dp else 98.dp,
+                                            onClick = {
+                                                tvDrawerProgramStripOpen = true
+                                                tvDrawerProgramIdx = 0
                                             }
-                                        } else {
-                                            Text(
-                                                ch.category.ifBlank { "TV en direct" },
-                                                color = if (isFocused) Color(0xFF4B5563) else Color.White.copy(alpha = 0.6f),
-                                                fontSize = 12.sp,
-                                                maxLines = 1
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.14f))
+                                                .clickable {
+                                                    tvDrawerProgramStripOpen = true
+                                                    tvDrawerProgramIdx = 0
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.ArrowForward,
+                                                contentDescription = "Programmes à venir",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
-                                    if (isCurrent) {
-                                        Text(
-                                            "EN LECTURE",
-                                            color = if (isFocused) Color.Black else Color(0xFFE50914),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Black
-                                        )
-                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.16f), thickness = 0.7.dp)
+                            }
+                        }
+                    }
+                }
+
+                // PHOTO 2 : BANDEAU HORIZONTAL PLEINE LARGEUR EN BAS AVEC LES PROGRAMMES EN COURS & À VENIR (flèche droite → / gauche ←)
+                if (tvDrawerProgramStripOpen && highlightedCh != null) {
+                    val hLogo = appState.bestLogoForChannel(highlightedCh)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF10131C).copy(alpha = 0.86f), Color(0xFF0A0C12).copy(alpha = 0.97f))
+                                )
+                            )
+                            .clickable(enabled = false) {}
+                            .padding(horizontal = if (appState.isTV) 28.dp else 14.dp, vertical = if (appState.isTV) 16.dp else 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Ligne de détail du programme sélectionné dans le carrousel
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                focusedProg?.let {
+                                    val prefix = if (tvDrawerProgramIdx == 0) "EN COURS" else "À SUIVRE"
+                                    "$prefix • ${it.shortRangeLabel()} • ${it.title}"
+                                } ?: "${highlightedCh.name} • Programmes à venir",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (appState.isTV) 15.sp else 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!focusedProg?.subTitle.isNullOrBlank()) {
+                                Text(
+                                    focusedProg!!.subTitle,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!appState.isTV) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .clickable { tvDrawerProgramStripOpen = false }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("← Chaînes", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        // Carrousel horizontal des vignettes 16:9 (En cours + suivants) — EXACT Photo 2 !
+                        LazyRow(
+                            state = tvProgramRowState,
+                            horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 14.dp else 10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (highlightedUpcoming.isNotEmpty()) {
+                                itemsIndexed(highlightedUpcoming, key = { i, p -> "prog_${highlightedCh.uniqueKey}_${p.startMs}_$i" }) { pIdx, prog ->
+                                    OqeeProgramCard(
+                                        program = prog,
+                                        channel = highlightedCh,
+                                        logoUrl = hLogo,
+                                        isCurrent = pIdx == 0,
+                                        isFocused = pIdx == tvDrawerProgramIdx,
+                                        cardWidth = if (appState.isTV) 224.dp else 172.dp,
+                                        cardHeight = if (appState.isTV) 126.dp else 98.dp,
+                                        onClick = {
+                                            if (pIdx == tvDrawerProgramIdx || pIdx == 0) {
+                                                showTvEpgDrawer = false
+                                                tvDrawerProgramStripOpen = false
+                                                if (highlightedCh.uniqueKey != currentTvChannel?.uniqueKey) {
+                                                    appState.openTvChannel(highlightedCh)
+                                                }
+                                            } else {
+                                                tvDrawerProgramIdx = pIdx
+                                            }
+                                        }
+                                    )
+                                }
+                            } else {
+                                item {
+                                    OqeeProgramCard(
+                                        program = null,
+                                        channel = highlightedCh,
+                                        logoUrl = hLogo,
+                                        isCurrent = true,
+                                        isFocused = true,
+                                        cardWidth = if (appState.isTV) 224.dp else 172.dp,
+                                        cardHeight = if (appState.isTV) 126.dp else 98.dp,
+                                        onClick = {
+                                            showTvEpgDrawer = false
+                                            tvDrawerProgramStripOpen = false
+                                            if (highlightedCh.uniqueKey != currentTvChannel?.uniqueKey) {
+                                                appState.openTvChannel(highlightedCh)
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -2895,9 +3252,27 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         .background(Color(0xFF151520))
                         .padding(18.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Choisir une source (${activeStreams.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (isLiveTv) "Choisir un flux TV (${activeStreams.size})" else "Choisir une source (${activeStreams.size})",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
                         Spacer(Modifier.weight(1f))
+                        if (isLiveTv && activeStreams.isNotEmpty()) {
+                            PinceflixFocusButton(
+                                text = "Relancer",
+                                icon = Icons.Default.Refresh,
+                                fontSize = 12.sp,
+                                horizontalPadding = 10.dp,
+                                verticalPadding = 7.dp,
+                                onClick = {
+                                    showSourcesModal = false
+                                    playSourceAt(currentIdx.coerceIn(0, activeStreams.lastIndex), 0.0)
+                                }
+                            )
+                        }
                         PinceflixFocusButton(
                             text = "Fermer",
                             fontSize = 13.sp,
@@ -2954,4 +3329,272 @@ private fun formatMs(ms: Long): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun OqeeHudTextButton(
+    text: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) Color.White else Color.Transparent,
+                shape = RoundedCornerShape(999.dp)
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (focused) Color.Black else Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Text(
+            text = text,
+            color = if (focused) Color.Black else Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp
+        )
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = if (focused) Color.Black else Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OqeeHudCircleIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    sizeDp: androidx.compose.ui.unit.Dp,
+    filledWhite: Boolean,
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> Color.White
+        filledWhite -> Color.White.copy(alpha = 0.88f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val tint = if (focused || filledWhite) Color(0xFF111827) else Color.White
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(
+                width = if (focused) 3.dp else 0.dp,
+                color = if (focused) Color(0xFFE50914) else Color.Transparent,
+                shape = CircleShape
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clickable(onClick = onClick)
+            .focusable()
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(sizeDp * 0.54f)
+        )
+    }
+}
+
+@Composable
+private fun OqeeHudMiniAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color = Color(0xFFE50914),
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                when {
+                    focused -> Color.White
+                    active -> activeColor.copy(alpha = 0.88f)
+                    else -> Color.White.copy(alpha = 0.14f)
+                }
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(999.dp)
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (focused) Color.Black else Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            color = if (focused) Color.Black else Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun OqeeProgramCard(
+    program: TvEpgProgram?,
+    channel: TvChannelItem,
+    logoUrl: String?,
+    isCurrent: Boolean,
+    isFocused: Boolean,
+    cardWidth: androidx.compose.ui.unit.Dp,
+    cardHeight: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .size(width = cardWidth, height = cardHeight)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF1D2948), Color(0xFF111827), Color(0xFF2B1424))
+                )
+            )
+            .border(
+                width = if (isFocused) 2.5.dp else 1.dp,
+                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+    ) {
+        val art = program?.iconUrl?.takeIf { it.isNotBlank() }
+        if (art != null) {
+            AsyncImage(
+                model = art,
+                contentDescription = program.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (!logoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = logoUrl,
+                contentDescription = channel.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(width = cardWidth * 0.48f, height = cardHeight * 0.44f)
+            )
+        }
+
+        // Dégradé bas lisible pour le titre et l'horaire
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.45f to Color.Black.copy(alpha = 0.25f),
+                        1.0f to Color.Black.copy(alpha = 0.88f)
+                    )
+                )
+        )
+
+        // Badge horaire en haut à gauche
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(7.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (isCurrent) Color(0xFFE50914) else Color.Black.copy(alpha = 0.68f))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                if (isCurrent) "EN DIRECT" else (program?.startTimeLabel() ?: "À suivre"),
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 9.sp
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 9.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                program?.title ?: channel.name,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (program != null) {
+                Text(
+                    program.shortRangeLabel(),
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 10.sp
+                )
+            }
+            if (isCurrent && program != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.28f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(program.progressFraction())
+                            .background(Color(0xFFE50914))
+                    )
+                }
+            }
+        }
+    }
 }

@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.69.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.69.0 : Nouveau lecteur TV en direct style OQEE / Freebox Pop (exclusif au Mode TV) : tiroir gauche chaînes (↑/↓ + Favoris ← Toutes les chaînes), carrousel horizontal des programmes à venir (→/←), HUD minimaliste sur OK (Reprendre du début, -10s/Pause/+10s, Revenir au direct, barre En direct) et choix de Flux toujours accessible sur TV, mobile, tablette et Web.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.68.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.68.0 : Mode TV strictement francophone (FR) par défaut sur l'accueil et les catégories, avec sections séparées dédiées (« 🌍 Chaînes Arabes », « 🇺🇸 Chaînes US / UK », « 🌐 Internationales ») et recherche globale conservée.",

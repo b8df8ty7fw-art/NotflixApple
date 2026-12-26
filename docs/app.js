@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.68.0";
+  const APP_VERSION = "3.69.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -2861,7 +2861,7 @@
 
   function parseXmltvText(xmlText, nowMs) {
     const winStart = nowMs - 4 * 3600 * 1000;
-    const winEnd = nowMs + 6 * 3600 * 1000;
+    const winEnd = nowMs + 14 * 3600 * 1000;
     const idToNames = new Map();
     const idToIcon = new Map();
     const idToProgs = new Map();
@@ -2894,10 +2894,14 @@
       if (!tm) continue;
       const title = decodeXmlEntities(tm[1]).trim();
       if (!title) continue;
+      const stm = body.match(/<sub-title[^>]*>([\s\S]*?)<\/sub-title>/i);
+      const subTitle = stm ? decodeXmlEntities(stm[1]).trim().slice(0, 120) : "";
       const dm = body.match(/<desc[^>]*>([\s\S]*?)<\/desc>/i);
-      const desc = dm ? decodeXmlEntities(dm[1]).trim().slice(0, 220) : "";
+      const desc = dm ? decodeXmlEntities(dm[1]).trim().slice(0, 260) : "";
+      const pim = body.match(/<icon\s+src="([^"]+)"/i);
+      const iconUrl = pim && pim[1] ? pim[1].trim() : "";
       if (!idToProgs.has(cid)) idToProgs.set(cid, []);
-      idToProgs.get(cid).push({ title, desc, startMs: sMs, stopMs: eMs });
+      idToProgs.get(cid).push({ title, subTitle, desc, iconUrl, startMs: sMs, stopMs: eMs });
     }
 
     const epgMap = {};
@@ -2974,7 +2978,14 @@
     const current = idx >= 0 ? list[idx] : null;
     const previous = idx > 0 ? list[idx - 1] : [...list].reverse().find(p => p.stopMs <= now) || null;
     const next = (idx >= 0 && idx + 1 < list.length) ? list[idx + 1] : list.find(p => p.startMs >= now) || null;
-    return { channelName: entry.channelName, icon: entry.icon, previous, current, next, schedule: list };
+    const upcoming = list.filter(p => p.stopMs > now).slice(0, 12);
+    return { channelName: entry.channelName, icon: entry.icon, previous, current, next, upcoming, schedule: list };
+  }
+
+  function formatEpgHmFr(ms) {
+    if (!ms) return "";
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
   }
 
   function getWebBestTvLogo(ch) {
@@ -3066,52 +3077,97 @@
   }
 
   let tvBoxClockTimer = null;
+  let webTvDrawerTab = "all"; // "all" | "favs"
+  let webTvDrawerIdx = 0;
+  let webTvStripOpen = false;
+  let webTvStripIdx = 0;
+  let webTvInfoOpen = false;
+
+  function getWebTvDrawerChannels() {
+    const p = activeProfile();
+    const favs = loadTvFavsForProfile(p);
+    if (webTvDrawerTab === "favs" && favs.length) return favs;
+    const all = state.tvChannels || [];
+    const frOnly = all.filter(isWebFrenchHomeChannel);
+    const base = frOnly.length ? frOnly : all;
+    const cur = state.activeTvChannel;
+    if (cur && !base.some(c => `${c.type}:${c.id}` === `${cur.type}:${cur.id}`)) {
+      return [cur, ...base];
+    }
+    return base;
+  }
+
+  function openWebTvOqeeDrawer() {
+    if (!state.isLiveTvPlayback) return;
+    loadWebTvEpg(true);
+    webTvStripOpen = false;
+    webTvStripIdx = 0;
+    webTvInfoOpen = false;
+    document.getElementById("tv-box-info-card")?.classList.add("hidden");
+    const list = getWebTvDrawerChannels();
+    const cur = state.activeTvChannel;
+    const idx = cur ? list.findIndex(c => `${c.type}:${c.id}` === `${cur.type}:${cur.id}`) : 0;
+    webTvDrawerIdx = idx >= 0 ? idx : 0;
+    hideHud(true);
+    clearTimeout(hudHideTimer);
+    renderWebTvEpgDrawer();
+    document.getElementById("tv-epg-drawer")?.classList.remove("hidden");
+  }
+
+  function closeWebTvOqeeDrawer() {
+    webTvStripOpen = false;
+    webTvStripIdx = 0;
+    document.getElementById("tv-epg-drawer")?.classList.add("hidden");
+  }
+
+  function confirmWebTvDrawerZap() {
+    const list = getWebTvDrawerChannels();
+    const ch = list[webTvDrawerIdx];
+    const cur = state.activeTvChannel;
+    closeWebTvOqeeDrawer();
+    if (ch && (!cur || `${cur.type}:${cur.id}` !== `${ch.type}:${ch.id}`)) {
+      openTvChannel(ch);
+    }
+  }
 
   function updateTvBoxHudEpgNow() {
     const ch = state.activeTvChannel;
     if (!ch) return;
     const logo = getWebBestTvLogo(ch);
     const epg = getWebTvEpg(ch);
+    const curP = epg?.current || null;
     const fav = isTvChannelFav(ch);
 
     const clockEl = document.getElementById("tv-box-clock");
     if (clockEl) clockEl.textContent = formatTvClock();
-    const favBtn = document.getElementById("btn-tv-player-fav");
-    if (favBtn) {
-      favBtn.textContent = fav ? "★ Favori TV" : "☆ Favori TV";
-      favBtn.classList.toggle("is-fav", fav);
-    }
+
     const logoEl = document.getElementById("tv-box-logo");
     if (logoEl) {
-      logoEl.innerHTML = logo ? `<img src="${escapeHtml(logo)}" alt="" />` : escapeHtml(String(ch.name || "TV").slice(0, 4).toUpperCase());
+      logoEl.innerHTML = logo ? `<img src="${escapeHtml(logo)}" alt="" />` : escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase());
     }
-    const numEl = document.getElementById("tv-box-ch-num");
-    if (numEl) numEl.textContent = ch.channelNumber ? String(ch.channelNumber) : "";
-    const nameEl = document.getElementById("tv-box-ch-name");
-    if (nameEl) nameEl.textContent = ch.name || "";
-    const catEl = document.getElementById("tv-box-ch-cat");
-    if (catEl) catEl.textContent = ch.category ? `• ${ch.category}` : "";
-
-    const nowEl = document.getElementById("tv-box-epg-now");
-    const barEl = document.getElementById("tv-box-epg-bar");
-    const prevEl = document.getElementById("tv-box-epg-prev");
-    const nextEl = document.getElementById("tv-box-epg-next");
-
-    if (epg?.current) {
-      const rem = Math.max(0, Math.round((epg.current.stopMs - Date.now()) / 60000));
-      const pct = Math.max(0, Math.min(100, ((Date.now() - epg.current.startMs) / Math.max(1, epg.current.stopMs - epg.current.startMs)) * 100));
-      if (nowEl) nowEl.textContent = `${epg.current.title} (${formatEpgRange(epg.current)} • ${rem} min restantes)`;
-      if (barEl) barEl.style.width = `${pct.toFixed(1)}%`;
-      if (prevEl) prevEl.textContent = epg.previous ? `Précédent : ${epg.previous.title} (${formatEpgRange(epg.previous)})` : "";
-      if (nextEl) nextEl.textContent = epg.next ? `À suivre : ${epg.next.title} (${formatEpgRange(epg.next)})` : "";
-    } else {
-      if (nowEl) nowEl.textContent = "Diffusion en direct • Guide TV EPG & Contrôle du direct actifs";
-      if (barEl) barEl.style.width = "0%";
-      if (prevEl) prevEl.textContent = "";
-      if (nextEl) nextEl.textContent = "";
+    const titleEl = document.getElementById("tv-box-prog-title");
+    if (titleEl) titleEl.textContent = curP ? curP.title : (ch.name || "TV en direct");
+    const subEl = document.getElementById("tv-box-prog-sub");
+    if (subEl) {
+      subEl.textContent = (curP && curP.subTitle) ? curP.subTitle : (curP ? (ch.name || "") : (ch.category || "TV en direct"));
     }
 
-    // Badge EN DIRECT vs DIFFÉRÉ -MM:SS (Contrôle du direct Freebox Pop)
+    // Encart Infos programme optionnel
+    const infoCard = document.getElementById("tv-box-info-card");
+    if (infoCard) {
+      infoCard.classList.toggle("hidden", !webTvInfoOpen);
+      if (webTvInfoOpen) {
+        const hEl = document.getElementById("tv-box-info-head");
+        const dEl = document.getElementById("tv-box-info-desc");
+        const nEl = document.getElementById("tv-box-info-next");
+        if (hEl) hEl.textContent = curP ? `${curP.title} • ${formatEpgHmFr(curP.startMs)} - ${formatEpgHmFr(curP.stopMs)}` : (ch.name || "TV en direct");
+        if (dEl) dEl.textContent = curP?.desc || `Chaîne : ${ch.name} • Diffusion en direct`;
+        if (nEl) nEl.textContent = epg?.next ? `À suivre (${formatEpgHmFr(epg.next.startMs)}) : ${epg.next.title}` : "";
+      }
+    }
+    document.getElementById("btn-tv-info")?.classList.toggle("is-active", webTvInfoOpen);
+
+    // Badge EN DIRECT vs Différé -MM:SS + curseur blanc sur la timeline (Photo 3)
     let behindSec = 0;
     try {
       if (videoEl.seekable && videoEl.seekable.length > 0) {
@@ -3121,23 +3177,61 @@
         }
       }
     } catch {}
+    const isShift = behindSec >= 8;
+    let pct = curP
+      ? Math.max(6, Math.min(96, ((Date.now() - curP.startMs) / Math.max(1, curP.stopMs - curP.startMs)) * 100))
+      : 88;
+    if (isShift) pct = Math.max(8, pct - Math.min(35, (behindSec / 3600) * 100));
+
+    const barEl = document.getElementById("tv-box-epg-bar");
+    const dotEl = document.getElementById("tv-box-timeline-dot");
     const badge = document.getElementById("tv-box-live-badge");
     const badgeTxt = document.getElementById("tv-box-live-txt");
-    const liveBtn = document.getElementById("btn-tv-go-live");
-    const isShift = behindSec >= 8;
-    if (badge) badge.classList.toggle("is-timeshift", isShift);
+    if (barEl) barEl.style.width = `${pct.toFixed(1)}%`;
+    if (dotEl) dotEl.style.left = `${pct.toFixed(1)}%`;
+    if (badge) {
+      badge.style.left = `${Math.max(10, Math.min(90, pct)).toFixed(1)}%`;
+      badge.classList.toggle("is-timeshift", isShift);
+    }
     if (badgeTxt) {
       badgeTxt.textContent = isShift
-        ? `DIFFÉRÉ -${String(Math.floor(behindSec / 60)).padStart(2, "0")}:${String(behindSec % 60).padStart(2, "0")}`
-        : "EN DIRECT";
+        ? `Différé -${String(Math.floor(behindSec / 60)).padStart(2, "0")}:${String(behindSec % 60).padStart(2, "0")}`
+        : "En direct";
     }
-    if (liveBtn) liveBtn.classList.toggle("is-live", !isShift);
+
+    const startEl = document.getElementById("tv-box-time-start");
+    const endEl = document.getElementById("tv-box-time-end");
+    if (startEl) startEl.textContent = curP ? formatEpgHmFr(curP.startMs) : "Direct";
+    if (endEl) endEl.textContent = curP ? formatEpgHmFr(curP.stopMs) : formatTvClock();
+
+    const favBtn = document.getElementById("btn-tv-player-fav");
+    if (favBtn) {
+      favBtn.innerHTML = `${fav ? "★" : "☆"} <span>Favori</span>`;
+      favBtn.classList.toggle("is-fav", fav);
+    }
     const playBtn = document.getElementById("btn-tv-play-pause");
-    if (playBtn) playBtn.textContent = videoEl.paused ? "▶ Reprendre" : "⏸ Pause";
+    if (playBtn) playBtn.textContent = videoEl.paused ? "▶" : "⏸";
+
+    // Bouton Flux TOUJOURS visible pour changer de source si besoin
     const srcBtn = document.getElementById("btn-tv-open-sources");
     if (srcBtn) {
-      srcBtn.classList.toggle("hidden", (state.activeStreams || []).length <= 1);
-      srcBtn.textContent = `Flux (${(state.activeStreams || []).length})`;
+      const cnt = (state.activeStreams || []).length;
+      srcBtn.classList.remove("hidden");
+      srcBtn.innerHTML = cnt > 1 ? `📡 <span>Flux (${cnt})</span>` : `📡 <span>Flux</span>`;
+    }
+  }
+
+  function restartWebLiveFromStart() {
+    if (!state.isLiveTvPlayback) return;
+    showHud(true);
+    try {
+      const minT = (videoEl.seekable && videoEl.seekable.length > 0) ? videoEl.seekable.start(0) : 0;
+      videoEl.currentTime = Math.max(0, minT);
+      videoEl.play().catch(() => {});
+      showToast("↺ Reprise au début du tampon");
+      updateTvBoxHudEpgNow();
+    } catch {
+      if (state.activeTvChannel) openTvChannel(state.activeTvChannel);
     }
   }
 
@@ -3174,7 +3268,7 @@
         return;
       }
       videoEl.play().catch(() => {});
-      showToast("🔴 Retour au Direct");
+      showToast("🔴 Retour au direct");
       updateTvBoxHudEpgNow();
     } catch {
       if (state.activeTvChannel) openTvChannel(state.activeTvChannel);
@@ -3182,7 +3276,7 @@
   }
 
   function zapWebTvChannel(delta) {
-    const list = state.tvChannels || [];
+    const list = getWebTvDrawerChannels();
     if (!list.length) return;
     const cur = state.activeTvChannel;
     const idx = cur ? list.findIndex(c => `${c.type}:${c.id}` === `${cur.type}:${cur.id}`) : -1;
@@ -3190,81 +3284,146 @@
     openTvChannel(list[nextIdx]);
   }
 
+  function buildOqeeProgCardHtml(prog, ch, logoUrl, isCurrent, isFocused) {
+    const pct = (isCurrent && prog)
+      ? Math.max(0, Math.min(100, ((Date.now() - prog.startMs) / Math.max(1, prog.stopMs - prog.startMs)) * 100))
+      : 0;
+    const artHtml = prog?.iconUrl
+      ? `<img class="tv-oqee-prog-card-art" src="${escapeHtml(prog.iconUrl)}" alt="" loading="lazy" />`
+      : (logoUrl ? `<img class="tv-oqee-prog-card-logo" src="${escapeHtml(logoUrl)}" alt="" loading="lazy" />` : "");
+    const badgeText = isCurrent ? "EN DIRECT" : (prog ? formatEpgHmFr(prog.startMs) : "À suivre");
+    const timeText = prog ? `${formatEpgHmFr(prog.startMs)} - ${formatEpgHmFr(prog.stopMs)}` : "";
+    return `
+      <div class="tv-oqee-prog-card ${isFocused ? "is-focused" : ""}">
+        ${artHtml}
+        <div class="tv-oqee-prog-card-grad"></div>
+        <span class="tv-oqee-prog-card-badge ${isCurrent ? "is-now" : ""}">${escapeHtml(badgeText)}</span>
+        <div class="tv-oqee-prog-card-body">
+          <span class="tv-oqee-prog-card-title">${escapeHtml(prog ? prog.title : (ch.name || ""))}</span>
+          ${timeText ? `<span class="tv-oqee-prog-card-time">${escapeHtml(timeText)}</span>` : ""}
+          ${isCurrent && prog ? `<div class="tv-oqee-prog-card-bar"><span style="width:${pct.toFixed(1)}%"></span></div>` : ""}
+        </div>
+      </div>`;
+  }
+
   function renderWebTvEpgDrawer() {
     const drawer = document.getElementById("tv-epg-drawer");
     if (!drawer) return;
-    const curCh = state.activeTvChannel;
-    const curEpg = getWebTvEpg(curCh);
-    const p = activeProfile();
-    const favs = loadTvFavsForProfile(p);
-    const selCat = state.tvEpgFilterCat || "__all__";
-    const all = state.tvChannels || [];
-    let list = all;
-    if (selCat === "__favs__") list = favs;
-    else if (selCat !== "__all__") list = all.filter(c => c.category === selCat || (c.genres || []).includes(selCat));
+    drawer.classList.toggle("strip-open", webTvStripOpen);
 
-    const sub = document.getElementById("tv-epg-subtitle");
-    if (sub) sub.textContent = `Sélectionnez n'importe quelle chaîne pour zapper instantanément • ${list.length} chaînes`;
-
-    const slotsEl = document.getElementById("tv-epg-current-slots");
-    if (slotsEl) {
-      if (curEpg && (curEpg.previous || curEpg.current || curEpg.next)) {
-        const slotHtml = (cls, lbl, prog) => `
-          <div class="tv-epg-slot-card ${cls}">
-            <span class="tv-epg-slot-lbl">${lbl}</span>
-            <span class="tv-epg-slot-title">${escapeHtml(prog ? prog.title : "Non communiqué")}</span>
-            <span class="tv-epg-slot-time">${escapeHtml(formatEpgRange(prog))}</span>
-          </div>`;
-        slotsEl.innerHTML = slotHtml("is-prev", "PRÉCÉDENT", curEpg.previous) + slotHtml("is-now", "EN COURS", curEpg.current) + slotHtml("is-next", "À SUIVRE", curEpg.next);
-        slotsEl.classList.remove("hidden");
-      } else {
-        slotsEl.innerHTML = "";
-        slotsEl.classList.add("hidden");
-      }
+    const list = getWebTvDrawerChannels();
+    if (list.length) {
+      webTvDrawerIdx = Math.max(0, Math.min(list.length - 1, webTvDrawerIdx));
+    } else {
+      webTvDrawerIdx = 0;
     }
 
-    const filtersEl = document.getElementById("tv-epg-filters");
-    if (filtersEl) {
-      filtersEl.innerHTML = "";
-      const addF = (id, label) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "tv-cat-pill" + (selCat === id ? " active" : "");
-        b.textContent = label;
-        b.addEventListener("click", () => { state.tvEpgFilterCat = id; renderWebTvEpgDrawer(); });
-        filtersEl.appendChild(b);
-      };
-      addF("__all__", `Toutes (${all.length})`);
-      if (favs.length) addF("__favs__", `⭐ Favoris (${favs.length})`);
-      (state.tvCategories || []).slice(0, 8).forEach(cat => addF(cat, cat));
-    }
+    const tabFavs = document.getElementById("btn-tv-tab-favs");
+    const tabAll = document.getElementById("btn-tv-tab-all");
+    const tabArrow = document.getElementById("tv-oqee-tab-arrow");
+    tabFavs?.classList.toggle("active", webTvDrawerTab === "favs");
+    tabAll?.classList.toggle("active", webTvDrawerTab === "all");
+    if (tabArrow) tabArrow.textContent = webTvDrawerTab === "all" ? "←" : "→";
 
     const listEl = document.getElementById("tv-epg-list");
     if (listEl) {
       listEl.innerHTML = "";
-      list.forEach((ch, i) => {
-        const isCur = curCh && `${curCh.type}:${curCh.id}` === `${ch.type}:${ch.id}`;
+      // Ordre ascendant vers le haut (001 - TF1 en bas, 002 - France 2 au-dessus, 003, 004... EXACT Photo 1 & 2 !)
+      for (let i = list.length - 1; i >= 0; i--) {
+        const ch = list[i];
+        const isSel = i === webTvDrawerIdx;
+        const chNum = ch.channelNumber || (i + 1);
+        const numLabel = `${String(chNum).padStart(3, "0")} - ${ch.name}`;
         const itemEpg = getWebTvEpg(ch);
+        const curP = itemEpg?.current || null;
         const itemLogo = getWebBestTvLogo(ch);
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "tv-epg-row" + (isCur ? " is-current" : "");
-        row.innerHTML = `
-          <span class="tv-box-ch-num" style="min-width:30px;font-size:0.95rem">${ch.channelNumber || (i + 1)}</span>
-          <div class="tv-epg-row-logo">${itemLogo ? `<img src="${escapeHtml(itemLogo)}" alt="" loading="lazy" />` : escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase())}</div>
-          <div class="tv-epg-row-info">
-            <span class="tv-epg-row-ch">${escapeHtml(ch.name)}</span>
-            <span class="tv-epg-row-prog">${escapeHtml(itemEpg?.current ? `▶ ${itemEpg.current.title} (${formatEpgRange(itemEpg.current)})` : (ch.category || "TV en direct"))}</span>
-            ${itemEpg?.next ? `<span class="tv-epg-row-next">À suivre : ${escapeHtml(itemEpg.next.title)} (${escapeHtml(formatEpgRange(itemEpg.next))})</span>` : ""}
+
+        const item = document.createElement("div");
+        item.className = "tv-oqee-ch-item" + (isSel ? " is-highlighted" : "");
+        item.dataset.idx = String(i);
+        item.innerHTML = `
+          <div class="tv-oqee-ch-main">
+            <div class="tv-oqee-ch-badge">${itemLogo ? `<img src="${escapeHtml(itemLogo)}" alt="" loading="lazy" />` : escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase())}</div>
+            <div class="tv-oqee-ch-text">
+              <span class="tv-oqee-ch-prog">${escapeHtml(curP ? curP.title : ch.name)}</span>
+              <span class="tv-oqee-ch-numline">${escapeHtml(numLabel)}</span>
+            </div>
+            ${isSel ? `<button class="tv-oqee-watch-btn" type="button">Voir</button>` : ""}
           </div>
-          ${isCur ? `<span style="color:#e50914;font-size:0.72rem;font-weight:900">EN LECTURE</span>` : ""}
+          ${(isSel && !webTvStripOpen) ? `
+            <div class="tv-oqee-preview-row">
+              <div class="tv-oqee-preview-card-wrap">${buildOqeeProgCardHtml(curP, ch, itemLogo, true, true)}</div>
+              <button class="tv-oqee-expand-btn" type="button" aria-label="Programmes à venir">→</button>
+            </div>` : ""}
         `;
-        row.addEventListener("click", () => {
-          drawer.classList.add("hidden");
-          if (!isCur) openTvChannel(ch);
+
+        item.addEventListener("click", (ev) => {
+          if (ev.target.closest(".tv-oqee-expand-btn") || ev.target.closest(".tv-oqee-preview-card-wrap")) {
+            ev.stopPropagation();
+            webTvStripOpen = true;
+            webTvStripIdx = 0;
+            renderWebTvEpgDrawer();
+            return;
+          }
+          if (ev.target.closest(".tv-oqee-watch-btn") || isSel) {
+            webTvDrawerIdx = i;
+            confirmWebTvDrawerZap();
+            return;
+          }
+          webTvDrawerIdx = i;
+          webTvStripIdx = 0;
+          renderWebTvEpgDrawer();
         });
-        listEl.appendChild(row);
-      });
+        listEl.appendChild(item);
+      }
+      const activeRow = listEl.querySelector(".tv-oqee-ch-item.is-highlighted");
+      if (activeRow) activeRow.scrollIntoView({ block: "nearest" });
+    }
+
+    // PHOTO 2 : Bandeau horizontal pleine largeur en bas
+    const strip = document.getElementById("tv-oqee-strip");
+    const highlightedCh = list[webTvDrawerIdx];
+    if (strip) {
+      if (webTvStripOpen && highlightedCh) {
+        strip.classList.remove("hidden");
+        const hEpg = getWebTvEpg(highlightedCh);
+        const hLogo = getWebBestTvLogo(highlightedCh);
+        const upcoming = hEpg?.upcoming?.length ? hEpg.upcoming : [hEpg?.current, hEpg?.next].filter(Boolean);
+        if (upcoming.length) webTvStripIdx = Math.max(0, Math.min(upcoming.length - 1, webTvStripIdx));
+        else webTvStripIdx = 0;
+
+        const focusedProg = upcoming[webTvStripIdx] || hEpg?.current || null;
+        const stTitle = document.getElementById("tv-oqee-strip-title");
+        if (stTitle) {
+          stTitle.textContent = focusedProg
+            ? `${webTvStripIdx === 0 ? "EN COURS" : "À SUIVRE"} • ${formatEpgHmFr(focusedProg.startMs)} - ${formatEpgHmFr(focusedProg.stopMs)} • ${focusedProg.title}${focusedProg.subTitle ? ` — ${focusedProg.subTitle}` : ""}`
+            : `${highlightedCh.name} • Programmes à venir`;
+        }
+
+        const cardsEl = document.getElementById("tv-oqee-strip-cards");
+        if (cardsEl) {
+          cardsEl.innerHTML = "";
+          const cardsToRender = upcoming.length ? upcoming : [null];
+          cardsToRender.forEach((prog, pIdx) => {
+            const wrap = document.createElement("div");
+            wrap.innerHTML = buildOqeeProgCardHtml(prog, highlightedCh, hLogo, pIdx === 0, pIdx === webTvStripIdx);
+            const cardEl = wrap.firstElementChild;
+            cardEl.addEventListener("click", () => {
+              if (pIdx === webTvStripIdx || pIdx === 0) {
+                confirmWebTvDrawerZap();
+              } else {
+                webTvStripIdx = pIdx;
+                renderWebTvEpgDrawer();
+              }
+            });
+            cardsEl.appendChild(cardEl);
+          });
+          const fCard = cardsEl.querySelector(".tv-oqee-prog-card.is-focused");
+          if (fCard) fCard.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+        }
+      } else {
+        strip.classList.add("hidden");
+      }
     }
   }
 
@@ -6514,7 +6673,7 @@
       b.addEventListener("click", () => {
         sourcesDrawer.classList.add("hidden");
         triedCount = 0;
-        const pos = realCurrentTime();
+        const pos = state.isLiveTvPlayback ? 0 : realCurrentTime();
         state.pendingResumeSeconds = pos;
         playStreamAtIndex(idx, { startSec: pos });
       });
@@ -8586,21 +8745,103 @@
     }
   });
 
-  // Raccourcis clavier PC/Mac dans le lecteur
+  // Raccourcis clavier PC/Mac & Télécommande dans le lecteur
   document.addEventListener("keydown", (e) => {
     if (playerOverlay.classList.contains("hidden")) return;
     const tag = (e.target && e.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
+
+    // Navigation OQEE Live TV quand le tiroir Chaînes/Programmes est ouvert (Photo 1 & Photo 2)
+    const tvEpgDr = document.getElementById("tv-epg-drawer");
+    if (state.isLiveTvPlayback && tvEpgDr && !tvEpgDr.classList.contains("hidden")) {
+      const list = getWebTvDrawerChannels();
+      const highlightedCh = list[webTvDrawerIdx];
+      const hEpg = getWebTvEpg(highlightedCh);
+      const upcoming = hEpg?.upcoming?.length ? hEpg.upcoming : [hEpg?.current, hEpg?.next].filter(Boolean);
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (webTvStripOpen) { webTvStripOpen = false; webTvStripIdx = 0; }
+        else if (list.length) { webTvDrawerIdx = (webTvDrawerIdx + 1) % list.length; }
+        renderWebTvEpgDrawer();
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (webTvStripOpen) { webTvStripOpen = false; webTvStripIdx = 0; }
+        else if (list.length) { webTvDrawerIdx = webTvDrawerIdx > 0 ? webTvDrawerIdx - 1 : list.length - 1; }
+        renderWebTvEpgDrawer();
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (!webTvStripOpen) { webTvStripOpen = true; webTvStripIdx = 0; }
+        else if (upcoming.length) { webTvStripIdx = Math.min(upcoming.length - 1, webTvStripIdx + 1); }
+        renderWebTvEpgDrawer();
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (webTvStripOpen) {
+          if (webTvStripIdx > 0) webTvStripIdx--;
+          else webTvStripOpen = false;
+        } else {
+          const favs = loadTvFavsForProfile(activeProfile());
+          if (webTvDrawerTab === "all") {
+            if (favs.length) { webTvDrawerTab = "favs"; webTvDrawerIdx = 0; }
+            else showToast("Aucun favori TV — ajoutez des chaînes avec ★");
+          } else {
+            webTvDrawerTab = "all";
+            webTvDrawerIdx = 0;
+          }
+        }
+        renderWebTvEpgDrawer();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        confirmWebTvDrawerZap();
+        return;
+      }
+      if (e.key === "Escape" || e.key === "BrowserBack" || e.key === "GoBack") {
+        e.preventDefault();
+        if (webTvStripOpen) { webTvStripOpen = false; webTvStripIdx = 0; renderWebTvEpgDrawer(); }
+        else closeWebTvOqeeDrawer();
+        return;
+      }
+      return;
+    }
+
+    // Live TV quand HUD masqué : ↑/↓ ouvre Photo 1, OK/Entrée ouvre Photo 3, ←/→ timeshift ±10s
+    if (state.isLiveTvPlayback && isActivePlayerHudHidden() && avDrawer.classList.contains("hidden") && sourcesDrawer.classList.contains("hidden")) {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        openWebTvOqeeDrawer();
+        return;
+      }
+      if (e.key === "PageUp") { e.preventDefault(); zapWebTvChannel(+1); return; }
+      if (e.key === "PageDown") { e.preventDefault(); zapWebTvChannel(-1); return; }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        showHud(true);
+        setTimeout(() => document.getElementById("btn-tv-play-pause")?.focus(), 40);
+        return;
+      }
+      if (e.code === "ArrowLeft") { e.preventDefault(); seekWebLiveTimeshift(-10); return; }
+      if (e.code === "ArrowRight") { e.preventDefault(); seekWebLiveTimeshift(+10); return; }
+    }
+
     if (e.code === "Space" || e.key === "k" || e.key === "K") {
       e.preventDefault();
       if (videoEl.paused) { videoEl.play().catch(() => {}); scheduleHudHide(); }
       else { videoEl.pause(); showHud(false); }
     } else if (e.code === "ArrowLeft") {
       e.preventDefault();
-      triggerDoubleTapSeek(-10);
+      if (state.isLiveTvPlayback) seekWebLiveTimeshift(-10);
+      else triggerDoubleTapSeek(-10);
     } else if (e.code === "ArrowRight") {
       e.preventDefault();
-      triggerDoubleTapSeek(10);
+      if (state.isLiveTvPlayback) seekWebLiveTimeshift(10);
+      else triggerDoubleTapSeek(10);
     } else if (e.key === "f" || e.key === "F") {
       e.preventDefault();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -8613,10 +8854,9 @@
       showHud(false);
     } else if (e.key === "Escape" || e.key === "BrowserBack" || e.key === "GoBack") {
       e.preventDefault();
-      const tvEpgDr = document.getElementById("tv-epg-drawer");
-      if (tvEpgDr && !tvEpgDr.classList.contains("hidden")) {
-        tvEpgDr.classList.add("hidden");
-        showHud(true);
+      if (webTvInfoOpen) {
+        webTvInfoOpen = false;
+        updateTvBoxHudEpgNow();
       } else if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
         avDrawer.classList.add("hidden");
         sourcesDrawer.classList.add("hidden");
@@ -8628,9 +8868,6 @@
         // 2e appui lorsque l'interface est déjà masquée -> quitte l'épisode / la chaîne
         closePlayer();
       }
-    } else if (state.isLiveTvPlayback && isActivePlayerHudHidden()) {
-      if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); zapWebTvChannel(+1); }
-      else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); zapWebTvChannel(-1); }
     }
   });
 
@@ -8728,6 +8965,10 @@
     if (tvBoxClockTimer) { clearInterval(tvBoxClockTimer); tvBoxClockTimer = null; }
     state.isLiveTvPlayback = false;
     state.activeTvChannel = null;
+    webTvStripOpen = false;
+    webTvStripIdx = 0;
+    webTvInfoOpen = false;
+    document.getElementById("tv-box-info-card")?.classList.add("hidden");
     document.getElementById("tv-box-hud")?.classList.add("hidden");
     document.getElementById("tv-epg-drawer")?.classList.add("hidden");
     nfHud.classList.remove("hidden");
@@ -8762,29 +9003,46 @@
     if (!state.activeTvChannel) return;
     toggleTvFavorite(state.activeTvChannel);
     updateTvBoxHudEpgNow();
-    showToast(isTvChannelFav(state.activeTvChannel) ? "⭐ Ajouté aux Favoris TV" : "Retiré des Favoris TV");
+    showToast(isTvChannelFav(state.activeTvChannel) ? "⭐ Ajouté aux Favoris" : "Retiré des Favoris");
   });
-  document.getElementById("btn-tv-ch-prev")?.addEventListener("click", () => zapWebTvChannel(-1));
-  document.getElementById("btn-tv-ch-next")?.addEventListener("click", () => zapWebTvChannel(+1));
-  document.getElementById("btn-tv-rw-5m")?.addEventListener("click", () => seekWebLiveTimeshift(-300));
-  document.getElementById("btn-tv-rw-1m")?.addEventListener("click", () => seekWebLiveTimeshift(-60));
+  document.getElementById("btn-tv-restart")?.addEventListener("click", () => restartWebLiveFromStart());
   document.getElementById("btn-tv-rw-10s")?.addEventListener("click", () => seekWebLiveTimeshift(-10));
-  document.getElementById("btn-tv-ff-30s")?.addEventListener("click", () => seekWebLiveTimeshift(+30));
+  document.getElementById("btn-tv-ff-10s")?.addEventListener("click", () => seekWebLiveTimeshift(+10));
   document.getElementById("btn-tv-go-live")?.addEventListener("click", () => returnWebLiveToDirect());
   document.getElementById("btn-tv-play-pause")?.addEventListener("click", () => {
     if (videoEl.paused) videoEl.play().catch(() => {}); else videoEl.pause();
     updateTvBoxHudEpgNow();
     showHud(true);
   });
-  document.getElementById("btn-tv-open-epg")?.addEventListener("click", () => {
-    loadWebTvEpg(true);
-    renderWebTvEpgDrawer();
-    document.getElementById("tv-epg-drawer")?.classList.remove("hidden");
-    clearTimeout(hudHideTimer);
-  });
-  document.getElementById("btn-tv-close-epg")?.addEventListener("click", () => {
-    document.getElementById("tv-epg-drawer")?.classList.add("hidden");
+  document.getElementById("btn-tv-info")?.addEventListener("click", () => {
+    webTvInfoOpen = !webTvInfoOpen;
+    updateTvBoxHudEpgNow();
     showHud(true);
+  });
+  document.getElementById("btn-tv-open-epg")?.addEventListener("click", () => openWebTvOqeeDrawer());
+  document.getElementById("btn-tv-close-epg")?.addEventListener("click", () => closeWebTvOqeeDrawer());
+  document.getElementById("tv-oqee-backdrop")?.addEventListener("click", () => closeWebTvOqeeDrawer());
+  document.getElementById("btn-tv-strip-back")?.addEventListener("click", () => {
+    webTvStripOpen = false;
+    webTvStripIdx = 0;
+    renderWebTvEpgDrawer();
+  });
+  document.getElementById("btn-tv-tab-favs")?.addEventListener("click", () => {
+    const favs = loadTvFavsForProfile(activeProfile());
+    if (!favs.length) { showToast("Aucun favori TV — ajoutez des chaînes avec ★"); return; }
+    webTvDrawerTab = "favs";
+    webTvDrawerIdx = 0;
+    webTvStripOpen = false;
+    renderWebTvEpgDrawer();
+  });
+  document.getElementById("btn-tv-tab-all")?.addEventListener("click", () => {
+    webTvDrawerTab = "all";
+    webTvStripOpen = false;
+    const list = getWebTvDrawerChannels();
+    const cur = state.activeTvChannel;
+    const idx = cur ? list.findIndex(c => `${c.type}:${c.id}` === `${cur.type}:${cur.id}`) : 0;
+    webTvDrawerIdx = idx >= 0 ? idx : 0;
+    renderWebTvEpgDrawer();
   });
   document.getElementById("btn-tv-open-sources")?.addEventListener("click", () => {
     renderPlayerSourcesDrawer();

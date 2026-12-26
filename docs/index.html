@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.68.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.68.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.68.0" />
-  <link rel="stylesheet" href="styles.css?v=3.68.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.69.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.69.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.69.0" />
+  <link rel="stylesheet" href="styles.css?v=3.69.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.68.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.69.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -745,66 +745,77 @@
         </div>
       </div>
 
-      <!-- HUD BOX TV STYLE FREEBOX POP (EXCLUSIF MODE TV — ZÉRO IMPACT SUR FILMS/SÉRIES) -->
+      <!-- HUD BOX TV STYLE OQEE / FREEBOX POP (PHOTO 3 — EXCLUSIF MODE TV, ZÉRO IMPACT SUR FILMS/SÉRIES) -->
       <div id="tv-box-hud" class="tv-box-hud hidden">
-        <div class="tv-box-top">
-          <div class="tv-box-top-left">
-            <button id="btn-tv-close-player" class="nf-icon-btn" type="button" aria-label="Quitter la chaîne">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
-            </button>
-            <span id="tv-box-live-badge" class="tv-box-live-badge"><span class="tv-live-dot"></span><span id="tv-box-live-txt">EN DIRECT</span></span>
-            <span id="tv-box-clock" class="tv-box-clock"></span>
+        <div class="tv-oqee-top">
+          <div class="tv-oqee-top-left">
+            <div id="tv-box-logo" class="tv-oqee-logo-circle"></div>
+            <div class="tv-oqee-title-stack">
+              <div id="tv-box-prog-title" class="tv-oqee-prog-title">TV en direct</div>
+              <div id="tv-box-prog-sub" class="tv-oqee-prog-sub"></div>
+            </div>
           </div>
-          <button id="btn-tv-player-fav" class="tv-box-pill" type="button">☆ Favori TV</button>
+          <div id="tv-box-clock" class="tv-oqee-clock"></div>
         </div>
 
-        <div class="tv-box-bottom">
-          <div class="tv-box-info-row">
-            <div id="tv-box-logo" class="tv-box-logo"></div>
-            <div class="tv-box-meta">
-              <div class="tv-box-ch-line">
-                <span id="tv-box-ch-num" class="tv-box-ch-num"></span>
-                <span id="tv-box-ch-name" class="tv-box-ch-name"></span>
-                <span id="tv-box-ch-cat" class="tv-box-ch-cat"></span>
-              </div>
-              <div id="tv-box-epg-now" class="tv-box-epg-now">Diffusion en direct</div>
-              <div class="tv-box-epg-progress"><div id="tv-box-epg-bar" class="tv-box-epg-bar"></div></div>
-              <div class="tv-box-epg-sub">
-                <span id="tv-box-epg-prev"></span>
-                <span id="tv-box-epg-next"></span>
-              </div>
+        <div id="tv-box-info-card" class="tv-oqee-info-card hidden">
+          <div id="tv-box-info-head" class="tv-oqee-info-head"></div>
+          <div id="tv-box-info-desc" class="tv-oqee-info-desc"></div>
+          <div id="tv-box-info-next" class="tv-oqee-info-next"></div>
+        </div>
+
+        <div class="tv-oqee-bottom">
+          <div class="tv-oqee-transport">
+            <button id="btn-tv-restart" class="tv-oqee-text-btn" type="button">↺ <span>Reprendre du début</span></button>
+            <div class="tv-oqee-center-controls">
+              <button id="btn-tv-rw-10s" class="tv-oqee-circle-btn" type="button" aria-label="Reculer de 10 secondes">↺10</button>
+              <button id="btn-tv-play-pause" class="tv-oqee-play-circle" type="button" aria-label="Pause ou Lecture">⏸</button>
+              <button id="btn-tv-ff-10s" class="tv-oqee-circle-btn" type="button" aria-label="Avancer de 10 secondes">10↻</button>
+            </div>
+            <button id="btn-tv-go-live" class="tv-oqee-text-btn" type="button"><span>Revenir au direct</span> ↻</button>
+          </div>
+
+          <div class="tv-oqee-timeline-wrap">
+            <div id="tv-box-live-badge" class="tv-oqee-live-pill"><span id="tv-box-live-txt">En direct</span></div>
+            <div class="tv-oqee-timeline-track">
+              <div id="tv-box-epg-bar" class="tv-oqee-timeline-fill"></div>
+              <div id="tv-box-timeline-dot" class="tv-oqee-timeline-dot"></div>
             </div>
           </div>
 
-          <div class="tv-box-controls">
-            <button id="btn-tv-ch-prev" class="tv-box-btn" type="button">CH −</button>
-            <button id="btn-tv-ch-next" class="tv-box-btn" type="button">CH +</button>
-            <button id="btn-tv-rw-5m" class="tv-box-btn" type="button">−5 min</button>
-            <button id="btn-tv-rw-1m" class="tv-box-btn" type="button">−1 min</button>
-            <button id="btn-tv-rw-10s" class="tv-box-btn" type="button">−10s</button>
-            <button id="btn-tv-play-pause" class="tv-box-btn tv-box-btn-primary" type="button">⏸ Pause</button>
-            <button id="btn-tv-ff-30s" class="tv-box-btn" type="button">+30s</button>
-            <button id="btn-tv-go-live" class="tv-box-btn tv-box-btn-live" type="button">🔴 Direct</button>
-            <button id="btn-tv-open-epg" class="tv-box-btn" type="button">📺 Guide TV (EPG)</button>
-            <button id="btn-tv-open-sources" class="tv-box-btn hidden" type="button">Flux</button>
-            <button id="btn-tv-fullscreen" class="tv-box-btn" type="button">⛶ Plein écran</button>
+          <div class="tv-oqee-footer-row">
+            <span id="tv-box-time-start" class="tv-oqee-time-label">Direct</span>
+            <div class="tv-oqee-actions">
+              <button id="btn-tv-open-epg" class="tv-oqee-action-pill" type="button">📺 <span>Chaînes</span></button>
+              <button id="btn-tv-open-sources" class="tv-oqee-action-pill" type="button">📡 <span>Flux</span></button>
+              <button id="btn-tv-info" class="tv-oqee-action-pill" type="button">ℹ️ <span>Infos</span></button>
+              <button id="btn-tv-player-fav" class="tv-oqee-action-pill" type="button">☆ <span>Favori</span></button>
+              <button id="btn-tv-fullscreen" class="tv-oqee-action-pill" type="button" aria-label="Plein écran">⛶</button>
+              <button id="btn-tv-close-player" class="tv-oqee-action-pill" type="button" aria-label="Quitter la chaîne">✕</button>
+            </div>
+            <span id="tv-box-time-end" class="tv-oqee-time-label"></span>
           </div>
         </div>
       </div>
 
-      <!-- GUIDE TV EPG INTÉGRÉ AU LECTEUR BOX TV (AVANT / EN COURS / APRÈS + ZAPPING 1 CLIC) -->
-      <div id="tv-epg-drawer" class="tv-epg-drawer hidden" role="dialog" aria-modal="true" aria-label="Guide TV EPG">
-        <div class="tv-epg-panel">
-          <div class="tv-epg-head">
-            <div>
-              <strong>📺 Guide TV (EPG) — Avant • En cours • Après</strong>
-              <div id="tv-epg-subtitle" class="tv-epg-subtitle">Sélectionnez une chaîne pour zapper instantanément</div>
-            </div>
-            <button id="btn-tv-close-epg" class="btn-primary" type="button">Fermer</button>
+      <!-- TIROIR GAUCHE CHAÎNES OQEE (PHOTO 1 : ↑/↓ chaînes + ← Favoris/Toutes) + CARROUSEL BAS PROGRAMMES À VENIR (PHOTO 2 : →/← programmes) -->
+      <div id="tv-epg-drawer" class="tv-epg-drawer hidden" role="dialog" aria-modal="true" aria-label="Chaînes et programmes TV">
+        <div id="tv-oqee-backdrop" class="tv-oqee-backdrop"></div>
+        <div id="tv-oqee-panel" class="tv-oqee-panel">
+          <div class="tv-oqee-tabs">
+            <button id="btn-tv-tab-favs" class="tv-oqee-tab" type="button">Favoris</button>
+            <span id="tv-oqee-tab-arrow" class="tv-oqee-tab-arrow">←</span>
+            <button id="btn-tv-tab-all" class="tv-oqee-tab active" type="button">Toutes les chaînes</button>
+            <button id="btn-tv-close-epg" class="tv-oqee-close-x" type="button" aria-label="Fermer">✕</button>
           </div>
-          <div id="tv-epg-current-slots" class="tv-epg-slots"></div>
-          <div id="tv-epg-filters" class="tv-cat-bar"></div>
-          <div id="tv-epg-list" class="tv-epg-list"></div>
+          <div id="tv-epg-list" class="tv-oqee-ch-list"></div>
+        </div>
+        <div id="tv-oqee-strip" class="tv-oqee-strip hidden">
+          <div class="tv-oqee-strip-head">
+            <span id="tv-oqee-strip-title" class="tv-oqee-strip-title"></span>
+            <button id="btn-tv-strip-back" class="tv-oqee-strip-back" type="button">← Chaînes</button>
+          </div>
+          <div id="tv-oqee-strip-cards" class="tv-oqee-strip-cards"></div>
         </div>
       </div>
 
@@ -944,6 +955,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.68.0"></script>
+  <script src="app.js?v=3.69.0"></script>
 </body>
 </html>

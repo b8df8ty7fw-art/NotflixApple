@@ -1433,10 +1433,14 @@ struct PlayerScreen: View {
     @State private var dismissedEndCard: Bool = false
     @State private var showEndSuggestions: Bool = false
     @State private var endSuggestions: [MetaPreview] = []
-    // État exclusif Mode Box TV (Freebox Pop : EPG + Zapping en direct + Contrôle du direct) — 0 impact streaming !
+    // État exclusif Mode Box TV OQEE / Freebox Pop (Photo 1 tiroir gauche, Photo 2 programmes à venir, Photo 3 HUD minimaliste) — 0 impact streaming !
     @State private var currentLiveTvChannel: TvChannelItem? = nil
     @State private var showTvEpgDrawer: Bool = false
-    @State private var tvEpgFilterCat: String = "__all__"
+    @State private var tvDrawerTab: String = "all" // "all" = Toutes les chaînes FR, "favs" = Favoris
+    @State private var tvDrawerHighlightedIdx: Int = 0
+    @State private var tvDrawerProgramStripOpen: Bool = false
+    @State private var tvDrawerProgramIdx: Int = 0
+    @State private var showTvProgramInfo: Bool = false
     @State private var tvTimeshiftOffsetSec: Int = 0
     @State private var tvLiveClockLabel: String = ""
     @State private var tvClockTask: Task<Void, Never>? = nil
@@ -1445,6 +1449,7 @@ struct PlayerScreen: View {
     @FocusState private var playButtonFocused: Bool
     @FocusState private var skipButtonFocused: Bool
     @FocusState private var nextEpButtonFocused: Bool
+    @FocusState private var tvDrawerRemoteFocused: Bool
     #endif
 
     private var combinedSkipSegments: [SkipSegment] {
@@ -1935,6 +1940,22 @@ struct PlayerScreen: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if request.isLiveTv && !activeStreams.isEmpty {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
+                            let idx = min(currentIndex, activeStreams.count - 1)
+                            playSource(at: max(0, idx), resetAttempts: true, startAt: 0)
+                        } label: {
+                            Label("Relancer", systemImage: "arrow.clockwise")
+                                .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 18, verticalPadding: 12))
+                        #else
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.white.opacity(0.22))
+                        #endif
+                    }
                     if activeStreams.count > 1 {
                         Button {
                             withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
@@ -2970,6 +2991,25 @@ struct PlayerScreen: View {
                 }
             }
         }
+        .onChange(of: showTvEpgDrawer) { _, open in
+            if open {
+                hideControlsTask?.cancel()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    tvDrawerRemoteFocused = true
+                }
+            } else if !showSourcesSheet && !showAvSheet {
+                if showControls {
+                    scheduleAutoHideControls()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                        playButtonFocused = true
+                    }
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                        hiddenRemoteFocus = true
+                    }
+                }
+            }
+        }
         .onChange(of: showSourcesSheet) { _, open in
             if open {
                 hideControlsTask?.cancel()
@@ -2994,18 +3034,20 @@ struct PlayerScreen: View {
             scheduleAutoHideControls()
         }
         .onMoveCommand { direction in
-            if showAvSheet || showSourcesSheet || showTvEpgDrawer { return }
+            if showAvSheet || showSourcesSheet { return }
+            if request.isLiveTv && showTvEpgDrawer {
+                handleTvDrawerMove(direction)
+                return
+            }
             if !showControls {
                 if request.isLiveTv {
                     switch direction {
-                    case .up:
-                        zapInPlaceByDelta(+1)
-                    case .down:
-                        zapInPlaceByDelta(-1)
+                    case .up, .down:
+                        openTvDrawer()
                     case .left:
-                        seekLiveTvTimeshift(seconds: -15)
+                        seekLiveTvTimeshift(seconds: -10)
                     case .right:
-                        seekLiveTvTimeshift(seconds: 15)
+                        seekLiveTvTimeshift(seconds: 10)
                     @unknown default:
                         break
                     }
@@ -3028,7 +3070,19 @@ struct PlayerScreen: View {
         }
         .onExitCommand {
             if showTvEpgDrawer {
-                withAnimation(.easeOut(duration: 0.16)) { showTvEpgDrawer = false; showControls = true }
+                if tvDrawerProgramStripOpen {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        tvDrawerProgramStripOpen = false
+                        tvDrawerProgramIdx = 0
+                    }
+                } else {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showTvEpgDrawer = false
+                        tvDrawerProgramStripOpen = false
+                    }
+                }
+            } else if showTvProgramInfo {
+                withAnimation(.easeOut(duration: 0.16)) { showTvProgramInfo = false }
             } else if showSourcesSheet {
                 withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = false }
             } else if showAvSheet {
@@ -3494,8 +3548,117 @@ struct PlayerScreen: View {
         if currentIndex < activeStreams.count {
             playSource(at: currentIndex, resetAttempts: false, startAt: 0)
         }
-        presentLangToast("🔴 Retour au Direct")
+        presentLangToast("🔴 Retour au direct")
     }
+
+    private func restartLiveTvFromStart() {
+        scheduleAutoHideControls()
+        vlc.seek(toSeconds: 0)
+        presentLangToast("↺ Reprise au début du tampon")
+    }
+
+    private var tvDrawerChannels: [TvChannelItem] {
+        let curCh = currentLiveTvChannel ?? request.tvChannel
+        if tvDrawerTab == "favs" && !appState.tvFavorites.isEmpty {
+            return appState.tvFavorites
+        }
+        let frOnly = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel($0) }
+        let base = frOnly.isEmpty ? appState.tvChannels : frOnly
+        if let curCh, !base.contains(where: { $0.uniqueKey == curCh.uniqueKey }) {
+            return [curCh] + base
+        }
+        return base
+    }
+
+    private func openTvDrawer() {
+        hideControlsTask?.cancel()
+        showControls = false
+        showTvProgramInfo = false
+        tvDrawerProgramStripOpen = false
+        tvDrawerProgramIdx = 0
+        if appState.tvEpgMap.isEmpty { appState.refreshTvEpg(forceFull: true) }
+        let curKey = (currentLiveTvChannel ?? request.tvChannel)?.uniqueKey
+        let list = tvDrawerChannels
+        let idx = list.firstIndex(where: { $0.uniqueKey == curKey }) ?? 0
+        tvDrawerHighlightedIdx = idx
+        withAnimation(.easeOut(duration: 0.16)) {
+            showTvEpgDrawer = true
+        }
+    }
+
+    private func confirmTvDrawerSelection() {
+        let list = tvDrawerChannels
+        guard tvDrawerHighlightedIdx >= 0, tvDrawerHighlightedIdx < list.count else {
+            withAnimation(.easeOut(duration: 0.16)) { showTvEpgDrawer = false; tvDrawerProgramStripOpen = false }
+            return
+        }
+        let target = list[tvDrawerHighlightedIdx]
+        let curKey = (currentLiveTvChannel ?? request.tvChannel)?.uniqueKey
+        withAnimation(.easeOut(duration: 0.16)) {
+            showTvEpgDrawer = false
+            tvDrawerProgramStripOpen = false
+        }
+        if target.uniqueKey != curKey {
+            zapInPlaceToTvChannel(target)
+        }
+    }
+
+    #if os(tvOS)
+    private func handleTvDrawerMove(_ direction: MoveCommandDirection) {
+        let list = tvDrawerChannels
+        let curCh = (tvDrawerHighlightedIdx >= 0 && tvDrawerHighlightedIdx < list.count) ? list[tvDrawerHighlightedIdx] : nil
+        let upcoming = curCh.flatMap { appState.epgForChannel($0)?.upcomingPrograms() } ?? []
+        switch direction {
+        case .up:
+            if tvDrawerProgramStripOpen {
+                withAnimation(.easeOut(duration: 0.15)) { tvDrawerProgramStripOpen = false; tvDrawerProgramIdx = 0 }
+            } else if !list.isEmpty {
+                tvDrawerHighlightedIdx = (tvDrawerHighlightedIdx + 1) % list.count
+            }
+        case .down:
+            if tvDrawerProgramStripOpen {
+                withAnimation(.easeOut(duration: 0.15)) { tvDrawerProgramStripOpen = false; tvDrawerProgramIdx = 0 }
+            } else if !list.isEmpty {
+                tvDrawerHighlightedIdx = tvDrawerHighlightedIdx > 0 ? tvDrawerHighlightedIdx - 1 : list.count - 1
+            }
+        case .right:
+            if !tvDrawerProgramStripOpen {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    tvDrawerProgramStripOpen = true
+                    tvDrawerProgramIdx = 0
+                }
+            } else if !upcoming.isEmpty {
+                tvDrawerProgramIdx = min(tvDrawerProgramIdx + 1, upcoming.count - 1)
+            }
+        case .left:
+            if tvDrawerProgramStripOpen {
+                if tvDrawerProgramIdx > 0 {
+                    tvDrawerProgramIdx -= 1
+                } else {
+                    withAnimation(.easeOut(duration: 0.15)) { tvDrawerProgramStripOpen = false }
+                }
+            } else {
+                if tvDrawerTab == "all" {
+                    if !appState.tvFavorites.isEmpty {
+                        tvDrawerTab = "favs"
+                        let curKey = (currentLiveTvChannel ?? request.tvChannel)?.uniqueKey
+                        tvDrawerHighlightedIdx = appState.tvFavorites.firstIndex(where: { $0.uniqueKey == curKey }) ?? 0
+                    } else {
+                        presentLangToast("Aucun favori TV — ajoutez des chaînes avec ★")
+                    }
+                } else {
+                    tvDrawerTab = "all"
+                    let curKey = (currentLiveTvChannel ?? request.tvChannel)?.uniqueKey
+                    let frOnly = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel($0) }
+                    let base = frOnly.isEmpty ? appState.tvChannels : frOnly
+                    tvDrawerHighlightedIdx = base.firstIndex(where: { $0.uniqueKey == curKey }) ?? 0
+                }
+            }
+        @unknown default:
+            break
+        }
+    }
+    #endif
 
     private func zapInPlaceByDelta(_ delta: Int) {
         let list = appState.tvChannels
@@ -3510,10 +3673,12 @@ struct PlayerScreen: View {
         currentLiveTvChannel = ch
         activeTitle = ch.name
         tvTimeshiftOffsetSec = 0
+        showTvProgramInfo = false
         appState.recordLastTvChannel(ch)
         presentLangToast("📺 \(ch.channelNumber > 0 ? "\(ch.channelNumber) • " : "")\(ch.name)")
         withAnimation(.easeOut(duration: 0.16)) {
             showTvEpgDrawer = false
+            tvDrawerProgramStripOpen = false
             showControls = true
         }
         scheduleAutoHideControls()
@@ -3532,419 +3697,773 @@ struct PlayerScreen: View {
         }
     }
 
+    // HUD BOX TV OQEE / FREEBOX POP (PHOTO 3 — STRICTEMENT EXCLUSIF AU MODE TV !)
     @ViewBuilder
     private var tvBoxHudOverlay: some View {
         let ch = currentLiveTvChannel ?? request.tvChannel
         let chEpg = appState.epgForChannel(ch)
+        let curP = chEpg?.current
         let chLogo = ch.flatMap { appState.bestLogoForChannel($0) } ?? request.preview.poster
         let isFav = ch.map { appState.isTvFavorite($0) } ?? false
         let isTimeshifted = tvTimeshiftOffsetSec >= 5
+        let baseProg = curP?.progressFraction() ?? 0.88
+        let dotProgress = isTimeshifted
+            ? max(0.08, min(0.96, baseProg - min(0.35, Double(tvTimeshiftOffsetSec) / 3600.0)))
+            : max(0.06, min(0.96, baseProg))
 
         ZStack {
             LinearGradient(
-                colors: [Color.black.opacity(0.74), .clear, .clear, Color.black.opacity(0.92)],
+                stops: [
+                    .init(color: Color.black.opacity(0.70), location: 0.0),
+                    .init(color: .clear, location: 0.28),
+                    .init(color: .clear, location: 0.56),
+                    .init(color: Color.black.opacity(0.88), location: 1.0)
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            VStack {
-                // Barre haute Box TV
-                HStack(spacing: 12) {
-                    Button {
-                        tvClockTask?.cancel()
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.backward")
-                            .font(.title3.bold())
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.white.opacity(0.16))
-                            .clipShape(Circle())
+            VStack(spacing: 0) {
+                // HAUT GAUCHE : Logo rond blanc + Titre programme + Sous-titre | HAUT DROITE : Heure (Photo 3)
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        Circle().fill(Color.white)
+                        if let logoStr = chLogo, let url = URL(string: logoStr) {
+                            AsyncImage(url: url) { phase in
+                                if case .success(let img) = phase {
+                                    img.resizable().scaledToFit().padding(6)
+                                } else {
+                                    Text(String(activeTitle.prefix(3)).uppercased()).font(.caption.weight(.black)).foregroundStyle(.black)
+                                }
+                            }
+                        } else {
+                            Text(String(activeTitle.prefix(3)).uppercased()).font(.caption.weight(.black)).foregroundStyle(.black)
+                        }
                     }
-                    #if os(tvOS)
-                    .buttonStyle(PinceflixFocusPillButtonStyle(horizontalPadding: 14, verticalPadding: 8))
-                    #endif
-                    .accessibilityLabel("Quitter la chaîne")
+                    .frame(width: isPlayerTV ? 58 : 44, height: isPlayerTV ? 58 : 44)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 2))
 
-                    HStack(spacing: 6) {
-                        Circle().fill(Color.white).frame(width: 8, height: 8)
-                        Text(isTimeshifted ? String(format: "DIFFÉRÉ -%02d:%02d", tvTimeshiftOffsetSec / 60, tvTimeshiftOffsetSec % 60) : "EN DIRECT")
-                            .font(.caption.weight(.black))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(curP?.title ?? activeTitle)
+                            .font(isPlayerTV ? .title3.bold() : .headline.bold())
                             .foregroundStyle(.white)
+                            .lineLimit(1)
+                        let subLine: String = {
+                            if let st = curP?.subTitle, !st.isEmpty { return st }
+                            if curP != nil { return activeTitle }
+                            return (ch?.category.isEmpty == false) ? ch!.category : "TV en direct"
+                        }()
+                        Text(subLine)
+                            .font(isPlayerTV ? .callout : .caption)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(isTimeshifted ? Color.orange : Color(red: 0.90, green: 0.04, blue: 0.08))
-                    .clipShape(Capsule())
-
-                    Text(tvLiveClockLabel)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white.opacity(0.9))
 
                     Spacer()
 
-                    if let ch {
-                        Button {
-                            appState.toggleTvFavorite(ch)
-                            scheduleAutoHideControls()
-                            presentLangToast(appState.isTvFavorite(ch) ? "⭐ Ajouté aux Favoris TV" : "Retiré des Favoris TV")
-                        } label: {
-                            Label(isFav ? "Favori TV" : "Ajouter aux favoris", systemImage: isFav ? "star.fill" : "star")
-                                .font(.caption.bold())
-                        }
-                        #if os(tvOS)
-                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isFav, horizontalPadding: 14, verticalPadding: 8))
-                        #else
-                        .buttonStyle(.borderedProminent)
-                        .tint(isFav ? .yellow.opacity(0.85) : .white.opacity(0.2))
-                        #endif
-                    }
+                    Text(tvLiveClockLabel)
+                        .font(isPlayerTV ? .title3.weight(.semibold) : .subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
                 }
-                .padding(.horizontal, isPlayerTV ? 36 : 16)
-                .padding(.top, isPlayerTV ? 22 : 12)
+                .padding(.horizontal, isPlayerTV ? 44 : 18)
+                .padding(.top, isPlayerTV ? 30 : 16)
 
                 Spacer()
 
-                // Bandeau inférieur Freebox Pop : Logo + Programme EPG + Zapping + Contrôle du direct + Guide TV
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 16) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color(red: 0.14, green: 0.16, blue: 0.24))
-                            if let logoStr = chLogo, let url = URL(string: logoStr) {
-                                AsyncImage(url: url) { phase in
-                                    if case .success(let img) = phase {
-                                        img.resizable().scaledToFit().padding(6)
-                                    } else {
-                                        Text(String(activeTitle.prefix(4)).uppercased()).font(.headline.weight(.black)).foregroundStyle(.white)
-                                    }
-                                }
+                // Encart Infos programme optionnel
+                if showTvProgramInfo {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(curP.map { "\($0.title) • \($0.shortRangeLabel())" } ?? activeTitle)
+                                .font(.callout.weight(.black))
+                                .foregroundStyle(.white)
+                            if let desc = curP?.description, !desc.isEmpty {
+                                Text(desc)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.85))
+                                    .lineLimit(4)
                             } else {
-                                Text(String(activeTitle.prefix(4)).uppercased()).font(.headline.weight(.black)).foregroundStyle(.white)
+                                Text("Chaîne : \(activeTitle) • Diffusion en direct")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            if let nxt = chEpg?.next {
+                                Text("À suivre (\(nxt.startTimeLabel())) : \(nxt.title)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
                             }
                         }
-                        .frame(width: isPlayerTV ? 116 : 76, height: isPlayerTV ? 72 : 52)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.16), lineWidth: 1))
+                        .padding(16)
+                        .frame(maxWidth: 540, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(red: 0.06, green: 0.07, blue: 0.12).opacity(0.92))
+                                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        )
+                        Spacer()
+                    }
+                    .padding(.horizontal, isPlayerTV ? 44 : 18)
+                    .padding(.bottom, 14)
+                }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                if let num = ch?.channelNumber, num > 0 {
-                                    Text("\(num)")
-                                        .font(isPlayerTV ? .title2.weight(.black) : .headline.weight(.black))
-                                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                }
-                                Text(activeTitle)
-                                    .font(isPlayerTV ? .title3.weight(.black) : .headline.weight(.black))
+                // BAS STYLE OQEE (Photo 3) : Transport -> Barre En direct -> Icônes centrées (Chaînes, Flux TOUJOURS visible, Infos, Favori, Quitter)
+                VStack(spacing: isPlayerTV ? 16 : 10) {
+                    // Ligne Transport
+                    HStack {
+                        Button {
+                            restartLiveTvFromStart()
+                        } label: {
+                            Label(isPlayerTV ? "Reprendre du début" : "Début", systemImage: "arrow.counterclockwise")
+                                .font(isPlayerTV ? .callout.weight(.semibold) : .caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 14, verticalPadding: 9))
+                        #else
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(Capsule())
+                        #endif
+
+                        Spacer()
+
+                        HStack(spacing: isPlayerTV ? 22 : 12) {
+                            Button {
+                                seekLiveTvTimeshift(seconds: -10)
+                            } label: {
+                                Image(systemName: "gobackward.10")
+                                    .font(isPlayerTV ? .title3.bold() : .body.bold())
                                     .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                if let cat = ch?.category, !cat.isEmpty {
-                                    Text("• \(cat)")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.65))
-                                        .lineLimit(1)
+                                    .frame(width: isPlayerTV ? 46 : 38, height: isPlayerTV ? 46 : 38)
+                            }
+                            #if os(tvOS)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, cornerRadius: 999, horizontalPadding: 8, verticalPadding: 8))
+                            #else
+                            .buttonStyle(.plain)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
+                            #endif
+
+                            Button {
+                                _ = vlc.togglePlayPause()
+                                scheduleAutoHideControls()
+                            } label: {
+                                Image(systemName: vlc.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(isPlayerTV ? .title2.bold() : .title3.bold())
+                                    .foregroundStyle(.black)
+                                    .frame(width: isPlayerTV ? 60 : 48, height: isPlayerTV ? 60 : 48)
+                                    .background(Color.white)
+                                    .clipShape(Circle())
+                            }
+                            #if os(tvOS)
+                            .focused($playButtonFocused)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, accentColor: .white, cornerRadius: 999, horizontalPadding: 4, verticalPadding: 4))
+                            #else
+                            .buttonStyle(.plain)
+                            #endif
+
+                            Button {
+                                seekLiveTvTimeshift(seconds: 10)
+                            } label: {
+                                Image(systemName: "goforward.10")
+                                    .font(isPlayerTV ? .title3.bold() : .body.bold())
+                                    .foregroundStyle(.white)
+                                    .frame(width: isPlayerTV ? 46 : 38, height: isPlayerTV ? 46 : 38)
+                            }
+                            #if os(tvOS)
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, cornerRadius: 999, horizontalPadding: 8, verticalPadding: 8))
+                            #else
+                            .buttonStyle(.plain)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
+                            #endif
+                        }
+
+                        Spacer()
+
+                        Button {
+                            returnLiveTvToDirect()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(isPlayerTV ? "Revenir au direct" : "Direct")
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .font(isPlayerTV ? .callout.weight(.semibold) : .caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 14, verticalPadding: 9))
+                        #else
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(Capsule())
+                        #endif
+                    }
+
+                    // Barre de progression pleine largeur + pastille rouge "En direct" au-dessus du point blanc
+                    GeometryReader { geo in
+                        let w = max(1, geo.size.width)
+                        let dotX = max(18, min(w - 18, w * dotProgress))
+                        let badgeHalf: CGFloat = isTimeshifted ? 54 : 32
+                        let badgeX = max(badgeHalf, min(w - badgeHalf, dotX))
+                        ZStack(alignment: .bottomLeading) {
+                            Text(isTimeshifted ? String(format: "Différé -%02d:%02d", tvTimeshiftOffsetSec / 60, tvTimeshiftOffsetSec % 60) : "En direct")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(isTimeshifted ? Color.orange : Color(red: 0.90, green: 0.04, blue: 0.08))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .position(x: badgeX, y: 10)
+
+                            Capsule()
+                                .fill(Color.white.opacity(0.28))
+                                .frame(height: 4)
+                                .padding(.bottom, 4)
+
+                            Capsule()
+                                .fill(Color.white)
+                                .frame(width: dotX, height: 4)
+                                .padding(.bottom, 4)
+
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 12, height: 12)
+                                .position(x: dotX, y: geo.size.height - 6)
+                        }
+                    }
+                    .frame(height: 36)
+
+                    // Horaires gauche / droite + Icônes centrées (Chaînes, Flux TOUJOURS présent, Infos, Favori, Quitter)
+                    ZStack {
+                        HStack {
+                            Text(curP?.startTimeLabel() ?? "Direct")
+                                .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Text(curP?.endTimeLabel() ?? tvLiveClockLabel)
+                                .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                                .foregroundStyle(.white)
+                        }
+
+                        HStack(spacing: isPlayerTV ? 14 : 8) {
+                            oqeeHudActionPill(icon: "tv", label: "Chaînes", selected: false) {
+                                openTvDrawer()
+                            }
+                            oqeeHudActionPill(
+                                icon: "slider.horizontal.3",
+                                label: activeStreams.count > 1 ? "Flux (\(activeStreams.count))" : "Flux",
+                                selected: false
+                            ) {
+                                hideControlsTask?.cancel()
+                                withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = true }
+                            }
+                            oqeeHudActionPill(icon: "info.circle", label: "Infos", selected: showTvProgramInfo) {
+                                scheduleAutoHideControls()
+                                withAnimation(.easeOut(duration: 0.15)) { showTvProgramInfo.toggle() }
+                            }
+                            if let ch {
+                                oqeeHudActionPill(
+                                    icon: isFav ? "star.fill" : "star",
+                                    label: "Favori",
+                                    selected: isFav,
+                                    accent: Color.yellow.opacity(0.85)
+                                ) {
+                                    appState.toggleTvFavorite(ch)
+                                    scheduleAutoHideControls()
+                                    presentLangToast(appState.isTvFavorite(ch) ? "⭐ Ajouté aux Favoris" : "Retiré des Favoris")
                                 }
                             }
+                            oqeeHudActionPill(icon: "xmark", label: "Quitter", selected: false) {
+                                tvClockTask?.cancel()
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, isPlayerTV ? 44 : 16)
+                .padding(.bottom, isPlayerTV ? 28 : 14)
+            }
+        }
+    }
 
-                            if let cur = chEpg?.current {
-                                HStack(spacing: 8) {
-                                    Text(cur.title)
-                                        .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Text("\(cur.timeRangeLabel()) (\(cur.remainingMinutes()) min)")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.72))
-                                }
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.white.opacity(0.22))
-                                        Capsule()
-                                            .fill(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                            .frame(width: geo.size.width * cur.progressFraction())
-                                    }
-                                }
-                                .frame(height: 5)
+    @ViewBuilder
+    private func oqeeHudActionPill(icon: String, label: String, selected: Bool, accent: Color = Color(red: 0.90, green: 0.04, blue: 0.08), action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.caption.bold())
+                if isPlayerTV || label == "Chaînes" || label.hasPrefix("Flux") {
+                    Text(label)
+                        .font(.caption.bold())
+                }
+            }
+            .foregroundStyle(.white)
+            #if !os(tvOS)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(selected ? accent : Color.white.opacity(0.15))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+            #endif
+        }
+        #if os(tvOS)
+        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: selected, accentColor: accent, horizontalPadding: 14, verticalPadding: 8))
+        #else
+        .buttonStyle(.plain)
+        #endif
+    }
 
-                                HStack(spacing: 16) {
-                                    if let prev = chEpg?.previous {
-                                        Text("Précédent : \(prev.title) (\(prev.timeRangeLabel()))")
-                                            .font(.caption2)
-                                            .foregroundStyle(.white.opacity(0.58))
-                                            .lineLimit(1)
-                                    }
-                                    if let nxt = chEpg?.next {
-                                        Text("À suivre : \(nxt.title) (\(nxt.timeRangeLabel()))")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
-                                            .lineLimit(1)
-                                    }
-                                }
+    // TIROIR GAUCHE CHAÎNES OQEE (PHOTO 1 : ↑/↓ chaînes + ← Favoris/Toutes) + BANDEAU BAS PROGRAMMES À VENIR (PHOTO 2 : →/← programmes)
+    @ViewBuilder
+    private var tvEpgDrawerOverlay: some View {
+        let channels = tvDrawerChannels
+        let safeIdx = channels.isEmpty ? 0 : min(max(0, tvDrawerHighlightedIdx), channels.count - 1)
+        let highlightedCh = channels.isEmpty ? nil : channels[safeIdx]
+        let highlightedEpg = appState.epgForChannel(highlightedCh)
+        let highlightedUpcoming = highlightedEpg?.upcomingPrograms() ?? []
+        let focusedProg = (tvDrawerProgramIdx >= 0 && tvDrawerProgramIdx < highlightedUpcoming.count)
+            ? highlightedUpcoming[tvDrawerProgramIdx]
+            : highlightedEpg?.current
+
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                #if os(tvOS)
+                // Ancre invisible tvOS pour capter ↑ ↓ ← → et OK en continu sans perte de focus
+                Button {
+                    confirmTvDrawerSelection()
+                } label: {
+                    Color.clear.frame(width: 2, height: 2)
+                }
+                .buttonStyle(.plain)
+                .focused($tvDrawerRemoteFocused)
+                #endif
+
+                // Tap sur la vidéo à droite ferme le tiroir (iOS/iPadOS/macOS)
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showTvEpgDrawer = false
+                            tvDrawerProgramStripOpen = false
+                        }
+                    }
+
+                // PANNEAU GAUCHE TRANSLUCIDE STYLE OQEE (Photo 1 & haut-gauche Photo 2)
+                VStack(alignment: .leading, spacing: 0) {
+                    // En-tête : Favoris  ←  [ Toutes les chaînes ]
+                    HStack(spacing: 10) {
+                        Button {
+                            if !appState.tvFavorites.isEmpty {
+                                tvDrawerTab = "favs"
+                                tvDrawerHighlightedIdx = 0
+                                tvDrawerProgramStripOpen = false
                             } else {
-                                Text("Diffusion en direct • ↑ / ↓ Zapping rapide • ← / → Retour en arrière")
+                                presentLangToast("Aucun favori TV — ajoutez des chaînes avec ★")
+                            }
+                        } label: {
+                            Text("Favoris")
+                                .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                                .foregroundStyle(tvDrawerTab == "favs" ? .white : .white.opacity(0.72))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(tvDrawerTab == "favs" ? Color.white.opacity(0.22) : Color.clear)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Text(tvDrawerTab == "all" ? "←" : "→")
+                            .font(.callout.bold())
+                            .foregroundStyle(.white.opacity(0.85))
+
+                        Button {
+                            tvDrawerTab = "all"
+                            tvDrawerProgramStripOpen = false
+                            let curKey = (currentLiveTvChannel ?? request.tvChannel)?.uniqueKey
+                            let frOnly = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel($0) }
+                            let base = frOnly.isEmpty ? appState.tvChannels : frOnly
+                            tvDrawerHighlightedIdx = base.firstIndex(where: { $0.uniqueKey == curKey }) ?? 0
+                        } label: {
+                            Text("Toutes les chaînes")
+                                .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                                .foregroundStyle(tvDrawerTab == "all" ? .white : .white.opacity(0.72))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(tvDrawerTab == "all" ? Color.white.opacity(0.22) : Color.clear)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        if !isPlayerTV {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    showTvEpgDrawer = false
+                                    tvDrawerProgramStripOpen = false
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.callout.bold())
+                                    .foregroundStyle(.white)
+                                    .frame(width: 30, height: 30)
+                                    .background(Color.white.opacity(0.14))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.bottom, 14)
+
+                    // Liste verticale des chaînes en ordre ascendant vers le haut (001 en bas, 002 au-dessus, 003, 004... EXACT Photo 1 & 2 !)
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVStack(spacing: 4) {
+                                ForEach(Array(channels.enumerated()).reversed(), id: \.element.uniqueKey) { idx, ch in
+                                    let isSelected = idx == safeIdx
+                                    let chNum = ch.channelNumber > 0 ? ch.channelNumber : (idx + 1)
+                                    let chNumLabel = String(format: "%03d - %@", chNum, ch.name)
+                                    let itemEpg = appState.epgForChannel(ch)
+                                    let itemProg = itemEpg?.current
+                                    let itemLogo = appState.bestLogoForChannel(ch)
+
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack(spacing: 14) {
+                                            ZStack {
+                                                Circle().fill(Color.white)
+                                                if let logoStr = itemLogo, let url = URL(string: logoStr) {
+                                                    AsyncImage(url: url) { phase in
+                                                        if case .success(let img) = phase {
+                                                            img.resizable().scaledToFit().padding(6)
+                                                        } else {
+                                                            Text(String(ch.name.prefix(3)).uppercased()).font(.caption2.weight(.black)).foregroundStyle(.black)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Text(String(ch.name.prefix(3)).uppercased()).font(.caption2.weight(.black)).foregroundStyle(.black)
+                                                }
+                                            }
+                                            .frame(width: isPlayerTV ? 52 : 42, height: isPlayerTV ? 52 : 42)
+                                            .clipShape(Circle())
+                                            .overlay(
+                                                Circle().stroke(
+                                                    isSelected ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.white.opacity(0.55),
+                                                    lineWidth: isSelected ? 2.5 : 1.5
+                                                )
+                                            )
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(itemProg?.title ?? ch.name)
+                                                    .font(isPlayerTV ? .callout.bold() : .subheadline.bold())
+                                                    .foregroundStyle(.white)
+                                                    .lineLimit(1)
+                                                Text(chNumLabel)
+                                                    .font(isPlayerTV ? .subheadline : .caption)
+                                                    .foregroundStyle(.white.opacity(0.72))
+                                                    .lineLimit(1)
+                                            }
+
+                                            Spacer()
+
+                                            if !isPlayerTV && isSelected {
+                                                Button {
+                                                    confirmTvDrawerSelection()
+                                                } label: {
+                                                    Text("Voir")
+                                                        .font(.caption2.bold())
+                                                        .foregroundStyle(.white)
+                                                        .padding(.horizontal, 10)
+                                                        .padding(.vertical, 5)
+                                                        .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                                        .clipShape(Capsule())
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+
+                                        // Photo 1 : Vignette 16:9 du programme en cours sous la chaîne sélectionnée + flèche →
+                                        if isSelected && !tvDrawerProgramStripOpen {
+                                            HStack(alignment: .center, spacing: 10) {
+                                                Spacer().frame(width: isPlayerTV ? 60 : 50)
+                                                oqeeProgramCard(
+                                                    program: itemProg,
+                                                    channel: ch,
+                                                    logoUrl: itemLogo,
+                                                    isCurrent: true,
+                                                    isFocused: true,
+                                                    width: isPlayerTV ? 220 : 172,
+                                                    height: isPlayerTV ? 124 : 96
+                                                )
+                                                .onTapGesture {
+                                                    withAnimation(.easeOut(duration: 0.18)) {
+                                                        tvDrawerProgramStripOpen = true
+                                                        tvDrawerProgramIdx = 0
+                                                    }
+                                                }
+                                                Spacer()
+                                                Button {
+                                                    withAnimation(.easeOut(duration: 0.18)) {
+                                                        tvDrawerProgramStripOpen = true
+                                                        tvDrawerProgramIdx = 0
+                                                    }
+                                                } label: {
+                                                    Image(systemName: "arrow.right")
+                                                        .font(.callout.bold())
+                                                        .foregroundStyle(.white)
+                                                        .frame(width: 36, height: 36)
+                                                        .background(Color.white.opacity(0.14))
+                                                        .clipShape(Circle())
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                            .padding(.top, 2)
+                                        }
+
+                                        Rectangle()
+                                            .fill(Color.white.opacity(0.16))
+                                            .frame(height: 0.7)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(isSelected ? Color.white.opacity(0.12) : Color.clear)
+                                    )
+                                    .id(ch.uniqueKey)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        if isSelected {
+                                            confirmTvDrawerSelection()
+                                        } else {
+                                            tvDrawerHighlightedIdx = idx
+                                            tvDrawerProgramIdx = 0
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.bottom, 6)
+                        }
+                        .onAppear {
+                            if let cur = highlightedCh {
+                                proxy.scrollTo(cur.uniqueKey, anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: safeIdx) { _, _ in
+                            if let cur = highlightedCh {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    proxy.scrollTo(cur.uniqueKey, anchor: .center)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, isPlayerTV ? 28 : 14)
+                .padding(.top, isPlayerTV ? 26 : 16)
+                .padding(.bottom, tvDrawerProgramStripOpen ? 8 : 18)
+                .frame(
+                    width: geo.size.width * (isPlayerTV ? 0.44 : 0.88),
+                    height: geo.size.height * (tvDrawerProgramStripOpen ? 0.68 : 1.0),
+                    alignment: .topLeading
+                )
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.94), Color(red: 0.10, green: 0.11, blue: 0.15).opacity(0.88)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+
+                // PHOTO 2 : BANDEAU HORIZONTAL PLEINE LARGEUR EN BAS AVEC LES PROGRAMMES EN COURS & À VENIR (flèche droite → / gauche ←)
+                if tvDrawerProgramStripOpen, let hCh = highlightedCh {
+                    let hLogo = appState.bestLogoForChannel(hCh)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Text(
+                                focusedProg.map {
+                                    "\(tvDrawerProgramIdx == 0 ? "EN COURS" : "À SUIVRE") • \($0.shortRangeLabel()) • \($0.title)"
+                                } ?? "\(hCh.name) • Programmes à venir"
+                            )
+                            .font(isPlayerTV ? .callout.bold() : .caption.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+
+                            if let st = focusedProg?.subTitle, !st.isEmpty {
+                                Text(st)
                                     .font(.caption)
                                     .foregroundStyle(.white.opacity(0.72))
                                     .lineLimit(1)
                             }
-                        }
-                    }
 
-                    // Barre d'actions Box TV : Zapping CH-/CH+, Contrôle du direct (-5m / -1m / -10s / Pause / +30s / Direct), Guide EPG, Sources
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            tvBoxBtn(title: "CH -", icon: "chevron.down") { zapInPlaceByDelta(-1) }
-                            tvBoxBtn(title: "CH +", icon: "chevron.up") { zapInPlaceByDelta(+1) }
-                            tvBoxBtn(title: "-5 min", icon: nil) { seekLiveTvTimeshift(seconds: -300) }
-                            tvBoxBtn(title: "-1 min", icon: nil) { seekLiveTvTimeshift(seconds: -60) }
-                            tvBoxBtn(title: "-10s", icon: nil) { seekLiveTvTimeshift(seconds: -10) }
-                            tvBoxBtn(title: vlc.isPlaying ? "Pause" : "Reprendre", icon: vlc.isPlaying ? "pause.fill" : "play.fill", primary: true) {
-                                _ = vlc.togglePlayPause()
-                                scheduleAutoHideControls()
-                            }
-                            tvBoxBtn(title: "+30s", icon: nil) { seekLiveTvTimeshift(seconds: 30) }
-                            tvBoxBtn(title: "Direct", icon: "dot.radiowaves.left.and.right", primary: !isTimeshifted) {
-                                returnLiveTvToDirect()
-                            }
-                            tvBoxBtn(title: "Guide TV (EPG)", icon: "list.bullet.rectangle") {
-                                if appState.tvEpgMap.isEmpty { appState.refreshTvEpg(forceFull: true) }
-                                hideControlsTask?.cancel()
-                                withAnimation(.easeOut(duration: 0.16)) { showTvEpgDrawer = true }
-                            }
-                            if activeStreams.count > 1 {
-                                tvBoxBtn(title: "Flux (\(activeStreams.count))", icon: "slider.horizontal.3") {
-                                    hideControlsTask?.cancel()
-                                    withAnimation(.easeOut(duration: 0.16)) { showSourcesSheet = true }
+                            Spacer()
+
+                            if !isPlayerTV {
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.16)) { tvDrawerProgramStripOpen = false }
+                                } label: {
+                                    Text("← Chaînes")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.white.opacity(0.16))
+                                        .clipShape(Capsule())
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .padding(.vertical, 2)
-                    }
-                }
-                .padding(isPlayerTV ? 20 : 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color(red: 0.06, green: 0.07, blue: 0.11).opacity(0.94))
-                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.16), lineWidth: 1))
-                )
-                .padding(.horizontal, isPlayerTV ? 36 : 12)
-                .padding(.bottom, isPlayerTV ? 26 : 14)
-            }
-        }
-    }
 
-    @ViewBuilder
-    private func tvBoxBtn(title: String, icon: String?, primary: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if let icon {
-                Label(title, systemImage: icon).font(.caption.bold())
-            } else {
-                Text(title).font(.caption.bold())
-            }
-        }
-        #if os(tvOS)
-        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: primary, horizontalPadding: 14, verticalPadding: 9))
-        #else
-        .buttonStyle(.borderedProminent)
-        .tint(primary ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.white.opacity(0.16))
-        #endif
-    }
-
-    @ViewBuilder
-    private var tvEpgDrawerOverlay: some View {
-        let curCh = currentLiveTvChannel ?? request.tvChannel
-        let curEpg = appState.epgForChannel(curCh)
-        let filteredChannels: [TvChannelItem] = {
-            switch tvEpgFilterCat {
-            case "__favs__": return appState.tvFavorites
-            case "__all__": return appState.tvChannels
-            default: return appState.tvChannels.filter { $0.category == tvEpgFilterCat || $0.genres.contains(tvEpgFilterCat) }
-            }
-        }()
-
-        ZStack {
-            Color.black.opacity(0.88).ignoresSafeArea()
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("📺 Guide TV (EPG) — Avant • En cours • Après")
-                            .font(isPlayerTV ? .title2.weight(.black) : .headline.weight(.black))
-                            .foregroundStyle(.white)
-                        Text("Sélectionnez une chaîne pour zapper instantanément • \(filteredChannels.count) chaînes")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.68))
-                    }
-                    Spacer()
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) { showTvEpgDrawer = false; showControls = true }
-                        scheduleAutoHideControls()
-                    } label: {
-                        Label("Fermer", systemImage: "xmark").font(.callout.bold())
-                    }
-                    #if os(tvOS)
-                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 18, verticalPadding: 9))
-                    #else
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
-                    #endif
-                }
-
-                // Cartes Avant / En cours / Après de la chaîne active
-                if let epg = curEpg, (epg.previous != nil || epg.current != nil || epg.next != nil) {
-                    HStack(spacing: 10) {
-                        tvEpgSlotCard(label: "PRÉCÉDENT", prog: epg.previous, bg: Color(red: 0.12, green: 0.14, blue: 0.21))
-                        tvEpgSlotCard(label: "EN COURS", prog: epg.current, bg: Color(red: 0.22, green: 0.08, blue: 0.11))
-                        tvEpgSlotCard(label: "À SUIVRE", prog: epg.next, bg: Color(red: 0.08, green: 0.14, blue: 0.23))
-                    }
-                }
-
-                // Filtres catégories du Guide TV
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        tvEpgFilterPill(id: "__all__", label: "Toutes (\(appState.tvChannels.count))")
-                        if !appState.tvFavorites.isEmpty {
-                            tvEpgFilterPill(id: "__favs__", label: "⭐ Favoris (\(appState.tvFavorites.count))")
-                        }
-                        ForEach(appState.tvCategories.prefix(8), id: \.self) { cat in
-                            tvEpgFilterPill(id: cat, label: cat)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                // Liste EPG de toutes les chaînes (zapping 1 clic)
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(Array(filteredChannels.enumerated()), id: \.element.uniqueKey) { idx, ch in
-                            let isCur = curCh?.uniqueKey == ch.uniqueKey
-                            let itemEpg = appState.epgForChannel(ch)
-                            let itemLogo = appState.bestLogoForChannel(ch)
-                            Button {
-                                if isCur {
-                                    withAnimation(.easeOut(duration: 0.16)) { showTvEpgDrawer = false }
-                                } else {
-                                    zapInPlaceToTvChannel(ch)
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Text("\(ch.channelNumber > 0 ? ch.channelNumber : idx + 1)")
-                                        .font(.subheadline.weight(.black))
-                                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                        .frame(width: 34, alignment: .leading)
-
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(Color(red: 0.15, green: 0.16, blue: 0.24))
-                                        if let logoStr = itemLogo, let url = URL(string: logoStr) {
-                                            AsyncImage(url: url) { phase in
-                                                if case .success(let img) = phase {
-                                                    img.resizable().scaledToFit().padding(3)
+                        ScrollViewReader { pProxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: isPlayerTV ? 16 : 10) {
+                                    if !highlightedUpcoming.isEmpty {
+                                        ForEach(Array(highlightedUpcoming.enumerated()), id: \.offset) { pIdx, prog in
+                                            oqeeProgramCard(
+                                                program: prog,
+                                                channel: hCh,
+                                                logoUrl: hLogo,
+                                                isCurrent: pIdx == 0,
+                                                isFocused: pIdx == tvDrawerProgramIdx,
+                                                width: isPlayerTV ? 236 : 172,
+                                                height: isPlayerTV ? 132 : 98
+                                            )
+                                            .id(pIdx)
+                                            .onTapGesture {
+                                                if pIdx == tvDrawerProgramIdx || pIdx == 0 {
+                                                    confirmTvDrawerSelection()
                                                 } else {
-                                                    Text(String(ch.name.prefix(3)).uppercased()).font(.caption2.bold()).foregroundStyle(.white)
+                                                    tvDrawerProgramIdx = pIdx
                                                 }
                                             }
-                                        } else {
-                                            Text(String(ch.name.prefix(3)).uppercased()).font(.caption2.bold()).foregroundStyle(.white)
                                         }
-                                    }
-                                    .frame(width: 58, height: 38)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(ch.name)
-                                            .font(.subheadline.weight(.black))
-                                            .lineLimit(1)
-                                        if let curP = itemEpg?.current {
-                                            Text("▶ \(curP.title) (\(curP.timeRangeLabel()))")
-                                                .font(.caption)
-                                                .opacity(0.86)
-                                                .lineLimit(1)
-                                            if let nxt = itemEpg?.next {
-                                                Text("À suivre : \(nxt.title) (\(nxt.timeRangeLabel()))")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
-                                                    .lineLimit(1)
-                                            }
-                                        } else {
-                                            Text(ch.category.isEmpty ? "TV en direct" : ch.category)
-                                                .font(.caption)
-                                                .opacity(0.65)
-                                                .lineLimit(1)
-                                        }
-                                    }
-
-                                    Spacer()
-
-                                    if isCur {
-                                        Text("EN LECTURE")
-                                            .font(.caption2.weight(.black))
-                                            .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    } else {
+                                        oqeeProgramCard(
+                                            program: nil,
+                                            channel: hCh,
+                                            logoUrl: hLogo,
+                                            isCurrent: true,
+                                            isFocused: true,
+                                            width: isPlayerTV ? 236 : 172,
+                                            height: isPlayerTV ? 132 : 98
+                                        )
+                                        .onTapGesture { confirmTvDrawerSelection() }
                                     }
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
                             }
-                            #if os(tvOS)
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isCur, horizontalPadding: 6, verticalPadding: 4))
-                            #else
-                            .buttonStyle(.plain)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(isCur ? Color(red: 0.22, green: 0.08, blue: 0.11) : Color.white.opacity(0.08))
-                            )
-                            .foregroundStyle(.white)
-                            #endif
+                            .onChange(of: tvDrawerProgramIdx) { _, newIdx in
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    pProxy.scrollTo(newIdx, anchor: .center)
+                                }
+                            }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, isPlayerTV ? 32 : 14)
+                    .padding(.vertical, isPlayerTV ? 18 : 12)
+                    .frame(width: geo.size.width, alignment: .leading)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.06, green: 0.07, blue: 0.11).opacity(0.88), Color(red: 0.04, green: 0.05, blue: 0.08).opacity(0.98)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
-            .padding(isPlayerTV ? 28 : 16)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(Color(red: 0.06, green: 0.07, blue: 0.12))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.16), lineWidth: 1))
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func oqeeProgramCard(
+        program: TvEpgProgram?,
+        channel: TvChannelItem,
+        logoUrl: String?,
+        isCurrent: Bool,
+        isFocused: Bool,
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(
+                colors: [Color(red: 0.11, green: 0.16, blue: 0.28), Color(red: 0.07, green: 0.09, blue: 0.15), Color(red: 0.17, green: 0.08, blue: 0.14)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
-            .padding(isPlayerTV ? 30 : 10)
-        }
-    }
 
-    @ViewBuilder
-    private func tvEpgSlotCard(label: String, prog: TvEpgProgram?, bg: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.system(size: 10, weight: .black))
-                .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
-            Text(prog?.title ?? "Non communiqué")
-                .font(.caption.bold())
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Text(prog?.timeRangeLabel() ?? "—")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.68))
+            if let artStr = program?.iconUrl, !artStr.isEmpty, let artUrl = URL(string: artStr) {
+                AsyncImage(url: artUrl) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFill()
+                    }
+                }
+            } else if let logoStr = logoUrl, let lUrl = URL(string: logoStr) {
+                AsyncImage(url: lUrl) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFit()
+                            .frame(width: width * 0.48, height: height * 0.44)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: Color.black.opacity(0.25), location: 0.45),
+                    .init(color: Color.black.opacity(0.88), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(isCurrent ? "EN DIRECT" : (program?.startTimeLabel() ?? "À suivre"))
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(isCurrent ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.black.opacity(0.70))
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    Spacer()
+                }
+                Spacer()
+                Text(program?.title ?? channel.name)
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                if let prog = program {
+                    Text(prog.shortRangeLabel())
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.78))
+                }
+                if isCurrent, let prog = program {
+                    GeometryReader { pGeo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.28))
+                            Capsule()
+                                .fill(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                .frame(width: pGeo.size.width * prog.progressFraction())
+                        }
+                    }
+                    .frame(height: 3)
+                }
+            }
+            .padding(8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(bg)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(isFocused ? Color.white : Color.white.opacity(0.18), lineWidth: isFocused ? 2.5 : 1)
         )
-    }
-
-    @ViewBuilder
-    private func tvEpgFilterPill(id: String, label: String) -> some View {
-        Button { tvEpgFilterCat = id } label: {
-            Text(label).font(.caption.bold())
-        }
-        #if os(tvOS)
-        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: tvEpgFilterCat == id, horizontalPadding: 14, verticalPadding: 7))
-        #else
-        .buttonStyle(.borderedProminent)
-        .tint(tvEpgFilterCat == id ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.white.opacity(0.14))
-        #endif
     }
 
     /// Charge en arrière-plan les segments IntroDB + AniSkip (qui se fusionnent aussi avec les chapitres MKV VLCKit).

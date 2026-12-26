@@ -3,8 +3,10 @@ import Foundation
 struct TvEpgProgram: Identifiable, Hashable {
     var id: String { "\(Int(startTime))_\(title)" }
     let title: String
+    let subTitle: String
     let description: String
     let category: String
+    let iconUrl: String?
     let startTime: TimeInterval
     let stopTime: TimeInterval
 
@@ -13,6 +15,24 @@ struct TvEpgProgram: Identifiable, Hashable {
         fmt.locale = Locale(identifier: "fr_FR")
         fmt.dateFormat = "HH:mm"
         return "\(fmt.string(from: Date(timeIntervalSince1970: startTime))) – \(fmt.string(from: Date(timeIntervalSince1970: stopTime)))"
+    }
+
+    func startTimeLabel() -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "fr_FR")
+        fmt.dateFormat = "HH'h'mm"
+        return fmt.string(from: Date(timeIntervalSince1970: startTime))
+    }
+
+    func endTimeLabel() -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "fr_FR")
+        fmt.dateFormat = "HH'h'mm"
+        return fmt.string(from: Date(timeIntervalSince1970: stopTime))
+    }
+
+    func shortRangeLabel() -> String {
+        "\(startTimeLabel()) - \(endTimeLabel())"
     }
 
     func progressFraction(now: TimeInterval = Date().timeIntervalSince1970) -> Double {
@@ -32,6 +52,12 @@ struct TvChannelEpg {
     let current: TvEpgProgram?
     let next: TvEpgProgram?
     let schedule: [TvEpgProgram]
+
+    func upcomingPrograms(now: TimeInterval = Date().timeIntervalSince1970) -> [TvEpgProgram] {
+        let list = schedule.filter { $0.stopTime > now }.sorted { $0.startTime < $1.startTime }
+        if !list.isEmpty { return Array(list.prefix(12)) }
+        return [current, next].compactMap { $0 }
+    }
 }
 
 struct TvOrganizedCatalog {
@@ -555,8 +581,10 @@ private final class XmltvStreamParser: NSObject, XMLParserDelegate {
     private var progStart: TimeInterval = 0
     private var progStop: TimeInterval = 0
     private var progTitle = ""
+    private var progSubTitle = ""
     private var progDesc = ""
     private var progCat = ""
+    private var progIconUrl: String? = nil
     private var textBuffer = ""
 
     private let fmtWithZone: DateFormatter = {
@@ -576,7 +604,7 @@ private final class XmltvStreamParser: NSObject, XMLParserDelegate {
     init(now: TimeInterval) {
         self.now = now
         self.windowStart = now - 4 * 3600
-        self.windowEnd = now + 6 * 3600
+        self.windowEnd = now + 14 * 3600
     }
 
     private func parseTime(_ raw: String?) -> TimeInterval {
@@ -598,8 +626,12 @@ private final class XmltvStreamParser: NSObject, XMLParserDelegate {
         case "channel":
             inChannelId = attributeDict["id"]
         case "icon":
-            if let cid = inChannelId, idToIcon[cid] == nil, let src = attributeDict["src"]?.trimmingCharacters(in: .whitespacesAndNewlines), !src.isEmpty {
-                idToIcon[cid] = src
+            if let src = attributeDict["src"]?.trimmingCharacters(in: .whitespacesAndNewlines), !src.isEmpty {
+                if let cid = inChannelId, idToIcon[cid] == nil {
+                    idToIcon[cid] = src
+                } else if keepProg, progIconUrl == nil {
+                    progIconUrl = src
+                }
             }
         case "programme":
             let cid = attributeDict["channel"]
@@ -610,8 +642,10 @@ private final class XmltvStreamParser: NSObject, XMLParserDelegate {
                 progStart = s
                 progStop = e
                 progTitle = ""
+                progSubTitle = ""
                 progDesc = ""
                 progCat = ""
+                progIconUrl = nil
                 keepProg = true
             } else {
                 inProgChannelId = nil
@@ -624,7 +658,7 @@ private final class XmltvStreamParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         if (inChannelId != nil && currentElement == "display-name")
-            || (keepProg && (currentElement == "title" || currentElement == "desc" || currentElement == "category")) {
+            || (keepProg && (currentElement == "title" || currentElement == "sub-title" || currentElement == "desc" || currentElement == "category")) {
             textBuffer += string
         }
     }
@@ -641,14 +675,16 @@ private final class XmltvStreamParser: NSObject, XMLParserDelegate {
             inChannelId = nil
         case "title":
             if keepProg && progTitle.isEmpty { progTitle = trimmed }
+        case "sub-title":
+            if keepProg && progSubTitle.isEmpty { progSubTitle = String(trimmed.prefix(120)) }
         case "desc":
-            if keepProg && progDesc.isEmpty { progDesc = String(trimmed.prefix(240)) }
+            if keepProg && progDesc.isEmpty { progDesc = String(trimmed.prefix(280)) }
         case "category":
             if keepProg && progCat.isEmpty { progCat = trimmed }
         case "programme":
             if keepProg, let cid = inProgChannelId, !progTitle.isEmpty {
                 idToPrograms[cid, default: []].append(
-                    TvEpgProgram(title: progTitle, description: progDesc, category: progCat, startTime: progStart, stopTime: progStop)
+                    TvEpgProgram(title: progTitle, subTitle: progSubTitle, description: progDesc, category: progCat, iconUrl: progIconUrl, startTime: progStart, stopTime: progStop)
                 )
             }
             keepProg = false

@@ -15,8 +15,10 @@ import kotlin.math.abs
 
 data class TvEpgProgram(
     val title: String,
+    val subTitle: String = "",
     val description: String = "",
     val category: String = "",
+    val iconUrl: String? = null,
     val startMs: Long,
     val stopMs: Long
 ) {
@@ -24,6 +26,18 @@ data class TvEpgProgram(
         val fmt = SimpleDateFormat("HH:mm", Locale.FRANCE)
         return "${fmt.format(Date(startMs))} – ${fmt.format(Date(stopMs))}"
     }
+
+    fun startTimeLabel(): String {
+        val fmt = SimpleDateFormat("HH'h'mm", Locale.FRANCE)
+        return fmt.format(Date(startMs))
+    }
+
+    fun endTimeLabel(): String {
+        val fmt = SimpleDateFormat("HH'h'mm", Locale.FRANCE)
+        return fmt.format(Date(stopMs))
+    }
+
+    fun shortRangeLabel(): String = "${startTimeLabel()} - ${endTimeLabel()}"
 
     fun progressFraction(nowMs: Long = System.currentTimeMillis()): Float {
         val dur = (stopMs - startMs).coerceAtLeast(1L)
@@ -42,7 +56,13 @@ data class TvChannelEpg(
     val current: TvEpgProgram? = null,
     val next: TvEpgProgram? = null,
     val schedule: List<TvEpgProgram> = emptyList()
-)
+) {
+    fun upcomingPrograms(nowMs: Long = System.currentTimeMillis()): List<TvEpgProgram> {
+        val list = schedule.filter { it.stopMs > nowMs }.sortedBy { it.startMs }.take(12)
+        if (list.isNotEmpty()) return list
+        return listOfNotNull(current, next)
+    }
+}
 
 data class TvOrganizedCatalog(
     val channels: List<TvChannelItem>,
@@ -518,7 +538,7 @@ object TvEpgService {
 
     private fun parseXmltvStream(input: java.io.InputStream, nowMs: Long): Pair<Map<String, TvChannelEpg>, Map<String, String>> {
         val windowStart = nowMs - 4 * 3600_000L
-        val windowEnd = nowMs + 6 * 3600_000L
+        val windowEnd = nowMs + 14 * 3600_000L
 
         val idToNames = mutableMapOf<String, MutableList<String>>()
         val idToDisplay = mutableMapOf<String, String>()
@@ -534,8 +554,10 @@ object TvEpgService {
         var progStartMs = 0L
         var progStopMs = 0L
         var progTitle = ""
+        var progSubTitle = ""
         var progDesc = ""
         var progCat = ""
+        var progIconUrl: String? = null
         var keepProg = false
 
         var eventType = parser.eventType
@@ -557,8 +579,12 @@ object TvEpgService {
                         }
                         "icon" -> {
                             val src = parser.getAttributeValue(null, "src")?.trim()
-                            if (inChannelId != null && !src.isNullOrEmpty() && !idToIcon.containsKey(inChannelId)) {
-                                idToIcon[inChannelId] = src
+                            if (!src.isNullOrEmpty()) {
+                                if (inChannelId != null && !idToIcon.containsKey(inChannelId)) {
+                                    idToIcon[inChannelId] = src
+                                } else if (keepProg && progIconUrl == null) {
+                                    progIconUrl = src
+                                }
                             }
                         }
                         "programme" -> {
@@ -572,8 +598,10 @@ object TvEpgService {
                                 progStartMs = sMs
                                 progStopMs = eMs
                                 progTitle = ""
+                                progSubTitle = ""
                                 progDesc = ""
                                 progCat = ""
+                                progIconUrl = null
                                 keepProg = true
                             } else {
                                 keepProg = false
@@ -585,9 +613,14 @@ object TvEpgService {
                                 progTitle = safeNextText(parser).trim()
                             }
                         }
+                        "sub-title" -> {
+                            if (keepProg && progSubTitle.isEmpty()) {
+                                progSubTitle = safeNextText(parser).trim().take(120)
+                            }
+                        }
                         "desc" -> {
                             if (keepProg && progDesc.isEmpty()) {
-                                progDesc = safeNextText(parser).trim().take(240)
+                                progDesc = safeNextText(parser).trim().take(280)
                             }
                         }
                         "category" -> {
@@ -605,8 +638,10 @@ object TvEpgService {
                                 idToPrograms.getOrPut(inProgChannelId) { mutableListOf() }.add(
                                     TvEpgProgram(
                                         title = progTitle,
+                                        subTitle = progSubTitle,
                                         description = progDesc,
                                         category = progCat,
+                                        iconUrl = progIconUrl,
                                         startMs = progStartMs,
                                         stopMs = progStopMs
                                     )

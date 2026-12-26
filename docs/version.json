@@ -1,8 +1,8 @@
 {
-  "version": "3.68.0",
-  "build": 122,
+  "version": "3.69.0",
+  "build": 123,
   "releaseDate": "2026-12-26",
-  "notes": "v3.68.0 : Filtrage strict TV 100 % francophone par défaut — l'accueil TV (« Toutes FR ») et les genres (TNT, Sport, Cinéma, Info, Docs, Jeunesse, Musique) n'affichent uniquement que les chaînes françaises (FR). Les chaînes Arabes, US/UK et Internationales sont isolées dans des sections dédiées à part (et restent trouvables instantanément via la barre de recherche TV) sur toutes les plateformes.",
+  "notes": "v3.69.0 : Nouveau lecteur TV en direct style OQEE / Freebox Pop (exclusif au Mode TV, 0 impact sur Films & Séries) — Flèche Haut/Bas ouvre le tiroir gauche des chaînes (Favoris ← Toutes les chaînes FR) avec vignette du programme, Flèche Droite déroule les programmes en cours et à venir horizontalement, OK ouvre le HUD minimaliste (Reprendre du début, -10s / Pause / +10s, Revenir au direct, barre En direct, Chaînes et choix de Flux toujours accessible) sur Android TV, Apple TV, iPhone, iPad, Android Mobile et Web App.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
