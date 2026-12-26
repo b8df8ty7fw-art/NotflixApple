@@ -167,31 +167,29 @@ object TvCatalogOrganizer {
     private val rugbyRe = Regex("(?i)(rugby|canal\\s*\\+(?!.*(cinema|kids|doc))|canal\\s*\\+?\\s*sport|bein\\s*sports?|eurosport|france\\s*[23]|tf1|l\\s*'?\\s*equipe|top\\s*14)")
     private val otherSportRe = Regex("(?i)(cycl|golf|equidia|hipp|cheval|turf|eurosport|l\\s*'?\\s*equipe|sport\\s*en\\s*france|extreme|nautical|voile|ski|hiver|hand|volley|athle|chasse|peche|olymp|esport|gaming)")
 
+    private val combiningMarksRe = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val prefixTagRe = Regex("^\\s*(\\[?[a-z]{2}\\]?\\s*[:|\\-/]+\\s*)+")
+    private val qualityNoiseRe = Regex("\\b(fhd|uhd|4k|8k|hd|sd|hevc|h265|h264|vip|raw|backup|low|50fps|60fps|fr|france|french|multi|vf|vostfr|live|tv\\s*live)\\b")
+    private val punctRe = Regex("[|\\[\\](){}_•·]+")
+    private val spacesRe = Regex("\\s+")
+    private val nonFrPrefixRe = Regex("^\\s*(\\[?(uk|us|usa|es|esp|it|ita|de|ger|pt|por|nl|ar|arab|tr|tur|pl|ru|ro|al|be\\s*nl|ch\\s*de|ca\\s*en|br|mx|in|pk|gr|se|no|dk|fi)\\]?\\s*[:|\\-/])")
+    private val frTagRe = Regex("(?i)(^|\\b|\\[)(fr|fra|france|french|francais|tnt|canal\\s*\\+|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\\s*25|6ter|lci|ocs|cine\\s*\\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\\s*'?\\s*equipe)(\\b|\\]|$)")
+    private val frBoostRe = Regex("(?i)(^|\\[|\\b)(fr|france|french|tnt)(\\b|\\]|[:|\\-/])")
+
     fun stripAccents(raw: String): String {
         val norm = Normalizer.normalize(raw, Normalizer.Form.NFD)
-        return norm.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return combiningMarksRe.replace(norm, "")
     }
 
     fun cleanChannelName(raw: String): String {
         var s = stripAccents(raw).lowercase()
-        s = s.replace(Regex("^\\s*(\\[?[a-z]{2}\\]?\\s*[:|\\-/]+\\s*)+"), "")
-        s = s.replace(Regex("\\b(fhd|uhd|4k|8k|hd|sd|hevc|h265|h264|vip|raw|backup|low|50fps|60fps|fr|france|french|multi|vf|vostfr|live|tv\\s*live)\\b"), " ")
-        s = s.replace(Regex("[|\\[\\](){}_•·]+"), " ")
-        return s.replace(Regex("\\s+"), " ").trim()
+        s = prefixTagRe.replace(s, "")
+        s = qualityNoiseRe.replace(s, " ")
+        s = punctRe.replace(s, " ")
+        return spacesRe.replace(s, " ").trim()
     }
 
-    fun isFrenchChannel(ch: TvChannelItem): Boolean {
-        val full = stripAccents("${ch.name} ${ch.category} ${ch.genres.joinToString(" ")}").lowercase()
-        val hasNonFrPrefix = Regex("^\\s*(\\[?(uk|us|usa|es|esp|it|ita|de|ger|pt|por|nl|ar|arab|tr|tur|pl|ru|ro|al|be\\s*nl|ch\\s*de|ca\\s*en|br|mx|in|pk|gr|se|no|dk|fi)\\]?\\s*[:|\\-/])").containsMatchIn(full)
-        if (hasNonFrPrefix) return false
-        val hasFrTag = Regex("(?i)(^|\\b|\\[)(fr|fra|france|french|francais|tnt|canal\\s*\\+|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\\s*25|6ter|lci|ocs|cine\\s*\\+|planete|equidia|ushuaia|gulli|teletoon|infosport|automoto|l\\s*'?\\s*equipe)(\\b|\\]|$)").containsMatchIn(full)
-        if (hasFrTag) return true
-        return priorityScore(ch) < 100
-    }
-
-    fun priorityScore(ch: TvChannelItem): Int {
-        val clean = cleanChannelName(ch.name)
-        val rawNoAcc = stripAccents(ch.name).lowercase()
+    private fun computePriority(rawNoAcc: String, clean: String, catNoAcc: String): Int {
         for ((re, rank) in priorityPatterns) {
             if (re.containsMatchIn(clean) || re.containsMatchIn(rawNoAcc)) {
                 val qualityBonus = when {
@@ -204,61 +202,85 @@ object TvCatalogOrganizer {
                 return rank * 10 + qualityBonus
             }
         }
-        val frBoost = if (Regex("(?i)(^|\\[|\\b)(fr|france|french|tnt)(\\b|\\]|[:|\\-/])").containsMatchIn(rawNoAcc + " " + stripAccents(ch.category))) 1000 else 5000
-        return frBoost
+        return if (frBoostRe.containsMatchIn("$rawNoAcc $catNoAcc")) 1000 else 5000
     }
 
-    fun classifyGenres(ch: TvChannelItem): List<String> {
-        val hay = stripAccents("${ch.name} ${ch.category} ${ch.genres.joinToString(" ")}").lowercase()
-        val tags = linkedSetOf<String>()
-        val isFr = isFrenchChannel(ch)
-        val prio = priorityScore(ch)
-        if (isFr && prio < 900) tags.add(CAT_ESSENTIALS_FR)
-        if (tntRe.containsMatchIn(hay)) tags.add(CAT_TNT)
-        if (sportRe.containsMatchIn(hay)) tags.add(CAT_SPORT)
-        if (cinemaRe.containsMatchIn(hay)) tags.add(CAT_CINEMA)
-        if (infoRe.containsMatchIn(hay)) tags.add(CAT_INFO)
-        if (docRe.containsMatchIn(hay)) tags.add(CAT_DOCS)
-        if (kidsRe.containsMatchIn(hay)) tags.add(CAT_KIDS)
-        if (musicRe.containsMatchIn(hay)) tags.add(CAT_MUSIC)
-        if (tags.isEmpty() && isFr) tags.add(CAT_ESSENTIALS_FR)
-        return tags.toList()
+    fun isFrenchChannel(ch: TvChannelItem): Boolean {
+        val rawNoAcc = stripAccents(ch.name).lowercase()
+        val catNoAcc = stripAccents(ch.category).lowercase()
+        val full = "$rawNoAcc $catNoAcc ${stripAccents(ch.genres.joinToString(" ")).lowercase()}"
+        if (nonFrPrefixRe.containsMatchIn(full)) return false
+        if (frTagRe.containsMatchIn(full)) return true
+        return computePriority(rawNoAcc, cleanChannelName(ch.name), catNoAcc) < 100
     }
 
-    fun classifySportDisciplines(ch: TvChannelItem): List<String> {
-        val hay = stripAccents("${ch.name} ${ch.category} ${ch.genres.joinToString(" ")}").lowercase()
-        val out = linkedSetOf<String>()
-        if (footRe.containsMatchIn(hay)) out.add(SPORT_FOOT)
-        if (basketRe.containsMatchIn(hay)) out.add(SPORT_BASKET)
-        if (tennisRe.containsMatchIn(hay)) out.add(SPORT_TENNIS)
-        if (autoRe.containsMatchIn(hay)) out.add(SPORT_AUTO)
-        if (combatRe.containsMatchIn(hay)) out.add(SPORT_COMBAT)
-        if (rugbyRe.containsMatchIn(hay)) out.add(SPORT_RUGBY)
-        if (otherSportRe.containsMatchIn(hay)) out.add(SPORT_OTHER)
-        if (out.isEmpty() && sportRe.containsMatchIn(hay)) out.add(SPORT_OTHER)
-        return out.toList()
-    }
+    fun priorityScore(ch: TvChannelItem): Int =
+        computePriority(stripAccents(ch.name).lowercase(), cleanChannelName(ch.name), stripAccents(ch.category).lowercase())
 
     fun organize(rawChannels: List<TvChannelItem>): TvOrganizedCatalog {
-        val enriched = rawChannels.map { ch ->
-            val smartGenres = classifyGenres(ch)
-            val sportDiscs = classifySportDisciplines(ch)
+        data class IndexedChannel(val item: TvChannelItem, val prio: Int, val isFr: Boolean, val sortName: String)
+
+        val enriched = ArrayList<IndexedChannel>(rawChannels.size)
+        for (ch in rawChannels) {
+            val rawNoAcc = stripAccents(ch.name).lowercase()
+            val catNoAcc = stripAccents(ch.category).lowercase()
+            val genresNoAcc = if (ch.genres.isEmpty()) "" else stripAccents(ch.genres.joinToString(" ")).lowercase()
+            val hay = "$rawNoAcc $catNoAcc $genresNoAcc"
+            val clean = cleanChannelName(ch.name)
+            val prio = computePriority(rawNoAcc, clean, catNoAcc)
+            val isFr = !nonFrPrefixRe.containsMatchIn(hay) && (frTagRe.containsMatchIn(hay) || prio < 100)
+
+            val smartGenres = linkedSetOf<String>()
+            if (isFr && prio < 900) smartGenres.add(CAT_ESSENTIALS_FR)
+            if (tntRe.containsMatchIn(hay)) smartGenres.add(CAT_TNT)
+            val isSport = sportRe.containsMatchIn(hay)
+            if (isSport) smartGenres.add(CAT_SPORT)
+            if (cinemaRe.containsMatchIn(hay)) smartGenres.add(CAT_CINEMA)
+            if (infoRe.containsMatchIn(hay)) smartGenres.add(CAT_INFO)
+            if (docRe.containsMatchIn(hay)) smartGenres.add(CAT_DOCS)
+            if (kidsRe.containsMatchIn(hay)) smartGenres.add(CAT_KIDS)
+            if (musicRe.containsMatchIn(hay)) smartGenres.add(CAT_MUSIC)
+            if (smartGenres.isEmpty() && isFr) smartGenres.add(CAT_ESSENTIALS_FR)
+
+            val sportDiscs = linkedSetOf<String>()
+            if (isSport) {
+                if (footRe.containsMatchIn(hay)) sportDiscs.add(SPORT_FOOT)
+                if (basketRe.containsMatchIn(hay)) sportDiscs.add(SPORT_BASKET)
+                if (tennisRe.containsMatchIn(hay)) sportDiscs.add(SPORT_TENNIS)
+                if (autoRe.containsMatchIn(hay)) sportDiscs.add(SPORT_AUTO)
+                if (combatRe.containsMatchIn(hay)) sportDiscs.add(SPORT_COMBAT)
+                if (rugbyRe.containsMatchIn(hay)) sportDiscs.add(SPORT_RUGBY)
+                if (otherSportRe.containsMatchIn(hay)) sportDiscs.add(SPORT_OTHER)
+                if (sportDiscs.isEmpty()) sportDiscs.add(SPORT_OTHER)
+            }
+
             val mergedGenres = (smartGenres + sportDiscs + ch.genres).distinct()
             val primaryCat = smartGenres.firstOrNull { it != CAT_ESSENTIALS_FR }
                 ?: smartGenres.firstOrNull()
                 ?: ch.category.ifBlank { "TV en direct" }
-            Triple(ch.copy(category = primaryCat, genres = mergedGenres), priorityScore(ch), isFrenchChannel(ch))
+
+            enriched.add(IndexedChannel(ch.copy(category = primaryCat, genres = mergedGenres), prio, isFr, rawNoAcc))
         }
 
         val sorted = enriched
             .sortedWith(
-                compareBy<Triple<TvChannelItem, Int, Boolean>> { !it.third }
-                    .thenBy { it.second }
-                    .thenBy { stripAccents(it.first.name).lowercase() }
+                compareBy<IndexedChannel> { !it.isFr }
+                    .thenBy { it.prio }
+                    .thenBy { it.sortName }
             )
-            .mapIndexed { idx, triple ->
-                triple.first.copy(channelNumber = idx + 1)
+            .mapIndexed { idx, entry ->
+                entry.item.copy(channelNumber = idx + 1)
             }
+
+        val catCounts = HashSet<String>(32)
+        val discCounts = HashSet<String>(16)
+        for (ch in sorted) {
+            if (ch.category.isNotBlank()) catCounts.add(ch.category)
+            for (g in ch.genres) {
+                catCounts.add(g)
+                discCounts.add(g)
+            }
+        }
 
         val orderedMainCats = listOf(
             CAT_ESSENTIALS_FR,
@@ -269,7 +291,7 @@ object TvCatalogOrganizer {
             CAT_DOCS,
             CAT_KIDS,
             CAT_MUSIC
-        ).filter { cat -> sorted.any { it.category == cat || it.genres.contains(cat) } }
+        ).filter { catCounts.contains(it) }
 
         val extraCats = sorted
             .map { it.category }
@@ -278,7 +300,7 @@ object TvCatalogOrganizer {
             .take(10)
 
         val activeDisciplines = allSportDisciplines.filter { disc ->
-            disc == SPORT_ALL || sorted.any { it.genres.contains(disc) }
+            disc == SPORT_ALL || discCounts.contains(disc)
         }
 
         return TvOrganizedCatalog(
@@ -292,7 +314,7 @@ object TvCatalogOrganizer {
         val q = stripAccents(rawQuery).lowercase().trim()
         if (q.isEmpty()) return true
         val hay = stripAccents("${ch.channelNumber} ${ch.name} ${cleanChannelName(ch.name)} ${ch.category} ${ch.genres.joinToString(" ")}").lowercase()
-        val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tokens = spacesRe.split(q).filter { it.isNotBlank() }
         if (tokens.all { hay.contains(it) }) return true
 
         // Alias intelligents (ex. "f1", "ufc", "foot", "nba", "cine", "info", "tnt")
@@ -326,13 +348,19 @@ object TvEpgService {
     @Volatile private var fullLoaded: Boolean = false
     @Volatile private var cachedChannels: Map<String, TvChannelEpg> = emptyMap()
     @Volatile private var cachedLogos: Map<String, String> = emptyMap()
+    private val nonAlnumRe = Regex("[^a-z0-9]")
+    private val normKeyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val epgHitCache = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private val logoHitCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val MISS_SENTINEL = Any()
 
     fun normalizeKey(raw: String): String {
+        normKeyCache[raw]?.let { return it }
         var s = TvCatalogOrganizer.cleanChannelName(raw)
         s = s.replace("+", "plus")
         s = s.replace("&", "et")
-        s = s.replace(Regex("[^a-z0-9]"), "")
-        return when {
+        s = nonAlnumRe.replace(s, "")
+        val res = when {
             s == "fr2" || s == "france2tv" -> "france2"
             s == "fr3" || s == "france3tv" -> "france3"
             s == "fr4" || s == "france4tv" -> "france4"
@@ -346,30 +374,38 @@ object TvEpgService {
             s.startsWith("beinsport") && !s.startsWith("beinsports") -> s.replaceFirst("beinsport", "beinsports")
             else -> s
         }
+        if (normKeyCache.size < 4000) normKeyCache[raw] = res
+        return res
     }
 
     fun findEpgForChannel(channelName: String, map: Map<String, TvChannelEpg> = cachedChannels): TvChannelEpg? {
         if (map.isEmpty()) return null
+        val cacheKey = "${map.size}:$channelName"
+        epgHitCache[cacheKey]?.let { return if (it === MISS_SENTINEL) null else it as TvChannelEpg }
         val key = normalizeKey(channelName)
         if (key.isEmpty()) return null
-        map[key]?.let { return it }
-        // Correspondance partielle intelligente (ex. "canalplusfoot" vs "canalplusfoothd")
-        val direct = map.entries.firstOrNull { (k, _) ->
-            k.length >= 3 && (key == k || (key.startsWith(k) && key.length - k.length <= 4) || (k.startsWith(key) && k.length - key.length <= 4))
-        }?.value
-        if (direct != null) return direct
-        return map.entries.firstOrNull { (k, _) ->
-            k.length >= 5 && (key.contains(k) || k.contains(key))
-        }?.value
+        val hit = map[key]
+            ?: map.entries.firstOrNull { (k, _) ->
+                k.length >= 3 && (key == k || (key.startsWith(k) && key.length - k.length <= 4) || (k.startsWith(key) && k.length - key.length <= 4))
+            }?.value
+            ?: map.entries.firstOrNull { (k, _) ->
+                k.length >= 5 && (key.contains(k) || k.contains(key))
+            }?.value
+        if (epgHitCache.size < 4000) epgHitCache[cacheKey] = hit ?: MISS_SENTINEL
+        return hit
     }
 
     fun findBestLogoForChannel(channelName: String): String? {
+        if (cachedLogos.isEmpty()) return null
+        logoHitCache[channelName]?.let { return it.ifEmpty { null } }
         val key = normalizeKey(channelName)
         if (key.isEmpty()) return null
-        cachedLogos[key]?.let { return it }
-        return cachedLogos.entries.firstOrNull { (k, _) ->
-            k.length >= 3 && (key == k || (key.startsWith(k) && key.length - k.length <= 3))
-        }?.value
+        val hit = cachedLogos[key]
+            ?: cachedLogos.entries.firstOrNull { (k, _) ->
+                k.length >= 3 && (key == k || (key.startsWith(k) && key.length - k.length <= 3))
+            }?.value
+        if (logoHitCache.size < 4000) logoHitCache[channelName] = hit ?: ""
+        return hit
     }
 
     suspend fun loadEpg(includeFullCatalog: Boolean = true): Map<String, TvChannelEpg> = withContext(Dispatchers.IO) {
@@ -386,6 +422,8 @@ object TvEpgService {
             mergedLogos.putAll(parsed.second)
             cachedChannels = merged
             cachedLogos = mergedLogos
+            epgHitCache.clear()
+            logoHitCache.clear()
             cachedAtMs = now
             if (includeFullCatalog) fullLoaded = true
         } else if (includeFullCatalog && cachedChannels.isEmpty()) {
@@ -393,6 +431,8 @@ object TvEpgService {
             if (fallback.first.isNotEmpty()) {
                 cachedChannels = fallback.first
                 cachedLogos = fallback.second
+                epgHitCache.clear()
+                logoHitCache.clear()
                 cachedAtMs = now
             }
         }

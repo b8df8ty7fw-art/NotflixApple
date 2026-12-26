@@ -52,6 +52,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val tvInitialsStripRe = Regex("[^A-Za-z0-9+]")
+private val tvInitialsSpaceRe = Regex("\\s+")
+
 private fun formatTvClockNow(): String {
     val fmt = SimpleDateFormat("EEE dd MMM • HH:mm", Locale.FRANCE)
     return fmt.format(Date())
@@ -153,8 +156,8 @@ fun TvFreeboxChannelCard(
     val borderColor = if (focused) Color.White else Color.White.copy(alpha = 0.14f)
 
     val initials = remember(channel.name) {
-        channel.name.replace(Regex("[^A-Za-z0-9+]"), " ").trim()
-            .split(Regex("\\s+")).take(2).joinToString(" ") { it.take(3) }.uppercase().ifBlank { "TV" }
+        tvInitialsStripRe.replace(channel.name, " ").trim()
+            .split(tvInitialsSpaceRe).take(2).joinToString(" ") { it.take(3) }.uppercase().ifBlank { "TV" }
     }
     val curProg = epg?.current
 
@@ -592,13 +595,21 @@ fun TvFreeboxHomeScreen(appState: AppState) {
                 )
             }
         } else {
-            itemsIndexed(visibleChannels, key = { idx, ch -> "${ch.uniqueKey}_$idx" }) { idx, ch ->
+            val epgVersion = appState.tvEpgMap.size
+            itemsIndexed(
+                items = visibleChannels,
+                key = { idx, ch -> "${ch.uniqueKey}_$idx" },
+                contentType = { _, _ -> "tv_card" }
+            ) { idx, ch ->
+                val logo = remember(ch.uniqueKey, epgVersion) { appState.bestLogoForChannel(ch) }
+                val epg = remember(ch.uniqueKey, epgVersion) { appState.epgForChannel(ch) }
+                val isFav = remember(ch.uniqueKey, appState.tvFavorites) { appState.isTvFavorite(ch) }
                 TvFreeboxChannelCard(
                     channel = ch,
                     displayNumber = if (ch.channelNumber > 0) ch.channelNumber else (idx + 1),
-                    logoUrl = appState.bestLogoForChannel(ch),
-                    epg = appState.epgForChannel(ch),
-                    isFavorite = appState.isTvFavorite(ch),
+                    logoUrl = logo,
+                    epg = epg,
+                    isFavorite = isFav,
                     isTV = appState.isTV,
                     onClick = { appState.openTvChannel(ch) },
                     onLongPress = { actionMenuChannel = ch },

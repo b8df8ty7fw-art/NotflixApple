@@ -440,12 +440,16 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     init {
         loadSaved()
-        checkForUpdate(silent = true)
-        if (!showProfilePicker && activeProfile != null) {
-            viewModelScope.launch { refreshHome() }
-        }
-        if (nuvioEmail != null) {
-            viewModelScope.launch { syncWithNuvio(pullProfiles = true) }
+        // Laisse l'intro animée 60 ips démarrer librement avant de lancer les tâches réseau/sync en arrière-plan !
+        viewModelScope.launch {
+            if (showIntroNow) delay(280L)
+            checkForUpdate(silent = true)
+            if (!showProfilePicker && activeProfile != null) {
+                launch { refreshHome() }
+            }
+            if (nuvioEmail != null) {
+                launch { syncWithNuvio(pullProfiles = true) }
+            }
         }
     }
 
@@ -1837,7 +1841,6 @@ class AppState(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun refreshTvHome(prof: AddonProfile) {
-        isLoadingTvHome = true
         tvStatusMessage = ""
         errorMessage = null
         // Ne jamais afficher aucun film ni série sur un profil en Mode TV
@@ -1846,61 +1849,82 @@ class AppState(application: Application) : AndroidViewModel(application) {
         recommendedForYou = emptyList()
         recommendedMoviesForYou = emptyList()
         recommendedSeriesForYou = emptyList()
+
+        // Affichage INSTANTANÉ (< 30 ms) depuis le cache local si déjà chargé pour ce profil TV !
+        val tk = tvPrefKey(prof)
+        if (tvChannels.isEmpty()) {
+            val cached = withContext(Dispatchers.IO) {
+                val raw = prefs.getString("tv_cache_channels_$tk", null) ?: return@withContext null
+                val list = decodeTvChannels(raw)
+                if (list.isEmpty()) null else TvCatalogOrganizer.organize(list)
+            }
+            if (cached != null) {
+                tvChannels = cached.channels
+                tvCategories = cached.categories
+                tvSportDisciplines = cached.sportDisciplines
+                loadTvScopedData(prof)
+            }
+        }
+        isLoadingTvHome = tvChannels.isEmpty()
+
         try {
             val urls = (listOf(prof.manifestURL) + prof.extraManifestURLs).distinct()
-            val channelMap = LinkedHashMap<String, TvChannelItem>()
-            val catSet = LinkedHashSet<String>()
-            var numCounter = 1
+            val (firstValid, organized) = withContext(Dispatchers.Default) {
+                val loadedManifests = coroutineScope {
+                    urls.map { u -> async(Dispatchers.IO) { u to StremioClient.fetchManifest(u) } }.awaitAll()
+                }
+                val firstMf = loadedManifests.firstOrNull { it.second != null }?.second
 
-            val loadedManifests = coroutineScope {
-                urls.map { u -> async { u to StremioClient.fetchManifest(u) } }.awaitAll()
-            }
-            val firstValid = loadedManifests.firstOrNull { it.second != null }?.second
-            if (firstValid != null) manifest = firstValid
-
-            val fetchJobs = coroutineScope {
-                val tasks = mutableListOf<kotlinx.coroutines.Deferred<Triple<String, StremioCatalogDef, List<MetaPreview>>>>()
-                for ((mUrl, mf) in loadedManifests) {
-                    if (mf == null) continue
-                    val base = StremioClient.baseURL(mUrl)
-                    val homeVisible = mf.catalogs.filter { it.isHomeVisible }
-                    var tvCats = homeVisible.filter { StremioClient.isTvCatalog(it) }
-                    if (tvCats.isEmpty()) {
-                        tvCats = homeVisible.filter { c ->
-                            val low = c.id.lowercase()
-                            !low.contains("tmdb") && !low.contains("cinemeta") && !low.contains("trakt")
+                val fetchJobs = coroutineScope {
+                    val tasks = mutableListOf<kotlinx.coroutines.Deferred<Triple<String, StremioCatalogDef, List<MetaPreview>>>>()
+                    for ((mUrl, mf) in loadedManifests) {
+                        if (mf == null) continue
+                        val base = StremioClient.baseURL(mUrl)
+                        val homeVisible = mf.catalogs.filter { it.isHomeVisible }
+                        var tvCats = homeVisible.filter { StremioClient.isTvCatalog(it) }
+                        if (tvCats.isEmpty()) {
+                            tvCats = homeVisible.filter { c ->
+                                val low = c.id.lowercase()
+                                !low.contains("tmdb") && !low.contains("cinemeta") && !low.contains("trakt")
+                            }
+                        }
+                        tvCats.take(24).forEach { cat ->
+                            tasks.add(async(Dispatchers.IO) { Triple(base, cat, StremioClient.fetchCatalog(base, cat.type, cat.id)) })
                         }
                     }
-                    tvCats.take(24).forEach { cat ->
-                        tasks.add(async { Triple(base, cat, StremioClient.fetchCatalog(base, cat.type, cat.id)) })
+                    tasks.awaitAll()
+                }
+
+                val mediaIdRe = Regex("^(tt\\d+|tmdb:\\d+)$", RegexOption.IGNORE_CASE)
+                val channelMap = LinkedHashMap<String, TvChannelItem>(512)
+                var numCounter = 1
+
+                for ((base, cat, metas) in fetchJobs) {
+                    if (metas.isEmpty()) continue
+                    val catLabel = cat.name.ifBlank { cat.id }.trim().ifEmpty { "TV en direct" }
+                    for (m in metas) {
+                        if ((m.type == "movie" || m.type == "series") && mediaIdRe.matches(m.id)) continue
+                        val key = "${m.type}:${m.id}"
+                        if (!channelMap.containsKey(key)) {
+                            channelMap[key] = TvChannelItem(
+                                id = m.id,
+                                type = m.type,
+                                name = m.name,
+                                logo = m.poster ?: m.background,
+                                category = catLabel,
+                                genres = m.genres,
+                                channelNumber = numCounter++,
+                                sourceBaseUrl = base
+                            )
+                        }
                     }
                 }
-                tasks.awaitAll()
+                val org = TvCatalogOrganizer.organize(channelMap.values.toList())
+                firstMf to org
             }
 
-            for ((base, cat, metas) in fetchJobs) {
-                if (metas.isEmpty()) continue
-                val catLabel = cat.name.ifBlank { cat.id }.trim()
-                if (catLabel.isNotEmpty()) catSet.add(catLabel)
-                for (m in metas) {
-                    if (Regex("^(tt\\d+|tmdb:\\d+)$", RegexOption.IGNORE_CASE).matches(m.id) && (m.type == "movie" || m.type == "series")) continue
-                    val key = "${m.type}:${m.id}"
-                    if (!channelMap.containsKey(key)) {
-                        channelMap[key] = TvChannelItem(
-                            id = m.id,
-                            type = m.type,
-                            name = m.name,
-                            logo = m.poster ?: m.background,
-                            category = catLabel.ifEmpty { "TV en direct" },
-                            genres = m.genres,
-                            channelNumber = numCounter++,
-                            sourceBaseUrl = base
-                        )
-                        m.genres.take(2).forEach { g -> if (g.isNotBlank()) catSet.add(g.trim()) }
-                    }
-                }
-            }
-            val organized = TvCatalogOrganizer.organize(channelMap.values.toList())
+            if (activeProfileId != prof.id) return
+            if (firstValid != null) manifest = firstValid
             tvChannels = organized.channels
             tvCategories = organized.categories
             tvSportDisciplines = organized.sportDisciplines
@@ -1908,9 +1932,17 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 tvSelectedCategory = "__all__"
             }
             loadTvScopedData(prof)
+            if (organized.channels.isNotEmpty()) {
+                val snapshot = organized.channels.take(500)
+                viewModelScope.launch(Dispatchers.IO) {
+                    prefs.edit().putString("tv_cache_channels_$tk", encodeTvChannels(snapshot)).apply()
+                }
+            }
             refreshTvEpg(forceFull = true)
         } catch (e: Exception) {
-            tvStatusMessage = e.message ?: "Erreur lors du chargement des chaînes TV"
+            if (tvChannels.isEmpty()) {
+                tvStatusMessage = e.message ?: "Erreur lors du chargement des chaînes TV"
+            }
         } finally {
             isLoadingTvHome = false
         }

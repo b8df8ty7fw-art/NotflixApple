@@ -1028,6 +1028,8 @@ html[data-poster-size="large"] { --poster-w: 132px; }
 .intro-banner-img {
   width: min(86vw, 560px); height: auto; object-fit: contain;
   position: absolute; will-change: transform, opacity;
+  -webkit-mask-image: radial-gradient(ellipse 76% 72% at 50% 50%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 76% 72% at 50% 50%, #000 58%, transparent 100%);
   animation: pinceflixCollapse 2.6s cubic-bezier(0.35, 0, 0.2, 1) forwards;
 }
 .intro-claw-zoom-img {

@@ -4019,7 +4019,6 @@ final class AppState: ObservableObject {
     private func refreshTvHome(profile: AddonProfile) async {
         refreshHomeGeneration &+= 1
         let gen = refreshHomeGeneration
-        isLoadingTvHome = true
         tvStatusMessage = ""
         errorMessage = nil
         homeRows = []
@@ -4029,6 +4028,21 @@ final class AppState: ObservableObject {
         recommendedMoviesForYou = []
         recommendedSeriesForYou = []
         loadTvScopedData(for: profile)
+
+        let tk = tvScopeKey(for: profile)
+        if tvChannels.isEmpty,
+           let cachedData = UserDefaults.standard.data(forKey: "pinceflix_tv_cache_\(tk)"),
+           let cachedList = try? JSONDecoder().decode([TvChannelItem].self, from: cachedData),
+           !cachedList.isEmpty {
+            let organizedCached = await Task.detached(priority: .userInitiated) {
+                TvCatalogOrganizer.organize(cachedList)
+            }.value
+            guard gen == refreshHomeGeneration else { return }
+            self.tvChannels = organizedCached.channels
+            self.tvCategories = organizedCached.categories
+            self.tvSportDisciplines = organizedCached.sportDisciplines
+        }
+        isLoadingTvHome = tvChannels.isEmpty
         defer {
             if gen == refreshHomeGeneration {
                 isLoadingTvHome = false
@@ -4108,12 +4122,24 @@ final class AppState: ObservableObject {
             }
         }
 
-        let organized = TvCatalogOrganizer.organize(orderedChannels)
+        let snapshotChannels = orderedChannels
+        let organized = await Task.detached(priority: .userInitiated) {
+            TvCatalogOrganizer.organize(snapshotChannels)
+        }.value
+        guard gen == refreshHomeGeneration else { return }
         self.tvChannels = organized.channels
         self.tvCategories = organized.categories
         self.tvSportDisciplines = organized.sportDisciplines
         if tvSelectedCategory != "__all__" && tvSelectedCategory != "__favs__" && !organized.categories.contains(tvSelectedCategory) {
             tvSelectedCategory = "__all__"
+        }
+        if !organized.channels.isEmpty {
+            let toCache = Array(organized.channels.prefix(500))
+            Task.detached(priority: .utility) {
+                if let encoded = try? JSONEncoder().encode(toCache) {
+                    UserDefaults.standard.set(encoded, forKey: "pinceflix_tv_cache_\(tk)")
+                }
+            }
         }
         self.refreshTvEpg(forceFull: true)
     }

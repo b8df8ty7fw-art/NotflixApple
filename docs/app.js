@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.66.0";
+  const APP_VERSION = "3.67.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -3372,7 +3372,28 @@
   async function loadTvHome(p) {
     const container = document.getElementById("tv-home-container");
     if (!container) return;
-    container.innerHTML = '<div class="status-text">Chargement de vos chaînes TV en direct...</div>';
+    const tvCacheKey = `pf_tv_cache_v1_${p?.id || "default"}`;
+    let showedCached = false;
+    try {
+      const rawC = sessionStorage.getItem(tvCacheKey);
+      if (rawC) {
+        const parsed = JSON.parse(rawC);
+        if (parsed && Array.isArray(parsed.channels) && parsed.channels.length) {
+          state.tvChannels = parsed.channels;
+          state.tvCategories = parsed.categories || [];
+          state.tvSportDisciplines = parsed.sportDisciplines || [];
+          state.tvSelectedCategory = "__all__";
+          state.tvSelectedSportDiscipline = TV_SPORT_ALL;
+          state.allCatalogItems = [];
+          renderTvGrid();
+          loadWebTvEpg(true);
+          showedCached = true;
+        }
+      }
+    } catch {}
+    if (!showedCached) {
+      container.innerHTML = '<div class="status-text">Chargement de vos chaînes TV en direct...</div>';
+    }
 
     const manifestUrls = getProfileAllManifestUrls(p);
     const channelMap = new Map();
@@ -3447,10 +3468,19 @@
       state.tvSelectedCategory = "__all__";
       state.tvSelectedSportDiscipline = TV_SPORT_ALL;
       state.allCatalogItems = [];
+      try {
+        sessionStorage.setItem(tvCacheKey, JSON.stringify({
+          channels: organized.channels.slice(0, 500),
+          categories: organized.categories,
+          sportDisciplines: organized.sportDisciplines
+        }));
+      } catch {}
       renderTvGrid();
       loadWebTvEpg(true);
     } catch (err) {
-      container.innerHTML = `<div class="status-text">Erreur lors du chargement des chaînes TV (${escapeHtml(err.message)}).</div>`;
+      if (!showedCached) {
+        container.innerHTML = `<div class="status-text">Erreur lors du chargement des chaînes TV (${escapeHtml(err.message)}).</div>`;
+      }
     }
   }
 

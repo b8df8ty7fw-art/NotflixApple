@@ -110,7 +110,7 @@ private fun PinceflixRoot(appState: AppState) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0A0F))
+            .background(if (appState.showIntroNow) Color.Black else Color(0xFF0A0A0F))
     ) {
         when {
             appState.showIntroNow -> {

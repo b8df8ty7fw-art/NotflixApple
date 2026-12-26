@@ -94,7 +94,7 @@ struct IntroView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.04, green: 0.04, blue: 0.06).ignoresSafeArea()
+            Color.black.ignoresSafeArea()
 
             // Spectre lumineux façon Netflix rendu sur un seul calque GPU Metal (60 ips fluide en 4K)
             HStack(spacing: 10) {
@@ -109,11 +109,36 @@ struct IntroView: View {
             .opacity(ribbonOpacity)
             .accessibilityHidden(true)
 
-            // Phase 1 & 2 : Logo PINCEFLIX pré-décodé en cache (zéro lecture disque en animation)
+            // Phase 1 & 2 : Logo PINCEFLIX pré-décodé en cache avec fondu sans bordure vers le noir pur #000000
             if let banner = ImageAssetCache.bannerImage {
                 Image(uiImage: banner)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
+                    .overlay(
+                        RadialGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .clear, location: 0.62),
+                                .init(color: .black.opacity(0.88), location: 0.90),
+                                .init(color: .black, location: 1.0)
+                            ],
+                            center: .center,
+                            startRadius: 20,
+                            endRadius: bannerMaxWidth * 0.56
+                        )
+                    )
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .white, location: 0.10),
+                                .init(color: .white, location: 0.90),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
                     .frame(maxWidth: bannerMaxWidth)
                     .scaleEffect(x: bannerScaleX, y: bannerScaleY)
                     .opacity(bannerOpacity)
