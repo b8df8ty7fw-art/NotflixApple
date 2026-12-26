@@ -73,7 +73,7 @@ private fun TvChannelActionMenuDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!DpadLongPressGuard.shouldIgnoreResidualClick()) onDismiss() },
         containerColor = Color(0xFF14141F),
         titleContentColor = Color.White,
         textContentColor = Color.White,
@@ -754,32 +754,20 @@ fun TvSearchScreen(appState: AppState) {
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+            PinceflixTvTextField(
                 value = query,
                 onValueChange = { appState.tvSearchQuery = it },
-                placeholder = { Text("Ex. TF1, Canal+, beIN, Foot, F1, UFC, Ciné...") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { runSearchNow(query) }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
-                ),
+                label = "Rechercher une chaîne TV",
+                placeholder = if (appState.isTV) "Appuyez sur OK pour saisir (TF1, Canal+, beIN, Foot, F1, UFC...)" else "Ex. TF1, Canal+, beIN, Foot, F1, UFC, Ciné...",
+                isTV = appState.isTV,
+                imeAction = ImeAction.Search,
+                onSubmit = { runSearchNow(query) },
                 modifier = Modifier.weight(1f)
             )
-            PinceflixFocusButton(
-                text = "Chercher",
-                icon = Icons.Default.Search,
-                primary = true,
-                onClick = { runSearchNow(query) }
-            )
             if (query.isNotEmpty()) {
-                PinceflixFocusButton(
-                    text = "Effacer",
+                PinceflixFocusIconButton(
                     icon = Icons.Default.Clear,
-                    primary = false,
+                    contentDescription = "Effacer la recherche",
                     onClick = { appState.clearTvSearch() }
                 )
             }

@@ -1394,18 +1394,25 @@ private actor FrenchTranslationStore {
 extension StremioClient {
     private static let frTrStore = FrenchTranslationStore()
 
+    static func hasNonLatinScript(_ text: String?) -> Bool {
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return false }
+        return t.range(of: #"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u0400-\u04FF\u0600-\u06FF\u0590-\u05FF\u0E00-\u0E7F\u0900-\u097F\u0370-\u03FF]"#, options: .regularExpression) != nil
+    }
+
     static func needsFrenchTranslation(_ text: String?) -> Bool {
-        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 3 else { return false }
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 2 else { return false }
+        if hasNonLatinScript(t) { return true }
+        guard t.count >= 3 else { return false }
         let low = " \(t.lowercased()) "
         let frAccents = CharacterSet(charactersIn: "éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ")
         let hasFrAccents = t.unicodeScalars.contains { frAccents.contains($0) }
         let frWords = [" le ", " la ", " les ", " des ", " une ", " dans ", " pour ", " avec ", " qui ", " est ", " sont ", " son ", " ses ", " mais ", " sur ", " aux ", " par ", " l'", " d'", " qu'", " n'", " c'"]
-        let enWords = [" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part "]
+        let enWords = [" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part ", " return ", " final ", " fight ", " attack ", " power ", " heaven ", " heavens ", " dark ", " night ", " day ", " king ", " war "]
         let frHits = frWords.filter { low.contains($0) }.count
         let enHits = enWords.filter { low.contains($0) }.count
         if enHits >= 2 && frHits == 0 && !hasFrAccents { return true }
-        if enHits >= 1 && frHits == 0 && !hasFrAccents && t.count <= 90 { return true }
-        if t.count <= 60 && !hasFrAccents && frHits == 0 && t.range(of: #"[A-Za-z]"#, options: .regularExpression) != nil {
+        if enHits >= 1 && frHits == 0 && !hasFrAccents && t.count <= 120 { return true }
+        if t.count <= 80 && !hasFrAccents && frHits == 0 && t.range(of: #"[A-Za-z]"#, options: .regularExpression) != nil {
             if t.range(of: #"^(Episode|Épisode|S\d+E\d+)\s*\d*$"#, options: [.regularExpression, .caseInsensitive]) == nil {
                 return true
             }
@@ -1454,7 +1461,23 @@ extension StremioClient {
             }
         }
 
-        // 2) Secours MyMemory
+        // 2) Secours Google gtx (multi-phrases + romanisation CJK/ja/ko/ru -> français)
+        if let gtxTxt = await fetchRawString("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q=\(q)"),
+           let data = gtxTxt.data(using: .utf8),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
+           let sentences = root.first as? [Any] {
+            var joined = ""
+            for s in sentences {
+                if let pair = s as? [Any], let chunk = pair.first as? String { joined += chunk }
+            }
+            let tr = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tr.isEmpty {
+                await Self.frTrStore.set(clean, value: tr)
+                return tr
+            }
+        }
+
+        // 3) Secours MyMemory
         let qShort = String(clean.prefix(480)).addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         if let mmTxt = await fetchRawString("https://api.mymemory.translated.net/get?q=\(qShort)&langpair=en|fr"),
            let data = mmTxt.data(using: .utf8),
@@ -1527,6 +1550,69 @@ extension StremioClient {
         if j.contains("actress") { return "Actrice" }
         if j.contains("acting") || j.contains("actor") || j.contains("cast") { return "Acteur" }
         return job ?? "Acteur"
+    }
+
+    func localizeCastMembersToFrench(_ members: [CastMember]) async -> [CastMember] {
+        guard !members.isEmpty else { return members }
+        var nameIndices: [(Int, String)] = []
+        var charIndices: [(Int, String)] = []
+        let enCharRe = try? NSRegularExpression(pattern: #"\b(voice|narrator|himself|herself|young|various|additional|uncredited|mother|father|king|queen|doctor|soldier|guard)\b"#, options: [.caseInsensitive])
+
+        for (i, m) in members.enumerated() {
+            if Self.hasNonLatinScript(m.name) { nameIndices.append((i, m.name)) }
+            if let ch = m.character?.trimmingCharacters(in: .whitespacesAndNewlines), !ch.isEmpty {
+                let range = NSRange(ch.startIndex..<ch.endIndex, in: ch)
+                if Self.hasNonLatinScript(ch) || (enCharRe?.firstMatch(in: ch, range: range) != nil) {
+                    charIndices.append((i, ch))
+                }
+            }
+        }
+
+        var fixedNames: [Int: String] = [:]
+        for start in stride(from: 0, to: nameIndices.count, by: 12) {
+            let chunk = Array(nameIndices[start..<min(start + 12, nameIndices.count)])
+            let joined = chunk.map { $0.1 }.joined(separator: "\n")
+            let tr = await translateToFrench(joined)
+            let parts = tr.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if parts.count == chunk.count {
+                for (j, item) in chunk.enumerated() {
+                    fixedNames[item.0] = parts[j].isEmpty ? item.1 : parts[j]
+                }
+            } else {
+                for item in chunk {
+                    fixedNames[item.0] = await translateToFrench(item.1)
+                }
+            }
+        }
+
+        var fixedChars: [Int: String] = [:]
+        for start in stride(from: 0, to: charIndices.count, by: 12) {
+            let chunk = Array(charIndices[start..<min(start + 12, charIndices.count)])
+            let joined = chunk.map { $0.1 }.joined(separator: "\n")
+            let tr = await translateToFrench(joined)
+            let parts = tr.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if parts.count == chunk.count {
+                for (j, item) in chunk.enumerated() {
+                    fixedChars[item.0] = parts[j].isEmpty ? item.1 : parts[j]
+                }
+            } else {
+                for item in chunk {
+                    fixedChars[item.0] = await translateToFrench(item.1)
+                }
+            }
+        }
+
+        return members.enumerated().map { i, m in
+            CastMember(
+                id: m.id,
+                name: fixedNames[i] ?? m.name,
+                roleFr: Self.translateJobToFrench(m.roleFr),
+                character: fixedChars[i] ?? m.character,
+                photoUrl: m.photoUrl,
+                tmdbPersonId: m.tmdbPersonId,
+                wikidataId: m.wikidataId
+            )
+        }
     }
 
     func fetchCredits(for item: MetaPreview, apiKey: String?, canonicalId: String? = nil) async -> [CastMember] {
@@ -1651,7 +1737,7 @@ extension StremioClient {
                 }
             }
         }
-        return out
+        return await localizeCastMembersToFrench(out)
     }
 
     func searchPeople(query: String, apiKey: String?) async -> [CastMember] {
@@ -1702,7 +1788,7 @@ extension StremioClient {
                 }
             }
         }
-        return out
+        return await localizeCastMembersToFrench(out)
     }
 
     func fetchPersonDetail(for person: CastMember, apiKey: String?) async -> PersonProfile {

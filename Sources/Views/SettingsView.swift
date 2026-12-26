@@ -5,6 +5,7 @@ import PhotosUI
 
 struct FavoritesView: View {
     @EnvironmentObject var appState: AppState
+    @State private var favFilter: String = "all"
 
     private var columns: [GridItem] {
         #if os(tvOS)
@@ -12,6 +13,21 @@ struct FavoritesView: View {
         #else
         return [GridItem(.adaptive(minimum: appState.posterCardSize.iphoneWidth), spacing: 14)]
         #endif
+    }
+
+    private func isMovieItem(_ item: MetaPreview) -> Bool {
+        let t = item.type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return t == "movie" || t == "movies" || t == "film"
+    }
+
+    private var movieCount: Int { appState.favorites.filter { isMovieItem($0) }.count }
+    private var seriesCount: Int { appState.favorites.filter { !isMovieItem($0) }.count }
+    private var filteredFavorites: [MetaPreview] {
+        switch favFilter {
+        case "movie": return appState.favorites.filter { isMovieItem($0) }
+        case "series": return appState.favorites.filter { !isMovieItem($0) }
+        default: return appState.favorites
+        }
     }
 
     var body: some View {
@@ -23,20 +39,42 @@ struct FavoritesView: View {
                     Text("Votre liste est vide.")
                         .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 20) {
-                            ForEach(appState.favorites, id: \.uniqueKey) { item in
-                                NavigationLink(destination: DetailView(preview: item)) {
-                                    PosterCardView(item: item)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            Button("Tout (\(appState.favorites.count))") { favFilter = "all" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: favFilter == "all", horizontalPadding: 16, verticalPadding: 8))
+                            Button("Films (\(movieCount))") { favFilter = "movie" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: favFilter == "movie", horizontalPadding: 16, verticalPadding: 8))
+                            Button("Séries (\(seriesCount))") { favFilter = "series" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: favFilter == "series", horizontalPadding: 16, verticalPadding: 8))
+                            Spacer()
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+
+                        if filteredFavorites.isEmpty {
+                            Spacer()
+                            Text("Aucun élément dans cette catégorie de Ma liste.")
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                            Spacer()
+                        } else {
+                            ScrollView {
+                                LazyVGrid(columns: columns, spacing: 20) {
+                                    ForEach(filteredFavorites, id: \.uniqueKey) { item in
+                                        NavigationLink(destination: DetailView(preview: item)) {
+                                            PosterCardView(item: item)
+                                        }
+                                        #if os(tvOS)
+                                        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
+                                        #else
+                                        .buttonStyle(.plain)
+                                        #endif
+                                    }
                                 }
-                                #if os(tvOS)
-                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 12))
-                                #else
-                                .buttonStyle(.plain)
-                                #endif
+                                .padding()
                             }
                         }
-                        .padding()
                     }
                 }
             }

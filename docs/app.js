@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.57.0";
+  const APP_VERSION = "3.58.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -914,18 +914,24 @@
 
   // ==================== TRADUCTION FR AUTO, CASTING & PERSONNALITÉS (WEB APP) ====================
   const webFrTranslationCache = new Map();
+  const WEB_NON_LATIN_RE = /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u0400-\u04FF\u0600-\u06FF\u0590-\u05FF\u0E00-\u0E7F\u0900-\u097F\u0370-\u03FF]/;
+  function hasWebNonLatinScript(text) {
+    return WEB_NON_LATIN_RE.test(String(text || "").trim());
+  }
   function needsWebFrenchTranslation(text) {
     const t = String(text || "").trim();
+    if (t.length < 2) return false;
+    if (hasWebNonLatinScript(t)) return true;
     if (t.length < 3) return false;
     const low = ` ${t.toLowerCase()} `;
     const hasFrAccents = /[éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ]/.test(t);
     const frWords = [" le ", " la ", " les ", " des ", " une ", " dans ", " pour ", " avec ", " qui ", " est ", " sont ", " son ", " ses ", " mais ", " sur ", " aux ", " par ", " l'", " d'", " qu'", " n'", " c'"];
-    const enWords = [" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part "];
+    const enWords = [" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part ", " return ", " final ", " fight ", " attack ", " power ", " heaven ", " heavens ", " dark ", " night ", " day ", " king ", " war "];
     const frHits = frWords.filter(w => low.includes(w)).length;
     const enHits = enWords.filter(w => low.includes(w)).length;
     if (enHits >= 2 && frHits === 0 && !hasFrAccents) return true;
-    if (enHits >= 1 && frHits === 0 && !hasFrAccents && t.length <= 90) return true;
-    if (t.length <= 60 && !hasFrAccents && frHits === 0 && /[A-Za-z]/.test(t)) {
+    if (enHits >= 1 && frHits === 0 && !hasFrAccents && t.length <= 120) return true;
+    if (t.length <= 80 && !hasFrAccents && frHits === 0 && /[A-Za-z]/.test(t)) {
       if (!/^(Episode|Épisode|S\d+E\d+)\s*\d*$/i.test(t)) return true;
     }
     return false;
@@ -935,6 +941,16 @@
     if (!clean) return clean;
     if (webFrTranslationCache.has(clean)) return webFrTranslationCache.get(clean);
     try {
+      const gtx = await fetchJson(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q=${encodeURIComponent(clean.slice(0, 1400))}`, 7000);
+      if (Array.isArray(gtx) && Array.isArray(gtx[0])) {
+        const joined = gtx[0].map(p => (Array.isArray(p) && typeof p[0] === "string") ? p[0] : "").join("").trim();
+        if (joined) {
+          webFrTranslationCache.set(clean, joined);
+          return joined;
+        }
+      }
+    } catch {}
+    try {
       const mm = await fetchJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|fr`, 8000);
       const tr = String(mm?.responseData?.translatedText || "").trim();
       if (tr && !/MYMEMORY WARNING/i.test(tr)) {
@@ -943,6 +959,44 @@
       }
     } catch {}
     return clean;
+  }
+  async function localizeWebCastMembers(members) {
+    if (!Array.isArray(members) || !members.length) return members || [];
+    const nameJobs = [];
+    const charJobs = [];
+    const enCharRe = /\b(voice|narrator|himself|herself|young|various|additional|uncredited|mother|father|king|queen|doctor|soldier|guard)\b/i;
+    members.forEach((m, i) => {
+      if (hasWebNonLatinScript(m.name)) nameJobs.push([i, m.name]);
+      const ch = String(m.character || "").trim();
+      if (ch && (hasWebNonLatinScript(ch) || enCharRe.test(ch))) charJobs.push([i, ch]);
+    });
+    const fixedNames = new Map();
+    const fixedChars = new Map();
+    for (let s = 0; s < nameJobs.length; s += 12) {
+      const chunk = nameJobs.slice(s, s + 12);
+      const tr = await translateWebToFrench(chunk.map(x => x[1]).join("\n"));
+      const parts = tr.split("\n").map(x => x.trim());
+      if (parts.length === chunk.length) {
+        chunk.forEach(([idx, orig], j) => fixedNames.set(idx, parts[j] || orig));
+      } else {
+        for (const [idx, orig] of chunk) fixedNames.set(idx, await translateWebToFrench(orig));
+      }
+    }
+    for (let s = 0; s < charJobs.length; s += 12) {
+      const chunk = charJobs.slice(s, s + 12);
+      const tr = await translateWebToFrench(chunk.map(x => x[1]).join("\n"));
+      const parts = tr.split("\n").map(x => x.trim());
+      if (parts.length === chunk.length) {
+        chunk.forEach(([idx, orig], j) => fixedChars.set(idx, parts[j] || orig));
+      } else {
+        for (const [idx, orig] of chunk) fixedChars.set(idx, await translateWebToFrench(orig));
+      }
+    }
+    return members.map((m, i) => Object.assign({}, m, {
+      name: fixedNames.get(i) || m.name,
+      character: fixedChars.has(i) ? fixedChars.get(i) : m.character,
+      roleFr: translateWebJobToFr(m.roleFr)
+    }));
   }
   function translateWebJobToFr(job) {
     const j = String(job || "").trim().toLowerCase();
@@ -1023,7 +1077,7 @@
         }
       } catch {}
     }
-    return out;
+    return await localizeWebCastMembers(out);
   }
   async function searchWebPeople(query) {
     const clean = String(query || "").trim();
@@ -1058,7 +1112,7 @@
         }
       } catch {}
     }
-    return out;
+    return await localizeWebCastMembers(out);
   }
   async function fetchWebPersonDetail(person) {
     const key = (activeProfile()?.tmdbKey || "").trim();
@@ -3258,6 +3312,11 @@
     clr.addEventListener("click", () => { saveWebSearchHistory([]); renderWebSearchHistory(); });
     row.appendChild(clr);
   }
+  function isWebMovieItem(x) {
+    const t = String(x?.type || "").trim().toLowerCase();
+    return t === "movie" || t === "movies" || t === "film";
+  }
+
   function renderWebSearchResultsView() {
     const grid = document.getElementById("search-results");
     const filterRow = document.getElementById("search-filter-row");
@@ -3268,17 +3327,22 @@
 
     const all = webSearchAllResults || [];
     const people = webSearchPeopleResults || [];
-    const movC = all.filter(x => x.type === "movie").length;
-    const serC = all.filter(x => x.type !== "movie").length;
-    const vis = webSearchFilter === "movie" ? all.filter(x => x.type === "movie") : (webSearchFilter === "series" ? all.filter(x => x.type !== "movie") : all);
+    const movC = all.filter(isWebMovieItem).length;
+    const serC = all.filter(x => !isWebMovieItem(x)).length;
+    const pplC = people.length;
+    const vis = webSearchFilter === "movie"
+      ? all.filter(isWebMovieItem)
+      : (webSearchFilter === "series" ? all.filter(x => !isWebMovieItem(x)) : (webSearchFilter === "people" ? [] : all));
+    const visPeople = (webSearchFilter === "movie" || webSearchFilter === "series") ? [] : people;
 
     if (filterRow) {
-      if (all.length) {
+      if (all.length || pplC) {
         filterRow.classList.remove("hidden");
         filterRow.innerHTML = `
-          <button type="button" class="pill-btn ${webSearchFilter === "all" ? "active" : ""}" data-sf="all">Tout (${all.length})</button>
+          <button type="button" class="pill-btn ${webSearchFilter === "all" ? "active" : ""}" data-sf="all">Tout (${all.length + pplC})</button>
           <button type="button" class="pill-btn ${webSearchFilter === "movie" ? "active" : ""}" data-sf="movie">Films (${movC})</button>
           <button type="button" class="pill-btn ${webSearchFilter === "series" ? "active" : ""}" data-sf="series">Séries (${serC})</button>
+          <button type="button" class="pill-btn ${webSearchFilter === "people" ? "active" : ""}" data-sf="people">Personnalités (${pplC})</button>
         `;
         filterRow.querySelectorAll("[data-sf]").forEach(b => b.addEventListener("click", () => { webSearchFilter = b.dataset.sf; renderWebSearchResultsView(); }));
       } else {
@@ -3286,23 +3350,23 @@
         filterRow.innerHTML = "";
       }
     }
+    grid.className = "poster-grid";
+    grid.style.padding = "";
+    grid.innerHTML = "";
+    vis.forEach(item => grid.appendChild(createPosterCard(item)));
     if (peopleSec && peopleRow) {
-      if (people.length) {
+      if (visPeople.length) {
         peopleSec.classList.remove("hidden");
         peopleRow.innerHTML = "";
-        people.forEach(p => peopleRow.appendChild(createCastChipEl(p)));
+        visPeople.forEach(p => peopleRow.appendChild(createCastChipEl(p)));
       } else {
         peopleSec.classList.add("hidden");
         peopleRow.innerHTML = "";
       }
     }
-    grid.className = "poster-grid";
-    grid.style.padding = "";
-    grid.innerHTML = "";
-    vis.forEach(item => grid.appendChild(createPosterCard(item)));
     if (status) {
-      status.textContent = (vis.length || people.length)
-        ? `${vis.length} film(s)/série(s)${people.length ? ` • ${people.length} personnalité(s)` : ""}`
+      status.textContent = (vis.length || visPeople.length)
+        ? `${vis.length ? `${vis.length} film(s)/série(s)` : ""}${vis.length && visPeople.length ? " • " : ""}${visPeople.length ? `${visPeople.length} personnalité(s)` : ""}`
         : "Aucun résultat trouvé pour ce filtre.";
     }
   }
@@ -3654,6 +3718,7 @@
     renderMyList();
     trackerPushWatchlist(item, removed).catch(() => {});
   }
+  let webMyListFilter = "all";
   function renderMyList() {
     const tv = isProfileTvMode();
     const listData = tv ? loadTvFavsForProfile() : state.favs;
@@ -3668,6 +3733,28 @@
       empty.classList.toggle("hidden", listData.length > 0);
     }
 
+    const filterRow = document.getElementById("mylist-filter-row");
+    let visibleTabList = listData;
+    if (filterRow) {
+      if (!tv && listData.length) {
+        const movC = listData.filter(isWebMovieItem).length;
+        const serC = listData.filter(x => !isWebMovieItem(x)).length;
+        filterRow.classList.remove("hidden");
+        filterRow.innerHTML = `
+          <button type="button" class="pill-btn ${webMyListFilter === "all" ? "active" : ""}" data-mlf="all">Tout (${listData.length})</button>
+          <button type="button" class="pill-btn ${webMyListFilter === "movie" ? "active" : ""}" data-mlf="movie">Films (${movC})</button>
+          <button type="button" class="pill-btn ${webMyListFilter === "series" ? "active" : ""}" data-mlf="series">Séries (${serC})</button>
+        `;
+        filterRow.querySelectorAll("[data-mlf]").forEach(b => b.addEventListener("click", () => { webMyListFilter = b.dataset.mlf; renderMyList(); }));
+        visibleTabList = webMyListFilter === "movie"
+          ? listData.filter(isWebMovieItem)
+          : (webMyListFilter === "series" ? listData.filter(x => !isWebMovieItem(x)) : listData);
+      } else {
+        filterRow.classList.add("hidden");
+        filterRow.innerHTML = "";
+      }
+    }
+
     const tabGrid = document.getElementById("mylist-tab-grid");
     const tabEmpty = document.getElementById("mylist-tab-empty");
     const tabCount = document.getElementById("mylist-tab-count");
@@ -3675,16 +3762,16 @@
       tabGrid.className = tv ? "tv-channel-grid" : "poster-grid";
       tabGrid.style.padding = tv ? "12px 16px" : "";
       tabGrid.innerHTML = "";
-      listData.forEach((item, idx) => tabGrid.appendChild(tv ? createTvChannelCard(item, item.channelNumber || (idx + 1)) : createPosterCard(item)));
+      visibleTabList.forEach((item, idx) => tabGrid.appendChild(tv ? createTvChannelCard(item, item.channelNumber || (idx + 1)) : createPosterCard(item)));
     }
     if (tabEmpty) {
       tabEmpty.textContent = tv
         ? "Aucune chaîne favorite. Cliquez sur ☆ sur une chaîne TV pour l'épingler ici."
-        : "Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.";
-      tabEmpty.classList.toggle("hidden", listData.length > 0);
+        : (listData.length ? "Aucun titre dans cette catégorie de Ma liste." : "Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.");
+      tabEmpty.classList.toggle("hidden", visibleTabList.length > 0);
     }
     if (tabCount) {
-      const n = listData.length;
+      const n = visibleTabList.length;
       tabCount.textContent = n > 0 ? (tv ? `${n} chaîne${n > 1 ? "s" : ""}` : `${n} titre${n > 1 ? "s" : ""}`) : "";
     }
   }

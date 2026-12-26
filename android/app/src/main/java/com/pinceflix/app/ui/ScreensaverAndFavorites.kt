@@ -33,6 +33,22 @@ import kotlinx.coroutines.delay
 @Composable
 fun FavoritesScreen(appState: AppState) {
     val hPad = if (appState.isTV) 42.dp else 16.dp
+    var favFilter by remember { mutableStateOf("all") }
+    val allFavs = appState.favorites
+    val isMovieType: (MetaPreview) -> Boolean = { m ->
+        val t = m.type.trim().lowercase()
+        t == "movie" || t == "movies" || t == "film"
+    }
+    val movieCount = remember(allFavs) { allFavs.count(isMovieType) }
+    val seriesCount = remember(allFavs) { allFavs.count { !isMovieType(it) } }
+    val filteredFavs = remember(allFavs, favFilter) {
+        when (favFilter) {
+            "movie" -> allFavs.filter(isMovieType)
+            "series" -> allFavs.filterNot(isMovieType)
+            else -> allFavs
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -45,11 +61,48 @@ fun FavoritesScreen(appState: AppState) {
             fontSize = if (appState.isTV) 28.sp else 22.sp,
             fontWeight = FontWeight.Black
         )
+        if (allFavs.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PinceflixFocusPill(
+                    text = "Tout (${allFavs.size})",
+                    selected = favFilter == "all",
+                    onClick = { favFilter = "all" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp
+                )
+                PinceflixFocusPill(
+                    text = "Films ($movieCount)",
+                    selected = favFilter == "movie",
+                    onClick = { favFilter = "movie" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp
+                )
+                PinceflixFocusPill(
+                    text = "Séries ($seriesCount)",
+                    selected = favFilter == "series",
+                    onClick = { favFilter = "series" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp
+                )
+            }
+        }
         Spacer(Modifier.height(14.dp))
-        if (appState.favorites.isEmpty()) {
+        if (allFavs.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     "Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste ».",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 15.sp
+                )
+            }
+        } else if (filteredFavs.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Aucun élément dans cette catégorie de Ma liste.",
                     color = Color.White.copy(alpha = 0.65f),
                     fontSize = 15.sp
                 )
@@ -63,7 +116,7 @@ fun FavoritesScreen(appState: AppState) {
                 verticalArrangement = Arrangement.spacedBy(if (appState.isTV) 20.dp else 14.dp),
                 contentPadding = PaddingValues(bottom = 48.dp)
             ) {
-                items(appState.favorites, key = { it.uniqueKey }) { item ->
+                items(filteredFavs, key = { it.uniqueKey }) { item ->
                     PosterCard(
                         item = item,
                         isTV = appState.isTV,

@@ -391,11 +391,11 @@ fun ProfilePickerScreen(appState: AppState) {
                         )
                     }
                 }
-                OutlinedTextField(
+                PinceflixTvTextField(
                     value = avatarUrlDraft,
                     onValueChange = { avatarUrlDraft = it },
-                    label = { Text("Ou coller l'URL d'une photo (optionnel)") },
-                    singleLine = true,
+                    label = "Ou coller l'URL d'une photo (optionnel)",
+                    isTV = appState.isTV,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -481,18 +481,18 @@ fun ProfilePickerScreen(appState: AppState) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                PinceflixTvTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("Nom du profil (ex. Salon, Famille...)") },
-                    singleLine = true,
+                    label = "Nom du profil (ex. Salon, Famille...)",
+                    isTV = appState.isTV,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                PinceflixTvTextField(
                     value = newUrl,
                     onValueChange = { newUrl = it },
-                    label = { Text("URL manifest.json AIOStreams") },
-                    singleLine = true,
+                    label = "URL manifest.json AIOStreams",
+                    isTV = appState.isTV,
                     modifier = Modifier.fillMaxWidth()
                 )
                 PinceflixFocusButton(

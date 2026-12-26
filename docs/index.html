@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.57.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.57.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.57.0" />
-  <link rel="stylesheet" href="styles.css?v=3.57.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.58.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.58.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.58.0" />
+  <link rel="stylesheet" href="styles.css?v=3.58.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.57.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.58.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -141,6 +141,7 @@
           <h2 id="mylist-tab-heading" class="section-heading" style="margin:0">Ma liste</h2>
           <span id="mylist-tab-count" class="status-text" style="padding:0"></span>
         </div>
+        <div id="mylist-filter-row" class="pill-row search-filter-row hidden" role="group" aria-label="Filtrer Ma liste"></div>
         <div id="mylist-tab-empty" class="status-text" style="padding:24px 16px">Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.</div>
         <div id="mylist-tab-grid" class="poster-grid"></div>
       </section>
@@ -150,16 +151,15 @@
         <form id="search-form" class="search-bar" role="search">
           <input id="search-input" class="input" type="search" enterkeyhint="search" placeholder="Film, série, animé ou acteur / réalisateur / doubleur..." aria-label="Rechercher un titre, un acteur, un réalisateur ou un ID IMDb" />
           <button id="btn-clear-search" class="btn-ghost hidden" type="button" aria-label="Effacer la recherche">✕</button>
-          <button class="btn-primary" type="submit">Chercher</button>
         </form>
         <div id="search-history-row" class="search-history-row hidden" aria-label="Historique de recherche"></div>
         <div id="search-filter-row" class="pill-row search-filter-row hidden" role="group" aria-label="Filtrer par type"></div>
         <div id="search-status" class="status-text"></div>
-        <div id="search-people-section" class="hidden">
+        <div id="search-results" class="poster-grid"></div>
+        <div id="search-people-section" class="hidden" style="margin-top:14px">
           <h3 class="section-heading" style="margin:6px 16px 8px;font-size:1rem">Personnalités</h3>
           <div id="search-people-row" class="cast-row"></div>
         </div>
-        <div id="search-results" class="poster-grid"></div>
       </section>
 
       <!-- ONGLET AU HASARD (TIRAGE ALÉATOIRE FILM / SÉRIE) -->
@@ -861,6 +861,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.57.0"></script>
+  <script src="app.js?v=3.58.0"></script>
 </body>
 </html>

@@ -610,14 +610,6 @@ struct TvSearchView: View {
                             scheduleDebouncedRemoteSearch()
                         }
 
-                    Button("Chercher") { runRemoteSearch(immediate: true) }
-                        #if os(tvOS)
-                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true))
-                        #else
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
-                        #endif
-
                     if !appState.tvSearchQuery.isEmpty {
                         Button("Effacer") { appState.clearTvSearch() }
                             #if os(tvOS)

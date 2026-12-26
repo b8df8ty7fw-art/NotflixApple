@@ -1,8 +1,8 @@
 {
-  "version": "3.57.0",
-  "build": 111,
+  "version": "3.58.0",
+  "build": 112,
   "releaseDate": "2026-12-26",
-  "notes": "v3.57.0 : Isolation complète de TOUS les réglages par profil (Android, Android TV, Apple TV, iPhone, iPad, Mac & Web App) — langue VF/VOSTFR par défaut et par titre, audiodescription, sous-titres vocaux, voix HD/volume/vitesse, taille/opacité des sous-titres, lecture auto, épisode suivant, intro/son, écran de veille, taille d'affiches, délai audio/casque et historique de recherche sont désormais 100 % propres à chaque profil sans jamais se copier sur un autre.",
+  "notes": "v3.58.0 : 100 % Français sans exception (traduction automatique de tous les titres d'épisodes y compris champ `name` + romanisation automatique des noms japonais/coréens/chinois/cyrilliques des réalisateurs et doubleurs), filtre Tout / Films / Séries dans Ma liste, filtre Recherche corrigé Tout / Films / Séries / Personnalités avec priorité au contenu et personnalités en dernier, suppression du bouton Chercher redondant (validation directe via le clavier natif), correctif Maintenir OK Chromecast (le menu ne se ferme plus au relâchement), et ouverture du clavier Android TV uniquement sur clic OK volontaire.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -597,7 +597,7 @@ fun PosterCardActionDialog(
     val isWatched = appState.isMediaWatched(item)
     val inContinue = appState.isInWatchHistory(item)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!DpadLongPressGuard.shouldIgnoreResidualClick()) onDismiss() },
         containerColor = Color(0xFF14141D),
         titleContentColor = Color.White,
         textContentColor = Color.White,
@@ -737,13 +737,26 @@ fun SearchScreen(appState: AppState) {
     }
 
     val allResults = appState.searchResults
-    val movieCount = remember(allResults) { allResults.count { it.type == "movie" } }
-    val seriesCount = remember(allResults) { allResults.count { it.type != "movie" } }
+    val allPeople = appState.searchPeopleResults
+    val isMovieType: (MetaPreview) -> Boolean = { m ->
+        val t = m.type.trim().lowercase()
+        t == "movie" || t == "movies" || t == "film"
+    }
+    val movieCount = remember(allResults) { allResults.count(isMovieType) }
+    val seriesCount = remember(allResults) { allResults.count { !isMovieType(it) } }
+    val peopleCount = allPeople.size
     val filteredResults = remember(allResults, appState.searchFilter) {
         when (appState.searchFilter) {
-            "movie" -> allResults.filter { it.type == "movie" }
-            "series" -> allResults.filter { it.type != "movie" }
+            "movie" -> allResults.filter(isMovieType)
+            "series" -> allResults.filterNot(isMovieType)
+            "people" -> emptyList()
             else -> allResults
+        }
+    }
+    val visiblePeople = remember(allPeople, appState.searchFilter) {
+        when (appState.searchFilter) {
+            "movie", "series" -> emptyList()
+            else -> allPeople
         }
     }
 
@@ -757,21 +770,15 @@ fun SearchScreen(appState: AppState) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            OutlinedTextField(
+            PinceflixTvTextField(
                 value = appState.searchQuery,
                 onValueChange = { appState.searchQuery = it },
-                label = { Text("Film, série, animé ou acteur / réalisateur / doubleur...") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
-                modifier = Modifier
-                    .weight(1f)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
-                            triggerSearch()
-                            true
-                        } else false
-                    }
+                label = "Rechercher un film, une série ou une personnalité",
+                placeholder = if (appState.isTV) "Appuyez sur OK pour saisir puis validez sur le clavier..." else "Film, série, animé ou acteur / réalisateur / doubleur...",
+                isTV = appState.isTV,
+                imeAction = ImeAction.Search,
+                onSubmit = { triggerSearch() },
+                modifier = Modifier.weight(1f)
             )
             if (appState.searchQuery.isNotEmpty()) {
                 PinceflixFocusIconButton(
@@ -785,12 +792,6 @@ fun SearchScreen(appState: AppState) {
                     }
                 )
             }
-            PinceflixFocusButton(
-                text = "Chercher",
-                icon = Icons.Default.Search,
-                primary = true,
-                onClick = { triggerSearch() }
-            )
         }
 
         // Historique des recherches (cliquable pour relancer instantanément)
@@ -826,34 +827,50 @@ fun SearchScreen(appState: AppState) {
             }
         }
 
-        // Filtres Tout / Films / Séries dès qu'il y a des résultats
-        if (allResults.isNotEmpty()) {
+        // Filtres Tout / Films / Séries / Personnalités dès qu'il y a des résultats
+        if (allResults.isNotEmpty() || allPeople.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PinceflixFocusPill(
-                    text = "Tout (${allResults.size})",
-                    selected = appState.searchFilter == "all",
-                    onClick = { appState.searchFilter = "all" },
-                    fontSize = 13.sp,
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 7.dp
-                )
-                PinceflixFocusPill(
-                    text = "Films ($movieCount)",
-                    selected = appState.searchFilter == "movie",
-                    onClick = { appState.searchFilter = "movie" },
-                    fontSize = 13.sp,
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 7.dp
-                )
-                PinceflixFocusPill(
-                    text = "Séries ($seriesCount)",
-                    selected = appState.searchFilter == "series",
-                    onClick = { appState.searchFilter = "series" },
-                    fontSize = 13.sp,
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 7.dp
-                )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    PinceflixFocusPill(
+                        text = "Tout (${allResults.size + peopleCount})",
+                        selected = appState.searchFilter == "all",
+                        onClick = { appState.searchFilter = "all" },
+                        fontSize = 13.sp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 7.dp
+                    )
+                }
+                item {
+                    PinceflixFocusPill(
+                        text = "Films ($movieCount)",
+                        selected = appState.searchFilter == "movie",
+                        onClick = { appState.searchFilter = "movie" },
+                        fontSize = 13.sp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 7.dp
+                    )
+                }
+                item {
+                    PinceflixFocusPill(
+                        text = "Séries ($seriesCount)",
+                        selected = appState.searchFilter == "series",
+                        onClick = { appState.searchFilter = "series" },
+                        fontSize = 13.sp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 7.dp
+                    )
+                }
+                item {
+                    PinceflixFocusPill(
+                        text = "Personnalités ($peopleCount)",
+                        selected = appState.searchFilter == "people",
+                        onClick = { appState.searchFilter = "people" },
+                        fontSize = 13.sp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 7.dp
+                    )
+                }
             }
         }
 
@@ -862,10 +879,10 @@ fun SearchScreen(appState: AppState) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFFE50914))
             }
-        } else if (filteredResults.isEmpty() && appState.searchPeopleResults.isEmpty()) {
+        } else if (filteredResults.isEmpty() && visiblePeople.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (appState.searchQuery.isBlank()) "Tapez un titre ou le nom d'un acteur, doubleur ou réalisateur puis appuyez sur Rechercher."
+                    if (appState.searchQuery.isBlank()) "Cliquez sur la barre ci-dessus, tapez un titre ou une personnalité puis validez sur le clavier."
                     else "Aucun résultat trouvé pour ce filtre.",
                     color = Color.White.copy(alpha = 0.65f)
                 )
@@ -878,17 +895,30 @@ fun SearchScreen(appState: AppState) {
                 verticalArrangement = Arrangement.spacedBy(18.dp),
                 contentPadding = PaddingValues(bottom = 36.dp)
             ) {
-                if (appState.searchPeopleResults.isNotEmpty()) {
+                // PRIORITÉ AU CONTENU (Films & Séries en premier !)
+                if (filteredResults.isNotEmpty()) {
+                    items(filteredResults, key = { it.uniqueKey }) { m ->
+                        PosterCard(
+                            item = m,
+                            isTV = appState.isTV,
+                            posterSize = appState.posterCardSize,
+                            onClick = { appState.openDetail(m) },
+                            onLongClick = { menuItem = m }
+                        )
+                    }
+                }
+                // PERSONNALITÉS EN DERNIER (ou seules si le filtre « Personnalités » est sélectionné)
+                if (visiblePeople.isNotEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = if (filteredResults.isNotEmpty()) 12.dp else 0.dp)) {
                             Text(
-                                "Personnalités (${appState.searchPeopleResults.size})",
+                                "Personnalités (${visiblePeople.size})",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = if (appState.isTV) 18.sp else 15.sp
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                items(appState.searchPeopleResults, key = { it.id }) { person ->
+                                items(visiblePeople, key = { it.id }) { person ->
                                     CastAvatarChip(
                                         member = person,
                                         isTV = appState.isTV,
@@ -896,26 +926,8 @@ fun SearchScreen(appState: AppState) {
                                     )
                                 }
                             }
-                            if (filteredResults.isNotEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Films & Séries (${filteredResults.size})",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = if (appState.isTV) 18.sp else 15.sp
-                                )
-                            }
                         }
                     }
-                }
-                items(filteredResults, key = { it.uniqueKey }) { m ->
-                    PosterCard(
-                        item = m,
-                        isTV = appState.isTV,
-                        posterSize = appState.posterCardSize,
-                        onClick = { appState.openDetail(m) },
-                        onLongClick = { menuItem = m }
-                    )
                 }
             }
         }

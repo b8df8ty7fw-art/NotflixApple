@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.58.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.58.0 : 100 % Français sans exception (titres d'épisodes + noms de réalisateurs/doubleurs romanisés), filtre Tout/Films/Séries dans Ma liste, filtre Recherche Tout/Films/Séries/Personnalités (contenu prioritaire, personnalités en dernier), validation directe au clavier natif sans bouton redondant.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.57.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.57.0 : Isolation complète de TOUS les réglages par profil — langue VF/VOSTFR (par défaut et par titre), audiodescription, sous-titres vocaux, voix HD, taille/opacité ST, lecture auto, intro, veille, taille d'affiches et audio casque/délai sont désormais 100 % indépendants pour chaque profil.",

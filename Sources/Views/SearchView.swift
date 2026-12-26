@@ -20,19 +20,36 @@ struct SearchView: View {
         #endif
     }
 
+    private func isMovieItem(_ item: MetaPreview) -> Bool {
+        let t = item.type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return t == "movie" || t == "movies" || t == "film"
+    }
+
     private var movieCount: Int {
-        appState.searchResults.filter { $0.type == "movie" }.count
+        appState.searchResults.filter { isMovieItem($0) }.count
     }
 
     private var seriesCount: Int {
-        appState.searchResults.filter { $0.type != "movie" }.count
+        appState.searchResults.filter { !isMovieItem($0) }.count
+    }
+
+    private var peopleCount: Int {
+        appState.searchPeopleResults.count
     }
 
     private var filteredResults: [MetaPreview] {
         switch appState.searchFilter {
-        case "movie": return appState.searchResults.filter { $0.type == "movie" }
-        case "series": return appState.searchResults.filter { $0.type != "movie" }
+        case "movie": return appState.searchResults.filter { isMovieItem($0) }
+        case "series": return appState.searchResults.filter { !isMovieItem($0) }
+        case "people": return []
         default: return appState.searchResults
+        }
+    }
+
+    private var visiblePeople: [CastMember] {
+        switch appState.searchFilter {
+        case "movie", "series": return []
+        default: return appState.searchPeopleResults
         }
     }
 
@@ -79,14 +96,6 @@ struct SearchView: View {
                         }
                         .accessibilityLabel("Effacer la recherche")
                     }
-
-                    Button {
-                        Task { await runSearch() }
-                    } label: {
-                        Text("Chercher")
-                            .font(.headline.bold())
-                    }
-                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true, horizontalPadding: 22, verticalPadding: 12))
                 }
                 .padding(.horizontal)
                 .padding(.top, 10)
@@ -120,18 +129,21 @@ struct SearchView: View {
                     }
                 }
 
-                // Filtres Tout / Films / Séries dès que des résultats sont présents
-                if !appState.searchResults.isEmpty {
-                    HStack(spacing: 10) {
-                        Button("Tout (\(appState.searchResults.count))") { appState.searchFilter = "all" }
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "all", horizontalPadding: 16, verticalPadding: 8))
-                        Button("Films (\(movieCount))") { appState.searchFilter = "movie" }
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "movie", horizontalPadding: 16, verticalPadding: 8))
-                        Button("Séries (\(seriesCount))") { appState.searchFilter = "series" }
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "series", horizontalPadding: 16, verticalPadding: 8))
-                        Spacer()
+                // Filtres Tout / Films / Séries / Personnalités dès que des résultats sont présents
+                if !appState.searchResults.isEmpty || !appState.searchPeopleResults.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            Button("Tout (\(appState.searchResults.count + peopleCount))") { appState.searchFilter = "all" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "all", horizontalPadding: 16, verticalPadding: 8))
+                            Button("Films (\(movieCount))") { appState.searchFilter = "movie" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "movie", horizontalPadding: 16, verticalPadding: 8))
+                            Button("Séries (\(seriesCount))") { appState.searchFilter = "series" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "series", horizontalPadding: 16, verticalPadding: 8))
+                            Button("Personnalités (\(peopleCount))") { appState.searchFilter = "people" }
+                                .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: appState.searchFilter == "people", horizontalPadding: 16, verticalPadding: 8))
+                        }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
                 }
 
                 if appState.isSearchingCatalog {
@@ -145,10 +157,10 @@ struct SearchView: View {
                     Text(searchError)
                         .foregroundStyle(.secondary)
                     Spacer()
-                } else if filteredResults.isEmpty && appState.searchPeopleResults.isEmpty {
+                } else if filteredResults.isEmpty && visiblePeople.isEmpty {
                     Spacer()
                     Text(appState.searchQuery.isEmpty
-                         ? "Tapez un titre ou le nom d'un acteur, doubleur ou réalisateur puis appuyez sur Rechercher."
+                         ? "Cliquez sur la barre ci-dessus, saisissez un titre ou une personnalité puis validez sur le clavier."
                          : "Aucun résultat trouvé pour ce filtre.")
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -157,31 +169,7 @@ struct SearchView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            if !appState.searchPeopleResults.isEmpty {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("Personnalités (\(appState.searchPeopleResults.count))")
-                                        .font(.headline.bold())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal)
-
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        LazyHStack(alignment: .top, spacing: isTV ? 22 : 14) {
-                                            ForEach(appState.searchPeopleResults) { person in
-                                                NavigationLink(destination: PersonDetailView(person: person)) {
-                                                    CastAvatarCardView(member: person, isTV: isTV)
-                                                }
-                                                #if os(tvOS)
-                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 16))
-                                                #else
-                                                .buttonStyle(.plain)
-                                                #endif
-                                            }
-                                        }
-                                        .padding(.horizontal)
-                                    }
-                                }
-                            }
-
+                            // PRIORITÉ AU CONTENU (Films & Séries en premier !)
                             if !filteredResults.isEmpty {
                                 LazyVGrid(columns: columns, spacing: 20) {
                                     ForEach(filteredResults, id: \.uniqueKey) { item in
@@ -196,10 +184,37 @@ struct SearchView: View {
                                     }
                                 }
                                 .padding(.horizontal)
+                            }
+
+                            // PERSONNALITÉS EN DERNIER (ou seules si le filtre « Personnalités » est actif)
+                            if !visiblePeople.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Personnalités (\(visiblePeople.count))")
+                                        .font(.headline.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal)
+
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        LazyHStack(alignment: .top, spacing: isTV ? 22 : 14) {
+                                            ForEach(visiblePeople) { person in
+                                                NavigationLink(destination: PersonDetailView(person: person)) {
+                                                    CastAvatarCardView(member: person, isTV: isTV)
+                                                }
+                                                #if os(tvOS)
+                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 16))
+                                                #else
+                                                .buttonStyle(.plain)
+                                                #endif
+                                            }
+                                        }
+                                        .padding(.horizontal)
+                                    }
+                                }
                                 .padding(.bottom, 32)
                             }
                         }
                         .padding(.top, 4)
+                        .padding(.bottom, 24)
                     }
                 }
             }

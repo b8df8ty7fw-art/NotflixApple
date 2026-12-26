@@ -1100,19 +1100,28 @@ object StremioClient {
 
     private val frTranslationCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    private val nonLatinScriptRegex = Regex("[\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uAC00-\\uD7AF\\u0400-\\u04FF\\u0600-\\u06FF\\u0590-\\u05FF\\u0E00-\\u0E7F\\u0900-\\u097F\\u0370-\\u03FF]")
+
+    fun hasNonLatinScript(text: String?): Boolean {
+        val t = text?.trim() ?: return false
+        return t.isNotEmpty() && nonLatinScriptRegex.containsMatchIn(t)
+    }
+
     fun needsFrenchTranslation(text: String?): Boolean {
         val t = text?.trim() ?: return false
+        if (t.length < 2) return false
+        if (hasNonLatinScript(t)) return true
         if (t.length < 3) return false
         val low = " ${t.lowercase()} "
         val hasFrAccents = t.any { it in "éèêëàâäîïôöùûüçœÉÈÊËÀÂÄÎÏÔÖÙÛÜÇŒ" }
         val frWords = listOf(" le ", " la ", " les ", " des ", " une ", " dans ", " pour ", " avec ", " qui ", " est ", " sont ", " son ", " ses ", " mais ", " sur ", " aux ", " par ", " l'", " d'", " qu'", " n'", " c'")
-        val enWords = listOf(" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part ")
+        val enWords = listOf(" the ", " of ", " and ", " in ", " to ", " with ", " from ", " is ", " are ", " his ", " her ", " their ", " when ", " after ", " before ", " into ", " about ", " who ", " that ", " this ", " they ", " he ", " she ", " was ", " were ", " has ", " have ", " will ", " finds ", " must ", " life ", " world ", " death ", " battle ", " secret ", " episode ", " part ", " return ", " final ", " fight ", " attack ", " power ", " heaven ", " heavens ", " dark ", " night ", " day ", " king ", " war ")
         val frHits = frWords.count { low.contains(it) }
         val enHits = enWords.count { low.contains(it) }
         if (enHits >= 2 && frHits == 0 && !hasFrAccents) return true
-        if (enHits >= 1 && frHits == 0 && !hasFrAccents && t.length <= 90) return true
-        if (t.length <= 60 && !hasFrAccents && frHits == 0 && t.any { it in 'a'..'z' || it in 'A'..'Z' }) {
-            // Titre court d'épisode sans accent ni mot français -> vérifier traduction
+        if (enHits >= 1 && frHits == 0 && !hasFrAccents && t.length <= 120) return true
+        if (t.length <= 80 && !hasFrAccents && frHits == 0 && t.any { it in 'a'..'z' || it in 'A'..'Z' }) {
+            // Titre court d'épisode sans accent ni mot français -> traduire en français
             val looksGeneric = Regex("^(Episode|Épisode|S\\d+E\\d+)\\s*\\d*$", RegexOption.IGNORE_CASE).matches(t)
             if (!looksGeneric) return true
         }
@@ -1124,7 +1133,7 @@ object StremioClient {
         if (clean.isEmpty()) return clean
         frTranslationCache[clean]?.let { return it }
         val q = URLEncoder.encode(clean.take(1400), "UTF-8")
-        // 1) Google dict-chrome-ex (ultra-rapide, fiable, sans clé API)
+        // 1) Google dict-chrome-ex (ultra-rapide, romanise aussi japonais/coréen/chinois -> français !)
         val gTxt = getString("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=fr&q=$q")
         if (!gTxt.isNullOrBlank()) {
             val parsed = parseGoogleTranslateT(gTxt)
@@ -1133,7 +1142,16 @@ object StremioClient {
                 return parsed
             }
         }
-        // 2) Secours MyMemory
+        // 2) Secours Google gtx (traduction multi-phrases complète)
+        val gtxTxt = getString("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q=$q")
+        if (!gtxTxt.isNullOrBlank()) {
+            val parsedGtx = parseGoogleTranslateGtx(gtxTxt)
+            if (!parsedGtx.isNullOrBlank()) {
+                frTranslationCache[clean] = parsedGtx
+                return parsedGtx
+            }
+        }
+        // 3) Secours MyMemory
         val mmTxt = getString("https://api.mymemory.translated.net/get?q=${URLEncoder.encode(clean.take(480), "UTF-8")}&langpair=en|fr")
         if (!mmTxt.isNullOrBlank()) {
             try {
@@ -1145,6 +1163,19 @@ object StremioClient {
             } catch (_: Exception) {}
         }
         return clean
+    }
+
+    private fun parseGoogleTranslateGtx(raw: String): String? {
+        return try {
+            val root = JSONArray(raw.trim())
+            val sentences = root.optJSONArray(0) ?: return null
+            val sb = StringBuilder()
+            for (i in 0 until sentences.length()) {
+                val part = sentences.optJSONArray(i)?.optString(0)
+                if (!part.isNullOrEmpty()) sb.append(part)
+            }
+            sb.toString().trim().takeIf { it.isNotEmpty() }
+        } catch (_: Exception) { null }
     }
 
     private fun parseGoogleTranslateT(raw: String): String? {
@@ -1171,7 +1202,8 @@ object StremioClient {
         val titlesToTr = mutableMapOf<Int, String>()
         val overviewsToTr = mutableMapOf<Int, String>()
         episodes.forEachIndexed { idx, ep ->
-            val rawT = ep.title?.trim()
+            // CRITIQUE : Cinemeta et certains addons mettent le titre dans `ep.name` (avec `ep.title == null`) !
+            val rawT = ep.title?.trim()?.takeIf { it.isNotEmpty() } ?: ep.name?.trim()?.takeIf { it.isNotEmpty() }
             if (!rawT.isNullOrBlank() && needsFrenchTranslation(rawT)) {
                 titlesToTr[idx] = rawT
             }
@@ -1216,7 +1248,74 @@ object StremioClient {
         episodes.mapIndexed { idx, ep ->
             val nt = trTitles[idx]
             val no = trOverviews[idx]
-            if (nt != null || no != null) ep.copy(title = nt ?: ep.title, overview = no ?: ep.overview) else ep
+            if (nt != null || no != null) ep.copy(title = nt ?: ep.title, name = nt ?: ep.name, overview = no ?: ep.overview) else ep
+        }
+    }
+
+    /**
+     * Garantit que tous les noms de personnalités (acteurs, réalisateurs, doubleurs) sont en alphabet latin / français
+     * (romanise automatiquement le japonais, coréen, chinois, cyrillique, arabe : ex. 上田芳裕 -> Yoshihiro Ueda)
+     * et que leurs rôles / personnages sont bien traduits en français.
+     */
+    suspend fun localizeCastMembersToFrench(members: List<CastMember>): List<CastMember> = coroutineScope {
+        if (members.isEmpty()) return@coroutineScope members
+        val namesIdx = mutableListOf<Pair<Int, String>>()
+        val charsIdx = mutableListOf<Pair<Int, String>>()
+        members.forEachIndexed { idx, m ->
+            if (hasNonLatinScript(m.name)) namesIdx.add(idx to m.name)
+            val ch = m.character?.trim()
+            if (!ch.isNullOrBlank() && (hasNonLatinScript(ch) || Regex("(?i)\\b(voice|narrator|himself|herself|young|various|additional|uncredited|mother|father|king|queen|doctor|soldier|guard)\\b").containsMatchIn(ch))) {
+                charsIdx.add(idx to ch)
+            }
+        }
+        val fixedNames = mutableMapOf<Int, String>()
+        val fixedChars = mutableMapOf<Int, String>()
+
+        if (namesIdx.isNotEmpty()) {
+            namesIdx.chunked(12).map { chunk ->
+                async {
+                    val joined = chunk.joinToString("\n") { it.second }
+                    val tr = translateToFrench(joined)
+                    val parts = tr.split("\n").map { it.trim() }
+                    if (parts.size == chunk.size) {
+                        chunk.forEachIndexed { i, p ->
+                            val v = parts[i].ifBlank { p.second }
+                            synchronized(fixedNames) { fixedNames[p.first] = v }
+                        }
+                    } else {
+                        chunk.forEach { p ->
+                            val single = translateToFrench(p.second)
+                            synchronized(fixedNames) { fixedNames[p.first] = single }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        if (charsIdx.isNotEmpty()) {
+            charsIdx.chunked(12).map { chunk ->
+                async {
+                    val joined = chunk.joinToString("\n") { it.second }
+                    val tr = translateToFrench(joined)
+                    val parts = tr.split("\n").map { it.trim() }
+                    if (parts.size == chunk.size) {
+                        chunk.forEachIndexed { i, p ->
+                            val v = parts[i].ifBlank { p.second }
+                            synchronized(fixedChars) { fixedChars[p.first] = v }
+                        }
+                    } else {
+                        chunk.forEach { p ->
+                            val single = translateToFrench(p.second)
+                            synchronized(fixedChars) { fixedChars[p.first] = single }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        members.mapIndexed { idx, m ->
+            val nn = fixedNames[idx] ?: m.name
+            val nc = fixedChars[idx] ?: m.character
+            val nr = translateJobToFrench(m.roleFr)
+            m.copy(name = nn, character = nc, roleFr = nr)
         }
     }
 
@@ -1386,7 +1485,7 @@ object StremioClient {
                 } catch (_: Exception) {}
             }
         }
-        out
+        localizeCastMembersToFrench(out)
     }
 
     suspend fun searchPeople(query: String, apiKey: String?): List<CastMember> = coroutineScope {
@@ -1459,7 +1558,7 @@ object StremioClient {
                 } catch (_: Exception) {}
             }
         }
-        out
+        localizeCastMembersToFrench(out)
     }
 
     suspend fun fetchPersonDetail(person: CastMember, apiKey: String?): PersonProfile = coroutineScope {

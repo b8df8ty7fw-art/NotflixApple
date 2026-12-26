@@ -465,8 +465,8 @@ private fun CategoryDetailContent(
                                 onClick = { appState.startNuvioQRLogin() }
                             )
                         }
-                        OutlinedTextField(value = nuvioEmailIn, onValueChange = onNuvioEmail, label = { Text("Ou e-mail Nuvio") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = nuvioPassIn, onValueChange = onNuvioPass, label = { Text("Mot de passe Nuvio") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = nuvioEmailIn, onValueChange = onNuvioEmail, label = "Ou e-mail Nuvio", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = nuvioPassIn, onValueChange = onNuvioPass, label = "Mot de passe Nuvio", isTV = appState.isTV, isPassword = true, modifier = Modifier.fillMaxWidth())
                         PinceflixFocusButton(
                             text = "Se connecter par e-mail",
                             primary = true,
@@ -492,8 +492,8 @@ private fun CategoryDetailContent(
                     } else {
                         appState.traktQR?.let { QRBlock(it, "En attente sur Trakt...", { appState.startTraktQRLogin() }, { appState.cancelTraktQR() }) }
                         if (appState.traktStatus.isNotBlank()) Text(appState.traktStatus, color = Color(0xFFFBBF24), fontSize = 12.sp)
-                        OutlinedTextField(value = traktIdIn, onValueChange = onTraktId, label = { Text("Trakt Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = traktSecIn, onValueChange = onTraktSec, label = { Text("Trakt Client Secret") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = traktIdIn, onValueChange = onTraktId, label = "Trakt Client ID", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = traktSecIn, onValueChange = onTraktSec, label = "Trakt Client Secret", isTV = appState.isTV, isPassword = true, modifier = Modifier.fillMaxWidth())
                         PinceflixFocusButton(text = "Enregistrer & Générer QR Code Trakt", primary = true, onClick = {
                             appState.saveTrackerCredentials(traktId = traktIdIn, traktSecret = traktSecIn, pushToNuvio = true)
                             appState.startTraktQRLogin()
@@ -512,7 +512,7 @@ private fun CategoryDetailContent(
                     } else {
                         appState.simklQR?.let { QRBlock(it, "En attente sur Simkl...", { appState.startSimklQRLogin() }, { appState.cancelSimklQR() }) }
                         if (appState.simklStatus.isNotBlank()) Text(appState.simklStatus, color = Color(0xFFFBBF24), fontSize = 12.sp)
-                        OutlinedTextField(value = simklIdIn, onValueChange = onSimklId, label = { Text("Simkl Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = simklIdIn, onValueChange = onSimklId, label = "Simkl Client ID", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
                         PinceflixFocusButton(text = "Enregistrer & Générer QR Code Simkl", primary = true, onClick = {
                             appState.saveTrackerCredentials(simklId = simklIdIn, pushToNuvio = true)
                             appState.startSimklQRLogin()
@@ -720,11 +720,11 @@ private fun CategoryDetailContent(
                                 )
                             }
                         }
-                        OutlinedTextField(
+                        PinceflixTvTextField(
                             value = avatarUrlIn,
                             onValueChange = { avatarUrlIn = it },
-                            label = { Text("Ou coller un lien URL d'image (photo de profil)") },
-                            singleLine = true,
+                            label = "Ou coller un lien URL d'image (photo de profil)",
+                            isTV = appState.isTV,
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (avatarUrlIn.trim().isNotEmpty() && avatarUrlIn.trim() != (activeProf.avatarImageUrl ?: "")) {
@@ -778,8 +778,8 @@ private fun CategoryDetailContent(
                         onClick = { showAdvancedManual = !showAdvancedManual }
                     )
                     if (showAdvancedManual) {
-                        OutlinedTextField(value = newProfName, onValueChange = onNewProfName, label = { Text("Nom du profil") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = newProfUrl, onValueChange = onNewProfUrl, label = { Text("URL manifest.json") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = newProfName, onValueChange = onNewProfName, label = "Nom du profil", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
+                        PinceflixTvTextField(value = newProfUrl, onValueChange = onNewProfUrl, label = "URL manifest.json", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
                         PinceflixFocusButton(
                             text = "Ajouter et activer",
                             primary = true,
@@ -805,7 +805,7 @@ private fun CategoryDetailContent(
                     val dislikes = appState.contentRatings.values.count { it.rating == ContentRating.DISLIKED }
                     Text("Vos votes : $likes J'aime 👍 • $dislikes Je n'aime pas 👎. Vos votes et recommandations sont strictement propres à « $profName ».", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
                     Text("Clé TMDB strictement isolée à « $profName » : elle ne sortira jamais de ce profil. Un autre profil devra saisir sa propre clé s'il en souhaite une.", color = Color(0xFF93C5FD), fontSize = 12.sp)
-                    OutlinedTextField(value = tmdbIn, onValueChange = onTmdb, label = { Text("Clé API TMDB de « $profName » (isolée à ce profil)") }, singleLine = true, modifier = Modifier.fillMaxWidth().then(firstMod).then(leftBackMod))
+                    PinceflixTvTextField(value = tmdbIn, onValueChange = onTmdb, label = "Clé API TMDB de « $profName » (isolée à ce profil)", isTV = appState.isTV, modifier = Modifier.fillMaxWidth().then(firstMod).then(leftBackMod))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusButton(
                             text = "Enregistrer pour ce profil",

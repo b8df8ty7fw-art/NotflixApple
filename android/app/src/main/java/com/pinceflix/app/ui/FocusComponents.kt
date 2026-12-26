@@ -13,6 +13,10 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -30,20 +36,42 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.composed
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 
 val PinceflixRed = Color(0xFFE50914)
 
 /**
+ * Protection globale Chromecast / Android TV contre le relâchement de la touche OK :
+ * lorsqu'un menu s'ouvre sur maintien OK, le KeyUp qui suit quelques millisecondes plus tard
+ * ne peut JAMAIS fermer la modale ni valider accidentellement le 1er bouton !
+ */
+object DpadLongPressGuard {
+    @Volatile var lastTriggeredAtMs: Long = 0L
+
+    fun markTriggered() {
+        lastTriggeredAtMs = System.currentTimeMillis()
+    }
+
+    fun shouldIgnoreResidualClick(windowMs: Long = 750L): Boolean {
+        return (System.currentTimeMillis() - lastTriggeredAtMs) < windowMs
+    }
+}
+
+/**
  * Détecteur fiable d'appui long OK / Entrée sur télécommande Android TV / Chromecast / Google TV :
- * déclenche [onLongClick] dès que OK est maintenu (~450ms / repeatCount >= 3 / isLongPress) et absorbe
- * le KeyUp correspondant pour ne jamais lancer le clic normal par accident !
+ * déclenche [onLongClick] dès que OK est maintenu (~450ms / repeatCount >= 3 / isLongPress),
+ * arme [DpadLongPressGuard] et absorbe le KeyUp correspondant !
  */
 fun Modifier.onDpadLongPress(onLongClick: (() -> Unit)?): Modifier {
     if (onLongClick == null) return this
@@ -57,9 +85,11 @@ fun Modifier.onDpadLongPress(onLongClick: (() -> Unit)?): Modifier {
                     val native = ev.nativeKeyEvent
                     if (!longPressHandled && (native.isLongPress || native.repeatCount >= 3)) {
                         longPressHandled = true
+                        DpadLongPressGuard.markTriggered()
                         onLongClick()
                         true
                     } else if (longPressHandled) {
+                        DpadLongPressGuard.markTriggered()
                         true
                     } else {
                         false
@@ -76,6 +106,157 @@ fun Modifier.onDpadLongPress(onLongClick: (() -> Unit)?): Modifier {
                 else -> false
             }
         }
+    }
+}
+
+/**
+ * Champ texte respectueux sur Android TV / Chromecast :
+ * - Sur TV : passer le curseur dessus n'ouvre JAMAIS le clavier virtuel automatiquement !
+ *   Le clavier s'ouvre UNIQUEMENT quand l'utilisateur clique volontairement sur OK dans la zone de texte.
+ * - Valider sur le clavier natif ferme le clavier et déclenche [onSubmit] directement.
+ */
+@Composable
+fun PinceflixTvTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    isTV: Boolean,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    isPassword: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    onSubmit: (() -> Unit)? = null
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    if (!isTV) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(label) },
+            placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder) }) else null,
+            singleLine = true,
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onSearch = { keyboardController?.hide(); onSubmit?.invoke() },
+                onDone = { keyboardController?.hide(); onSubmit?.invoke() }
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.28f)
+            ),
+            modifier = modifier
+        )
+        return
+    }
+
+    var isEditing by remember { mutableStateOf(false) }
+    val editFieldFocus = remember { FocusRequester() }
+    val shellFocus = remember { FocusRequester() }
+
+    if (!isEditing) {
+        val displayVal = when {
+            value.isEmpty() -> placeholder.ifBlank { label }
+            isPassword -> "•".repeat(value.length.coerceAtMost(24))
+            else -> value
+        }
+        PinceflixFocusRow(
+            onClick = { isEditing = true },
+            unfocusedBg = Color(0xFF171724),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            modifier = modifier.focusRequester(shellFocus)
+        ) { isFocused ->
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label,
+                    color = if (isFocused) Color(0xFF374151) else Color.White.copy(alpha = 0.62f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    displayVal,
+                    color = when {
+                        isFocused -> Color.Black
+                        value.isEmpty() -> Color.White.copy(alpha = 0.48f)
+                        else -> Color.White
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = if (value.isNotEmpty()) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Icon(
+                Icons.Default.Edit,
+                contentDescription = "Appuyer sur OK pour saisir",
+                tint = if (isFocused) Color.Black else Color.White.copy(alpha = 0.65f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    } else {
+        LaunchedEffect(Unit) {
+            delay(50)
+            runCatching { editFieldFocus.requestFocus() }
+            keyboardController?.show()
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(label) },
+            placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder) }) else null,
+            singleLine = true,
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboardController?.hide()
+                    isEditing = false
+                    onSubmit?.invoke()
+                },
+                onDone = {
+                    keyboardController?.hide()
+                    isEditing = false
+                    onSubmit?.invoke()
+                }
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color.White,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.4f)
+            ),
+            modifier = modifier
+                .focusRequester(editFieldFocus)
+                .onFocusChanged { st ->
+                    if (!st.isFocused && !st.hasFocus && isEditing) {
+                        keyboardController?.hide()
+                    }
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown) {
+                        when (ev.key) {
+                            Key.Enter, Key.NumPadEnter -> {
+                                keyboardController?.hide()
+                                isEditing = false
+                                onSubmit?.invoke()
+                                true
+                            }
+                            Key.Back, Key.Escape -> {
+                                keyboardController?.hide()
+                                isEditing = false
+                                true
+                            }
+                            else -> false
+                        }
+                    } else false
+                }
+        )
     }
 }
 
@@ -151,7 +332,7 @@ fun PinceflixFocusPill(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = { if (!DpadLongPressGuard.shouldIgnoreResidualClick()) onClick() },
                 onLongClick = onLongClick
             )
             .padding(horizontal = horizontalPadding, vertical = verticalPadding)
@@ -265,7 +446,7 @@ fun PinceflixFocusIconButton(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = { if (!DpadLongPressGuard.shouldIgnoreResidualClick()) onClick() }
             )
     ) {
         Icon(
@@ -331,7 +512,7 @@ fun PinceflixFocusRow(
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = { if (!DpadLongPressGuard.shouldIgnoreResidualClick()) onClick() },
                 onLongClick = onLongClick
             )
             .padding(contentPadding)

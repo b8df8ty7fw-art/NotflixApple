@@ -174,10 +174,14 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
         }
     }
 
-    // Traduit automatiquement en français tous les titres et résumés d'épisodes de la saison affichée
+    // Traduit automatiquement en français tous les titres (`title` OU `name`) et résumés d'épisodes de la saison affichée
     LaunchedEffect(detail?.id, selectedSeason, allEpisodes.size) {
         val rawSeason = allEpisodes.filter { (it.season ?: 1) == selectedSeason }
-        if (rawSeason.isNotEmpty() && rawSeason.any { StremioClient.needsFrenchTranslation(it.title) || StremioClient.needsFrenchTranslation(it.overview) }) {
+        val needsTr = rawSeason.any { ep ->
+            val t = ep.title?.takeIf { it.isNotBlank() } ?: ep.name
+            StremioClient.needsFrenchTranslation(t) || StremioClient.needsFrenchTranslation(ep.overview)
+        }
+        if (rawSeason.isNotEmpty() && needsTr) {
             val translated = StremioClient.translateEpisodesToFrench(rawSeason)
             val merged = translatedByEpId.toMutableMap()
             translated.forEach { merged[it.id] = it }
@@ -690,7 +694,7 @@ fun DetailScreen(appState: AppState, preview: MetaPreview, autoResumeEpId: Strin
 
                 if (showWatchedMenu) {
                     AlertDialog(
-                        onDismissRequest = { showWatchedMenu = false },
+                        onDismissRequest = { if (!DpadLongPressGuard.shouldIgnoreResidualClick()) showWatchedMenu = false },
                         containerColor = Color(0xFF14141D),
                         titleContentColor = Color.White,
                         textContentColor = Color.White,
