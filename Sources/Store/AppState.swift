@@ -481,8 +481,47 @@ final class AppState: ObservableObject {
         return keys
     }
 
+    private func profileSettingsKeys(for profile: AddonProfile?) -> [String] {
+        guard let profile else { return ["pinceflix_profile_settings_default"] }
+        var out = ["pinceflix_profile_settings_\(profile.id.uuidString)"]
+        if let idx = profile.nuvioProfileIndex {
+            out.append("pinceflix_profile_settings_nuvio_\(idx)")
+        }
+        return out
+    }
+
+    private func profileTitleLangKeys(for profile: AddonProfile?) -> [String] {
+        guard let profile else { return ["\(titleLangPrefsKey)_default"] }
+        var out = ["\(titleLangPrefsKey)_\(profile.id.uuidString)"]
+        if let idx = profile.nuvioProfileIndex {
+            out.append("\(titleLangPrefsKey)_nuvio_\(idx)")
+        }
+        return out
+    }
+
+    private func profileTitleAdKeys(for profile: AddonProfile?) -> [String] {
+        guard let profile else { return ["\(titleAdPrefsKey)_default"] }
+        var out = ["\(titleAdPrefsKey)_\(profile.id.uuidString)"]
+        if let idx = profile.nuvioProfileIndex {
+            out.append("\(titleAdPrefsKey)_nuvio_\(idx)")
+        }
+        return out
+    }
+
+    private func scopedSearchesKey(for profileId: UUID?) -> String {
+        guard let id = profileId else { return searchesKey }
+        return "\(searchesKey)_\(id.uuidString)"
+    }
+
     func preferredLanguageMode(for item: MetaPreview, canonicalId: String? = nil) -> PlaybackLanguageMode {
-        let dict = UserDefaults.standard.dictionary(forKey: titleLangPrefsKey) as? [String: String] ?? [:]
+        let keys = profileTitleLangKeys(for: activeProfile)
+        var dict: [String: String] = [:]
+        for sk in keys {
+            if let d = UserDefaults.standard.dictionary(forKey: sk) as? [String: String], !d.isEmpty {
+                dict = d
+                break
+            }
+        }
         for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
             if let raw = dict[k], let mode = PlaybackLanguageMode(rawValue: raw) {
                 return mode
@@ -492,15 +531,31 @@ final class AppState: ObservableObject {
     }
 
     func setPreferredLanguageMode(_ mode: PlaybackLanguageMode, for item: MetaPreview, canonicalId: String? = nil) {
-        var dict = UserDefaults.standard.dictionary(forKey: titleLangPrefsKey) as? [String: String] ?? [:]
+        let keys = profileTitleLangKeys(for: activeProfile)
+        var dict: [String: String] = [:]
+        for sk in keys {
+            if let d = UserDefaults.standard.dictionary(forKey: sk) as? [String: String], !d.isEmpty {
+                dict = d
+                break
+            }
+        }
         for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
             dict[k] = mode.rawValue
         }
-        UserDefaults.standard.set(dict, forKey: titleLangPrefsKey)
+        for sk in keys {
+            UserDefaults.standard.set(dict, forKey: sk)
+        }
     }
 
     func preferredAudioDesc(for item: MetaPreview, canonicalId: String? = nil) -> Bool {
-        let dict = UserDefaults.standard.dictionary(forKey: titleAdPrefsKey) as? [String: Bool] ?? [:]
+        let keys = profileTitleAdKeys(for: activeProfile)
+        var dict: [String: Bool] = [:]
+        for sk in keys {
+            if let d = UserDefaults.standard.dictionary(forKey: sk) as? [String: Bool], !d.isEmpty {
+                dict = d
+                break
+            }
+        }
         for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
             if let v = dict[k] { return v }
         }
@@ -508,11 +563,20 @@ final class AppState: ObservableObject {
     }
 
     func setPreferredAudioDesc(_ enabled: Bool, for item: MetaPreview, canonicalId: String? = nil) {
-        var dict = UserDefaults.standard.dictionary(forKey: titleAdPrefsKey) as? [String: Bool] ?? [:]
+        let keys = profileTitleAdKeys(for: activeProfile)
+        var dict: [String: Bool] = [:]
+        for sk in keys {
+            if let d = UserDefaults.standard.dictionary(forKey: sk) as? [String: Bool], !d.isEmpty {
+                dict = d
+                break
+            }
+        }
         for k in titlePrefKeys(for: item, canonicalId: canonicalId) {
             dict[k] = enabled
         }
-        UserDefaults.standard.set(dict, forKey: titleAdPrefsKey)
+        for sk in keys {
+            UserDefaults.standard.set(dict, forKey: sk)
+        }
     }
 
     init() {
@@ -616,13 +680,16 @@ final class AppState: ObservableObject {
         traktUsername = TrackerSyncService.shared.loadTraktSession(profileId: profileId)?.username
         simklUsername = TrackerSyncService.shared.loadSimklSession(profileId: profileId)?.username
 
-        // Lecture vocale des sous-titres mémorisée PAR PROFIL (d'office activée = true pour tout profil non modifié,
-        // afin que Yanis l'ait toujours d'office et qu'un proche puisse la couper en 1 clic sur son profil !)
-        let voiceProfileKey = "pinceflix_auto_read_\(profileId?.uuidString ?? "default")"
-        if UserDefaults.standard.object(forKey: voiceProfileKey) != nil {
-            autoReadSubtitles = UserDefaults.standard.bool(forKey: voiceProfileKey)
+        let profObj = profiles.first(where: { $0.id == profileId })
+        loadProfileScopedSettings(for: profObj)
+
+        if let arr = UserDefaults.standard.stringArray(forKey: scopedSearchesKey(for: profileId)) {
+            recentSearches = arr
+        } else if profileId == profiles.first?.id,
+                  let legacyArr = UserDefaults.standard.stringArray(forKey: searchesKey) {
+            recentSearches = legacyArr
         } else {
-            autoReadSubtitles = true
+            recentSearches = []
         }
 
         let rKey = scopedRatingsKey(for: profileId)
@@ -815,116 +882,144 @@ final class AppState: ObservableObject {
         traktClientSecret = UserDefaults.standard.string(forKey: traktClientSecretKey) ?? ""
         simklClientId = UserDefaults.standard.string(forKey: simklClientIdKey) ?? ""
         nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
+        migrateLegacyGlobalSettingsOnce()
         loadProfileScopedData(for: activeProfileId)
         loadTvScopedData(for: activeProfile)
-        if let arr = UserDefaults.standard.stringArray(forKey: searchesKey) {
-            recentSearches = arr
-        }
-        if UserDefaults.standard.object(forKey: introKey) != nil {
-            playIntroOnLaunch = UserDefaults.standard.bool(forKey: introKey)
-        }
-        if let rawSound = UserDefaults.standard.string(forKey: introSoundKey),
-           let sm = IntroSoundMode(rawValue: rawSound) {
-            introSoundMode = sm
-        }
         showIntroNow = playIntroOnLaunch
-        if UserDefaults.standard.object(forKey: autoPlayKey) != nil {
-            autoPlayFirstStream = UserDefaults.standard.bool(forKey: autoPlayKey)
-        }
-        if UserDefaults.standard.object(forKey: autoPlayNextEpKey) != nil {
-            autoPlayNextEpisode = UserDefaults.standard.bool(forKey: autoPlayNextEpKey)
-        }
-        if let rawLang = UserDefaults.standard.string(forKey: langModeKey),
-           let mode = PlaybackLanguageMode(rawValue: rawLang) {
-            playbackLanguageMode = mode
-        } else if UserDefaults.standard.object(forKey: preferFrAudioKey) != nil {
-            playbackLanguageMode = UserDefaults.standard.bool(forKey: preferFrAudioKey) ? .vf : .vostfr
-        }
-        let voiceProfileKey = "pinceflix_auto_read_\(activeProfileId?.uuidString ?? "default")"
-        if UserDefaults.standard.object(forKey: voiceProfileKey) != nil {
-            autoReadSubtitles = UserDefaults.standard.bool(forKey: voiceProfileKey)
-        } else if UserDefaults.standard.object(forKey: autoReadKey) != nil {
-            autoReadSubtitles = UserDefaults.standard.bool(forKey: autoReadKey)
-        } else {
-            autoReadSubtitles = true
-        }
-        if !UserDefaults.standard.bool(forKey: voMigratedV339Key) {
-            subtitleReadMode = .neural
-            UserDefaults.standard.set(SubtitleReadMode.neural.rawValue, forKey: readModeKey)
-            UserDefaults.standard.set(true, forKey: voMigratedV339Key)
-            UserDefaults.standard.set(true, forKey: voMigratedV31Key)
-        } else if let rawMode = UserDefaults.standard.string(forKey: readModeKey),
-           let mode = SubtitleReadMode(rawValue: rawMode) {
-            subtitleReadMode = mode
-        }
-        if let savedVoice = UserDefaults.standard.string(forKey: neuralTtsVoiceKey), !savedVoice.isEmpty {
-            neuralTtsVoice = savedVoice
-        }
-        if UserDefaults.standard.object(forKey: neuralTtsVolumeKey) != nil {
-            neuralTtsVolume = min(max(UserDefaults.standard.float(forKey: neuralTtsVolumeKey), 0.10), 1.50)
-        } else {
-            neuralTtsVolume = 0.65
-        }
-        if UserDefaults.standard.object(forKey: neuralTtsRateKey) != nil {
-            neuralTtsRate = min(max(UserDefaults.standard.float(forKey: neuralTtsRateKey), 0.75), 1.50)
-        } else {
-            neuralTtsRate = 1.0
-        }
-        let savedRate = UserDefaults.standard.float(forKey: speechRateKey)
-        if savedRate > 0 {
-            subtitleSpeechRate = savedRate
-        }
-        let savedScale = UserDefaults.standard.double(forKey: subScaleKey)
-        if savedScale > 0 {
-            subtitleFontScale = savedScale
-        }
-        if UserDefaults.standard.object(forKey: subBgOpacityKey) != nil {
-            subtitleBackgroundOpacity = min(max(UserDefaults.standard.double(forKey: subBgOpacityKey), 0.0), 1.0)
-        } else {
-            subtitleBackgroundOpacity = 0.0
-        }
-        if UserDefaults.standard.object(forKey: screensaverDelayKey) != nil {
-            screensaverDelaySeconds = UserDefaults.standard.integer(forKey: screensaverDelayKey)
-        } else {
-            screensaverDelaySeconds = 300
-        }
-        if let rawPS = UserDefaults.standard.string(forKey: posterCardSizeKey),
-           let ps = PosterCardSize(rawValue: rawPS) {
-            posterCardSize = ps
-        } else {
-            posterCardSize = .standard
-        }
-        if UserDefaults.standard.object(forKey: audioDelayKey) != nil {
-            audioDelayMs = UserDefaults.standard.integer(forKey: audioDelayKey)
-        }
-        if let rawHP = UserDefaults.standard.string(forKey: headphoneAudioModeKey),
-           let hp = HeadphoneAudioMode(rawValue: rawHP) {
-            headphoneAudioMode = hp
-        }
-        nuvioEmail = NuvioSyncService.shared.loadSavedSession()?.email
         syncTopShelfCache()
     }
 
+    /// Migration unique (v3.57.0) : transfère les anciens réglages globaux UNIQUEMENT vers le profil actif,
+    /// afin que chaque autre profil conserve ses propres choix neutres (VF, sans recopie de VOSTFR/Voix HD).
+    private func migrateLegacyGlobalSettingsOnce() {
+        let migKey = "pinceflix_settings_per_profile_migrated_v357"
+        guard !UserDefaults.standard.bool(forKey: migKey) else { return }
+        defer { UserDefaults.standard.set(true, forKey: migKey) }
+        guard let prof = activeProfile else { return }
+        let keys = profileSettingsKeys(for: prof)
+        if keys.contains(where: { UserDefaults.standard.dictionary(forKey: $0) != nil }) { return }
+
+        var dict: [String: Any] = [:]
+        dict["playIntroOnLaunch"] = UserDefaults.standard.object(forKey: introKey) != nil ? UserDefaults.standard.bool(forKey: introKey) : true
+        dict["introSoundMode"] = UserDefaults.standard.string(forKey: introSoundKey) ?? IntroSoundMode.custom.rawValue
+        dict["autoPlayFirstStream"] = UserDefaults.standard.object(forKey: autoPlayKey) != nil ? UserDefaults.standard.bool(forKey: autoPlayKey) : true
+        dict["autoPlayNextEpisode"] = UserDefaults.standard.object(forKey: autoPlayNextEpKey) != nil ? UserDefaults.standard.bool(forKey: autoPlayNextEpKey) : false
+        let legacyLang: String = {
+            if let raw = UserDefaults.standard.string(forKey: langModeKey) { return raw }
+            if UserDefaults.standard.object(forKey: preferFrAudioKey) != nil {
+                return UserDefaults.standard.bool(forKey: preferFrAudioKey) ? PlaybackLanguageMode.vf.rawValue : PlaybackLanguageMode.vostfr.rawValue
+            }
+            return PlaybackLanguageMode.vf.rawValue
+        }()
+        dict["playbackLanguageMode"] = legacyLang
+        let legacyAutoReadKey = "pinceflix_auto_read_\(prof.id.uuidString)"
+        let legacyAutoRead: Bool = {
+            if UserDefaults.standard.object(forKey: legacyAutoReadKey) != nil { return UserDefaults.standard.bool(forKey: legacyAutoReadKey) }
+            if UserDefaults.standard.object(forKey: autoReadKey) != nil { return UserDefaults.standard.bool(forKey: autoReadKey) }
+            return true
+        }()
+        dict["autoReadSubtitles"] = legacyAutoRead
+        dict["subtitleReadMode"] = UserDefaults.standard.string(forKey: readModeKey) ?? SubtitleReadMode.neural.rawValue
+        let savedRate = UserDefaults.standard.float(forKey: speechRateKey)
+        dict["subtitleSpeechRate"] = savedRate > 0 ? savedRate : 0.54
+        dict["neuralTtsVoice"] = UserDefaults.standard.string(forKey: neuralTtsVoiceKey) ?? "fr-FR-HenriNeural"
+        dict["neuralTtsVolume"] = UserDefaults.standard.object(forKey: neuralTtsVolumeKey) != nil ? min(max(UserDefaults.standard.float(forKey: neuralTtsVolumeKey), 0.10), 1.50) : 0.65
+        dict["neuralTtsRate"] = UserDefaults.standard.object(forKey: neuralTtsRateKey) != nil ? min(max(UserDefaults.standard.float(forKey: neuralTtsRateKey), 0.75), 1.50) : 1.0
+        let savedScale = UserDefaults.standard.double(forKey: subScaleKey)
+        dict["subtitleFontScale"] = savedScale > 0 ? savedScale : 1.25
+        dict["subtitleBackgroundOpacity"] = UserDefaults.standard.object(forKey: subBgOpacityKey) != nil ? min(max(UserDefaults.standard.double(forKey: subBgOpacityKey), 0.0), 1.0) : 0.0
+        dict["screensaverDelaySeconds"] = UserDefaults.standard.object(forKey: screensaverDelayKey) != nil ? UserDefaults.standard.integer(forKey: screensaverDelayKey) : 300
+        dict["posterCardSize"] = UserDefaults.standard.string(forKey: posterCardSizeKey) ?? PosterCardSize.standard.rawValue
+        dict["audioDelayMs"] = UserDefaults.standard.object(forKey: audioDelayKey) != nil ? UserDefaults.standard.integer(forKey: audioDelayKey) : 0
+        dict["headphoneAudioMode"] = UserDefaults.standard.string(forKey: headphoneAudioModeKey) ?? HeadphoneAudioMode.auto.rawValue
+
+        for sk in keys { UserDefaults.standard.set(dict, forKey: sk) }
+        if let legacyTL = UserDefaults.standard.dictionary(forKey: titleLangPrefsKey) as? [String: String], !legacyTL.isEmpty {
+            for tk in profileTitleLangKeys(for: prof) { UserDefaults.standard.set(legacyTL, forKey: tk) }
+        }
+        if let legacyAD = UserDefaults.standard.dictionary(forKey: titleAdPrefsKey) as? [String: Bool], !legacyAD.isEmpty {
+            for ak in profileTitleAdKeys(for: prof) { UserDefaults.standard.set(legacyAD, forKey: ak) }
+        }
+    }
+
+    private func loadProfileScopedSettings(for profile: AddonProfile?) {
+        let keys = profileSettingsKeys(for: profile)
+        var found: [String: Any]? = nil
+        for sk in keys {
+            if let d = UserDefaults.standard.dictionary(forKey: sk), !d.isEmpty {
+                found = d
+                break
+            }
+        }
+        if let d = found {
+            playIntroOnLaunch = (d["playIntroOnLaunch"] as? Bool) ?? true
+            introSoundMode = (d["introSoundMode"] as? String).flatMap(IntroSoundMode.init(rawValue:)) ?? .custom
+            autoPlayFirstStream = (d["autoPlayFirstStream"] as? Bool) ?? true
+            autoPlayNextEpisode = (d["autoPlayNextEpisode"] as? Bool) ?? false
+            playbackLanguageMode = (d["playbackLanguageMode"] as? String).flatMap(PlaybackLanguageMode.init(rawValue:)) ?? .vf
+            autoReadSubtitles = (d["autoReadSubtitles"] as? Bool) ?? false
+            subtitleReadMode = (d["subtitleReadMode"] as? String).flatMap(SubtitleReadMode.init(rawValue:)) ?? .neural
+            subtitleSpeechRate = (d["subtitleSpeechRate"] as? NSNumber)?.floatValue ?? 0.54
+            neuralTtsVoice = (d["neuralTtsVoice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "fr-FR-HenriNeural"
+            neuralTtsVolume = min(max((d["neuralTtsVolume"] as? NSNumber)?.floatValue ?? 0.65, 0.10), 1.50)
+            neuralTtsRate = min(max((d["neuralTtsRate"] as? NSNumber)?.floatValue ?? 1.0, 0.75), 1.50)
+            subtitleFontScale = (d["subtitleFontScale"] as? NSNumber)?.doubleValue ?? 1.25
+            subtitleBackgroundOpacity = min(max((d["subtitleBackgroundOpacity"] as? NSNumber)?.doubleValue ?? 0.0, 0.0), 1.0)
+            screensaverDelaySeconds = (d["screensaverDelaySeconds"] as? NSNumber)?.intValue ?? 300
+            posterCardSize = (d["posterCardSize"] as? String).flatMap(PosterCardSize.init(rawValue:)) ?? .standard
+            audioDelayMs = (d["audioDelayMs"] as? NSNumber)?.intValue ?? 0
+            headphoneAudioMode = (d["headphoneAudioMode"] as? String).flatMap(HeadphoneAudioMode.init(rawValue:)) ?? .auto
+            return
+        }
+        // Profil non encore configuré : réglages neutres par défaut (VF, lecture vocale désactivée, standard) — jamais copiés d'un autre profil !
+        playIntroOnLaunch = true
+        introSoundMode = .custom
+        autoPlayFirstStream = true
+        autoPlayNextEpisode = false
+        playbackLanguageMode = .vf
+        let legacyVoiceKey = "pinceflix_auto_read_\(profile?.id.uuidString ?? "default")"
+        if UserDefaults.standard.object(forKey: legacyVoiceKey) != nil {
+            autoReadSubtitles = UserDefaults.standard.bool(forKey: legacyVoiceKey)
+        } else {
+            autoReadSubtitles = false
+        }
+        subtitleReadMode = .neural
+        subtitleSpeechRate = 0.54
+        neuralTtsVoice = "fr-FR-HenriNeural"
+        neuralTtsVolume = 0.65
+        neuralTtsRate = 1.0
+        subtitleFontScale = 1.25
+        subtitleBackgroundOpacity = 0.0
+        screensaverDelaySeconds = 300
+        posterCardSize = .standard
+        audioDelayMs = 0
+        headphoneAudioMode = .auto
+    }
+
     func saveAccessibilitySettings() {
-        UserDefaults.standard.set(playIntroOnLaunch, forKey: introKey)
-        UserDefaults.standard.set(introSoundMode.rawValue, forKey: introSoundKey)
-        UserDefaults.standard.set(autoPlayFirstStream, forKey: autoPlayKey)
-        UserDefaults.standard.set(autoPlayNextEpisode, forKey: autoPlayNextEpKey)
-        UserDefaults.standard.set(playbackLanguageMode.rawValue, forKey: langModeKey)
-        UserDefaults.standard.set(playbackLanguageMode == .vf, forKey: preferFrAudioKey)
-        UserDefaults.standard.set(autoReadSubtitles, forKey: autoReadKey)
+        let dict: [String: Any] = [
+            "playIntroOnLaunch": playIntroOnLaunch,
+            "introSoundMode": introSoundMode.rawValue,
+            "autoPlayFirstStream": autoPlayFirstStream,
+            "autoPlayNextEpisode": autoPlayNextEpisode,
+            "playbackLanguageMode": playbackLanguageMode.rawValue,
+            "autoReadSubtitles": autoReadSubtitles,
+            "subtitleReadMode": subtitleReadMode.rawValue,
+            "subtitleSpeechRate": subtitleSpeechRate,
+            "neuralTtsVoice": neuralTtsVoice,
+            "neuralTtsVolume": neuralTtsVolume,
+            "neuralTtsRate": neuralTtsRate,
+            "subtitleFontScale": subtitleFontScale,
+            "subtitleBackgroundOpacity": subtitleBackgroundOpacity,
+            "screensaverDelaySeconds": screensaverDelaySeconds,
+            "posterCardSize": posterCardSize.rawValue,
+            "audioDelayMs": audioDelayMs,
+            "headphoneAudioMode": headphoneAudioMode.rawValue
+        ]
+        for sk in profileSettingsKeys(for: activeProfile) {
+            UserDefaults.standard.set(dict, forKey: sk)
+        }
         UserDefaults.standard.set(autoReadSubtitles, forKey: "pinceflix_auto_read_\(activeProfileId?.uuidString ?? "default")")
-        UserDefaults.standard.set(subtitleReadMode.rawValue, forKey: readModeKey)
-        UserDefaults.standard.set(subtitleSpeechRate, forKey: speechRateKey)
-        UserDefaults.standard.set(neuralTtsVoice, forKey: neuralTtsVoiceKey)
-        UserDefaults.standard.set(neuralTtsVolume, forKey: neuralTtsVolumeKey)
-        UserDefaults.standard.set(neuralTtsRate, forKey: neuralTtsRateKey)
-        UserDefaults.standard.set(subtitleFontScale, forKey: subScaleKey)
-        UserDefaults.standard.set(subtitleBackgroundOpacity, forKey: subBgOpacityKey)
-        UserDefaults.standard.set(screensaverDelaySeconds, forKey: screensaverDelayKey)
-        UserDefaults.standard.set(posterCardSize.rawValue, forKey: posterCardSizeKey)
-        UserDefaults.standard.set(audioDelayMs, forKey: audioDelayKey)
-        UserDefaults.standard.set(headphoneAudioMode.rawValue, forKey: headphoneAudioModeKey)
     }
 
     func saveTrackerCredentials(traktId: String? = nil, traktSecret: String? = nil, simklId: String? = nil, pushToNuvio: Bool = true) {
@@ -1000,7 +1095,7 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(data, forKey: scopedRatingsKey(for: activeProfileId))
         }
         UserDefaults.standard.set(Array(watchedEpisodeKeys), forKey: scopedWatchedKey(for: activeProfileId))
-        UserDefaults.standard.set(recentSearches, forKey: searchesKey)
+        UserDefaults.standard.set(recentSearches, forKey: scopedSearchesKey(for: activeProfileId))
     }
 
     // MARK: - Système J'aime / Je n'aime pas & Algorithme de sélection personnalisé
@@ -2257,6 +2352,8 @@ final class AppState: ObservableObject {
         profiles.removeAll { $0.id == profile.id }
         if activeProfileId == profile.id {
             activeProfileId = profiles.first?.id
+            loadProfileScopedData(for: activeProfileId)
+            loadTvScopedData(for: activeProfile)
         }
         persist()
     }

@@ -238,6 +238,7 @@ private fun SettingsSummaryBanner(appState: AppState) {
             Text("v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFE50914).copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 3.dp))
         }
+        Text("Réglages indépendants propres à ce profil", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip("Nuvio", appState.nuvioEmail != null)
             StatusChip("Trakt", appState.traktUsername != null)

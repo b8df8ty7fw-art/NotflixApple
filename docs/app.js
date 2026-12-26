@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.56.0";
+  const APP_VERSION = "3.57.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -221,34 +221,40 @@
   const ICON_SOURCES_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg>';
   const ICON_SUBS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="12" x2="12" y2="12"/><line x1="6" y1="16" x2="18" y2="16"/><line x1="15" y1="12" x2="18" y2="12"/></svg>';
 
+  const PROFILE_SETTINGS_MAP_KEY = "pinceflix_profile_settings_map_v1";
+  const PROFILE_TITLE_LANGS_MAP_KEY = "pinceflix_profile_title_langs_v1";
+  const PROFILE_TITLE_ADS_MAP_KEY = "pinceflix_profile_title_ads_v1";
+  const PROFILE_SETTINGS_MIG_KEY = "pinceflix_settings_per_profile_migrated_v357";
+
+  function makeDefaultProfileSettings() {
+    return {
+      playIntro: true,
+      introSound: "custom",
+      autoPlayFirst: true,
+      autoPlayNextEpisode: false,
+      langMode: "vf",
+      defaultPlayer: "auto",
+      remuxUrl: "",
+      autoRead: false,
+      mode: "neural",
+      ttsVoice: "fr-FR-HenriNeural",
+      ttsVolume: 0.65,
+      voMigratedV31: true,
+      voMigratedV337: true,
+      rate: 1.0,
+      subSize: "large",
+      subBgOpacity: 0,
+      screensaverDelaySeconds: 300,
+      posterCardSize: "standard"
+    };
+  }
+
   const state = {
     profiles: loadJSON(STORAGE.profiles, []),
     activeId: localStorage.getItem(STORAGE.activeId) || null,
     favs: loadJSON(STORAGE.favs, []),
     history: loadJSON(STORAGE.history, []),
-    settings: Object.assign(
-      {
-        playIntro: true,
-        introSound: "custom",
-        autoPlayFirst: true,
-        autoPlayNextEpisode: false,
-        langMode: "vf",
-        defaultPlayer: "auto",
-        remuxUrl: "",
-        autoRead: true,
-        mode: "neural",
-        ttsVoice: "fr-FR-HenriNeural",
-        ttsVolume: 0.65,
-        voMigratedV31: false,
-        voMigratedV337: false,
-        rate: 1.0,
-        subSize: "large",
-        subBgOpacity: 0,
-        screensaverDelaySeconds: 300,
-        posterCardSize: "standard"
-      },
-      loadJSON(STORAGE.settings, {})
-    ),
+    settings: makeDefaultProfileSettings(),
     manageMode: false,
     editingProfileId: null,
     selectedColor: AVATAR_COLORS[0].bg,
@@ -265,10 +271,10 @@
     activeLangMode: "vf",
     activeAdMode: false,
     isSearchingAd: false,
-    titleLangPrefs: loadJSON(STORAGE.titleLangs, {}),
-    titleAdPrefs: loadJSON(STORAGE.titleAds, {}),
+    titleLangPrefs: {},
+    titleAdPrefs: {},
     lastSpokenIdx: -1,
-    voiceStActive: true,
+    voiceStActive: false,
     currentStreamUrl: "",
     activeStreams: [],
     activeStreamIdx: 0,
@@ -424,15 +430,96 @@
     } catch { return fallback; }
   }
 
+  function migrateWebSettingsPerProfileOnce() {
+    if (localStorage.getItem(PROFILE_SETTINGS_MIG_KEY) === "1") return;
+    const p = state.profiles.find(x => x.id === state.activeId) || state.profiles[0] || null;
+    if (p) {
+      const keys = profileTvKeys(p);
+      const sMap = loadJSON(PROFILE_SETTINGS_MAP_KEY, {});
+      const hasScoped = keys.some(k => sMap[k] && typeof sMap[k] === "object");
+      if (!hasScoped) {
+        const legacyS = loadJSON(STORAGE.settings, null);
+        if (legacyS && typeof legacyS === "object") {
+          const merged = Object.assign(makeDefaultProfileSettings(), legacyS);
+          const rawV = localStorage.getItem(profileVoiceKey(p.id));
+          if (rawV === "0" || rawV === "false") merged.autoRead = false;
+          else if (rawV === "1" || rawV === "true") merged.autoRead = true;
+          keys.forEach(k => { sMap[k] = merged; });
+          localStorage.setItem(PROFILE_SETTINGS_MAP_KEY, JSON.stringify(sMap));
+        }
+        const legacyTL = loadJSON(STORAGE.titleLangs, null);
+        if (legacyTL && typeof legacyTL === "object" && Object.keys(legacyTL).length) {
+          const tlMap = loadJSON(PROFILE_TITLE_LANGS_MAP_KEY, {});
+          keys.forEach(k => { tlMap[k] = legacyTL; });
+          localStorage.setItem(PROFILE_TITLE_LANGS_MAP_KEY, JSON.stringify(tlMap));
+        }
+        const legacyAD = loadJSON(STORAGE.titleAds, null);
+        if (legacyAD && typeof legacyAD === "object" && Object.keys(legacyAD).length) {
+          const adMap = loadJSON(PROFILE_TITLE_ADS_MAP_KEY, {});
+          keys.forEach(k => { adMap[k] = legacyAD; });
+          localStorage.setItem(PROFILE_TITLE_ADS_MAP_KEY, JSON.stringify(adMap));
+        }
+      }
+    }
+    localStorage.setItem(PROFILE_SETTINGS_MIG_KEY, "1");
+  }
+
+  function loadScopedSettingsForProfile(prof) {
+    const p = prof || (state.profiles.find(x => x.id === state.activeId) || state.profiles[0] || null);
+    const keys = p ? profileTvKeys(p) : ["default"];
+    const sMap = loadJSON(PROFILE_SETTINGS_MAP_KEY, {});
+    let foundS = null;
+    for (const k of keys) {
+      if (sMap[k] && typeof sMap[k] === "object") { foundS = sMap[k]; break; }
+    }
+    if (foundS) {
+      state.settings = Object.assign(makeDefaultProfileSettings(), foundS);
+    } else {
+      const fresh = makeDefaultProfileSettings();
+      if (p) {
+        const rawV = localStorage.getItem(profileVoiceKey(p.id));
+        if (rawV === "1" || rawV === "true") fresh.autoRead = true;
+        else if (rawV === "0" || rawV === "false") fresh.autoRead = false;
+      }
+      state.settings = fresh;
+    }
+    state.voiceStActive = Boolean(state.settings.autoRead);
+
+    const tlMap = loadJSON(PROFILE_TITLE_LANGS_MAP_KEY, {});
+    let foundTL = null;
+    for (const k of keys) {
+      if (tlMap[k] && typeof tlMap[k] === "object") { foundTL = tlMap[k]; break; }
+    }
+    state.titleLangPrefs = foundTL ? Object.assign({}, foundTL) : {};
+
+    const adMap = loadJSON(PROFILE_TITLE_ADS_MAP_KEY, {});
+    let foundAD = null;
+    for (const k of keys) {
+      if (adMap[k] && typeof adMap[k] === "object") { foundAD = adMap[k]; break; }
+    }
+    state.titleAdPrefs = foundAD ? Object.assign({}, foundAD) : {};
+  }
+
   function saveState() {
     localStorage.setItem(STORAGE.profiles, JSON.stringify(state.profiles));
     if (state.activeId) localStorage.setItem(STORAGE.activeId, state.activeId);
     localStorage.setItem(STORAGE.favs, JSON.stringify(state.favs));
     localStorage.setItem(STORAGE.history, JSON.stringify(state.history));
-    localStorage.setItem(STORAGE.settings, JSON.stringify(state.settings));
-    localStorage.setItem(STORAGE.titleLangs, JSON.stringify(state.titleLangPrefs || {}));
-    localStorage.setItem(STORAGE.titleAds, JSON.stringify(state.titleAdPrefs || {}));
+    const p = state.profiles.find(x => x.id === state.activeId) || state.profiles[0] || null;
+    const keys = p ? profileTvKeys(p) : ["default"];
+    const sMap = loadJSON(PROFILE_SETTINGS_MAP_KEY, {});
+    keys.forEach(k => { sMap[k] = Object.assign({}, state.settings); });
+    localStorage.setItem(PROFILE_SETTINGS_MAP_KEY, JSON.stringify(sMap));
+    const tlMap = loadJSON(PROFILE_TITLE_LANGS_MAP_KEY, {});
+    keys.forEach(k => { tlMap[k] = Object.assign({}, state.titleLangPrefs || {}); });
+    localStorage.setItem(PROFILE_TITLE_LANGS_MAP_KEY, JSON.stringify(tlMap));
+    const adMap = loadJSON(PROFILE_TITLE_ADS_MAP_KEY, {});
+    keys.forEach(k => { adMap[k] = Object.assign({}, state.titleAdPrefs || {}); });
+    localStorage.setItem(PROFILE_TITLE_ADS_MAP_KEY, JSON.stringify(adMap));
   }
+
+  migrateWebSettingsPerProfileOnce();
+  loadScopedSettingsForProfile(state.profiles.find(x => x.id === state.activeId) || state.profiles[0] || null);
 
   function getTitlePrefKeys(item) {
     const keys = [];
@@ -1481,8 +1568,10 @@
   async function selectProfile(id) {
     const switched = state.activeId !== id;
     state.activeId = id;
-    state.settings.autoRead = loadProfileVoicePref(id);
-    state.voiceStActive = state.settings.autoRead;
+    const targetProf = state.profiles.find(x => x.id === id) || state.profiles[0] || null;
+    // Charge TOUS les réglages propres à ce profil (langue VF/VOSTFR, préférences par titre, voix HD, sous-titres, veille, affiches…)
+    loadScopedSettingsForProfile(targetProf);
+    if (typeof syncAllSettingsControlsFromState === "function") syncAllSettingsControlsFromState();
     if (switched && loadNuvioSession()) {
       state.history = [];
       state.favs = [];
@@ -1542,7 +1631,7 @@
     const tv = isProfileTvMode(p);
     btn.setAttribute("aria-label", `Profil actif : ${p.name}${tv ? " (Mode TV en direct)" : ""}. Appuyer pour changer de profil`);
     const modeInfo = tv ? "📺 Mode TV Freebox" : (p.tmdbKey ? "TMDB FR activé" : "Mode Streaming");
-    document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name} • ${modeInfo}`;
+    document.getElementById("settings-profile-info").textContent = `Profil actif : ${p.name} • ${modeInfo} • Réglages propres à ce profil`;
 
     const setPrev = document.getElementById("settings-avatar-preview");
     const setName = document.getElementById("settings-avatar-name");
@@ -7741,23 +7830,28 @@
     if (setPosterSize) setPosterSize.value = sz;
   }
 
-  setIntro.checked = state.settings.playIntro;
-  setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
-  if (setScreensaverDelay) setScreensaverDelay.value = String(state.settings.screensaverDelaySeconds ?? 300);
-  applyPosterCardSize();
-  setAutoPlay.checked = state.settings.autoPlayFirst;
-  if (setAutoNextEp) setAutoNextEp.checked = !!state.settings.autoPlayNextEpisode;
-  if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
-  setPlayer.value = state.settings.defaultPlayer || "auto";
-  if (setRemux) setRemux.value = state.settings.remuxUrl || "";
-  setAutoRead.checked = state.settings.autoRead;
-  setMode.value = state.settings.mode || "neural";
-  if (setTtsVoice) setTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
-  if (avTtsVoice) avTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
-  applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
-  applyTtsRate(getEffectiveTtsRate(), false, false, false);
-  if (setSubSize) setSubSize.value = state.settings.subSize || "large";
-  if (setSubBgOpacity) setSubBgOpacity.value = String(state.settings.subBgOpacity ?? 0);
+  function syncAllSettingsControlsFromState() {
+    if (setIntro) setIntro.checked = Boolean(state.settings.playIntro);
+    if (setIntroSound) setIntroSound.value = state.settings.introSound === "krabs" ? "custom" : (state.settings.introSound || "custom");
+    if (setScreensaverDelay) setScreensaverDelay.value = String(state.settings.screensaverDelaySeconds ?? 300);
+    applyPosterCardSize();
+    if (setAutoPlay) setAutoPlay.checked = Boolean(state.settings.autoPlayFirst);
+    if (setAutoNextEp) setAutoNextEp.checked = Boolean(state.settings.autoPlayNextEpisode);
+    if (setLangMode) setLangMode.value = state.settings.langMode || "vf";
+    if (setPlayer) setPlayer.value = state.settings.defaultPlayer || "auto";
+    if (setRemux) setRemux.value = state.settings.remuxUrl || "";
+    if (setAutoRead) setAutoRead.checked = Boolean(state.settings.autoRead);
+    if (setMode) setMode.value = state.settings.mode || "neural";
+    if (setTtsVoice) setTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
+    if (avTtsVoice) avTtsVoice.value = state.settings.ttsVoice || "fr-FR-HenriNeural";
+    applyTtsVolumePct(Math.round(getEffectiveTtsVolume() * 100), false);
+    applyTtsRate(getEffectiveTtsRate(), false, false, false);
+    if (setSubSize) setSubSize.value = state.settings.subSize || "large";
+    if (setSubBgOpacity) setSubBgOpacity.value = String(state.settings.subBgOpacity ?? 0);
+    applySubtitleBannerSize();
+  }
+
+  syncAllSettingsControlsFromState();
 
   setIntro.addEventListener("change", () => { state.settings.playIntro = setIntro.checked; saveState(); });
   setIntroSound.addEventListener("change", () => { state.settings.introSound = setIntroSound.value; saveState(); });

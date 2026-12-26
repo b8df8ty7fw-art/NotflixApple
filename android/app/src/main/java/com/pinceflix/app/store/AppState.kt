@@ -369,60 +369,157 @@ class AppState(application: Application) : AndroidViewModel(application) {
             activeProfileId = profiles.firstOrNull()?.id
             showProfilePicker = true
         }
-        playIntroOnLaunch = prefs.getBoolean("play_intro", true)
-        showIntroNow = playIntroOnLaunch
-        introSoundMode = IntroSoundMode.fromId(prefs.getString("intro_sound", "custom"))
-        autoPlayFirstStream = prefs.getBoolean("auto_play_first", true)
-        autoPlayNextEpisode = prefs.getBoolean("auto_play_next_ep", false)
-        playbackLanguageMode = PlaybackLanguageMode.fromId(prefs.getString("lang_mode", "vf"))
-        headphoneAudioMode = HeadphoneAudioMode.fromId(prefs.getString("hp_mode", "auto"))
-        autoReadSubtitles = prefs.getBoolean("auto_read_subs", true)
-        if (!prefs.getBoolean("vo_migrated_v339", false)) {
-            subtitleReadMode = SubtitleReadMode.NEURAL
-            prefs.edit()
-                .putString("sub_read_mode", SubtitleReadMode.NEURAL.id)
-                .putBoolean("vo_migrated_v339", true)
-                .apply()
-        } else {
-            subtitleReadMode = SubtitleReadMode.fromId(prefs.getString("sub_read_mode", "neural"))
-        }
-        subtitleSpeechRate = prefs.getFloat("sub_speech_rate", 1.05f)
-        neuralTtsVoice = prefs.getString("neural_tts_voice", "fr-FR-HenriNeural") ?: "fr-FR-HenriNeural"
-        neuralTtsVolume = prefs.getFloat("neural_tts_volume", 0.65f).coerceIn(0.10f, 1.50f)
-        neuralTtsRate = prefs.getFloat("neural_tts_rate", 1.0f).coerceIn(0.75f, 1.50f)
-        subtitleFontScale = prefs.getFloat("sub_font_scale", 1.15f)
-        subtitleBgOpacity = prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f)
-        screensaverDelaySeconds = prefs.getInt("screensaver_delay_sec", 300)
-        posterCardSize = PosterCardSize.fromId(prefs.getString("poster_card_size", PosterCardSize.STANDARD.id))
         globalTmdbApiKey = prefs.getString("global_tmdb", "") ?: ""
         traktClientId = prefs.getString("trakt_cid", "") ?: ""
         traktClientSecret = prefs.getString("trakt_csec", "") ?: ""
         simklClientId = prefs.getString("simkl_cid", "") ?: ""
         nuvioEmail = nuvio.loadSession()?.email
+        migrateLegacyGlobalSettingsOnce()
         loadProfileScopedData(activeProfileId)
+        showIntroNow = playIntroOnLaunch
+    }
+
+    private fun profileSettingsKeys(profile: AddonProfile?): List<String> {
+        if (profile == null) return listOf("profile_settings_default")
+        val out = mutableListOf("profile_settings_${profile.id}")
+        profile.nuvioProfileIndex?.let { out.add("profile_settings_nuvio_$it") }
+        return out
+    }
+
+    private fun profileTitleLangKeys(profile: AddonProfile?): List<String> {
+        if (profile == null) return listOf("title_lang_prefs_default")
+        val out = mutableListOf("title_lang_prefs_${profile.id}")
+        profile.nuvioProfileIndex?.let { out.add("title_lang_prefs_nuvio_$it") }
+        return out
+    }
+
+    private fun profileTitleAdKeys(profile: AddonProfile?): List<String> {
+        if (profile == null) return listOf("title_ad_prefs_default")
+        val out = mutableListOf("title_ad_prefs_${profile.id}")
+        profile.nuvioProfileIndex?.let { out.add("title_ad_prefs_nuvio_$it") }
+        return out
+    }
+
+    /**
+     * Migration douce unique (v3.57.0) : transfère les anciens réglages globaux UNIQUEMENT vers le profil actif
+     * au moment de la mise à jour, afin que tous les autres profils partent sur leurs propres réglages neutres
+     * sans jamais copier la langue ou l'accessibilité d'un autre profil !
+     */
+    private fun migrateLegacyGlobalSettingsOnce() {
+        if (prefs.getBoolean("settings_per_profile_migrated_v357", false)) return
+        val prof = activeProfile
+        if (prof != null) {
+            val hasExistingScoped = profileSettingsKeys(prof).any { prefs.contains(it) }
+            if (!hasExistingScoped) {
+                val obj = JSONObject()
+                obj.put("play_intro", prefs.getBoolean("play_intro", true))
+                obj.put("intro_sound", prefs.getString("intro_sound", "custom") ?: "custom")
+                obj.put("auto_play_first", prefs.getBoolean("auto_play_first", true))
+                obj.put("auto_play_next_ep", prefs.getBoolean("auto_play_next_ep", false))
+                obj.put("lang_mode", prefs.getString("lang_mode", "vf") ?: "vf")
+                obj.put("hp_mode", prefs.getString("hp_mode", "auto") ?: "auto")
+                val legacyAutoRead = if (prefs.contains("auto_read_subs_${prof.id}")) {
+                    prefs.getBoolean("auto_read_subs_${prof.id}", true)
+                } else {
+                    prefs.getBoolean("auto_read_subs", true)
+                }
+                obj.put("auto_read_subs", legacyAutoRead)
+                obj.put("sub_read_mode", prefs.getString("sub_read_mode", SubtitleReadMode.NEURAL.id) ?: SubtitleReadMode.NEURAL.id)
+                obj.put("sub_speech_rate", prefs.getFloat("sub_speech_rate", 1.05f).toDouble())
+                obj.put("neural_tts_voice", prefs.getString("neural_tts_voice", "fr-FR-HenriNeural") ?: "fr-FR-HenriNeural")
+                obj.put("neural_tts_volume", prefs.getFloat("neural_tts_volume", 0.65f).coerceIn(0.10f, 1.50f).toDouble())
+                obj.put("neural_tts_rate", prefs.getFloat("neural_tts_rate", 1.0f).coerceIn(0.75f, 1.50f).toDouble())
+                obj.put("sub_font_scale", prefs.getFloat("sub_font_scale", 1.15f).toDouble())
+                obj.put("sub_bg_opacity", prefs.getFloat("sub_bg_opacity", 0.0f).coerceIn(0.0f, 1.0f).toDouble())
+                obj.put("screensaver_delay_sec", prefs.getInt("screensaver_delay_sec", 300))
+                obj.put("poster_card_size", prefs.getString("poster_card_size", PosterCardSize.STANDARD.id) ?: PosterCardSize.STANDARD.id)
+                val ed = prefs.edit()
+                val rawJson = obj.toString()
+                for (sk in profileSettingsKeys(prof)) ed.putString(sk, rawJson)
+                prefs.getString("title_lang_prefs_v1", null)?.let { legacyTl ->
+                    for (tk in profileTitleLangKeys(prof)) ed.putString(tk, legacyTl)
+                }
+                prefs.getString("title_ad_prefs_v1", null)?.let { legacyAd ->
+                    for (ak in profileTitleAdKeys(prof)) ed.putString(ak, legacyAd)
+                }
+                ed.putBoolean("settings_per_profile_migrated_v357", true).apply()
+                return
+            }
+        }
+        prefs.edit().putBoolean("settings_per_profile_migrated_v357", true).apply()
+    }
+
+    private fun loadProfileScopedSettings(profile: AddonProfile?) {
+        val raw = profileSettingsKeys(profile).firstNotNullOfOrNull { k ->
+            prefs.getString(k, null)?.takeIf { it.isNotBlank() }
+        }
+        if (raw != null) {
+            try {
+                val obj = JSONObject(raw)
+                playIntroOnLaunch = obj.optBoolean("play_intro", true)
+                introSoundMode = IntroSoundMode.fromId(obj.optString("intro_sound", "custom"))
+                autoPlayFirstStream = obj.optBoolean("auto_play_first", true)
+                autoPlayNextEpisode = obj.optBoolean("auto_play_next_ep", false)
+                playbackLanguageMode = PlaybackLanguageMode.fromId(obj.optString("lang_mode", "vf"))
+                headphoneAudioMode = HeadphoneAudioMode.fromId(obj.optString("hp_mode", "auto"))
+                autoReadSubtitles = obj.optBoolean("auto_read_subs", false)
+                subtitleReadMode = SubtitleReadMode.fromId(obj.optString("sub_read_mode", SubtitleReadMode.NEURAL.id))
+                subtitleSpeechRate = obj.optDouble("sub_speech_rate", 1.05).toFloat().coerceIn(0.6f, 2.0f)
+                neuralTtsVoice = obj.optString("neural_tts_voice", "fr-FR-HenriNeural").ifBlank { "fr-FR-HenriNeural" }
+                neuralTtsVolume = obj.optDouble("neural_tts_volume", 0.65).toFloat().coerceIn(0.10f, 1.50f)
+                neuralTtsRate = obj.optDouble("neural_tts_rate", 1.0).toFloat().coerceIn(0.75f, 1.50f)
+                subtitleFontScale = obj.optDouble("sub_font_scale", 1.15).toFloat().coerceIn(0.8f, 2.0f)
+                subtitleBgOpacity = obj.optDouble("sub_bg_opacity", 0.0).toFloat().coerceIn(0.0f, 1.0f)
+                screensaverDelaySeconds = obj.optInt("screensaver_delay_sec", 300)
+                posterCardSize = PosterCardSize.fromId(obj.optString("poster_card_size", PosterCardSize.STANDARD.id))
+                return
+            } catch (_: Exception) {}
+        }
+        // Profil neuf / non configuré : réglages neutres par défaut (VF, lecture vocale désactivée, standard) — jamais recopiés d'un autre profil !
+        playIntroOnLaunch = true
+        introSoundMode = IntroSoundMode.CUSTOM
+        autoPlayFirstStream = true
+        autoPlayNextEpisode = false
+        playbackLanguageMode = PlaybackLanguageMode.VF
+        headphoneAudioMode = HeadphoneAudioMode.AUTO
+        val k = profile?.id ?: "default"
+        autoReadSubtitles = if (prefs.contains("auto_read_subs_$k")) prefs.getBoolean("auto_read_subs_$k", false) else false
+        subtitleReadMode = SubtitleReadMode.NEURAL
+        subtitleSpeechRate = 1.05f
+        neuralTtsVoice = "fr-FR-HenriNeural"
+        neuralTtsVolume = 0.65f
+        neuralTtsRate = 1.0f
+        subtitleFontScale = 1.15f
+        subtitleBgOpacity = 0.0f
+        screensaverDelaySeconds = 300
+        posterCardSize = PosterCardSize.STANDARD
     }
 
     fun saveSettings() {
-        val k = activeProfileId ?: "default"
-        prefs.edit()
-            .putBoolean("play_intro", playIntroOnLaunch)
-            .putString("intro_sound", introSoundMode.id)
-            .putBoolean("auto_play_first", autoPlayFirstStream)
-            .putBoolean("auto_play_next_ep", autoPlayNextEpisode)
-            .putString("lang_mode", playbackLanguageMode.id)
-            .putString("hp_mode", headphoneAudioMode.id)
-            .putBoolean("auto_read_subs", autoReadSubtitles)
-            .putBoolean("auto_read_subs_$k", autoReadSubtitles)
-            .putString("sub_read_mode", subtitleReadMode.id)
-            .putFloat("sub_speech_rate", subtitleSpeechRate)
-            .putString("neural_tts_voice", neuralTtsVoice)
-            .putFloat("neural_tts_volume", neuralTtsVolume)
-            .putFloat("neural_tts_rate", neuralTtsRate)
-            .putFloat("sub_font_scale", subtitleFontScale)
-            .putFloat("sub_bg_opacity", subtitleBgOpacity)
-            .putInt("screensaver_delay_sec", screensaverDelaySeconds)
-            .putString("poster_card_size", posterCardSize.id)
-            .apply()
+        val prof = activeProfile
+        val obj = JSONObject()
+        obj.put("play_intro", playIntroOnLaunch)
+        obj.put("intro_sound", introSoundMode.id)
+        obj.put("auto_play_first", autoPlayFirstStream)
+        obj.put("auto_play_next_ep", autoPlayNextEpisode)
+        obj.put("lang_mode", playbackLanguageMode.id)
+        obj.put("hp_mode", headphoneAudioMode.id)
+        obj.put("auto_read_subs", autoReadSubtitles)
+        obj.put("sub_read_mode", subtitleReadMode.id)
+        obj.put("sub_speech_rate", subtitleSpeechRate.toDouble())
+        obj.put("neural_tts_voice", neuralTtsVoice)
+        obj.put("neural_tts_volume", neuralTtsVolume.toDouble())
+        obj.put("neural_tts_rate", neuralTtsRate.toDouble())
+        obj.put("sub_font_scale", subtitleFontScale.toDouble())
+        obj.put("sub_bg_opacity", subtitleBgOpacity.toDouble())
+        obj.put("screensaver_delay_sec", screensaverDelaySeconds)
+        obj.put("poster_card_size", posterCardSize.id)
+        val raw = obj.toString()
+        val ed = prefs.edit()
+        for (sk in profileSettingsKeys(prof)) ed.putString(sk, raw)
+        val k = prof?.id ?: "default"
+        ed.putBoolean("auto_read_subs_$k", autoReadSubtitles)
+        ed.apply()
     }
 
     fun saveActiveProfileTmdbKey(key: String) {
@@ -464,19 +561,14 @@ class AppState(application: Application) : AndroidViewModel(application) {
         favorites = decodeFavorites(prefs.getString("favs_$k", null))
         contentRatings = decodeRatings(prefs.getString("ratings_$k", null))
         watchedEpisodeKeys = prefs.getStringSet("watched_eps_$k", emptySet())?.toSet() ?: emptySet()
-        // Lecture vocale des sous-titres mémorisée PAR PROFIL (d'office activée = true pour tout profil non modifié,
-        // et un autre utilisateur peut la désactiver sur son profil sans toucher à celui de Yanis !)
-        autoReadSubtitles = if (prefs.contains("auto_read_subs_$k")) {
-            prefs.getBoolean("auto_read_subs_$k", true)
-        } else {
-            true
-        }
+        val profObj = profiles.firstOrNull { it.id == profileId }
+        // Charge TOUS les réglages propres à ce profil (langue VF/VOSTFR, voix HD, sous-titres, lecture, veille, taille d'affiches...)
+        loadProfileScopedSettings(profObj)
         traktUsername = trackers.loadTraktUsername(profileId)
         simklUsername = trackers.loadSimklUsername(profileId)
         recommendedForYou = emptyList()
         recommendedMoviesForYou = emptyList()
         recommendedSeriesForYou = emptyList()
-        val profObj = profiles.firstOrNull { it.id == profileId }
         recentSearches = try {
             val raw = prefs.getString("recent_searches_$k", null)
             if (raw.isNullOrBlank()) emptyList() else {
@@ -510,7 +602,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
     }
 
     fun preferredLanguageMode(item: MetaPreview, canonicalId: String? = null): PlaybackLanguageMode {
-        val raw = prefs.getString("title_lang_prefs_v1", null) ?: return playbackLanguageMode
+        val raw = profileTitleLangKeys(activeProfile).firstNotNullOfOrNull { k ->
+            prefs.getString(k, null)?.takeIf { it.isNotBlank() }
+        } ?: return playbackLanguageMode
         return try {
             val obj = JSONObject(raw)
             for (k in titlePrefKeys(item, canonicalId)) {
@@ -523,14 +617,21 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     fun setPreferredLanguageMode(item: MetaPreview, mode: PlaybackLanguageMode, canonicalId: String? = null) {
         try {
-            val obj = prefs.getString("title_lang_prefs_v1", null)?.let { JSONObject(it) } ?: JSONObject()
+            val keys = profileTitleLangKeys(activeProfile)
+            val existing = keys.firstNotNullOfOrNull { k -> prefs.getString(k, null)?.takeIf { it.isNotBlank() } }
+            val obj = existing?.let { JSONObject(it) } ?: JSONObject()
             for (k in titlePrefKeys(item, canonicalId)) obj.put(k, mode.id)
-            prefs.edit().putString("title_lang_prefs_v1", obj.toString()).apply()
+            val json = obj.toString()
+            val ed = prefs.edit()
+            for (k in keys) ed.putString(k, json)
+            ed.apply()
         } catch (_: Exception) {}
     }
 
     fun preferredAudioDesc(item: MetaPreview, canonicalId: String? = null): Boolean {
-        val raw = prefs.getString("title_ad_prefs_v1", null) ?: return false
+        val raw = profileTitleAdKeys(activeProfile).firstNotNullOfOrNull { k ->
+            prefs.getString(k, null)?.takeIf { it.isNotBlank() }
+        } ?: return false
         return try {
             val obj = JSONObject(raw)
             for (k in titlePrefKeys(item, canonicalId)) {
@@ -542,9 +643,14 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     fun setPreferredAudioDesc(item: MetaPreview, enabled: Boolean, canonicalId: String? = null) {
         try {
-            val obj = prefs.getString("title_ad_prefs_v1", null)?.let { JSONObject(it) } ?: JSONObject()
+            val keys = profileTitleAdKeys(activeProfile)
+            val existing = keys.firstNotNullOfOrNull { k -> prefs.getString(k, null)?.takeIf { it.isNotBlank() } }
+            val obj = existing?.let { JSONObject(it) } ?: JSONObject()
             for (k in titlePrefKeys(item, canonicalId)) obj.put(k, enabled)
-            prefs.edit().putString("title_ad_prefs_v1", obj.toString()).apply()
+            val json = obj.toString()
+            val ed = prefs.edit()
+            for (k in keys) ed.putString(k, json)
+            ed.apply()
         } catch (_: Exception) {}
     }
 
