@@ -323,7 +323,7 @@ class NuvioSyncService(context: Context) {
                     ?: row.optString("credential_json").takeIf { it.startsWith("{") }?.let { try { JSONObject(it) } catch (_: Exception) { null } }
                     ?: continue
                 when (prov) {
-                    "tmdb" -> if (tmdb == null) tmdb = cj.optString("api_key").ifBlank { cj.optString("apiKey") }.takeIf { it.isNotBlank() }
+                    "tmdb" -> if (pid == profileIndex && tmdb == null) tmdb = cj.optString("api_key").ifBlank { cj.optString("apiKey") }.takeIf { it.isNotBlank() }
                     "trakt" -> {
                         if (traktId == null) traktId = cj.optString("client_id").takeIf { it.isNotBlank() }
                         if (traktSecret == null) traktSecret = cj.optString("client_secret").takeIf { it.isNotBlank() }
@@ -449,5 +449,88 @@ class NuvioSyncService(context: Context) {
             )
         }
         rpcRaw("sync_push_library", JSONObject().put("p_profile_id", profileIndex).put("p_items", arr))
+    }
+
+    private fun originClientId(): String {
+        val existing = prefs.getString("pinceflix_origin_client_id", null)?.takeIf { it.isNotBlank() }
+        if (existing != null) return existing
+        val created = "pinceflix-android-${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        prefs.edit().putString("pinceflix_origin_client_id", created).apply()
+        return created
+    }
+
+    private fun extractSettingsBlobRoot(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        return try {
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                val first = arr.optJSONObject(0) ?: return null
+                parseSettingsJsonField(first)
+            } else if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                parseSettingsJsonField(obj)
+            } else null
+        } catch (_: Exception) { null }
+    }
+
+    private fun parseSettingsJsonField(obj: JSONObject): JSONObject {
+        if (obj.has("settings_json")) {
+            obj.optJSONObject("settings_json")?.let { return it }
+            val s = obj.optString("settings_json", "").trim()
+            if (s.startsWith("{")) {
+                try { return JSONObject(s) } catch (_: Exception) {}
+            }
+            return JSONObject()
+        }
+        return obj
+    }
+
+    suspend fun pullRawSettingsBlob(profileIndex: Int): JSONObject? {
+        val txt = rpcRaw(
+            "sync_pull_profile_settings_blob",
+            JSONObject().put("p_profile_id", profileIndex).put("p_platform", "tv")
+        )
+        return extractSettingsBlobRoot(txt)
+    }
+
+    suspend fun pullPinceflixProfileConfig(profileIndex: Int): JSONObject? {
+        val root = pullRawSettingsBlob(profileIndex) ?: return null
+        return root.optJSONObject("pinceflix_v1")
+    }
+
+    suspend fun pullAllPinceflixProfileConfigs(profileIndices: List<Int>): Map<Int, JSONObject> {
+        val out = mutableMapOf<Int, JSONObject>()
+        val txt = restGet("profile_settings_blobs?select=profile_id,settings_json,updated_at&platform=eq.tv")
+        if (!txt.isNullOrBlank() && txt.trim().startsWith("[")) {
+            try {
+                val arr = JSONArray(txt)
+                for (i in 0 until arr.length()) {
+                    val row = arr.optJSONObject(i) ?: continue
+                    val pid = row.optInt("profile_id", -1)
+                    if (pid <= 0) continue
+                    val root = parseSettingsJsonField(row)
+                    root.optJSONObject("pinceflix_v1")?.let { out[pid] = it }
+                }
+            } catch (_: Exception) {}
+        }
+        // Fallback RPC pour tout profil non renvoyé par le GET direct
+        for (pid in profileIndices.distinct()) {
+            if (!out.containsKey(pid)) {
+                pullPinceflixProfileConfig(pid)?.let { out[pid] = it }
+            }
+        }
+        return out
+    }
+
+    suspend fun pushPinceflixProfileConfig(profileIndex: Int, config: JSONObject): Boolean {
+        val existingRoot = pullRawSettingsBlob(profileIndex) ?: JSONObject()
+        existingRoot.put("pinceflix_v1", config)
+        val payload = JSONObject()
+            .put("p_profile_id", profileIndex)
+            .put("p_platform", "tv")
+            .put("p_origin_client_id", originClientId())
+            .put("p_settings_json", existingRoot)
+        return rpcRaw("sync_push_profile_settings_blob", payload) != null
     }
 }

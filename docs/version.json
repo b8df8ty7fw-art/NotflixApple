@@ -1,8 +1,8 @@
 {
-  "version": "3.60.0",
-  "build": 114,
+  "version": "3.61.0",
+  "build": 115,
   "releaseDate": "2026-12-26",
-  "notes": "v3.60.0 : Nouveau Calendrier des sorties intégré sur toutes les plateformes (Android, Android TV, Apple TV, iPhone, iPad, Mac & Web App) — suivi chronologique fusionné par date française (Aujourd'hui, Demain, compte à rebours) des prochains épisodes de vos séries suivies (Historique + Ma liste) et des films annoncés / sorties cinéma en France, avec filtres rapides Tout / Mes suivis / Séries / Films cinéma.",
+  "notes": "v3.61.0 : Synchronisation cloud complète par profil via Nuvio sur TOUS les appareils (Mode TV Freebox, langue VF/VOSTFR par défaut & par titre, Audio Description, Voix HD, opacité/taille sous-titres, veille, taille affiches, clé TMDB isolée, avatar personnalisé, favoris TV et historique de recherche) + refonte des performances de la Web App (affichage instantané par cache SWR + chargement progressif 2 vagues + IntersectionObserver GPU 60 FPS).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

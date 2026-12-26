@@ -599,7 +599,7 @@ final class NuvioSyncService {
               let url = URL(string: "\(baseURL)/rest/v1/rpc/sync_pull_provider_credentials") else {
             return nil
         }
-        let candidates = profileIndex == 1 ? [1] : [profileIndex, 1]
+        let candidates = [profileIndex]
         for pid in candidates {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -641,7 +641,7 @@ final class NuvioSyncService {
         var traktId: String? = nil
         var traktSecret: String? = nil
         var simklId: String? = nil
-        let candidates = profileIndex == 1 ? [1] : [profileIndex, 1]
+        let candidates = [profileIndex]
         for pid in candidates {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -814,5 +814,118 @@ final class NuvioSyncService {
             return (s, e)
         }
         return (nil, nil)
+    }
+
+    // MARK: - Synchronisation Cloud de la configuration complète par profil (Mode TV + réglages + clé TMDB + avatar + favoris TV)
+
+    private func originClientId() -> String {
+        let key = "pinceflix_apple_origin_client_id"
+        if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
+            return existing
+        }
+        #if os(tvOS)
+        let prefix = "pinceflix-tvos"
+        #elseif os(macOS)
+        let prefix = "pinceflix-macos"
+        #else
+        let prefix = "pinceflix-ios"
+        #endif
+        let created = "\(prefix)-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())"
+        UserDefaults.standard.set(created, forKey: key)
+        return created
+    }
+
+    private func parseSettingsJsonField(_ obj: [String: Any]) -> [String: Any] {
+        if let dict = obj["settings_json"] as? [String: Any] {
+            return dict
+        }
+        if let str = obj["settings_json"] as? String,
+           let d = str.data(using: .utf8),
+           let parsed = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+            return parsed
+        }
+        return obj
+    }
+
+    func pullRawSettingsBlob(profileIndex: Int) async -> [String: Any]? {
+        guard let token = try? await validAccessToken(),
+              let url = URL(string: "\(baseURL)/rest/v1/rpc/sync_pull_profile_settings_blob") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "p_profile_id": profileIndex,
+            "p_platform": "tv"
+        ])
+        guard let (data, resp) = try? await urlSession.data(for: req),
+              let status = (resp as? HTTPURLResponse)?.statusCode,
+              (200...299).contains(status),
+              let raw = try? JSONSerialization.jsonObject(with: data) else {
+            return nil
+        }
+        if let arr = raw as? [[String: Any]], let first = arr.first {
+            return parseSettingsJsonField(first)
+        }
+        if let dict = raw as? [String: Any] {
+            return parseSettingsJsonField(dict)
+        }
+        return nil
+    }
+
+    func pullPinceflixProfileConfig(profileIndex: Int) async -> [String: Any]? {
+        guard let root = await pullRawSettingsBlob(profileIndex: profileIndex) else { return nil }
+        return root["pinceflix_v1"] as? [String: Any]
+    }
+
+    func pullAllPinceflixProfileConfigs(profileIndices: [Int]) async -> [Int: [String: Any]] {
+        var out: [Int: [String: Any]] = [:]
+        if let token = try? await validAccessToken(),
+           let url = URL(string: "\(baseURL)/rest/v1/profile_settings_blobs?select=profile_id,settings_json,updated_at&platform=eq.tv") {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.setValue(apiKey, forHTTPHeaderField: "apikey")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let (data, resp) = try? await urlSession.data(for: req),
+               let status = (resp as? HTTPURLResponse)?.statusCode,
+               (200...299).contains(status),
+               let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                for row in arr {
+                    guard let pid = (row["profile_id"] as? NSNumber)?.intValue, pid > 0 else { continue }
+                    let root = parseSettingsJsonField(row)
+                    if let cfg = root["pinceflix_v1"] as? [String: Any] {
+                        out[pid] = cfg
+                    }
+                }
+            }
+        }
+        for pid in Set(profileIndices) where out[pid] == nil {
+            if let cfg = await pullPinceflixProfileConfig(profileIndex: pid) {
+                out[pid] = cfg
+            }
+        }
+        return out
+    }
+
+    @discardableResult
+    func pushPinceflixProfileConfig(profileIndex: Int, config: [String: Any]) async -> Bool {
+        var existingRoot = await pullRawSettingsBlob(profileIndex: profileIndex) ?? [:]
+        existingRoot["pinceflix_v1"] = config
+        let payload: [String: Any] = [
+            "p_profile_id": profileIndex,
+            "p_platform": "tv",
+            "p_origin_client_id": originClientId(),
+            "p_settings_json": existingRoot
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        do {
+            try await callRPCVoid("sync_push_profile_settings_blob", bodyData: body)
+            return true
+        } catch {
+            return false
+        }
     }
 }

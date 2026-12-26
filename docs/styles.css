@@ -218,7 +218,7 @@ button, a.btn-secondary {
 
 .top-bar {
   position: sticky; top: 0; z-index: 20;
-  background: rgba(11,11,15,0.94); backdrop-filter: blur(14px);
+  background: rgba(11,11,15,0.97);
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 10px 20px; border-bottom: 1px solid rgba(255,255,255,0.08);
   flex-wrap: nowrap;
@@ -304,7 +304,7 @@ button, a.btn-secondary {
 
 .bottom-nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-  background: rgba(14,14,20,0.96); backdrop-filter: blur(16px);
+  background: rgba(14,14,20,0.98);
   border-top: 1px solid rgba(255,255,255,0.08);
   padding: 6px 6px calc(6px + var(--safe-bottom));
   display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px;
@@ -480,8 +480,12 @@ button, a.btn-secondary {
   backdrop-filter: blur(8px);
 }
 
-/* ROWS & POSTERS (ALIGNEMENT VERTICAL PARFAIT) */
-.row-block { margin-bottom: 24px; }
+/* ROWS & POSTERS (ALIGNEMENT VERTICAL PARFAIT + PERFS 60 FPS) */
+.row-block {
+  margin-bottom: 24px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 275px;
+}
 .row-title { margin: 0 16px 10px; font-size: 1.12rem; font-weight: 700; }
 .row-scroll {
   display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; padding: 4px 16px 10px;
@@ -507,6 +511,7 @@ html[data-poster-size="large"] { --poster-w: 132px; }
   flex: 0 0 var(--poster-w); width: var(--poster-w); background: transparent; padding: 0;
   display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px;
   text-align: left; color: #fff; min-height: auto; scroll-snap-align: start;
+  contain: layout style;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 
@@ -532,10 +537,15 @@ html[data-poster-size="large"] { --poster-w: 132px; }
   width: 100%; overflow: hidden; white-space: nowrap; position: relative;
 }
 .poster-title-inner {
-  display: inline-block; white-space: nowrap; will-change: transform;
+  display: inline-block; white-space: nowrap;
 }
 .poster-title-inner.is-marquee {
   animation: pfMarqueeSlide var(--marquee-dur, 7s) linear infinite alternate;
+  animation-play-state: paused;
+}
+.poster-title-inner.is-marquee.is-marquee-active {
+  will-change: transform;
+  animation-play-state: running;
 }
 @keyframes pfMarqueeSlide {
   0%, 14% { transform: translateX(0); }

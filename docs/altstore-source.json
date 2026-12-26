@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.61.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.61.0 : Synchronisation cloud complète par profil via Nuvio sur tous vos appareils (Mode TV Freebox, langue VF/VOSTFR, Voix HD, sous-titres, clé TMDB isolée, avatar personnalisé, favoris TV et historique de recherche).",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.60.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.60.0 : Nouveau Calendrier des sorties — suivi chronologique des prochains épisodes de vos séries suivies et des films annoncés au cinéma avec dates officielles et filtres Tout / Mes suivis / Séries / Films cinéma.",

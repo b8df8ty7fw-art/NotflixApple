@@ -269,7 +269,7 @@ final class AppState: ObservableObject {
         return profile.isTvMode ?? false
     }
 
-    func setProfileTvMode(_ profile: AddonProfile?, enabled: Bool) {
+    func setProfileTvMode(_ profile: AddonProfile?, enabled: Bool, pushCloud: Bool = true) {
         guard let profile else { return }
         var dict = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
         dict[profile.id.uuidString] = enabled
@@ -286,14 +286,18 @@ final class AppState: ObservableObject {
             heroSlides = []
             homeHero = nil
             recommendedForYou = []
-        recommendedMoviesForYou = []
-        recommendedSeriesForYou = []
+            recommendedMoviesForYou = []
+            recommendedSeriesForYou = []
             tvChannels = []
             tvCategories = []
             tvSelectedCategory = "__all__"
             loadTvScopedData(for: profile)
         }
         persist()
+        if pushCloud {
+            let updatedProf = profiles.first(where: { $0.id == profile.id }) ?? profile
+            schedulePushProfileConfig(for: updatedProf, immediate: true)
+        }
         if activeProfileId == profile.id {
             Task { await refreshHome() }
         }
@@ -410,6 +414,7 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(tvFavorites) {
             UserDefaults.standard.set(data, forKey: tvFavsPrefix + k)
         }
+        schedulePushProfileConfig(for: profile)
     }
 
     func openTvChannel(_ ch: TvChannelItem) {
@@ -551,6 +556,7 @@ final class AppState: ObservableObject {
         for sk in keys {
             UserDefaults.standard.set(dict, forKey: sk)
         }
+        if let prof = activeProfile { schedulePushProfileConfig(for: prof) }
     }
 
     func preferredAudioDesc(for item: MetaPreview, canonicalId: String? = nil) -> Bool {
@@ -583,6 +589,7 @@ final class AppState: ObservableObject {
         for sk in keys {
             UserDefaults.standard.set(dict, forKey: sk)
         }
+        if let prof = activeProfile { schedulePushProfileConfig(for: prof) }
     }
 
     init() {
@@ -1026,6 +1033,7 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(dict, forKey: sk)
         }
         UserDefaults.standard.set(autoReadSubtitles, forKey: "pinceflix_auto_read_\(activeProfileId?.uuidString ?? "default")")
+        if let prof = activeProfile { schedulePushProfileConfig(for: prof) }
     }
 
     func saveTrackerCredentials(traktId: String? = nil, traktSecret: String? = nil, simklId: String? = nil, pushToNuvio: Bool = true) {
@@ -1070,13 +1078,16 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(map, forKey: profileTmdbKeysMapKey)
     }
 
-    func saveActiveProfileTmdbApiKey(_ key: String) {
+    func saveActiveProfileTmdbApiKey(_ key: String, pushCloud: Bool = true) {
         guard let active = activeProfile,
               let idx = profiles.firstIndex(where: { $0.id == active.id }) else { return }
         let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].tmdbApiKey = clean.isEmpty ? nil : clean
         saveScopedTmdbKeyMap(for: profiles[idx], key: profiles[idx].tmdbApiKey)
         persist()
+        if pushCloud {
+            schedulePushProfileConfig(for: profiles[idx])
+        }
     }
 
     func saveGlobalTmdbApiKey(_ key: String) {
@@ -2252,6 +2263,7 @@ final class AppState: ObservableObject {
             recentSearches = Array(recentSearches.prefix(10))
         }
         persist()
+        if let prof = activeProfile { schedulePushProfileConfig(for: prof) }
     }
 
     func clearRecentSearches() {
@@ -2316,6 +2328,7 @@ final class AppState: ObservableObject {
         }
         saveCustomAvatarMap(for: profiles[idx], base64: profiles[idx].avatarImageBase64, url: profiles[idx].avatarImageUrl)
         persist()
+        schedulePushProfileConfig(for: profiles[idx])
     }
 
     func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String, tmdbApiKey: String?, avatarImageBase64: String? = nil, avatarImageUrl: String? = nil, updateAvatar: Bool = false) {
@@ -2334,6 +2347,7 @@ final class AppState: ObservableObject {
             saveCustomAvatarMap(for: profiles[idx], base64: profiles[idx].avatarImageBase64, url: profiles[idx].avatarImageUrl)
         }
         persist()
+        schedulePushProfileConfig(for: profiles[idx])
     }
 
     func selectProfile(_ profile: AddonProfile) async {
@@ -2351,6 +2365,9 @@ final class AppState: ObservableObject {
             tvSelectedCategory = "__all__"
         }
         persist()
+        if nuvioEmail != nil {
+            await syncAllProfileConfigsWithNuvio()
+        }
         await refreshHome()
     }
 
@@ -2909,6 +2926,9 @@ final class AppState: ObservableObject {
                 }
             }
 
+            // Synchronisation cloud complète de TOUS les profils (Mode TV, réglages, Voix HD, sous-titres, clé TMDB, avatar, favoris TV...)
+            await syncAllProfileConfigsWithNuvio()
+
             let targetProfileId = activeProfile?.id
             let profIdx = activeProfile?.nuvioProfileIndex ?? 1
 
@@ -2917,7 +2937,7 @@ final class AppState: ObservableObject {
                let remoteKey = await NuvioSyncService.shared.pullTMDBApiKey(profileIndex: profIdx),
                !remoteKey.isEmpty,
                activeProfile?.id == targetProfileId {
-                saveActiveProfileTmdbApiKey(remoteKey)
+                saveActiveProfileTmdbApiKey(remoteKey, pushCloud: false)
             }
             let remoteCreds = await NuvioSyncService.shared.pullTrackerCredentials(profileIndex: profIdx)
             if traktClientId.isEmpty, let tid = remoteCreds.traktClientId, !tid.isEmpty {
@@ -3134,6 +3154,286 @@ final class AppState: ObservableObject {
         } catch {
             nuvioSyncStatus = "Synchro Nuvio : \(error.localizedDescription)"
         }
+    }
+
+    // MARK: - Synchronisation Cloud complète par profil (Mode TV + réglages + clé TMDB + avatar + favoris TV)
+
+    private var profileConfigPushTasks: [Int: Task<Void, Never>] = [:]
+
+    private func profileConfigTimestampKey(for profile: AddonProfile) -> String {
+        if let idx = profile.nuvioProfileIndex { return "pf_cfg_ts_nuvio_\(idx)" }
+        return "pf_cfg_ts_\(profile.id.uuidString)"
+    }
+
+    private func getProfileConfigUpdatedAt(for profile: AddonProfile) -> Int64 {
+        let v = UserDefaults.standard.object(forKey: profileConfigTimestampKey(for: profile)) as? NSNumber
+        return v?.int64Value ?? 0
+    }
+
+    private func setProfileConfigUpdatedAt(for profile: AddonProfile, ts: Int64) {
+        UserDefaults.standard.set(NSNumber(value: ts), forKey: profileConfigTimestampKey(for: profile))
+        UserDefaults.standard.set(NSNumber(value: ts), forKey: "pf_cfg_ts_\(profile.id.uuidString)")
+        if let idx = profile.nuvioProfileIndex {
+            UserDefaults.standard.set(NSNumber(value: ts), forKey: "pf_cfg_ts_nuvio_\(idx)")
+        }
+    }
+
+    private func buildProfileConfigDict(for profile: AddonProfile, updatedAtMs: Int64) -> [String: Any] {
+        let isActive = (activeProfileId == profile.id)
+        var sDict: [String: Any] = [:]
+        if isActive {
+            sDict = [
+                "playIntroOnLaunch": playIntroOnLaunch,
+                "introSoundMode": introSoundMode.rawValue,
+                "autoPlayFirstStream": autoPlayFirstStream,
+                "autoPlayNextEpisode": autoPlayNextEpisode,
+                "playbackLanguageMode": playbackLanguageMode.rawValue,
+                "autoReadSubtitles": autoReadSubtitles,
+                "subtitleReadMode": subtitleReadMode.rawValue,
+                "subtitleSpeechRate": subtitleSpeechRate,
+                "neuralTtsVoice": neuralTtsVoice,
+                "neuralTtsVolume": neuralTtsVolume,
+                "neuralTtsRate": neuralTtsRate,
+                "subtitleFontScale": subtitleFontScale,
+                "subtitleBackgroundOpacity": subtitleBackgroundOpacity,
+                "screensaverDelaySeconds": screensaverDelaySeconds,
+                "posterCardSize": posterCardSize.rawValue,
+                "audioDelayMs": audioDelayMs,
+                "headphoneAudioMode": headphoneAudioMode.rawValue
+            ]
+        } else {
+            for sk in profileSettingsKeys(for: profile) {
+                if let d = UserDefaults.standard.dictionary(forKey: sk), !d.isEmpty {
+                    sDict = d
+                    break
+                }
+            }
+        }
+
+        var tlDict: [String: String] = [:]
+        for sk in profileTitleLangKeys(for: profile) {
+            if let d = UserDefaults.standard.dictionary(forKey: sk) as? [String: String], !d.isEmpty {
+                tlDict = d
+                break
+            }
+        }
+        var adDict: [String: Bool] = [:]
+        for sk in profileTitleAdKeys(for: profile) {
+            if let d = UserDefaults.standard.dictionary(forKey: sk) as? [String: Bool], !d.isEmpty {
+                adDict = d
+                break
+            }
+        }
+
+        let tk = tvScopeKey(for: profile)
+        let tvFavList: [TvChannelItem]
+        if isActive {
+            tvFavList = tvFavorites
+        } else if let data = UserDefaults.standard.data(forKey: tvFavsPrefix + tk),
+                  let decoded = try? JSONDecoder().decode([TvChannelItem].self, from: data) {
+            tvFavList = decoded
+        } else {
+            tvFavList = []
+        }
+        let tvFavArr: [[String: Any]] = tvFavList.prefix(60).map { ch in
+            [
+                "id": ch.id,
+                "type": ch.type,
+                "name": ch.name,
+                "logo": ch.logo ?? "",
+                "group": ch.category,
+                "sourceBaseUrl": ch.sourceBaseUrl
+            ]
+        }
+
+        let searches = isActive
+            ? recentSearches
+            : (UserDefaults.standard.stringArray(forKey: scopedSearchesKey(for: profile.id)) ?? [])
+
+        let b64: String
+        if let rawB64 = profile.avatarImageBase64, rawB64.count <= 180_000 {
+            b64 = rawB64
+        } else {
+            b64 = ""
+        }
+
+        return [
+            "version": 1,
+            "updatedAtMs": NSNumber(value: updatedAtMs),
+            "isTvMode": isProfileTvMode(profile),
+            "playIntro": (sDict["playIntroOnLaunch"] as? Bool) ?? true,
+            "introSound": (sDict["introSoundMode"] as? String) ?? "custom",
+            "autoPlayFirst": (sDict["autoPlayFirstStream"] as? Bool) ?? true,
+            "autoPlayNextEpisode": (sDict["autoPlayNextEpisode"] as? Bool) ?? false,
+            "langMode": (sDict["playbackLanguageMode"] as? String) ?? "vf",
+            "headphoneAudioMode": (sDict["headphoneAudioMode"] as? String) ?? "auto",
+            "audioDelayMs": (sDict["audioDelayMs"] as? NSNumber)?.intValue ?? 0,
+            "autoReadSubtitles": (sDict["autoReadSubtitles"] as? Bool) ?? false,
+            "subtitleReadMode": (sDict["subtitleReadMode"] as? String) ?? SubtitleReadMode.neural.rawValue,
+            "subtitleSpeechRate": (sDict["subtitleSpeechRate"] as? NSNumber)?.doubleValue ?? 0.54,
+            "neuralTtsVoice": (sDict["neuralTtsVoice"] as? String) ?? "fr-FR-HenriNeural",
+            "neuralTtsVolume": (sDict["neuralTtsVolume"] as? NSNumber)?.doubleValue ?? 0.65,
+            "neuralTtsRate": (sDict["neuralTtsRate"] as? NSNumber)?.doubleValue ?? 1.0,
+            "subtitleFontScale": (sDict["subtitleFontScale"] as? NSNumber)?.doubleValue ?? 1.25,
+            "subtitleBgOpacity": (sDict["subtitleBackgroundOpacity"] as? NSNumber)?.doubleValue ?? 0.0,
+            "screensaverDelaySeconds": (sDict["screensaverDelaySeconds"] as? NSNumber)?.intValue ?? 300,
+            "posterCardSize": (sDict["posterCardSize"] as? String) ?? PosterCardSize.standard.rawValue,
+            "tmdbApiKey": profile.tmdbApiKey ?? "",
+            "avatarImageUrl": profile.avatarImageUrl ?? "",
+            "avatarImageBase64": b64,
+            "titleLangPrefs": tlDict,
+            "titleAdPrefs": adDict,
+            "tvFavorites": tvFavArr,
+            "searchHistory": Array(searches.prefix(10))
+        ]
+    }
+
+    private func schedulePushProfileConfig(for profile: AddonProfile, immediate: Bool = false) {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        setProfileConfigUpdatedAt(for: profile, ts: nowMs)
+        guard nuvioEmail != nil, let profIdx = profile.nuvioProfileIndex else { return }
+        let snapshot = buildProfileConfigDict(for: profile, updatedAtMs: nowMs)
+        profileConfigPushTasks[profIdx]?.cancel()
+        profileConfigPushTasks[profIdx] = Task {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if Task.isCancelled { return }
+            }
+            _ = await NuvioSyncService.shared.pushPinceflixProfileConfig(profileIndex: profIdx, config: snapshot)
+        }
+    }
+
+    private func applyRemoteProfileConfig(for profile: AddonProfile, cfg: [String: Any]) {
+        let remoteTs = (cfg["updatedAtMs"] as? NSNumber)?.int64Value ?? Int64(Date().timeIntervalSince1970 * 1000.0)
+        let isActive = (activeProfileId == profile.id)
+        let prevTv = isProfileTvMode(profile)
+        let remoteTv = (cfg["isTvMode"] as? Bool) ?? prevTv
+
+        var tvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+        tvMap[profile.id.uuidString] = remoteTv
+        if let idx = profile.nuvioProfileIndex { tvMap["nuvio_\(idx)"] = remoteTv }
+        UserDefaults.standard.set(tvMap, forKey: tvModeMapKey)
+
+        let sDict: [String: Any] = [
+            "playIntroOnLaunch": (cfg["playIntro"] as? Bool) ?? true,
+            "introSoundMode": (cfg["introSound"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "custom",
+            "autoPlayFirstStream": (cfg["autoPlayFirst"] as? Bool) ?? true,
+            "autoPlayNextEpisode": (cfg["autoPlayNextEpisode"] as? Bool) ?? false,
+            "playbackLanguageMode": (cfg["langMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "vf",
+            "autoReadSubtitles": (cfg["autoReadSubtitles"] as? Bool) ?? false,
+            "subtitleReadMode": (cfg["subtitleReadMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? SubtitleReadMode.neural.rawValue,
+            "subtitleSpeechRate": (cfg["subtitleSpeechRate"] as? NSNumber)?.floatValue ?? 0.54,
+            "neuralTtsVoice": (cfg["neuralTtsVoice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "fr-FR-HenriNeural",
+            "neuralTtsVolume": min(max((cfg["neuralTtsVolume"] as? NSNumber)?.floatValue ?? 0.65, 0.10), 1.50),
+            "neuralTtsRate": min(max((cfg["neuralTtsRate"] as? NSNumber)?.floatValue ?? 1.0, 0.75), 1.50),
+            "subtitleFontScale": min(max((cfg["subtitleFontScale"] as? NSNumber)?.doubleValue ?? 1.25, 0.8), 2.0),
+            "subtitleBackgroundOpacity": min(max((cfg["subtitleBgOpacity"] as? NSNumber)?.doubleValue ?? 0.0, 0.0), 1.0),
+            "screensaverDelaySeconds": (cfg["screensaverDelaySeconds"] as? NSNumber)?.intValue ?? 300,
+            "posterCardSize": (cfg["posterCardSize"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? PosterCardSize.standard.rawValue,
+            "audioDelayMs": (cfg["audioDelayMs"] as? NSNumber)?.intValue ?? 0,
+            "headphoneAudioMode": (cfg["headphoneAudioMode"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "auto"
+        ]
+        for sk in profileSettingsKeys(for: profile) {
+            UserDefaults.standard.set(sDict, forKey: sk)
+        }
+        UserDefaults.standard.set((cfg["autoReadSubtitles"] as? Bool) ?? false, forKey: "pinceflix_auto_read_\(profile.id.uuidString)")
+
+        if let tl = cfg["titleLangPrefs"] as? [String: String] {
+            for sk in profileTitleLangKeys(for: profile) { UserDefaults.standard.set(tl, forKey: sk) }
+        }
+        if let ad = cfg["titleAdPrefs"] as? [String: Bool] {
+            for sk in profileTitleAdKeys(for: profile) { UserDefaults.standard.set(ad, forKey: sk) }
+        }
+
+        let remoteTmdb: String?
+        if cfg["tmdbApiKey"] != nil {
+            let s = (cfg["tmdbApiKey"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            remoteTmdb = s.isEmpty ? nil : s
+        } else {
+            remoteTmdb = profile.tmdbApiKey
+        }
+        saveScopedTmdbKeyMap(for: profile, key: remoteTmdb)
+
+        let remoteAvatarUrl: String? = cfg["avatarImageUrl"] != nil
+            ? ((cfg["avatarImageUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            : profile.avatarImageUrl
+        let remoteAvatarB64: String? = cfg["avatarImageBase64"] != nil
+            ? ((cfg["avatarImageBase64"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            : profile.avatarImageBase64
+        saveCustomAvatarMap(for: profile, base64: remoteAvatarB64, url: remoteAvatarUrl)
+
+        if let arr = cfg["tvFavorites"] as? [[String: Any]] {
+            var list: [TvChannelItem] = []
+            for (idxItem, o) in arr.enumerated() {
+                guard let id = o["id"] as? String, !id.isEmpty else { continue }
+                let type = (o["type"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "tv"
+                let name = (o["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+                let logo = (o["logo"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let group = (o["group"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Chaînes TV"
+                let src = (o["sourceBaseUrl"] as? String) ?? ""
+                list.append(TvChannelItem(id: id, type: type, name: name, logo: logo, category: group, genres: [group], channelNumber: idxItem + 1, sourceBaseUrl: src))
+            }
+            let tk = tvScopeKey(for: profile)
+            if let data = try? JSONEncoder().encode(list) {
+                UserDefaults.standard.set(data, forKey: tvFavsPrefix + tk)
+            }
+            if isActive { tvFavorites = list }
+        }
+
+        if let arr = cfg["searchHistory"] as? [String] {
+            let clean = Array(arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(10))
+            UserDefaults.standard.set(clean, forKey: scopedSearchesKey(for: profile.id))
+            if isActive { recentSearches = clean }
+        }
+
+        setProfileConfigUpdatedAt(for: profile, ts: remoteTs)
+
+        if let idx = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[idx].isTvMode = remoteTv
+            profiles[idx].tmdbApiKey = remoteTmdb
+            profiles[idx].avatarImageUrl = remoteAvatarUrl
+            profiles[idx].avatarImageBase64 = remoteAvatarB64
+        }
+        if prevTv != remoteTv { tvModeVersion &+= 1 }
+
+        if isActive {
+            loadProfileScopedSettings(for: profiles.first(where: { $0.id == profile.id }) ?? profile)
+            if prevTv != remoteTv {
+                homeRows = []
+                heroSlides = []
+                homeHero = nil
+                tvChannels = []
+                tvCategories = []
+                Task { await refreshHome() }
+            }
+        }
+    }
+
+    func syncAllProfileConfigsWithNuvio() async {
+        guard nuvioEmail != nil else { return }
+        let nuvioProfiles = profiles.filter { $0.nuvioProfileIndex != nil }
+        guard !nuvioProfiles.isEmpty else { return }
+        let indices = nuvioProfiles.compactMap(\.nuvioProfileIndex)
+        let remoteMap = await NuvioSyncService.shared.pullAllPinceflixProfileConfigs(profileIndices: indices)
+        for prof in nuvioProfiles {
+            guard let idx = prof.nuvioProfileIndex else { continue }
+            let localTs = getProfileConfigUpdatedAt(for: prof)
+            if let remote = remoteMap[idx] {
+                let remoteTs = (remote["updatedAtMs"] as? NSNumber)?.int64Value ?? 0
+                if remoteTs > localTs || localTs == 0 {
+                    applyRemoteProfileConfig(for: prof, cfg: remote)
+                } else if localTs > remoteTs {
+                    let snapshot = buildProfileConfigDict(for: prof, updatedAtMs: localTs)
+                    _ = await NuvioSyncService.shared.pushPinceflixProfileConfig(profileIndex: idx, config: snapshot)
+                }
+            } else if localTs > 0 || isProfileTvMode(prof) || !(prof.tmdbApiKey ?? "").isEmpty {
+                let pushTs = localTs > 0 ? localTs : Int64(Date().timeIntervalSince1970 * 1000.0)
+                setProfileConfigUpdatedAt(for: prof, ts: pushTs)
+                let snapshot = buildProfileConfigDict(for: prof, updatedAtMs: pushTs)
+                _ = await NuvioSyncService.shared.pushPinceflixProfileConfig(profileIndex: idx, config: snapshot)
+            }
+        }
+        persist()
     }
 
     func isFavorite(_ item: MetaPreview) -> Bool {

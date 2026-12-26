@@ -174,7 +174,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         return profile.isTvMode
     }
 
-    fun setProfileTvMode(profile: AddonProfile?, enabled: Boolean) {
+    fun setProfileTvMode(profile: AddonProfile?, enabled: Boolean, pushCloud: Boolean = true) {
         if (profile == null) return
         val ed = prefs.edit().putBoolean("tv_mode_${profile.id}", enabled)
         profile.nuvioProfileIndex?.let { idx -> ed.putBoolean("tv_mode_nuvio_$idx", enabled) }
@@ -186,8 +186,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
             homeRows = emptyList()
             heroSlides = emptyList()
             recommendedForYou = emptyList()
-        recommendedMoviesForYou = emptyList()
-        recommendedSeriesForYou = emptyList()
+            recommendedMoviesForYou = emptyList()
+            recommendedSeriesForYou = emptyList()
             tvChannels = emptyList()
             tvCategories = emptyList()
             tvSportDisciplines = emptyList()
@@ -197,6 +197,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
             tvSearchRemoteResults = emptyList()
         }
         persistProfileScopedData()
+        if (pushCloud) {
+            schedulePushProfileConfig(profiles.firstOrNull { it.id == profile.id } ?: profile.copy(isTvMode = enabled), immediate = true)
+        }
         if (activeProfileId == profile.id) {
             viewModelScope.launch { refreshHome() }
         }
@@ -275,6 +278,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         tvFavorites = if (exists) tvFavorites.filterNot { it.uniqueKey == ch.uniqueKey } else listOf(ch) + tvFavorites
         val tk = tvPrefKey(prof)
         prefs.edit().putString("tv_favs_$tk", encodeTvChannels(tvFavorites)).apply()
+        schedulePushProfileConfig(prof)
     }
 
     fun openTvChannel(ch: TvChannelItem) {
@@ -527,7 +531,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         posterCardSize = PosterCardSize.STANDARD
     }
 
-    fun saveSettings() {
+    fun saveSettings(pushCloud: Boolean = true) {
         val prof = activeProfile
         val obj = JSONObject()
         obj.put("play_intro", playIntroOnLaunch)
@@ -552,9 +556,10 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val k = prof?.id ?: "default"
         ed.putBoolean("auto_read_subs_$k", autoReadSubtitles)
         ed.apply()
+        if (pushCloud && prof != null) schedulePushProfileConfig(prof)
     }
 
-    fun saveActiveProfileTmdbKey(key: String) {
+    fun saveActiveProfileTmdbKey(key: String, pushCloud: Boolean = true) {
         val prof = activeProfile ?: return
         val clean = key.trim().takeIf { it.isNotEmpty() }
         val ed = prefs.edit()
@@ -568,6 +573,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
         ed.apply()
         profiles = profiles.map { p -> if (p.id == prof.id) p.copy(tmdbApiKey = clean) else p }
         persistProfileScopedData()
+        if (pushCloud) {
+            schedulePushProfileConfig(profiles.firstOrNull { it.id == prof.id } ?: prof.copy(tmdbApiKey = clean))
+        }
     }
 
     fun saveGlobalTmdbKey(key: String) {
@@ -657,6 +665,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val ed = prefs.edit()
             for (k in keys) ed.putString(k, json)
             ed.apply()
+            activeProfile?.let { schedulePushProfileConfig(it) }
         } catch (_: Exception) {}
     }
 
@@ -683,6 +692,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val ed = prefs.edit()
             for (k in keys) ed.putString(k, json)
             ed.apply()
+            activeProfile?.let { schedulePushProfileConfig(it) }
         } catch (_: Exception) {}
     }
 
@@ -723,6 +733,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         recentSearches = updated
         val k = activeProfileId ?: "default"
         prefs.edit().putString("recent_searches_$k", JSONArray(updated).toString()).apply()
+        activeProfile?.let { schedulePushProfileConfig(it) }
     }
 
     fun clearRecentSearches() {
@@ -779,7 +790,10 @@ class AppState(application: Application) : AndroidViewModel(application) {
             heroSlides = emptyList()
         }
         persistProfileScopedData()
-        viewModelScope.launch { refreshHome() }
+        viewModelScope.launch {
+            if (nuvioEmail != null) syncAllProfileConfigsWithNuvio()
+            refreshHome()
+        }
     }
 
     fun deleteProfile(profile: AddonProfile) {
@@ -820,6 +834,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             } else p
         }
         persistProfileScopedData()
+        schedulePushProfileConfig(profiles.firstOrNull { it.id == profile.id } ?: profile)
     }
 
     // MARK: - Favoris, Historique & Votes J'aime / Je n'aime pas
@@ -1701,10 +1716,13 @@ class AppState(application: Application) : AndroidViewModel(application) {
                     persistProfileScopedData()
                 }
             }
+            // Synchronisation cloud complète de TOUS les profils (Mode TV, langue, Voix HD, sous-titres, clé TMDB, avatar, favoris TV...)
+            syncAllProfileConfigsWithNuvio()
+
             val profIdx = activeProfile?.nuvioProfileIndex ?: 1
             val creds = nuvio.pullProviderCredentials(profIdx)
             // Clé TMDB strictement isolée au profil actif (jamais partagée entre profils)
-            if (activeProfile?.tmdbApiKey.isNullOrBlank() && !creds.tmdbKey.isNullOrBlank()) saveActiveProfileTmdbKey(creds.tmdbKey)
+            if (activeProfile?.tmdbApiKey.isNullOrBlank() && !creds.tmdbKey.isNullOrBlank()) saveActiveProfileTmdbKey(creds.tmdbKey, pushCloud = false)
             if (traktClientId.isEmpty() && !creds.traktClientId.isNullOrBlank()) saveTrackerCredentials(traktId = creds.traktClientId, pushToNuvio = false)
             if (traktClientSecret.isEmpty() && !creds.traktClientSecret.isNullOrBlank()) saveTrackerCredentials(traktSecret = creds.traktClientSecret, pushToNuvio = false)
             if (simklClientId.isEmpty() && !creds.simklClientId.isNullOrBlank()) saveTrackerCredentials(simklId = creds.simklClientId, pushToNuvio = false)
@@ -1775,6 +1793,266 @@ class AppState(application: Application) : AndroidViewModel(application) {
         } finally {
             isSyncingNuvio = false
         }
+    }
+
+    // MARK: - Synchronisation Cloud complète par profil (Mode TV + réglages + clé TMDB + avatar + favoris TV)
+
+    private val profileConfigPushJobs = mutableMapOf<Int, Job>()
+
+    private fun profileConfigUpdatedAtKey(profile: AddonProfile): String =
+        profile.nuvioProfileIndex?.let { "pf_cfg_ts_nuvio_$it" } ?: "pf_cfg_ts_${profile.id}"
+
+    private fun getProfileConfigUpdatedAt(profile: AddonProfile): Long =
+        prefs.getLong(profileConfigUpdatedAtKey(profile), 0L)
+
+    private fun setProfileConfigUpdatedAt(profile: AddonProfile, ts: Long) {
+        val ed = prefs.edit().putLong(profileConfigUpdatedAtKey(profile), ts)
+        ed.putLong("pf_cfg_ts_${profile.id}", ts)
+        profile.nuvioProfileIndex?.let { ed.putLong("pf_cfg_ts_nuvio_$it", ts) }
+        ed.apply()
+    }
+
+    private fun buildProfileConfigJson(profile: AddonProfile, updatedAtMs: Long): JSONObject {
+        val isActive = activeProfileId == profile.id
+        val rawSettings = if (isActive) {
+            JSONObject()
+                .put("play_intro", playIntroOnLaunch)
+                .put("intro_sound", introSoundMode.id)
+                .put("auto_play_first", autoPlayFirstStream)
+                .put("auto_play_next_ep", autoPlayNextEpisode)
+                .put("lang_mode", playbackLanguageMode.id)
+                .put("hp_mode", headphoneAudioMode.id)
+                .put("auto_read_subs", autoReadSubtitles)
+                .put("sub_read_mode", subtitleReadMode.id)
+                .put("sub_speech_rate", subtitleSpeechRate.toDouble())
+                .put("neural_tts_voice", neuralTtsVoice)
+                .put("neural_tts_volume", neuralTtsVolume.toDouble())
+                .put("neural_tts_rate", neuralTtsRate.toDouble())
+                .put("sub_font_scale", subtitleFontScale.toDouble())
+                .put("sub_bg_opacity", subtitleBgOpacity.toDouble())
+                .put("screensaver_delay_sec", screensaverDelaySeconds)
+                .put("poster_card_size", posterCardSize.id)
+        } else {
+            val sStr = profileSettingsKeys(profile).firstNotNullOfOrNull { prefs.getString(it, null) }
+            try { if (!sStr.isNullOrBlank()) JSONObject(sStr) else JSONObject() } catch (_: Exception) { JSONObject() }
+        }
+
+        val tlRaw = profileTitleLangKeys(profile).firstNotNullOfOrNull { prefs.getString(it, null) }
+        val tlObj = try { if (!tlRaw.isNullOrBlank()) JSONObject(tlRaw) else JSONObject() } catch (_: Exception) { JSONObject() }
+        val adRaw = profileTitleAdKeys(profile).firstNotNullOfOrNull { prefs.getString(it, null) }
+        val adObj = try { if (!adRaw.isNullOrBlank()) JSONObject(adRaw) else JSONObject() } catch (_: Exception) { JSONObject() }
+
+        val tk = tvPrefKey(profile)
+        val tvFavList = if (isActive) tvFavorites else decodeTvChannels(prefs.getString("tv_favs_$tk", null))
+        val tvFavArr = JSONArray()
+        for (ch in tvFavList.take(60)) {
+            tvFavArr.put(
+                JSONObject()
+                    .put("id", ch.id)
+                    .put("type", ch.type)
+                    .put("name", ch.name)
+                    .put("logo", ch.logo ?: "")
+                    .put("group", ch.group)
+                    .put("sourceBaseUrl", ch.sourceBaseUrl)
+            )
+        }
+
+        val searches = if (isActive) recentSearches else {
+            val rawS = prefs.getString("recent_searches_${profile.id}", null)
+            try {
+                if (!rawS.isNullOrBlank()) JSONArray(rawS).let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotBlank) } }
+                else emptyList()
+            } catch (_: Exception) { emptyList() }
+        }
+
+        val cfg = JSONObject()
+        cfg.put("version", 1)
+        cfg.put("updatedAtMs", updatedAtMs)
+        cfg.put("isTvMode", isProfileTvMode(profile))
+        cfg.put("playIntro", rawSettings.optBoolean("play_intro", true))
+        cfg.put("introSound", rawSettings.optString("intro_sound", "custom"))
+        cfg.put("autoPlayFirst", rawSettings.optBoolean("auto_play_first", true))
+        cfg.put("autoPlayNextEpisode", rawSettings.optBoolean("auto_play_next_ep", false))
+        cfg.put("langMode", rawSettings.optString("lang_mode", "vf"))
+        cfg.put("headphoneAudioMode", rawSettings.optString("hp_mode", "auto"))
+        cfg.put("autoReadSubtitles", rawSettings.optBoolean("auto_read_subs", false))
+        cfg.put("subtitleReadMode", rawSettings.optString("sub_read_mode", SubtitleReadMode.NEURAL.id))
+        cfg.put("subtitleSpeechRate", rawSettings.optDouble("sub_speech_rate", 1.05))
+        cfg.put("neuralTtsVoice", rawSettings.optString("neural_tts_voice", "fr-FR-HenriNeural"))
+        cfg.put("neuralTtsVolume", rawSettings.optDouble("neural_tts_volume", 0.65))
+        cfg.put("neuralTtsRate", rawSettings.optDouble("neural_tts_rate", 1.0))
+        cfg.put("subtitleFontScale", rawSettings.optDouble("sub_font_scale", 1.15))
+        cfg.put("subtitleBgOpacity", rawSettings.optDouble("sub_bg_opacity", 0.0))
+        cfg.put("screensaverDelaySeconds", rawSettings.optInt("screensaver_delay_sec", 300))
+        cfg.put("posterCardSize", rawSettings.optString("poster_card_size", PosterCardSize.STANDARD.id))
+        cfg.put("tmdbApiKey", profile.tmdbApiKey ?: "")
+        cfg.put("avatarImageUrl", profile.avatarImageUrl ?: "")
+        val b64 = profile.avatarImageBase64?.takeIf { it.length <= 180_000 } ?: ""
+        cfg.put("avatarImageBase64", b64)
+        cfg.put("titleLangPrefs", tlObj)
+        cfg.put("titleAdPrefs", adObj)
+        cfg.put("tvFavorites", tvFavArr)
+        cfg.put("searchHistory", JSONArray(searches.take(10)))
+        return cfg
+    }
+
+    private fun schedulePushProfileConfig(profile: AddonProfile, immediate: Boolean = false) {
+        val now = System.currentTimeMillis()
+        setProfileConfigUpdatedAt(profile, now)
+        if (nuvioEmail == null) return
+        val profIdx = profile.nuvioProfileIndex ?: return
+        val snapshot = buildProfileConfigJson(profile, now)
+        profileConfigPushJobs[profIdx]?.cancel()
+        profileConfigPushJobs[profIdx] = viewModelScope.launch {
+            if (!immediate) delay(700L)
+            try {
+                nuvio.pushPinceflixProfileConfig(profIdx, snapshot)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun applyRemoteProfileConfig(profile: AddonProfile, cfg: JSONObject) {
+        val remoteTs = cfg.optLong("updatedAtMs", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
+        val isActive = activeProfileId == profile.id
+        val prevTv = isProfileTvMode(profile)
+
+        val remoteTv = if (cfg.has("isTvMode")) cfg.optBoolean("isTvMode", prevTv) else prevTv
+        val ed = prefs.edit()
+        ed.putBoolean("tv_mode_${profile.id}", remoteTv)
+        profile.nuvioProfileIndex?.let { ed.putBoolean("tv_mode_nuvio_$it", remoteTv) }
+
+        val sObj = JSONObject()
+        sObj.put("play_intro", cfg.optBoolean("playIntro", true))
+        sObj.put("intro_sound", cfg.optString("introSound", "custom").ifBlank { "custom" })
+        sObj.put("auto_play_first", cfg.optBoolean("autoPlayFirst", true))
+        sObj.put("auto_play_next_ep", cfg.optBoolean("autoPlayNextEpisode", false))
+        sObj.put("lang_mode", cfg.optString("langMode", "vf").ifBlank { "vf" })
+        sObj.put("hp_mode", cfg.optString("headphoneAudioMode", "auto").ifBlank { "auto" })
+        sObj.put("auto_read_subs", cfg.optBoolean("autoReadSubtitles", false))
+        sObj.put("sub_read_mode", cfg.optString("subtitleReadMode", SubtitleReadMode.NEURAL.id).ifBlank { SubtitleReadMode.NEURAL.id })
+        sObj.put("sub_speech_rate", cfg.optDouble("subtitleSpeechRate", 1.05))
+        sObj.put("neural_tts_voice", cfg.optString("neuralTtsVoice", "fr-FR-HenriNeural").ifBlank { "fr-FR-HenriNeural" })
+        sObj.put("neural_tts_volume", cfg.optDouble("neuralTtsVolume", 0.65).coerceIn(0.10, 1.50))
+        sObj.put("neural_tts_rate", cfg.optDouble("neuralTtsRate", 1.0).coerceIn(0.75, 1.50))
+        sObj.put("sub_font_scale", cfg.optDouble("subtitleFontScale", 1.15).coerceIn(0.8, 2.0))
+        sObj.put("sub_bg_opacity", cfg.optDouble("subtitleBgOpacity", 0.0).coerceIn(0.0, 1.0))
+        sObj.put("screensaver_delay_sec", cfg.optInt("screensaverDelaySeconds", 300))
+        sObj.put("poster_card_size", cfg.optString("posterCardSize", PosterCardSize.STANDARD.id).ifBlank { PosterCardSize.STANDARD.id })
+        val rawS = sObj.toString()
+        for (sk in profileSettingsKeys(profile)) ed.putString(sk, rawS)
+        ed.putBoolean("auto_read_subs_${profile.id}", cfg.optBoolean("autoReadSubtitles", false))
+
+        cfg.optJSONObject("titleLangPrefs")?.let { tl ->
+            val raw = tl.toString()
+            for (k in profileTitleLangKeys(profile)) ed.putString(k, raw)
+        }
+        cfg.optJSONObject("titleAdPrefs")?.let { ad ->
+            val raw = ad.toString()
+            for (k in profileTitleAdKeys(profile)) ed.putString(k, raw)
+        }
+
+        val remoteTmdb = if (cfg.has("tmdbApiKey")) cfg.optString("tmdbApiKey", "").trim().takeIf { it.isNotEmpty() } else profile.tmdbApiKey
+        if (remoteTmdb != null) {
+            ed.putString("tmdb_key_${profile.id}", remoteTmdb)
+            profile.nuvioProfileIndex?.let { ed.putString("tmdb_key_nuvio_$it", remoteTmdb) }
+        } else if (cfg.has("tmdbApiKey")) {
+            ed.remove("tmdb_key_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("tmdb_key_nuvio_$it") }
+        }
+
+        val remoteAvatarUrl = if (cfg.has("avatarImageUrl")) cfg.optString("avatarImageUrl", "").trim().takeIf { it.isNotEmpty() } else profile.avatarImageUrl
+        val remoteAvatarB64 = if (cfg.has("avatarImageBase64")) cfg.optString("avatarImageBase64", "").trim().takeIf { it.isNotEmpty() } else profile.avatarImageBase64
+        if (remoteAvatarUrl != null) {
+            ed.putString("avatar_url_${profile.id}", remoteAvatarUrl)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_url_nuvio_$it", remoteAvatarUrl) }
+        } else if (cfg.has("avatarImageUrl")) {
+            ed.remove("avatar_url_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("avatar_url_nuvio_$it") }
+        }
+        if (remoteAvatarB64 != null) {
+            ed.putString("avatar_b64_${profile.id}", remoteAvatarB64)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_b64_nuvio_$it", remoteAvatarB64) }
+        } else if (cfg.has("avatarImageBase64")) {
+            ed.remove("avatar_b64_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("avatar_b64_nuvio_$it") }
+        }
+
+        cfg.optJSONArray("tvFavorites")?.let { arr ->
+            val list = mutableListOf<TvChannelItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                list.add(
+                    TvChannelItem(
+                        id = id,
+                        type = o.optString("type", "tv").ifBlank { "tv" },
+                        name = o.optString("name", id).ifBlank { id },
+                        logo = o.optString("logo").takeIf { it.isNotBlank() },
+                        group = o.optString("group", "Chaînes TV").ifBlank { "Chaînes TV" },
+                        sourceBaseUrl = o.optString("sourceBaseUrl", "")
+                    )
+                )
+            }
+            val tk = tvPrefKey(profile)
+            ed.putString("tv_favs_$tk", encodeTvChannels(list))
+            if (isActive) tvFavorites = list
+        }
+
+        cfg.optJSONArray("searchHistory")?.let { arr ->
+            val list = (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf(String::isNotBlank) }.take(10)
+            ed.putString("recent_searches_${profile.id}", JSONArray(list).toString())
+            if (isActive) recentSearches = list
+        }
+
+        ed.apply()
+        setProfileConfigUpdatedAt(profile, remoteTs)
+
+        profiles = profiles.map { p ->
+            if (p.id == profile.id) {
+                p.copy(
+                    isTvMode = remoteTv,
+                    tmdbApiKey = remoteTmdb,
+                    avatarImageUrl = remoteAvatarUrl,
+                    avatarImageBase64 = remoteAvatarB64
+                )
+            } else p
+        }
+
+        if (isActive) {
+            loadProfileScopedSettings(profiles.firstOrNull { it.id == profile.id } ?: profile)
+            if (prevTv != remoteTv) {
+                if (remoteTv && (selectedTab == 3 || selectedTab == 5)) selectedTab = 0
+                homeRows = emptyList()
+                heroSlides = emptyList()
+                tvChannels = emptyList()
+                viewModelScope.launch { refreshHome() }
+            }
+        }
+    }
+
+    suspend fun syncAllProfileConfigsWithNuvio() {
+        if (nuvioEmail == null) return
+        val nuvioProfiles = profiles.filter { it.nuvioProfileIndex != null }
+        if (nuvioProfiles.isEmpty()) return
+        val remoteMap = nuvio.pullAllPinceflixProfileConfigs(nuvioProfiles.mapNotNull { it.nuvioProfileIndex })
+        for (prof in nuvioProfiles) {
+            val idx = prof.nuvioProfileIndex ?: continue
+            val remote = remoteMap[idx]
+            val localTs = getProfileConfigUpdatedAt(prof)
+            if (remote != null) {
+                val remoteTs = remote.optLong("updatedAtMs", 0L)
+                if (remoteTs > localTs || localTs == 0L) {
+                    applyRemoteProfileConfig(prof, remote)
+                } else if (localTs > remoteTs) {
+                    try { nuvio.pushPinceflixProfileConfig(idx, buildProfileConfigJson(prof, localTs)) } catch (_: Exception) {}
+                }
+            } else if (localTs > 0L || isProfileTvMode(prof) || !prof.tmdbApiKey.isNullOrBlank()) {
+                val pushTs = if (localTs > 0L) localTs else System.currentTimeMillis()
+                setProfileConfigUpdatedAt(prof, pushTs)
+                try { nuvio.pushPinceflixProfileConfig(idx, buildProfileConfigJson(prof, pushTs)) } catch (_: Exception) {}
+            }
+        }
+        persistProfileScopedData()
     }
 
     // MARK: - Trakt & Simkl QR Code

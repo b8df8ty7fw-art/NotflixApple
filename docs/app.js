@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.60.0";
+  const APP_VERSION = "3.61.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -331,14 +331,15 @@
     return Boolean(prof.isTvMode);
   }
 
-  function setProfileTvMode(prof, enabled) {
+  function setProfileTvMode(prof, enabled, pushCloud = true) {
     if (!prof) return;
     const val = Boolean(enabled);
     prof.isTvMode = val;
     const map = loadJSON(STORAGE.tvModes, {});
     for (const k of profileTvKeys(prof)) map[k] = val;
     localStorage.setItem(STORAGE.tvModes, JSON.stringify(map));
-    saveState();
+    saveState(false);
+    if (pushCloud) schedulePushWebProfileConfig(prof, true);
   }
 
   function loadTvFavsForProfile(prof = activeProfile()) {
@@ -376,6 +377,7 @@
       added = true;
     }
     saveTvFavsForProfile(list, p);
+    schedulePushWebProfileConfig(p, false);
     if (isProfileTvMode(p)) {
       renderTvGrid();
       renderMyList();
@@ -500,7 +502,10 @@
     state.titleAdPrefs = foundAD ? Object.assign({}, foundAD) : {};
   }
 
-  function saveState() {
+  let suppressWebProfileCloudPush = false;
+  let lastWebSavedSettingsSig = "";
+
+  function saveState(triggerCloudPush = true) {
     localStorage.setItem(STORAGE.profiles, JSON.stringify(state.profiles));
     if (state.activeId) localStorage.setItem(STORAGE.activeId, state.activeId);
     localStorage.setItem(STORAGE.favs, JSON.stringify(state.favs));
@@ -516,6 +521,15 @@
     const adMap = loadJSON(PROFILE_TITLE_ADS_MAP_KEY, {});
     keys.forEach(k => { adMap[k] = Object.assign({}, state.titleAdPrefs || {}); });
     localStorage.setItem(PROFILE_TITLE_ADS_MAP_KEY, JSON.stringify(adMap));
+    if (triggerCloudPush && !suppressWebProfileCloudPush && p) {
+      const sig = JSON.stringify([p.id, state.settings, state.titleLangPrefs, state.titleAdPrefs, p.tmdbKey || "", p.avatarImage || ""]);
+      if (sig !== lastWebSavedSettingsSig) {
+        lastWebSavedSettingsSig = sig;
+        if (typeof schedulePushWebProfileConfig === "function") {
+          schedulePushWebProfileConfig(p, false);
+        }
+      }
+    }
   }
 
   migrateWebSettingsPerProfileOnce();
@@ -1576,6 +1590,7 @@
         p.name = name; p.manifestUrl = url; p.color = state.selectedColor;
         saveScopedTmdbForProfile(p, tmdbKey);
         saveCustomAvatarForProfile(p, avatarImage);
+        schedulePushWebProfileConfig(p, true);
       }
     } else {
       const id = "prof_" + Date.now();
@@ -1630,7 +1645,10 @@
       state.history = [];
       state.favs = [];
     }
-    saveState();
+    if (targetProf) {
+      lastWebSavedSettingsSig = JSON.stringify([targetProf.id, state.settings, state.titleLangPrefs, state.titleAdPrefs, targetProf.tmdbKey || "", targetProf.avatarImage || ""]);
+    }
+    saveState(false);
     profileScreen.classList.add("hidden");
     appShell.classList.remove("hidden");
     updateActiveAvatarBtn();
@@ -1777,16 +1795,66 @@
 
   document.querySelectorAll(".nav-btn").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
 
-  async function fetchJson(url, timeoutMs = 14000) {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs);
-    try {
-      const r = await fetch(url, { signal: ctrl.signal });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return await r.json();
-    } finally {
-      clearTimeout(t);
+  // Cache mémoire + dé-duplication des requêtes en vol pour accélérer radicalement la Web App
+  const webJsonCache = new Map();
+  const webJsonInFlight = new Map();
+
+  async function fetchJson(url, timeoutMs = 14000, cacheTtlMs = 180000) {
+    const canCache = cacheTtlMs > 0 && !String(url).includes("/stream/");
+    if (canCache) {
+      const cached = webJsonCache.get(url);
+      if (cached && cached.exp > Date.now()) return cached.data;
+      if (webJsonInFlight.has(url)) return webJsonInFlight.get(url);
     }
+    const run = (async () => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs);
+      try {
+        const r = await fetch(url, { signal: ctrl.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        if (canCache) {
+          if (webJsonCache.size > 260) {
+            const firstKey = webJsonCache.keys().next().value;
+            if (firstKey) webJsonCache.delete(firstKey);
+          }
+          webJsonCache.set(url, { data, exp: Date.now() + cacheTtlMs });
+        }
+        return data;
+      } finally {
+        clearTimeout(t);
+        webJsonInFlight.delete(url);
+      }
+    })();
+    if (canCache) webJsonInFlight.set(url, run);
+    return run;
+  }
+
+  async function runWithConcurrency(items, limit, worker) {
+    const results = new Array(items.length);
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (idx < items.length) {
+        const cur = idx++;
+        try {
+          results[cur] = { status: "fulfilled", value: await worker(items[cur], cur) };
+        } catch (err) {
+          results[cur] = { status: "rejected", reason: err };
+        }
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  }
+
+  function optimizeWebPosterUrl(url) {
+    const s = String(url || "").trim();
+    if (!s) return "";
+    // Réduit w500/original -> w342 pour les vignettes : 3x moins de RAM GPU sur iPhone/iPad, chargement instantané
+    if (s.includes("image.tmdb.org/t/p/")) {
+      return s.replace(/\/t\/p\/(original|w780|w500)\//i, "/t/p/w342/");
+    }
+    return s;
   }
 
   function renderContinueWatchingRow() {
@@ -1821,125 +1889,151 @@
     return banned.some(b => blob.includes(b));
   }
 
-  async function fetchBuiltInWebHomeRows(tmdbKey, maxItems = 42) {
+  function getBuiltInWebHomeSpecs(tmdbKey) {
     const key = (tmdbKey || "").trim();
-    const dedupeLimit = (list, limit) => {
-      const seen = new Set(), out = [];
-      for (const m of list) {
-        if (!m || !m.id || !(m.poster || m.background)) continue;
-        const k = `${m.type}:${m.id}`;
-        if (!seen.has(k)) { seen.add(k); out.push(m); if (out.length >= limit) break; }
-      }
-      return out;
-    };
-
     if (key) {
       const k = encodeURIComponent(key);
-      const specs = [
-        { title: "Tendances — Films", type: "movie", base: `https://api.themoviedb.org/3/trending/movie/week?api_key=${k}&language=fr-FR` },
-        { title: "Tendances — Séries", type: "series", base: `https://api.themoviedb.org/3/trending/tv/week?api_key=${k}&language=fr-FR` },
-        { title: "Netflix — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
-        { title: "Netflix — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
-        { title: "Prime Video — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
-        { title: "Prime Video — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
-        { title: "Disney+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
-        { title: "Disney+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
-        { title: "Apple TV+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
-        { title: "Apple TV+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
-        { title: "Max (HBO) — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
-        { title: "Max (HBO) — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
-        { title: "Canal+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
-        { title: "Canal+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
-        { title: "Paramount+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
-        { title: "Paramount+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
-        { title: "K-Drama — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_original_language=ko&sort_by=popularity.desc` },
-        { title: "K-Drama — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_original_language=ko&sort_by=popularity.desc` },
-        { title: "Animés — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
-        { title: "Animés — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
-        { title: "Action & Aventure — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=28&sort_by=popularity.desc` },
-        { title: "Action & Aventure — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10759&sort_by=popularity.desc` },
-        { title: "Comédie — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
-        { title: "Comédie — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
-        { title: "Science-Fiction & Fantastique — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=878&sort_by=popularity.desc` },
-        { title: "Science-Fiction & Fantastique — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10765&sort_by=popularity.desc` },
-        { title: "Thriller & Policier — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=53&sort_by=popularity.desc` },
-        { title: "Thriller & Policier — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=80&sort_by=popularity.desc` },
-        { title: "Horreur & Mystère — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=27&sort_by=popularity.desc` },
-        { title: "Horreur & Mystère — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=9648&sort_by=popularity.desc` },
-        { title: "Drame — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
-        { title: "Drame — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
-        { title: "Romance — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=10749&sort_by=popularity.desc` },
-        { title: "Famille — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=10751&sort_by=popularity.desc` },
-        { title: "Famille — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10751&sort_by=popularity.desc` },
-        { title: "Documentaires — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` },
-        { title: "Documentaires — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` }
-      ];
-      const res = await Promise.allSettled(specs.map(async (sp) => {
-        const [p1, p2] = await Promise.allSettled([
-          fetchJson(`${sp.base}&page=1`).then(d => (d.results || []).map(x => tmdbResultToMeta(x, sp.type, ""))),
-          fetchJson(`${sp.base}&page=2`).then(d => (d.results || []).map(x => tmdbResultToMeta(x, sp.type, "")))
-        ]);
-        const items = dedupeLimit([
-          ...(p1.status === "fulfilled" ? p1.value : []),
-          ...(p2.status === "fulfilled" ? p2.value : [])
-        ], maxItems);
-        return { title: sp.title, metas: items };
-      }));
-      return res.filter(r => r.status === "fulfilled" && r.value.metas.length).map(r => r.value);
+      return {
+        isTmdb: true,
+        specs: [
+          { title: "Tendances — Films", type: "movie", base: `https://api.themoviedb.org/3/trending/movie/week?api_key=${k}&language=fr-FR` },
+          { title: "Tendances — Séries", type: "series", base: `https://api.themoviedb.org/3/trending/tv/week?api_key=${k}&language=fr-FR` },
+          { title: "Netflix — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
+          { title: "Netflix — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=8&sort_by=popularity.desc` },
+          { title: "Prime Video — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
+          { title: "Prime Video — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=119&sort_by=popularity.desc` },
+          { title: "Disney+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
+          { title: "Disney+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=337&sort_by=popularity.desc` },
+          { title: "Apple TV+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
+          { title: "Apple TV+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=350&sort_by=popularity.desc` },
+          { title: "Max (HBO) — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
+          { title: "Max (HBO) — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=1899&sort_by=popularity.desc` },
+          { title: "Canal+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
+          { title: "Canal+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=381&sort_by=popularity.desc` },
+          { title: "Paramount+ — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
+          { title: "Paramount+ — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&watch_region=FR&with_watch_providers=531&sort_by=popularity.desc` },
+          { title: "K-Drama — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_original_language=ko&sort_by=popularity.desc` },
+          { title: "K-Drama — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_original_language=ko&sort_by=popularity.desc` },
+          { title: "Animés — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
+          { title: "Animés — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=16&sort_by=popularity.desc` },
+          { title: "Action & Aventure — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=28&sort_by=popularity.desc` },
+          { title: "Action & Aventure — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10759&sort_by=popularity.desc` },
+          { title: "Comédie — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
+          { title: "Comédie — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=35&sort_by=popularity.desc` },
+          { title: "Science-Fiction & Fantastique — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=878&sort_by=popularity.desc` },
+          { title: "Science-Fiction & Fantastique — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10765&sort_by=popularity.desc` },
+          { title: "Thriller & Policier — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=53&sort_by=popularity.desc` },
+          { title: "Thriller & Policier — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=80&sort_by=popularity.desc` },
+          { title: "Horreur & Mystère — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=27&sort_by=popularity.desc` },
+          { title: "Horreur & Mystère — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=9648&sort_by=popularity.desc` },
+          { title: "Drame — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
+          { title: "Drame — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=18&sort_by=popularity.desc` },
+          { title: "Romance — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=10749&sort_by=popularity.desc` },
+          { title: "Famille — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=10751&sort_by=popularity.desc` },
+          { title: "Famille — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=10751&sort_by=popularity.desc` },
+          { title: "Documentaires — Films", type: "movie", base: `https://api.themoviedb.org/3/discover/movie?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` },
+          { title: "Documentaires — Séries", type: "series", base: `https://api.themoviedb.org/3/discover/tv?api_key=${k}&language=fr-FR&with_genres=99&sort_by=popularity.desc` }
+        ]
+      };
     }
+    return {
+      isTmdb: false,
+      specs: [
+        { title: "Tendances — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending/skip=20.json` },
+        { title: "Tendances — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending/skip=20.json` },
+        { title: "Netflix — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/nfx.json` },
+        { title: "Netflix — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/nfx.json` },
+        { title: "Prime Video — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/amp.json` },
+        { title: "Prime Video — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/amp.json` },
+        { title: "Disney+ — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/dnp.json` },
+        { title: "Disney+ — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/dnp.json` },
+        { title: "Apple TV+ — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/atp.json` },
+        { title: "Apple TV+ — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/atp.json` },
+        { title: "Max (HBO) — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/hbm.json` },
+        { title: "Max (HBO) — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/hbm.json` },
+        { title: "K-Drama — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.language/genre=Korean.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.language/genre=Korean&skip=20.json` },
+        { title: "K-Drama — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.language/genre=Korean.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.language/genre=Korean&skip=20.json` },
+        { title: "Animés — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Animation.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Animation&skip=20.json` },
+        { title: "Animés — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Animation.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Animation&skip=20.json` },
+        { title: "Action & Aventure — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Action.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Action&skip=20.json` },
+        { title: "Action & Aventure — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Action%20%26%20Adventure.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Action%20%26%20Adventure&skip=20.json` },
+        { title: "Comédie — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Com%C3%A9die.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Com%C3%A9die&skip=20.json` },
+        { title: "Comédie — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Com%C3%A9die.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Com%C3%A9die&skip=20.json` },
+        { title: "Science-Fiction & Fantastique — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Science-Fiction.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Science-Fiction&skip=20.json` },
+        { title: "Science-Fiction & Fantastique — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique&skip=20.json` },
+        { title: "Thriller & Policier — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Thriller.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Thriller&skip=20.json` },
+        { title: "Thriller & Policier — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Crime.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Crime&skip=20.json` },
+        { title: "Horreur & Mystère — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Horreur.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Horreur&skip=20.json` },
+        { title: "Horreur & Mystère — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Myst%C3%A8re.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Myst%C3%A8re&skip=20.json` },
+        { title: "Drame — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Drame.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Drame&skip=20.json` },
+        { title: "Drame — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Drame.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Drame&skip=20.json` },
+        { title: "Romance — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Romance.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Romance&skip=20.json` },
+        { title: "Famille — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Familial.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Familial&skip=20.json` },
+        { title: "Famille — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Familial.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Familial&skip=20.json` },
+        { title: "Documentaires — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Documentaire.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Documentaire&skip=20.json` },
+        { title: "Documentaires — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Documentaire.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Documentaire&skip=20.json` }
+      ]
+    };
+  }
 
-    const pubSpecs = [
-      { title: "Tendances — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.trending/skip=20.json` },
-      { title: "Tendances — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.trending/skip=20.json` },
-      { title: "Netflix — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/nfx.json` },
-      { title: "Netflix — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/nfx.json` },
-      { title: "Prime Video — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/amp.json` },
-      { title: "Prime Video — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/amp.json` },
-      { title: "Disney+ — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/dnp.json` },
-      { title: "Disney+ — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/dnp.json` },
-      { title: "Apple TV+ — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/atp.json` },
-      { title: "Apple TV+ — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/atp.json` },
-      { title: "Max (HBO) — Films", type: "movie", url1: `${STREAMING_CATALOGS_BASE}/catalog/movie/hbm.json` },
-      { title: "Max (HBO) — Séries", type: "series", url1: `${STREAMING_CATALOGS_BASE}/catalog/series/hbm.json` },
-      { title: "K-Drama — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.language/genre=Korean.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.language/genre=Korean&skip=20.json` },
-      { title: "K-Drama — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.language/genre=Korean.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.language/genre=Korean&skip=20.json` },
-      { title: "Animés — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Animation.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Animation&skip=20.json` },
-      { title: "Animés — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Animation.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Animation&skip=20.json` },
-      { title: "Action & Aventure — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Action.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Action&skip=20.json` },
-      { title: "Action & Aventure — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Action%20%26%20Adventure.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Action%20%26%20Adventure&skip=20.json` },
-      { title: "Comédie — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Com%C3%A9die.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Com%C3%A9die&skip=20.json` },
-      { title: "Comédie — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Com%C3%A9die.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Com%C3%A9die&skip=20.json` },
-      { title: "Science-Fiction & Fantastique — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Science-Fiction.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Science-Fiction&skip=20.json` },
-      { title: "Science-Fiction & Fantastique — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Science-Fiction%20%26%20Fantastique&skip=20.json` },
-      { title: "Thriller & Policier — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Thriller.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Thriller&skip=20.json` },
-      { title: "Thriller & Policier — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Crime.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Crime&skip=20.json` },
-      { title: "Horreur & Mystère — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Horreur.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Horreur&skip=20.json` },
-      { title: "Horreur & Mystère — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Myst%C3%A8re.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Myst%C3%A8re&skip=20.json` },
-      { title: "Drame — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Drame.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Drame&skip=20.json` },
-      { title: "Drame — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Drame.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Drame&skip=20.json` },
-      { title: "Romance — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Romance.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Romance&skip=20.json` },
-      { title: "Famille — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Familial.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Familial&skip=20.json` },
-      { title: "Famille — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Familial.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Familial&skip=20.json` },
-      { title: "Documentaires — Films", type: "movie", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Documentaire.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.top/genre=Documentaire&skip=20.json` },
-      { title: "Documentaires — Séries", type: "series", url1: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Documentaire.json`, url2: `${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.top/genre=Documentaire&skip=20.json` }
-    ];
-    const res = await Promise.allSettled(pubSpecs.map(async (sp) => {
-      const [aRes, bRes] = await Promise.allSettled([
-        fetchJson(sp.url1).then(d => (d.metas || []).map(m => Object.assign({ type: sp.type }, m))),
-        sp.url2 ? fetchJson(sp.url2).then(d => (d.metas || []).map(m => Object.assign({ type: sp.type }, m))) : Promise.resolve([])
-      ]);
-      const items = dedupeLimit([
-        ...(aRes.status === "fulfilled" ? aRes.value : []),
-        ...(bRes.status === "fulfilled" ? bRes.value : [])
-      ], maxItems);
-      return { title: sp.title, metas: items };
-    }));
-    return res.filter(r => r.status === "fulfilled" && r.value.metas.length).map(r => r.value);
+  async function fetchOneWebRowSpec(sp, isTmdb, maxItems = 36, singlePageFast = false) {
+    const seen = new Set(), out = [];
+    const pushList = (arr) => {
+      for (const m of arr) {
+        if (!m || !m.id || !(m.poster || m.background)) continue;
+        const k = `${m.type}:${m.id}`;
+        if (!seen.has(k)) { seen.add(k); out.push(m); if (out.length >= maxItems) break; }
+      }
+    };
+    if (isTmdb) {
+      const p1 = await fetchJson(`${sp.base}&page=1`, 10000).then(d => (d.results || []).map(x => tmdbResultToMeta(x, sp.type, ""))).catch(() => []);
+      pushList(p1);
+      if (!singlePageFast && out.length < maxItems) {
+        const p2 = await fetchJson(`${sp.base}&page=2`, 10000).then(d => (d.results || []).map(x => tmdbResultToMeta(x, sp.type, ""))).catch(() => []);
+        pushList(p2);
+      }
+    } else {
+      const a = await fetchJson(sp.url1, 10000).then(d => (d.metas || []).map(m => Object.assign({ type: sp.type }, m))).catch(() => []);
+      pushList(a);
+      if (!singlePageFast && sp.url2 && out.length < maxItems) {
+        const b = await fetchJson(sp.url2, 10000).then(d => (d.metas || []).map(m => Object.assign({ type: sp.type }, m))).catch(() => []);
+        pushList(b);
+      }
+    }
+    return { title: sp.title, metas: out };
+  }
+
+  let webHomeLoadSeq = 0;
+  function homeSwrCacheKey(prof) {
+    return `pf_home_swr_v1_${prof?.id || "default"}_${prof?.tmdbKey ? "tk" : "pub"}`;
+  }
+  function loadHomeSwrCache(prof) {
+    try {
+      const raw = sessionStorage.getItem(homeSwrCacheKey(prof));
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || !Array.isArray(obj.rows) || !obj.rows.length || (Date.now() - (obj.ts || 0)) > 600000) return null;
+      return obj.rows;
+    } catch { return null; }
+  }
+  function saveHomeSwrCache(prof, rows) {
+    try {
+      const compact = rows.slice(0, 26).map(r => ({
+        title: r.title,
+        metas: (r.metas || []).slice(0, 28).map(m => ({
+          id: m.id, type: m.type, name: m.name, poster: m.poster || null,
+          background: m.background || null, releaseInfo: m.releaseInfo || null,
+          imdbRating: m.imdbRating || null, genres: m.genres || []
+        }))
+      }));
+      sessionStorage.setItem(homeSwrCacheKey(prof), JSON.stringify({ ts: Date.now(), rows: compact }));
+    } catch {}
   }
 
   async function loadHome() {
     const p = activeProfile();
     if (!p) return showProfileScreen(false);
+    const mySeq = ++webHomeLoadSeq;
     applyProfileUiMode();
     const rowsEl = document.getElementById("home-rows");
     const heroCarouselEl = document.getElementById("home-hero-carousel");
@@ -1960,67 +2054,117 @@
       tvHomeEl.innerHTML = "";
     }
     rowsEl.classList.remove("hidden");
-    rowsEl.innerHTML = '<div class="status-text">Chargement rapide des catalogues...</div>';
-    heroCarouselEl.classList.add("hidden");
     stopHeroAutoSlide();
+
+    const seenTitles = new Set();
+    const poolMap = new Map();
+    const collectedRows = [];
+
+    const appendRowSafe = (rowObj, targetFrag = null) => {
+      if (!rowObj || !rowObj.metas?.length) return false;
+      const normTitle = String(rowObj.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "").trim();
+      if (!normTitle || seenTitles.has(normTitle)) return false;
+      const visibleMetas = (rowObj.metas || []).filter(m => !isDislikedItem(m));
+      if (!visibleMetas.length) return false;
+      seenTitles.add(normTitle);
+      collectedRows.push({ title: rowObj.title, metas: visibleMetas });
+      for (const m of visibleMetas) {
+        const k = `${m.type}:${m.id}`;
+        if (!poolMap.has(k)) poolMap.set(k, m);
+      }
+      const el = createRowElement(rowObj.title, visibleMetas);
+      if (targetFrag) targetFrag.appendChild(el);
+      else rowsEl.appendChild(el);
+      return true;
+    };
+
+    // 0) Affichage INSTANTANÉ (< 50 ms) depuis le cache SWR si présent pour ce profil
+    const cachedRows = loadHomeSwrCache(p);
+    if (cachedRows && cachedRows.length) {
+      rowsEl.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      const cwRow = renderContinueWatchingRow();
+      if (cwRow) frag.appendChild(cwRow);
+      for (const r of cachedRows) appendRowSafe(r, frag);
+      rowsEl.appendChild(frag);
+      state.allCatalogItems = Array.from(poolMap.values());
+      refreshWebRecommendedRow();
+      loadHeroReleases(state.allCatalogItems);
+      // Rafraîchir le manifeste silencieusement pour la recherche/détails
+      fetchJson(`${baseUrl(p.manifestUrl)}/manifest.json`, 10000, 300000).then(m => { if (mySeq === webHomeLoadSeq) state.manifest = m; }).catch(() => {});
+      return;
+    }
+
+    rowsEl.innerHTML = "";
+    const cwEarly = renderContinueWatchingRow();
+    if (cwEarly) rowsEl.appendChild(cwEarly);
+    const loaderEl = document.createElement("div");
+    loaderEl.className = "status-text";
+    loaderEl.textContent = "Chargement rapide des catalogues...";
+    rowsEl.appendChild(loaderEl);
+    heroCarouselEl.classList.add("hidden");
 
     try {
       const base = baseUrl(p.manifestUrl);
-      const manifest = await fetchJson(`${base}/manifest.json`);
-      state.manifest = manifest;
-      const cats = (manifest.catalogs || [])
+      const { isTmdb, specs } = getBuiltInWebHomeSpecs(p.tmdbKey);
+      const wave1Specs = specs.slice(0, 6);
+      const wave2Specs = specs.slice(6);
+
+      // VAGUE 1 EXPRESS : manifeste + 6 lignes principales en parallèle (1 page rapide chacune -> affichage en < 1s !)
+      const [manifestRes, wave1Res] = await Promise.all([
+        fetchJson(`${base}/manifest.json`, 10000, 300000).catch(() => null),
+        runWithConcurrency(wave1Specs, 4, (sp) => fetchOneWebRowSpec(sp, isTmdb, 26, true))
+      ]);
+      if (mySeq !== webHomeLoadSeq) return;
+      if (manifestRes) state.manifest = manifestRes;
+
+      loaderEl.remove();
+      const w1Frag = document.createDocumentFragment();
+      for (const r of wave1Res) {
+        if (r?.status === "fulfilled" && r.value?.metas?.length) appendRowSafe(r.value, w1Frag);
+      }
+      rowsEl.appendChild(w1Frag);
+      state.allCatalogItems = Array.from(poolMap.values());
+      refreshWebRecommendedRow();
+      loadHeroReleases(state.allCatalogItems);
+
+      // VAGUE 2 PROGRESSIVE EN ARRIÈRE-PLAN (concurrence limitée à 4 -> zéro freeze / zéro saturation Safari !)
+      const cats = ((state.manifest?.catalogs) || [])
         .filter(c => (c.type === "movie" || c.type === "series" || c.type === "anime") &&
           !(c.extra || []).some(e => e.isRequired) &&
           !shouldExcludeHomeCatalogWeb(translateCatalogTitle(c.name || c.id, c.type), c.id))
-        .slice(0, 10);
+        .slice(0, 8);
 
-      // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres
-      const [builtInRows, addonResults] = await Promise.all([
-        fetchBuiltInWebHomeRows(p.tmdbKey, 42),
-        Promise.allSettled(
-          cats.map(cat => fetchJson(`${base}/catalog/${cat.type}/${encodeURIComponent(cat.id)}.json`).then(data => ({
-            title: translateCatalogTitle(cat.name || cat.id, cat.type),
-            id: cat.id,
-            metas: (data.metas || []).slice(0, 42)
-          })))
-        )
-      ]);
-
-      rowsEl.innerHTML = "";
-      const cwRow = renderContinueWatchingRow();
-      if (cwRow) rowsEl.appendChild(cwRow);
-
-      const poolMap = new Map();
-      const seenTitles = new Set();
-      const allRows = [
-        ...builtInRows,
-        ...addonResults
-          .filter(r => r.status === "fulfilled" && r.value.metas.length && !shouldExcludeHomeCatalogWeb(r.value.title, r.value.id))
-          .map(r => r.value)
+      const wave2Jobs = [
+        ...wave2Specs.map(sp => () => fetchOneWebRowSpec(sp, isTmdb, 32, false)),
+        ...cats.map(cat => () => fetchJson(`${base}/catalog/${cat.type}/${encodeURIComponent(cat.id)}.json`, 10000).then(data => ({
+          title: translateCatalogTitle(cat.name || cat.id, cat.type),
+          id: cat.id,
+          metas: (data.metas || []).slice(0, 32)
+        })).catch(() => null))
       ];
-      for (const rowObj of allRows) {
-        const normTitle = String(rowObj.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "").trim();
-        if (!normTitle || seenTitles.has(normTitle)) continue;
-        const visibleMetas = (rowObj.metas || []).filter(m => !isDislikedItem(m));
-        if (!visibleMetas.length) continue;
-        seenTitles.add(normTitle);
-        for (const m of visibleMetas) {
-          const k = `${m.type}:${m.id}`;
-          if (!poolMap.has(k)) poolMap.set(k, m);
-        }
-        rowsEl.appendChild(createRowElement(rowObj.title, visibleMetas));
-      }
+
+      await runWithConcurrency(wave2Jobs, 4, async (fn) => {
+        if (mySeq !== webHomeLoadSeq) return null;
+        const rowObj = await fn();
+        if (mySeq !== webHomeLoadSeq || !rowObj || !rowObj.metas?.length) return null;
+        if (rowObj.id && shouldExcludeHomeCatalogWeb(rowObj.title, rowObj.id)) return null;
+        appendRowSafe(rowObj);
+        return rowObj;
+      });
+
+      if (mySeq !== webHomeLoadSeq) return;
       state.allCatalogItems = Array.from(poolMap.values());
       refreshWebRecommendedRow();
-
-      // Carrousel Hero évolutif gauche-droite (dernières sorties cinéma & plateformes de streaming)
-      loadHeroReleases(state.allCatalogItems);
+      if (collectedRows.length) saveHomeSwrCache(p, collectedRows);
 
       if (!rowsEl.children.length) {
         rowsEl.innerHTML = '<div class="status-text">Aucun catalogue chargé. Vérifiez votre lien manifest.json.</div>';
       }
     } catch (err) {
-      rowsEl.innerHTML = `<div class="status-text">Erreur de chargement du manifeste (${escapeHtml(err.message)}).</div>`;
+      if (mySeq === webHomeLoadSeq && !collectedRows.length) {
+        rowsEl.innerHTML = `<div class="status-text">Erreur de chargement du manifeste (${escapeHtml(err.message)}).</div>`;
+      }
     }
   }
 
@@ -3111,7 +3255,9 @@
     block.className = "row-block";
     block.innerHTML = `<h3 class="row-title">${escapeHtml(title)}</h3><div class="row-scroll"></div>`;
     const scroller = block.querySelector(".row-scroll");
-    items.forEach(item => scroller.appendChild(createPosterCard(item)));
+    const frag = document.createDocumentFragment();
+    items.forEach(item => frag.appendChild(createPosterCard(item)));
+    scroller.appendChild(frag);
     return block;
   }
 
@@ -3228,7 +3374,41 @@
       if (fired) { ev.preventDefault(); ev.stopImmediatePropagation(); fired = false; }
     }, true);
   }
+  // Un unique IntersectionObserver pour mesurer et animer le marquee UNIQUEMENT sur les affiches visibles à l'écran !
+  // Évite 1 400 layout thrashing synchrones + centaines de calques GPU actifs hors écran sur Safari iPhone/iPad.
+  const posterMarqueeObserver = (typeof IntersectionObserver !== "undefined")
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const btn = entry.target;
+          const inner = btn.querySelector(".poster-title-inner");
+          if (!inner) continue;
+          if (entry.isIntersecting) {
+            if (!btn.dataset.marqueeMeasured) {
+              btn.dataset.marqueeMeasured = "1";
+              const box = btn.querySelector(".poster-title");
+              if (box) {
+                const diff = inner.scrollWidth - box.clientWidth;
+                if (diff > 3) {
+                  const dur = Math.max(4.5, (diff / 26) * 2 + 2.2);
+                  inner.style.setProperty("--marquee-dist", `-${diff + 6}px`);
+                  inner.style.setProperty("--marquee-dur", `${dur.toFixed(1)}s`);
+                  inner.classList.add("is-marquee");
+                }
+              }
+            }
+            if (inner.classList.contains("is-marquee")) inner.classList.add("is-marquee-active");
+          } else {
+            inner.classList.remove("is-marquee-active");
+          }
+        }
+      }, { rootMargin: "120px 0px" })
+    : null;
+
   function schedulePosterMarquee(btn) {
+    if (posterMarqueeObserver) {
+      posterMarqueeObserver.observe(btn);
+      return;
+    }
     requestAnimationFrame(() => {
       const box = btn.querySelector(".poster-title");
       const inner = btn.querySelector(".poster-title-inner");
@@ -3238,7 +3418,7 @@
         const dur = Math.max(4.5, (diff / 26) * 2 + 2.2);
         inner.style.setProperty("--marquee-dist", `-${diff + 6}px`);
         inner.style.setProperty("--marquee-dur", `${dur.toFixed(1)}s`);
-        inner.classList.add("is-marquee");
+        inner.classList.add("is-marquee", "is-marquee-active");
       }
     });
   }
@@ -3252,9 +3432,10 @@
     const progHtml = opts.progress
       ? `<div class="poster-progress-bar"><div class="poster-progress-fill" style="width:${Math.round(opts.progress * 100)}%"></div></div>`
       : "";
+    const posterSrc = optimizeWebPosterUrl(item.poster);
     btn.innerHTML = `
       <div class="poster-img-wrap">
-        ${item.poster ? `<img src="${escapeHtml(item.poster)}" alt="" loading="lazy" />` : ""}
+        ${posterSrc ? `<img src="${escapeHtml(posterSrc)}" alt="" loading="lazy" decoding="async" />` : ""}
         ${item.imdbRating ? `<span class="poster-badge">IMDb ${escapeHtml(item.imdbRating)}</span>` : ""}
         ${progHtml}
       </div>
@@ -3274,17 +3455,27 @@
   let webSearchPeopleResults = [];
   let webSearchFilter = "all";
 
-  function loadWebSearchHistory() {
-    try { return JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]") || []; } catch { return []; }
+  function searchHistoryStorageKey(prof = activeProfile()) {
+    const k = prof?.nuvioProfileIndex != null ? `nuvio_${prof.nuvioProfileIndex}` : (prof?.id || "default");
+    return `${SEARCH_HISTORY_KEY}_${k}`;
   }
-  function saveWebSearchHistory(list) {
-    try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list.slice(0, 10))); } catch {}
+  function loadWebSearchHistory(prof = activeProfile()) {
+    try {
+      const scoped = localStorage.getItem(searchHistoryStorageKey(prof));
+      if (scoped) return JSON.parse(scoped) || [];
+      return JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]") || [];
+    } catch { return []; }
+  }
+  function saveWebSearchHistory(list, prof = activeProfile(), pushCloud = true) {
+    try { localStorage.setItem(searchHistoryStorageKey(prof), JSON.stringify((list || []).slice(0, 10))); } catch {}
+    if (pushCloud && prof) schedulePushWebProfileConfig(prof, false);
   }
   function addWebSearchHistory(term) {
     const clean = String(term || "").trim();
     if (clean.length < 2) return;
-    const list = [clean, ...loadWebSearchHistory().filter(x => x.toLowerCase() !== clean.toLowerCase())].slice(0, 10);
-    saveWebSearchHistory(list);
+    const p = activeProfile();
+    const list = [clean, ...loadWebSearchHistory(p).filter(x => x.toLowerCase() !== clean.toLowerCase())].slice(0, 10);
+    saveWebSearchHistory(list, p, true);
     renderWebSearchHistory();
   }
   function renderWebSearchHistory() {
@@ -8864,10 +9055,13 @@
           const primaryProf = state.profiles.find(p => p.nuvioProfileIndex === 1) || state.profiles[0];
           if (primaryProf) state.activeId = primaryProf.id;
         }
-        saveState();
+        saveState(false);
         renderProfileScreen();
         updateActiveAvatarBtn();
       }
+      // Synchronisation cloud bidirectionnelle de la configuration de TOUS les profils (Mode TV, réglages, Voix HD, sous-titres, clé TMDB, avatar, favoris TV...)
+      await syncAllWebProfileConfigsWithNuvio();
+
       const targetProfileId = state.activeId;
       const profIdx = activeProfile()?.nuvioProfileIndex || 1;
       if (!activeProfile()?.tmdbKey) {
@@ -8950,7 +9144,7 @@
       state.history = deduplicateWebHistory([...freshHist, ...keptLocal]).slice(0, 25);
       await repairWebHistoryMetadata();
       state.history = deduplicateWebHistory(state.history).slice(0, 25);
-      saveState();
+      saveState(false);
       refreshOpenDetailResumeButton();
       const oldCw = document.getElementById("continue-watching-row");
       const newCw = renderContinueWatchingRow();
@@ -8960,6 +9154,294 @@
       updateNuvioUi(`✅ Synchronisé avec Nuvio (${loadNuvioSession()?.email} • ${nowTxt})`);
     } catch (e) {
       updateNuvioUi(`⚠️ Synchro Nuvio : ${e.message || e}`);
+    }
+  }
+
+  // ==================== SYNCHRONISATION CLOUD COMPLÈTE PAR PROFIL (MODE TV + RÉGLAGES + TMDB + AVATAR + FAVORIS TV) ====================
+  const WEB_CFG_TS_MAP_KEY = "pinceflix_web_profile_cfg_ts_v1";
+  const webProfileConfigPushTimers = new Map();
+
+  function getWebOriginClientId() {
+    let cid = localStorage.getItem("pinceflix_web_origin_client_id");
+    if (!cid) {
+      cid = "pinceflix-web-" + Math.random().toString(36).slice(2, 14);
+      localStorage.setItem("pinceflix_web_origin_client_id", cid);
+    }
+    return cid;
+  }
+
+  function getWebProfileCfgTs(prof) {
+    if (!prof) return 0;
+    const map = loadJSON(WEB_CFG_TS_MAP_KEY, {});
+    for (const k of profileTvKeys(prof)) {
+      if (typeof map[k] === "number" && map[k] > 0) return map[k];
+    }
+    return 0;
+  }
+
+  function setWebProfileCfgTs(prof, ts) {
+    if (!prof) return;
+    const map = loadJSON(WEB_CFG_TS_MAP_KEY, {});
+    for (const k of profileTvKeys(prof)) map[k] = ts;
+    localStorage.setItem(WEB_CFG_TS_MAP_KEY, JSON.stringify(map));
+  }
+
+  function webSubSizeToFontScale(sz) {
+    if (sz === "medium") return 0.95;
+    if (sz === "xlarge") return 1.5;
+    return 1.15;
+  }
+  function fontScaleToWebSubSize(scale) {
+    const n = Number(scale);
+    if (!Number.isFinite(n)) return "large";
+    if (n <= 0.98) return "medium";
+    if (n >= 1.38) return "xlarge";
+    return "large";
+  }
+
+  function parseNuvioSettingsBlobField(row) {
+    if (!row || typeof row !== "object") return {};
+    if ("settings_json" in row) {
+      if (row.settings_json && typeof row.settings_json === "object") return row.settings_json;
+      if (typeof row.settings_json === "string" && row.settings_json.trim().startsWith("{")) {
+        try { return JSON.parse(row.settings_json); } catch {}
+      }
+      return {};
+    }
+    return row;
+  }
+
+  async function nuvioPullRawSettingsBlob(profIdx) {
+    try {
+      const raw = await nuvioRpc("sync_pull_profile_settings_blob", { p_profile_id: profIdx, p_platform: "tv" });
+      if (Array.isArray(raw) && raw.length) return parseNuvioSettingsBlobField(raw[0]);
+      if (raw && typeof raw === "object") return parseNuvioSettingsBlobField(raw);
+    } catch {}
+    return null;
+  }
+
+  async function nuvioPullAllPinceflixProfileConfigs(profileIndices) {
+    const out = new Map();
+    const tok = await getNuvioToken();
+    if (!tok) return out;
+    try {
+      const r = await fetch(`${NUVIO_URL}/rest/v1/profile_settings_blobs?select=profile_id,settings_json,updated_at&platform=eq.tv`, {
+        headers: { "apikey": NUVIO_APIKEY, "Authorization": `Bearer ${tok}` }
+      });
+      if (r.ok) {
+        const rows = await r.json();
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            const pid = Number(row?.profile_id);
+            if (!Number.isFinite(pid) || pid <= 0) continue;
+            const root = parseNuvioSettingsBlobField(row);
+            if (root && root.pinceflix_v1 && typeof root.pinceflix_v1 === "object") {
+              out.set(pid, root.pinceflix_v1);
+            }
+          }
+        }
+      }
+    } catch {}
+    for (const pid of new Set(profileIndices)) {
+      if (!out.has(pid)) {
+        const root = await nuvioPullRawSettingsBlob(pid);
+        if (root && root.pinceflix_v1 && typeof root.pinceflix_v1 === "object") {
+          out.set(pid, root.pinceflix_v1);
+        }
+      }
+    }
+    return out;
+  }
+
+  async function nuvioPushPinceflixProfileConfig(profIdx, cfg) {
+    try {
+      const existingRoot = (await nuvioPullRawSettingsBlob(profIdx)) || {};
+      existingRoot.pinceflix_v1 = cfg;
+      await nuvioRpc("sync_push_profile_settings_blob", {
+        p_profile_id: profIdx,
+        p_platform: "tv",
+        p_origin_client_id: getWebOriginClientId(),
+        p_settings_json: existingRoot
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function buildWebProfileConfigPayload(prof, updatedAtMs) {
+    const isActive = prof.id === state.activeId;
+    const keys = profileTvKeys(prof);
+    const sMap = loadJSON(PROFILE_SETTINGS_MAP_KEY, {});
+    const s = isActive ? state.settings : (keys.map(k => sMap[k]).find(x => x && typeof x === "object") || makeDefaultProfileSettings());
+    const tlMap = loadJSON(PROFILE_TITLE_LANGS_MAP_KEY, {});
+    const tl = isActive ? (state.titleLangPrefs || {}) : (keys.map(k => tlMap[k]).find(x => x && typeof x === "object") || {});
+    const adMap = loadJSON(PROFILE_TITLE_ADS_MAP_KEY, {});
+    const ad = isActive ? (state.titleAdPrefs || {}) : (keys.map(k => adMap[k]).find(x => x && typeof x === "object") || {});
+    const tvFavs = loadTvFavsForProfile(prof).slice(0, 60).map(ch => ({
+      id: ch.id, type: ch.type || "tv", name: ch.name || ch.id,
+      logo: ch.logo || ch.poster || "", group: ch.group || ch.category || "Chaînes TV",
+      sourceBaseUrl: ch.sourceBaseUrl || ""
+    }));
+    const rawAvatar = getProfileAvatarSrc(prof) || "";
+    let avatarUrl = "";
+    let avatarB64 = "";
+    if (rawAvatar.startsWith("data:")) {
+      const comma = rawAvatar.indexOf(",");
+      const b64Part = comma >= 0 ? rawAvatar.slice(comma + 1) : rawAvatar;
+      if (b64Part.length <= 180000) avatarB64 = b64Part;
+    } else if (/^https?:\/\//i.test(rawAvatar)) {
+      avatarUrl = rawAvatar;
+    }
+    return {
+      version: 1,
+      updatedAtMs,
+      isTvMode: isProfileTvMode(prof),
+      playIntro: s.playIntro !== false,
+      introSound: s.introSound || "custom",
+      autoPlayFirst: s.autoPlayFirst !== false,
+      autoPlayNextEpisode: Boolean(s.autoPlayNextEpisode),
+      langMode: s.langMode === "vostfr" ? "vostfr" : "vf",
+      autoReadSubtitles: Boolean(s.autoRead),
+      subtitleReadMode: s.mode || "neural",
+      neuralTtsVoice: s.ttsVoice || "fr-FR-HenriNeural",
+      neuralTtsVolume: Number.isFinite(Number(s.ttsVolume)) ? Number(s.ttsVolume) : 0.65,
+      neuralTtsRate: Number.isFinite(Number(s.rate)) ? Number(s.rate) : 1.0,
+      subtitleFontScale: webSubSizeToFontScale(s.subSize),
+      subtitleBgOpacity: Number.isFinite(Number(s.subBgOpacity)) ? Number(s.subBgOpacity) : 0,
+      screensaverDelaySeconds: Number.isFinite(Number(s.screensaverDelaySeconds)) ? Number(s.screensaverDelaySeconds) : 300,
+      posterCardSize: s.posterCardSize || "standard",
+      tmdbApiKey: (prof.tmdbKey || "").trim(),
+      avatarImageUrl: avatarUrl,
+      avatarImageBase64: avatarB64,
+      titleLangPrefs: tl,
+      titleAdPrefs: ad,
+      tvFavorites: tvFavs,
+      searchHistory: loadWebSearchHistory(prof).slice(0, 10)
+    };
+  }
+
+  function schedulePushWebProfileConfig(prof, immediate = false) {
+    if (!prof || suppressWebProfileCloudPush) return;
+    const now = Date.now();
+    setWebProfileCfgTs(prof, now);
+    if (!loadNuvioSession() || prof.nuvioProfileIndex == null) return;
+    const profIdx = prof.nuvioProfileIndex;
+    const snapshot = buildWebProfileConfigPayload(prof, now);
+    if (webProfileConfigPushTimers.has(profIdx)) {
+      clearTimeout(webProfileConfigPushTimers.get(profIdx));
+    }
+    const exec = () => {
+      webProfileConfigPushTimers.delete(profIdx);
+      nuvioPushPinceflixProfileConfig(profIdx, snapshot).catch(() => {});
+    };
+    if (immediate) exec();
+    else webProfileConfigPushTimers.set(profIdx, setTimeout(exec, 750));
+  }
+
+  function applyRemoteWebProfileConfig(prof, cfg) {
+    if (!prof || !cfg || typeof cfg !== "object") return;
+    suppressWebProfileCloudPush = true;
+    try {
+      const isActive = prof.id === state.activeId;
+      const prevTv = isProfileTvMode(prof);
+      const remoteTv = typeof cfg.isTvMode === "boolean" ? cfg.isTvMode : prevTv;
+      setProfileTvMode(prof, remoteTv, false);
+
+      const keys = profileTvKeys(prof);
+      const sMap = loadJSON(PROFILE_SETTINGS_MAP_KEY, {});
+      const prevS = keys.map(k => sMap[k]).find(x => x && typeof x === "object") || makeDefaultProfileSettings();
+      const mergedS = Object.assign(makeDefaultProfileSettings(), prevS, {
+        playIntro: cfg.playIntro !== false,
+        introSound: cfg.introSound || "custom",
+        autoPlayFirst: cfg.autoPlayFirst !== false,
+        autoPlayNextEpisode: Boolean(cfg.autoPlayNextEpisode),
+        langMode: cfg.langMode === "vostfr" ? "vostfr" : "vf",
+        autoRead: Boolean(cfg.autoReadSubtitles),
+        mode: cfg.subtitleReadMode || "neural",
+        ttsVoice: cfg.neuralTtsVoice || "fr-FR-HenriNeural",
+        ttsVolume: Number.isFinite(Number(cfg.neuralTtsVolume)) ? Math.min(1.5, Math.max(0.1, Number(cfg.neuralTtsVolume))) : 0.65,
+        rate: Number.isFinite(Number(cfg.neuralTtsRate)) ? Math.min(1.5, Math.max(0.75, Number(cfg.neuralTtsRate))) : 1.0,
+        subSize: fontScaleToWebSubSize(cfg.subtitleFontScale),
+        subBgOpacity: Number.isFinite(Number(cfg.subtitleBgOpacity)) ? Math.min(1, Math.max(0, Number(cfg.subtitleBgOpacity))) : 0,
+        screensaverDelaySeconds: Number.isFinite(Number(cfg.screensaverDelaySeconds)) ? Number(cfg.screensaverDelaySeconds) : 300,
+        posterCardSize: ["compact", "standard", "large"].includes(cfg.posterCardSize) ? cfg.posterCardSize : "standard"
+      });
+      keys.forEach(k => { sMap[k] = mergedS; });
+      localStorage.setItem(PROFILE_SETTINGS_MAP_KEY, JSON.stringify(sMap));
+      localStorage.setItem(profileVoiceKey(prof.id), mergedS.autoRead ? "1" : "0");
+
+      if (cfg.titleLangPrefs && typeof cfg.titleLangPrefs === "object") {
+        const tlMap = loadJSON(PROFILE_TITLE_LANGS_MAP_KEY, {});
+        keys.forEach(k => { tlMap[k] = Object.assign({}, cfg.titleLangPrefs); });
+        localStorage.setItem(PROFILE_TITLE_LANGS_MAP_KEY, JSON.stringify(tlMap));
+      }
+      if (cfg.titleAdPrefs && typeof cfg.titleAdPrefs === "object") {
+        const adMap = loadJSON(PROFILE_TITLE_ADS_MAP_KEY, {});
+        keys.forEach(k => { adMap[k] = Object.assign({}, cfg.titleAdPrefs); });
+        localStorage.setItem(PROFILE_TITLE_ADS_MAP_KEY, JSON.stringify(adMap));
+      }
+      if ("tmdbApiKey" in cfg) {
+        saveScopedTmdbForProfile(prof, String(cfg.tmdbApiKey || "").trim());
+      }
+      if ("avatarImageBase64" in cfg || "avatarImageUrl" in cfg) {
+        const b64 = String(cfg.avatarImageBase64 || "").trim();
+        const url = String(cfg.avatarImageUrl || "").trim();
+        const combined = b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : url;
+        saveCustomAvatarForProfile(prof, combined);
+      }
+      if (Array.isArray(cfg.tvFavorites)) {
+        const favs = cfg.tvFavorites.filter(x => x && x.id).map(x => ({
+          id: x.id, type: x.type || "tv", name: x.name || x.id,
+          logo: x.logo || "", poster: x.logo || "",
+          group: x.group || "Chaînes TV", category: x.group || "Chaînes TV",
+          sourceBaseUrl: x.sourceBaseUrl || ""
+        }));
+        saveTvFavsForProfile(favs, prof);
+      }
+      if (Array.isArray(cfg.searchHistory)) {
+        saveWebSearchHistory(cfg.searchHistory.filter(Boolean).slice(0, 10), prof, false);
+      }
+      setWebProfileCfgTs(prof, Number(cfg.updatedAtMs) || Date.now());
+
+      if (isActive) {
+        loadScopedSettingsForProfile(prof);
+        if (typeof syncAllSettingsControlsFromState === "function") syncAllSettingsControlsFromState();
+        applyProfileUiMode();
+        updateActiveAvatarBtn();
+        renderWebSearchHistory();
+        if (prevTv !== remoteTv && !document.getElementById("app-shell")?.classList.contains("hidden")) {
+          loadHome();
+        }
+      }
+      renderProfileScreen();
+      saveState(false);
+    } finally {
+      suppressWebProfileCloudPush = false;
+    }
+  }
+
+  async function syncAllWebProfileConfigsWithNuvio() {
+    if (!loadNuvioSession()) return;
+    const nuvioProfs = state.profiles.filter(p => p.nuvioProfileIndex != null);
+    if (!nuvioProfs.length) return;
+    const remoteMap = await nuvioPullAllPinceflixProfileConfigs(nuvioProfs.map(p => p.nuvioProfileIndex));
+    for (const prof of nuvioProfs) {
+      const idx = prof.nuvioProfileIndex;
+      const remote = remoteMap.get(idx);
+      const localTs = getWebProfileCfgTs(prof);
+      if (remote) {
+        const remoteTs = Number(remote.updatedAtMs) || 0;
+        if (remoteTs > localTs || localTs === 0) {
+          applyRemoteWebProfileConfig(prof, remote);
+        } else if (localTs > remoteTs) {
+          await nuvioPushPinceflixProfileConfig(idx, buildWebProfileConfigPayload(prof, localTs));
+        }
+      } else if (localTs > 0 || isProfileTvMode(prof) || (prof.tmdbKey || "").trim()) {
+        const pushTs = localTs > 0 ? localTs : Date.now();
+        setWebProfileCfgTs(prof, pushTs);
+        await nuvioPushPinceflixProfileConfig(idx, buildWebProfileConfigPayload(prof, pushTs));
+      }
     }
   }
   document.getElementById("btn-nuvio-login")?.addEventListener("click", async () => {
