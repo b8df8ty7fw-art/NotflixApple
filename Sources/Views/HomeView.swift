@@ -129,7 +129,7 @@ struct PosterCardView: View {
         }
         .contextMenu {
             let isFav = appState.isFavorite(item)
-            let isWatched = appState.isMediaWatched(item)
+            let isWatched = appState.isMediaWatched(item: item)
             let inContinue = appState.isInWatchHistory(item)
             Button {
                 appState.toggleFavorite(item)

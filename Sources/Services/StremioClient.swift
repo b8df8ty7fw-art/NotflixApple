@@ -1495,13 +1495,13 @@ extension StremioClient {
                 for (i, (num, orig)) in chunk.enumerated() {
                     let prev = result[num]
                     let newTitle = parts[i].isEmpty ? orig : parts[i]
-                    result[num] = TMDBFrenchEpisode(episodeNumber: num, name: newTitle, overview: prev?.overview, stillUrl: prev?.stillUrl, airDate: prev?.airDate)
+                    result[num] = TMDBFrenchEpisode(episode_number: num, name: newTitle, overview: prev?.overview, still_path: prev?.still_path, runtime: prev?.runtime, air_date: prev?.air_date)
                 }
             } else {
                 for (num, orig) in chunk {
                     let prev = result[num]
                     let newTitle = await translateToFrench(orig)
-                    result[num] = TMDBFrenchEpisode(episodeNumber: num, name: newTitle, overview: prev?.overview, stillUrl: prev?.stillUrl, airDate: prev?.airDate)
+                    result[num] = TMDBFrenchEpisode(episode_number: num, name: newTitle, overview: prev?.overview, still_path: prev?.still_path, runtime: prev?.runtime, air_date: prev?.air_date)
                 }
             }
         }
@@ -1509,7 +1509,7 @@ extension StremioClient {
         for (num, ov) in overviewsToTranslate.prefix(24) {
             let trOv = await translateToFrench(ov)
             let prev = result[num]
-            result[num] = TMDBFrenchEpisode(episodeNumber: num, name: prev?.name, overview: trOv, stillUrl: prev?.stillUrl, airDate: prev?.airDate)
+            result[num] = TMDBFrenchEpisode(episode_number: num, name: prev?.name, overview: trOv, still_path: prev?.still_path, runtime: prev?.runtime, air_date: prev?.air_date)
         }
 
         return result
