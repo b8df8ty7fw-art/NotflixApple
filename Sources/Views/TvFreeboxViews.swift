@@ -1,134 +1,214 @@
 import SwiftUI
 
-/// Tuile de chaîne TV type Freebox (numéro, badge DIRECT, logo centré, favori, bulle blanche au focus sur Apple TV)
-private struct TvFreeboxChannelButtonStyle: ButtonStyle {
+#if os(tvOS)
+private struct TvFreeboxCardButtonStyle: ButtonStyle {
+    @Environment(\.isFocused) private var isFocused
+
     func makeBody(configuration: Configuration) -> some View {
-        BodyView(configuration: configuration)
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(isFocused ? Color.white : Color(red: 0.09, green: 0.09, blue: 0.14))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 4 : 1)
+            )
+            .foregroundStyle(isFocused ? Color.black : Color.white)
+            .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.05 : 1.0))
+            .shadow(color: isFocused ? .white.opacity(0.45) : .black.opacity(0.35), radius: isFocused ? 14 : 6, y: 4)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
+}
+#endif
 
-    private struct BodyView: View {
-        @Environment(\.isFocused) private var isFocused
-        let configuration: Configuration
-
-        var body: some View {
-            let active = isFocused || configuration.isPressed
-            configuration.label
-                .foregroundStyle(active ? .black : .white)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(active ? Color.white : Color(red: 0.10, green: 0.11, blue: 0.15))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(active ? Color.white : Color.white.opacity(0.13), lineWidth: active ? 4 : 1)
-                )
-                .shadow(color: active ? Color.white.opacity(0.65) : .clear, radius: active ? 18 : 0)
-                .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.06 : 1.0))
-                .zIndex(isFocused ? 12 : 0)
-                .animation(.easeOut(duration: 0.12), value: isFocused)
-        }
-    }
+private func tvClockString() -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "fr_FR")
+    f.dateFormat = "EEE dd MMM • HH:mm"
+    return f.string(from: Date())
 }
 
 struct TvFreeboxChannelCard: View {
     let channel: TvChannelItem
     let displayNumber: Int
+    let logoUrl: String?
+    let epg: TvChannelEpg?
     let isFavorite: Bool
     let onTap: () -> Void
     let onToggleFavorite: () -> Void
 
-    private var monogram: String {
+    private var initials: String {
         let parts = channel.name
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        let joined = parts.prefix(2).map { String($0.prefix(3)) }.joined(separator: " ").uppercased()
+            .replacingOccurrences(of: "[^A-Za-z0-9+]", with: " ", options: .regularExpression)
+            .split(separator: " ")
+            .prefix(2)
+            .map { String($0.prefix(3)) }
+        let joined = parts.joined(separator: " ").uppercased()
         return joined.isEmpty ? "TV" : joined
     }
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("\(displayNumber)")
-                        .font(.caption.weight(.black))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(Color.gray.opacity(0.28))
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
+        let content = VStack(alignment: .leading, spacing: 8) {
+            // Grand encadré logo plein cadre (format Box TV haute lisibilité)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(red: 0.14, green: 0.15, blue: 0.22))
+
+                if let logoStr = logoUrl, let url = URL(string: logoStr) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img):
+                            img.resizable()
+                                .scaledToFit()
+                                .padding(6)
+                        default:
+                            Text(initials)
+                                .font(.title2.weight(.black))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Text(initials)
+                        .font(.title2.weight(.black))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+
+                // Superpositions discrètes (numéro à gauche, DIRECT + étoile à droite, barre EPG en bas)
+                VStack {
+                    HStack(spacing: 6) {
+                        Text("\(displayNumber)")
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.72))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                        Spacer()
+
+                        Text("DIRECT")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                            .clipShape(Capsule())
+
+                        if isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.yellow)
+                                .padding(4)
+                                .background(Color.black.opacity(0.72))
+                                .clipShape(Circle())
+                        }
+                    }
+                    .padding(6)
 
                     Spacer()
 
-                    Text("DIRECT")
-                        .font(.system(size: 10, weight: .black))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                    Image(systemName: isFavorite ? "star.fill" : "star")
-                        .font(.caption.bold())
-                        .foregroundStyle(isFavorite ? .yellow : .secondary)
-                }
-
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.black.opacity(0.45))
-
-                    if let logo = channel.logo, !logo.isEmpty {
-                        CachedAsyncImage(urlString: logo, contentMode: .fit) {
-                            Text(monogram)
-                                .font(.title3.weight(.black))
-                                .foregroundStyle(.white)
+                    if let cur = epg?.current {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(Color.black.opacity(0.45))
+                                Rectangle()
+                                    .fill(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    .frame(width: geo.size.width * cur.progressFraction())
+                            }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                    } else {
-                        Text(monogram)
-                            .font(.title3.weight(.black))
-                            .foregroundStyle(.white)
+                        .frame(height: 3.5)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: logoBoxHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.name)
-                        .font(.subheadline.weight(.heavy))
-                        .lineLimit(1)
-                    Text(channel.category.isEmpty ? "Chaîne en direct" : channel.category)
-                        .font(.caption2)
-                        .opacity(0.72)
-                        .lineLimit(1)
-                }
             }
-            .padding(12)
+            #if os(tvOS)
+            .frame(height: 126)
+            #else
+            .frame(height: 94)
+            #endif
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(channel.name)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+                Text(epg?.current?.title ?? (channel.category.isEmpty ? "TV en direct" : channel.category))
+                    .font(.caption2)
+                    .opacity(0.74)
+                    .lineLimit(1)
+            }
         }
-        .buttonStyle(TvFreeboxChannelButtonStyle())
+        .padding(10)
+
+        #if os(tvOS)
+        Button(action: onTap) {
+            content
+        }
+        .buttonStyle(TvFreeboxCardButtonStyle())
         .contextMenu {
             Button {
                 onTap()
             } label: {
-                Label("Regarder en direct", systemImage: "play.tv.fill")
+                Label("Regarder en direct", systemImage: "play.fill")
             }
             Button {
                 onToggleFavorite()
             } label: {
                 Label(
                     isFavorite ? "Retirer des Favoris TV" : "Ajouter aux Favoris TV",
-                    systemImage: isFavorite ? "star.slash" : "star.fill"
+                    systemImage: isFavorite ? "star.slash.fill" : "star.fill"
                 )
             }
         }
-        .accessibilityLabel("Chaîne \(displayNumber), \(channel.name), \(channel.category)")
-    }
-
-    private var logoBoxHeight: CGFloat {
-        #if os(tvOS)
-        return 84
         #else
-        return 66
+        ZStack(alignment: .topTrailing) {
+            Button(action: onTap) {
+                content
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color(red: 0.09, green: 0.09, blue: 0.14))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    onTap()
+                } label: {
+                    Label("Regarder en direct", systemImage: "play.fill")
+                }
+                Button {
+                    onToggleFavorite()
+                } label: {
+                    Label(
+                        isFavorite ? "Retirer des Favoris TV" : "Ajouter aux Favoris TV",
+                        systemImage: isFavorite ? "star.slash.fill" : "star.fill"
+                    )
+                }
+            }
+
+            if !isFavorite {
+                Button(action: onToggleFavorite) {
+                    Image(systemName: "star")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(6)
+                        .background(Color.black.opacity(0.55))
+                        .clipShape(Circle())
+                }
+                .padding(.top, 14)
+                .padding(.trailing, 14)
+                .accessibilityLabel("Ajouter aux favoris TV")
+            }
+        }
         #endif
     }
 }
@@ -136,14 +216,19 @@ struct TvFreeboxChannelCard: View {
 struct TvFreeboxHomeView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.openURL) private var openURL
+    @State private var clockLabel: String = tvClockString()
     @State private var showTvUpdateInfo = false
 
     private var columns: [GridItem] {
         #if os(tvOS)
         return [GridItem(.adaptive(minimum: 270), spacing: 22)]
         #else
-        return [GridItem(.adaptive(minimum: 162), spacing: 14)]
+        return [GridItem(.adaptive(minimum: 164), spacing: 14)]
         #endif
+    }
+
+    private var isSportSelected: Bool {
+        appState.tvSelectedCategory == TvCatalogOrganizer.catSport
     }
 
     private var visibleChannels: [TvChannelItem] {
@@ -152,6 +237,12 @@ struct TvFreeboxHomeView: View {
             return appState.tvFavorites
         case "__all__":
             return appState.tvChannels
+        case TvCatalogOrganizer.catSport:
+            let allSport = appState.tvChannels.filter {
+                $0.category == TvCatalogOrganizer.catSport || $0.genres.contains(TvCatalogOrganizer.catSport)
+            }
+            if appState.tvSelectedSportDiscipline == TvCatalogOrganizer.sportAll { return allSport }
+            return allSport.filter { $0.genres.contains(appState.tvSelectedSportDiscipline) }
         default:
             return appState.tvChannels.filter {
                 $0.category == appState.tvSelectedCategory || $0.genres.contains(appState.tvSelectedCategory)
@@ -163,137 +254,113 @@ struct TvFreeboxHomeView: View {
         ZStack {
             Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                #if os(iOS)
-                HStack {
-                    HStack(spacing: 8) {
-                        PinceflixBrandView(height: 26)
-                        Text("TV")
-                            .font(.caption.weight(.black))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    Spacer()
-                    TopBarProfileButton()
+            if appState.isLoadingTvHome && appState.tvChannels.isEmpty {
+                VStack(spacing: 14) {
+                    ProgressView().tint(.red)
+                    Text("Chargement des chaînes TV en direct...")
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-                #endif
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if let newVer = appState.availableUpdateVersion, !appState.updateDismissedForSession {
+                            updateBanner(version: newVer)
+                        }
 
-                if appState.isLoadingTvHome && appState.tvChannels.isEmpty {
-                    Spacer()
-                    ProgressView("Chargement des chaînes TV en direct...")
-                        .tint(.red)
-                        .foregroundStyle(.white)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 20) {
-                            if let newVer = appState.availableUpdateVersion, !appState.updateDismissedForSession {
-                                updateBanner(version: newVer)
-                            }
+                        headerCard
 
-                            freeboxHeaderCard
+                        categoryBar
 
-                            categoryBar
+                        if appState.tvSportDisciplines.count > 1 && (isSportSelected || appState.tvSelectedCategory == "__all__") {
+                            sportDisciplineBar
+                        }
 
-                            if visibleChannels.isEmpty {
-                                Text(
-                                    appState.tvSelectedCategory == "__favs__"
-                                        ? "Aucune chaîne favorite. Maintenez OK (ou appui long) sur une chaîne pour l'épingler ici."
-                                        : "Aucune chaîne TV trouvée sur les addons de ce profil."
-                                )
-                                .foregroundStyle(.secondary)
-                                .padding(.vertical, 24)
-                            } else {
-                                LazyVGrid(columns: columns, spacing: 18) {
-                                    ForEach(Array(visibleChannels.enumerated()), id: \.element.uniqueKey) { idx, ch in
-                                        TvFreeboxChannelCard(
-                                            channel: ch,
-                                            displayNumber: ch.channelNumber > 0 ? ch.channelNumber : (idx + 1),
-                                            isFavorite: appState.isTvFavorite(ch),
-                                            onTap: { appState.openTvChannel(ch) },
-                                            onToggleFavorite: { appState.toggleTvFavorite(ch) }
-                                        )
-                                    }
+                        if visibleChannels.isEmpty {
+                            Text(
+                                appState.tvSelectedCategory == "__favs__"
+                                ? "Aucune chaîne favorite. Maintenez OK sur une chaîne pour l'épingler ici."
+                                : "Aucune chaîne trouvée dans cette catégorie pour ce profil TV."
+                            )
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 24)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 18) {
+                                ForEach(Array(visibleChannels.enumerated()), id: \.element.uniqueKey) { idx, ch in
+                                    TvFreeboxChannelCard(
+                                        channel: ch,
+                                        displayNumber: ch.channelNumber > 0 ? ch.channelNumber : (idx + 1),
+                                        logoUrl: appState.bestLogoForChannel(ch),
+                                        epg: appState.epgForChannel(ch),
+                                        isFavorite: appState.isTvFavorite(ch),
+                                        onTap: { appState.openTvChannel(ch) },
+                                        onToggleFavorite: { appState.toggleTvFavorite(ch) }
+                                    )
                                 }
                             }
                         }
-                        .padding(.horizontal, horizontalPadding)
-                        .padding(.vertical, 16)
                     }
+                    #if os(tvOS)
+                    .padding(.horizontal, 42)
+                    .padding(.vertical, 20)
+                    #else
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    #endif
                 }
             }
         }
         .task {
             if appState.tvChannels.isEmpty && !appState.isLoadingTvHome {
                 await appState.refreshHome()
+            } else if appState.tvEpgMap.isEmpty {
+                appState.refreshTvEpg(forceFull: true)
+            }
+            while !Task.isCancelled {
+                clockLabel = tvClockString()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
             }
         }
-        .alert("Mise à jour Pinceflix v\(appState.availableUpdateVersion ?? "")", isPresented: $showTvUpdateInfo) {
+        .alert("Mise à jour Apple TV v\(appState.availableUpdateVersion ?? "")", isPresented: $showTvUpdateInfo) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("La nouvelle version v\(appState.availableUpdateVersion ?? "") est disponible.\n\n\(appState.availableUpdateNotes)\n\nInstallez-la depuis SideStore / AltStore ou GitHub Releases.")
+            Text("Pour installer Pinceflix v\(appState.availableUpdateVersion ?? "") sur Apple TV, ouvrez Sideloadly ou Xcode sur votre Mac/PC avec le fichier Pinceflix-tvOS.ipa de la dernière release GitHub.")
         }
     }
 
-    private var horizontalPadding: CGFloat {
-        #if os(tvOS)
-        return 42
-        #else
-        return 16
-        #endif
-    }
-
-    private var freeboxHeaderCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var headerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(red: 1.0, green: 0.17, blue: 0.22))
-                        .frame(width: 8, height: 8)
-                    Text("EN DIRECT")
-                        .font(.caption2.weight(.black))
+                    Circle().fill(Color.white).frame(width: 7, height: 7)
+                    Text("BOX TV EN DIRECT")
+                        .font(.caption.weight(.black))
                         .foregroundStyle(.white)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(red: 0.90, green: 0.04, blue: 0.08).opacity(0.28))
-                .overlay(Capsule().stroke(Color(red: 0.90, green: 0.04, blue: 0.08), lineWidth: 1))
+                .padding(.vertical, 4)
+                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
                 .clipShape(Capsule())
 
-                TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                    Text(ctx.date, format: .dateTime.hour().minute())
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.10))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-
-                Text("\(appState.tvChannels.count) chaînes")
+                Text(clockLabel)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                Spacer()
+                Text("• \(appState.tvChannels.count) chaînes triées FR")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                if !appState.tvEpgMap.isEmpty {
+                    Text("• Guide EPG actif")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.green)
+                }
             }
 
             Text("Pinceflix TV — \(appState.activeProfile?.name ?? "Chaînes TV")")
                 .font(.title2.weight(.black))
                 .foregroundStyle(.white)
 
-            Text("Guide TV en direct sans films ni séries • Appui long sur une chaîne pour l'épingler en Favori TV")
+            Text("Chaînes françaises prioritaires, sports par discipline, guide TV EPG et contrôle du direct • Maintenez OK sur une chaîne pour les Favoris TV.")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(.white.opacity(0.75))
 
             HStack(spacing: 12) {
                 if let last = appState.lastTvChannel {
@@ -313,6 +380,7 @@ struct TvFreeboxHomeView: View {
 
                 Button {
                     Task { await appState.refreshHome() }
+                    appState.refreshTvEpg(forceFull: true)
                 } label: {
                     Label("Actualiser", systemImage: "arrow.clockwise")
                         .font(.subheadline.weight(.semibold))
@@ -363,11 +431,37 @@ struct TvFreeboxHomeView: View {
         }
     }
 
+    private var sportDisciplineBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(isSportSelected ? "Disciplines sportives :" : "Accès direct par discipline sportive :")
+                .font(.caption.bold())
+                .foregroundStyle(.white.opacity(0.72))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(appState.tvSportDisciplines, id: \.self) { disc in
+                        let isSel = isSportSelected && appState.tvSelectedSportDiscipline == disc
+                        Button {
+                            appState.tvSelectedCategory = TvCatalogOrganizer.catSport
+                            appState.tvSelectedSportDiscipline = disc
+                        } label: {
+                            Text(disc).font(.caption.bold())
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSel, horizontalPadding: 14, verticalPadding: 7))
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
     @ViewBuilder
     private func categoryButton(id: String, label: String, icon: String?) -> some View {
         let isSel = (appState.tvSelectedCategory == id)
         Button {
             appState.tvSelectedCategory = id
+            if id == TvCatalogOrganizer.catSport {
+                appState.tvSelectedSportDiscipline = TvCatalogOrganizer.sportAll
+            }
         } label: {
             if let icon {
                 Label(label, systemImage: icon).font(.callout.bold())
@@ -430,7 +524,7 @@ struct TvFavoritesView: View {
         #if os(tvOS)
         return [GridItem(.adaptive(minimum: 270), spacing: 22)]
         #else
-        return [GridItem(.adaptive(minimum: 162), spacing: 14)]
+        return [GridItem(.adaptive(minimum: 164), spacing: 14)]
         #endif
     }
 
@@ -453,6 +547,8 @@ struct TvFavoritesView: View {
                                 TvFreeboxChannelCard(
                                     channel: ch,
                                     displayNumber: ch.channelNumber > 0 ? ch.channelNumber : (idx + 1),
+                                    logoUrl: appState.bestLogoForChannel(ch),
+                                    epg: appState.epgForChannel(ch),
                                     isFavorite: true,
                                     onTap: { appState.openTvChannel(ch) },
                                     onToggleFavorite: { appState.toggleTvFavorite(ch) }
@@ -469,30 +565,26 @@ struct TvFavoritesView: View {
 
 struct TvSearchView: View {
     @EnvironmentObject var appState: AppState
-    @State private var query: String = ""
-    @State private var remoteResults: [TvChannelItem] = []
-    @State private var isSearching = false
+    @State private var searchDebounceTask: Task<Void, Never>? = nil
+
+    private let quickTags = ["TF1", "Canal+", "beIN", "RMC Sport", "Eurosport", "Foot", "F1", "UFC", "Cinéma", "Info"]
 
     private var columns: [GridItem] {
         #if os(tvOS)
         return [GridItem(.adaptive(minimum: 270), spacing: 22)]
         #else
-        return [GridItem(.adaptive(minimum: 162), spacing: 14)]
+        return [GridItem(.adaptive(minimum: 164), spacing: 14)]
         #endif
     }
 
     private var combinedResults: [TvChannelItem] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = appState.tvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let local = q.isEmpty
-            ? Array(appState.tvChannels.prefix(40))
-            : appState.tvChannels.filter { ch in
-                "\(ch.channelNumber) \(ch.name) \(ch.category) \(ch.genres.joined(separator: " "))"
-                    .lowercased()
-                    .contains(q)
-            }
+            ? Array(appState.tvChannels.prefix(48))
+            : appState.tvChannels.filter { TvCatalogOrganizer.matchesSearch($0, rawQuery: q) }
         var seen = Set<String>()
         var out: [TvChannelItem] = []
-        for ch in (local + remoteResults) {
+        for ch in (local + appState.tvSearchRemoteResults) {
             if seen.insert(ch.uniqueKey).inserted { out.append(ch) }
         }
         return out
@@ -501,36 +593,84 @@ struct TvSearchView: View {
     var body: some View {
         ZStack {
             Color(red: 0.05, green: 0.05, blue: 0.07).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 Text("Rechercher une chaîne TV")
                     .font(.title2.weight(.black))
                     .foregroundStyle(.white)
 
                 HStack(spacing: 12) {
-                    TextField("Ex. TF1, Canal+, beIN, M6, Sport...", text: $query)
+                    TextField("Ex. TF1, Canal+, beIN, Foot, F1, UFC, Ciné...", text: $appState.tvSearchQuery)
                         .textFieldStyle(.plain)
+                        .submitLabel(.search)
                         .padding(12)
                         .background(Color.white.opacity(0.09))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .onSubmit { runRemoteSearch() }
+                        .onSubmit { runRemoteSearch(immediate: true) }
+                        .onChange(of: appState.tvSearchQuery) { _, _ in
+                            scheduleDebouncedRemoteSearch()
+                        }
 
-                    Button("Chercher") { runRemoteSearch() }
+                    Button("Chercher") { runRemoteSearch(immediate: true) }
                         #if os(tvOS)
                         .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: true))
                         #else
                         .buttonStyle(.borderedProminent)
                         .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
                         #endif
+
+                    if !appState.tvSearchQuery.isEmpty {
+                        Button("Effacer") { appState.clearTvSearch() }
+                            #if os(tvOS)
+                            .buttonStyle(PinceflixFocusPillButtonStyle())
+                            #else
+                            .buttonStyle(.bordered)
+                            #endif
+                    }
                 }
 
-                if isSearching {
-                    ProgressView("Recherche de chaînes...")
-                        .tint(.red)
+                // Historique + raccourcis rapides chaînes & sports
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(appState.tvRecentSearches, id: \.self) { recent in
+                            Button {
+                                appState.tvSearchQuery = recent
+                                runRemoteSearch(immediate: true)
+                            } label: {
+                                Label(recent, systemImage: "clock.arrow.circlepath")
+                                    .font(.caption.bold())
+                            }
+                            .buttonStyle(PinceflixFocusPillButtonStyle(
+                                isSelected: appState.tvSearchQuery.caseInsensitiveCompare(recent) == .orderedSame,
+                                horizontalPadding: 12,
+                                verticalPadding: 6
+                            ))
+                        }
+                        ForEach(quickTags, id: \.self) { tag in
+                            Button {
+                                appState.tvSearchQuery = tag
+                                runRemoteSearch(immediate: true)
+                            } label: {
+                                Text(tag).font(.caption.bold())
+                            }
+                            .buttonStyle(PinceflixFocusPillButtonStyle(
+                                isSelected: appState.tvSearchQuery.caseInsensitiveCompare(tag) == .orderedSame,
+                                horizontalPadding: 12,
+                                verticalPadding: 6
+                            ))
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
 
-                Text("\(combinedResults.count) chaîne(s)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    let qTrim = appState.tvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Text(qTrim.isEmpty ? "\(combinedResults.count) chaînes populaires FR • Tapez un nom ou un sport" : "\(combinedResults.count) chaîne(s) pour « \(qTrim) »")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if appState.isSearchingTv {
+                        ProgressView().tint(.red).scaleEffect(0.75)
+                    }
+                }
 
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 18) {
@@ -538,8 +678,14 @@ struct TvSearchView: View {
                             TvFreeboxChannelCard(
                                 channel: ch,
                                 displayNumber: ch.channelNumber > 0 ? ch.channelNumber : (idx + 1),
+                                logoUrl: appState.bestLogoForChannel(ch),
+                                epg: appState.epgForChannel(ch),
                                 isFavorite: appState.isTvFavorite(ch),
-                                onTap: { appState.openTvChannel(ch) },
+                                onTap: {
+                                    let qTrim = appState.tvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !qTrim.isEmpty { appState.addTvRecentSearch(qTrim) }
+                                    appState.openTvChannel(ch)
+                                },
                                 onToggleFavorite: { appState.toggleTvFavorite(ch) }
                             )
                         }
@@ -551,15 +697,37 @@ struct TvSearchView: View {
         }
     }
 
-    private func runRemoteSearch() {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { remoteResults = []; return }
-        isSearching = true
+    private func scheduleDebouncedRemoteSearch() {
+        searchDebounceTask?.cancel()
+        let q = appState.tvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2 else {
+            appState.tvSearchRemoteResults = []
+            appState.isSearchingTv = false
+            return
+        }
+        searchDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { runRemoteSearch(immediate: false) }
+        }
+    }
+
+    private func runRemoteSearch(immediate: Bool) {
+        let q = appState.tvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            appState.tvSearchRemoteResults = []
+            appState.isSearchingTv = false
+            return
+        }
+        if immediate { appState.addTvRecentSearch(q) }
+        appState.isSearchingTv = true
         Task {
             let res = await appState.searchTvChannels(query: q)
             await MainActor.run {
-                remoteResults = res
-                isSearching = false
+                if appState.tvSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == q {
+                    appState.tvSearchRemoteResults = res
+                }
+                appState.isSearchingTv = false
             }
         }
     }

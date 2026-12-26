@@ -242,6 +242,7 @@ struct PinceflixApp: App {
                     .accessibilityHidden(pickerVisible)
                     .fullScreenCover(item: $appState.activeTvPlayback) { req in
                         PlayerScreen(request: req)
+                            .id(req.id)
                             .environmentObject(appState)
                     }
                 }

@@ -122,11 +122,14 @@ private fun PinceflixRoot(appState: AppState) {
                 ProfilePickerScreen(appState = appState)
             }
             appState.activePlayback != null -> {
-                PlayerScreen(
-                    appState = appState,
-                    request = appState.activePlayback!!,
-                    onExit = { appState.activePlayback = null }
-                )
+                val pb = appState.activePlayback!!
+                key(pb.tvChannel?.uniqueKey ?: "${pb.preview.id}_${pb.episodeId}_${pb.title}") {
+                    PlayerScreen(
+                        appState = appState,
+                        request = pb,
+                        onExit = { appState.activePlayback = null }
+                    )
+                }
             }
             appState.activeDetailPreview != null -> {
                 DetailScreen(

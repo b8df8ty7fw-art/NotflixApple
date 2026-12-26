@@ -135,9 +135,17 @@ class AppState(application: Application) : AndroidViewModel(application) {
     // Mode TV en direct type Freebox (strictement isolé par profil — 0 impact sur les profils Films/Séries)
     var tvChannels by mutableStateOf<List<TvChannelItem>>(emptyList())
     var tvCategories by mutableStateOf<List<String>>(emptyList())
+    var tvSportDisciplines by mutableStateOf<List<String>>(emptyList())
     var tvSelectedCategory by mutableStateOf("__all__")
+    var tvSelectedSportDiscipline by mutableStateOf(TvCatalogOrganizer.SPORT_ALL)
     var tvFavorites by mutableStateOf<List<TvChannelItem>>(emptyList())
     var lastTvChannel by mutableStateOf<TvChannelItem?>(null)
+    var tvEpgMap by mutableStateOf<Map<String, TvChannelEpg>>(emptyMap())
+    var isLoadingTvEpg by mutableStateOf(false)
+    var tvSearchQuery by mutableStateOf("")
+    var tvSearchRemoteResults by mutableStateOf<List<TvChannelItem>>(emptyList())
+    var tvRecentSearches by mutableStateOf<List<String>>(emptyList())
+    var isSearchingTv by mutableStateOf(false)
     var isLoadingTvHome by mutableStateOf(false)
     var tvStatusMessage by mutableStateOf("")
 
@@ -176,7 +184,11 @@ class AppState(application: Application) : AndroidViewModel(application) {
         recommendedSeriesForYou = emptyList()
             tvChannels = emptyList()
             tvCategories = emptyList()
+            tvSportDisciplines = emptyList()
             tvSelectedCategory = "__all__"
+            tvSelectedSportDiscipline = TvCatalogOrganizer.SPORT_ALL
+            tvSearchQuery = ""
+            tvSearchRemoteResults = emptyList()
         }
         persistProfileScopedData()
         if (activeProfileId == profile.id) {
@@ -191,6 +203,62 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val tk = tvPrefKey(profile)
         tvFavorites = decodeTvChannels(prefs.getString("tv_favs_$tk", null))
         lastTvChannel = decodeTvChannels(prefs.getString("tv_last_$tk", null)).firstOrNull()
+        val rawHist = prefs.getString("tv_search_hist_$tk", null)
+        tvRecentSearches = rawHist?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()?.take(10) ?: emptyList()
+    }
+
+    fun addTvRecentSearch(q: String) {
+        val clean = q.trim()
+        if (clean.length < 2) return
+        val next = (listOf(clean) + tvRecentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(10)
+        tvRecentSearches = next
+        val tk = tvPrefKey(activeProfile)
+        prefs.edit().putString("tv_search_hist_$tk", next.joinToString("\n")).apply()
+    }
+
+    fun clearTvSearch() {
+        tvSearchQuery = ""
+        tvSearchRemoteResults = emptyList()
+        isSearchingTv = false
+    }
+
+    fun epgForChannel(ch: TvChannelItem?): TvChannelEpg? {
+        if (ch == null || tvEpgMap.isEmpty()) return null
+        return TvEpgService.findEpgForChannel(ch.name, tvEpgMap)
+    }
+
+    fun bestLogoForChannel(ch: TvChannelItem): String? {
+        val own = ch.logo?.trim()?.takeIf { it.isNotEmpty() }
+        return own ?: TvEpgService.findBestLogoForChannel(ch.name)
+    }
+
+    fun refreshTvEpg(forceFull: Boolean = true) {
+        if (isLoadingTvEpg) return
+        viewModelScope.launch {
+            isLoadingTvEpg = true
+            try {
+                // Phase 1 ultra-rapide (TNT FR ~0.2s) puis Phase 2 complète (toutes chaînes FR + Sport + Cinéma)
+                if (tvEpgMap.isEmpty()) {
+                    val fast = TvEpgService.loadEpg(includeFullCatalog = false)
+                    if (fast.isNotEmpty()) tvEpgMap = fast
+                }
+                if (forceFull) {
+                    val full = TvEpgService.loadEpg(includeFullCatalog = true)
+                    if (full.isNotEmpty()) tvEpgMap = full
+                }
+            } finally {
+                isLoadingTvEpg = false
+            }
+        }
+    }
+
+    fun zapTvChannel(delta: Int) {
+        val list = tvChannels
+        if (list.isEmpty()) return
+        val cur = activePlayback?.tvChannel ?: lastTvChannel
+        val curIdx = if (cur != null) list.indexOfFirst { it.uniqueKey == cur.uniqueKey } else -1
+        val nextIdx = if (curIdx < 0) 0 else ((curIdx + delta) % list.size + list.size) % list.size
+        openTvChannel(list[nextIdx])
     }
 
     fun isTvFavorite(ch: TvChannelItem): Boolean = tvFavorites.any { it.uniqueKey == ch.uniqueKey }
@@ -209,6 +277,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val tk = tvPrefKey(prof)
         prefs.edit().putString("tv_last_$tk", encodeTvChannels(listOf(ch))).apply()
         tvStatusMessage = "Zapping vers ${ch.name}..."
+        if (tvEpgMap.isEmpty()) refreshTvEpg(forceFull = true)
         viewModelScope.launch {
             val bases = mutableListOf<String>()
             if (ch.sourceBaseUrl.isNotBlank()) bases.add(ch.sourceBaseUrl)
@@ -239,7 +308,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 episodeId = null,
                 episodeTitle = null,
                 allEpisodes = emptyList(),
-                startAtSeconds = 0.0
+                startAtSeconds = 0.0,
+                isLiveTv = true,
+                tvChannel = ch
             )
         }
     }
@@ -1365,12 +1436,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            tvChannels = channelMap.values.toList()
-            tvCategories = catSet.toList()
+            val organized = TvCatalogOrganizer.organize(channelMap.values.toList())
+            tvChannels = organized.channels
+            tvCategories = organized.categories
+            tvSportDisciplines = organized.sportDisciplines
             if (tvSelectedCategory != "__all__" && tvSelectedCategory != "__favs__" && !tvCategories.contains(tvSelectedCategory)) {
                 tvSelectedCategory = "__all__"
             }
             loadTvScopedData(prof)
+            refreshTvEpg(forceFull = true)
         } catch (e: Exception) {
             tvStatusMessage = e.message ?: "Erreur lors du chargement des chaînes TV"
         } finally {

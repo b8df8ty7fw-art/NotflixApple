@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.56.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.56.0 : Mode TV Box style Freebox Pop (profil TV uniquement) — tri intelligent chaînes FR, genres + disciplines sportives, logos plein cadre, appui long Favoris TV, recherche instantanée persistante, Guide TV EPG (Avant/En cours/Après), zapping CH+/CH- et contrôle du direct.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.55.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.55.0 : Mise à jour directe fonctionnelle dès l'Accueil + navigation Réglages ultra-fluide sans aucun retour involontaire vers Accueil sur Apple TV, Android TV et Web App.",

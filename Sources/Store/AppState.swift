@@ -161,9 +161,17 @@ final class AppState: ObservableObject {
     // Mode TV en direct type Freebox (strictement isolé par profil — zéro impact sur les profils Films/Séries)
     @Published var tvChannels: [TvChannelItem] = []
     @Published var tvCategories: [String] = []
+    @Published var tvSportDisciplines: [String] = []
     @Published var tvSelectedCategory: String = "__all__"
+    @Published var tvSelectedSportDiscipline: String = TvCatalogOrganizer.sportAll
     @Published var tvFavorites: [TvChannelItem] = []
     @Published var lastTvChannel: TvChannelItem? = nil
+    @Published var tvEpgMap: [String: TvChannelEpg] = [:]
+    @Published var isLoadingTvEpg: Bool = false
+    @Published var tvSearchQuery: String = ""
+    @Published var tvSearchRemoteResults: [TvChannelItem] = []
+    @Published var tvRecentSearches: [String] = []
+    @Published var isSearchingTv: Bool = false
     @Published var isLoadingTvHome: Bool = false
     @Published var tvStatusMessage: String = ""
     @Published var activeTvPlayback: PlaybackRequest? = nil
@@ -304,6 +312,81 @@ final class AppState: ObservableObject {
         } else {
             lastTvChannel = nil
         }
+        tvRecentSearches = (UserDefaults.standard.stringArray(forKey: "tv_search_hist_\(k)") ?? []).prefix(10).map { $0 }
+    }
+
+    func addTvRecentSearch(_ query: String) {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 2, let profile = activeProfile else { return }
+        var next = tvRecentSearches.filter { $0.caseInsensitiveCompare(clean) != .orderedSame }
+        next.insert(clean, at: 0)
+        tvRecentSearches = Array(next.prefix(10))
+        let k = tvScopeKey(for: profile)
+        UserDefaults.standard.set(tvRecentSearches, forKey: "tv_search_hist_\(k)")
+    }
+
+    func clearTvSearch() {
+        tvSearchQuery = ""
+        tvSearchRemoteResults = []
+        isSearchingTv = false
+    }
+
+    func epgForChannel(_ ch: TvChannelItem?) -> TvChannelEpg? {
+        guard let ch, !tvEpgMap.isEmpty else { return nil }
+        return TvEpgService.shared.findEpg(for: ch.name, in: tvEpgMap)
+    }
+
+    func bestLogoForChannel(_ ch: TvChannelItem) -> String? {
+        if let own = ch.logo?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+            return own
+        }
+        return TvEpgService.shared.findBestLogo(for: ch.name)
+    }
+
+    func refreshTvEpg(forceFull: Bool = true) {
+        guard !isLoadingTvEpg else { return }
+        isLoadingTvEpg = true
+        Task {
+            defer { Task { @MainActor in self.isLoadingTvEpg = false } }
+            if tvEpgMap.isEmpty {
+                let fast = await TvEpgService.shared.loadEpg(includeFullCatalog: false)
+                if !fast.isEmpty {
+                    await MainActor.run { self.tvEpgMap = fast }
+                }
+            }
+            if forceFull {
+                let full = await TvEpgService.shared.loadEpg(includeFullCatalog: true)
+                if !full.isEmpty {
+                    await MainActor.run { self.tvEpgMap = full }
+                }
+            }
+        }
+    }
+
+    func fetchStreamsForTvChannel(_ ch: TvChannelItem) async -> [StremioStream] {
+        guard let profile = activeProfile else { return [] }
+        var bases: [String] = []
+        if !ch.sourceBaseUrl.isEmpty { bases.append(ch.sourceBaseUrl) }
+        let allUrls = [profile.manifestURL] + (profile.extraManifestURLs ?? [])
+        for u in allUrls {
+            let b = StremioClient.shared.baseURL(from: u)
+            if !b.isEmpty && !bases.contains(b) { bases.append(b) }
+        }
+        for b in bases {
+            if let list = try? await StremioClient.shared.fetchStreams(base: b, type: ch.type, id: ch.id), !list.isEmpty {
+                return list
+            }
+        }
+        return []
+    }
+
+    func recordLastTvChannel(_ ch: TvChannelItem) {
+        guard let profile = activeProfile else { return }
+        lastTvChannel = ch
+        let k = tvScopeKey(for: profile)
+        if let data = try? JSONEncoder().encode(ch) {
+            UserDefaults.standard.set(data, forKey: tvLastPrefix + k)
+        }
     }
 
     func isTvFavorite(_ ch: TvChannelItem) -> Bool {
@@ -324,28 +407,12 @@ final class AppState: ObservableObject {
     }
 
     func openTvChannel(_ ch: TvChannelItem) {
-        guard let profile = activeProfile else { return }
-        lastTvChannel = ch
-        let k = tvScopeKey(for: profile)
-        if let data = try? JSONEncoder().encode(ch) {
-            UserDefaults.standard.set(data, forKey: tvLastPrefix + k)
-        }
+        guard activeProfile != nil else { return }
+        recordLastTvChannel(ch)
         tvStatusMessage = "Zapping vers \(ch.name)..."
+        if tvEpgMap.isEmpty { refreshTvEpg(forceFull: true) }
         Task {
-            var bases: [String] = []
-            if !ch.sourceBaseUrl.isEmpty { bases.append(ch.sourceBaseUrl) }
-            let allUrls = [profile.manifestURL] + (profile.extraManifestURLs ?? [])
-            for u in allUrls {
-                let b = StremioClient.shared.baseURL(from: u)
-                if !b.isEmpty && !bases.contains(b) { bases.append(b) }
-            }
-            var streams: [StremioStream] = []
-            for b in bases {
-                if let list = try? await StremioClient.shared.fetchStreams(base: b, type: ch.type, id: ch.id), !list.isEmpty {
-                    streams = list
-                    break
-                }
-            }
+            let streams = await fetchStreamsForTvChannel(ch)
             if streams.isEmpty {
                 tvStatusMessage = "Aucun flux en direct disponible pour \(ch.name)."
                 return
@@ -361,7 +428,9 @@ final class AppState: ObservableObject {
                 episodeId: nil,
                 episodeTitle: nil,
                 allEpisodes: [],
-                startAtSeconds: 0
+                startAtSeconds: 0,
+                isLiveTv: true,
+                tvChannel: ch
             )
         }
     }
@@ -3141,10 +3210,13 @@ final class AppState: ObservableObject {
             }
         }
 
-        self.tvChannels = orderedChannels
-        self.tvCategories = catOrder
-        if tvSelectedCategory != "__all__" && tvSelectedCategory != "__favs__" && !catOrder.contains(tvSelectedCategory) {
+        let organized = TvCatalogOrganizer.organize(orderedChannels)
+        self.tvChannels = organized.channels
+        self.tvCategories = organized.categories
+        self.tvSportDisciplines = organized.sportDisciplines
+        if tvSelectedCategory != "__all__" && tvSelectedCategory != "__favs__" && !organized.categories.contains(tvSelectedCategory) {
             tvSelectedCategory = "__all__"
         }
+        self.refreshTvEpg(forceFull: true)
     }
 }

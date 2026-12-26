@@ -1,8 +1,8 @@
 {
-  "version": "3.55.0",
-  "build": 109,
+  "version": "3.56.0",
+  "build": 110,
   "releaseDate": "2026-12-26",
-  "notes": "v3.55.0 : Mise à jour directe 100 % fonctionnelle dès la bannière d'Accueil (téléchargement APK versionné + modale de progression + reprise auto après autorisation Sources inconnues + permissions FileProvider Android 12-15) + navigation Réglages ultra-fluide sans aucun saut involontaire vers Accueil (Android TV, Apple TV et Web App).",
+  "notes": "v3.56.0 : Refonte complète du Mode TV (exclusivement sur profil TV — zéro impact Films/Séries) : tri intelligent des chaînes françaises (TNT, Canal+, Sport, Cinéma, Info, Docs, Jeunesse, Musique) + filtres Sports par discipline (Football, Basket/NBA, Tennis, F1/Moto, MMA/UFC/Boxe, Rugby, Cyclisme/Golf), logos plein cadre, appui long OK/écran pour Favoris TV, recherche de chaînes ultra-rapide et persistante (sans retour à l'accueil), lecteur Box TV style Freebox Pop avec Guide TV EPG (Avant / En cours / Après), zapping CH+/CH- et retour en arrière (Contrôle du direct).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.55.0";
+  const APP_VERSION = "3.56.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -295,7 +295,16 @@
     recentRandomKeys: [],
     tvChannels: [],
     tvCategories: [],
+    tvSportDisciplines: [],
     tvSelectedCategory: "__all__",
+    tvSelectedSportDiscipline: "🏆 Tous les sports",
+    tvEpgMap: {},
+    tvEpgLogos: {},
+    tvEpgLoadedFull: false,
+    tvEpgFetchedAt: 0,
+    isLiveTvPlayback: false,
+    activeTvChannel: null,
+    tvEpgFilterCat: "__all__",
     tvSearchQuery: ""
   };
 
@@ -1872,9 +1881,368 @@
   }
 
   // ==================== INTERFACE TV EN DIRECT TYPE FREEBOX (PROFIL TV ISOLÉ) ====================
+  const TV_CAT_ESSENTIALS = "🇫🇷 Essentielles FR";
+  const TV_CAT_TNT = "📺 TNT & Généralistes";
+  const TV_CAT_CINEMA = "🎬 Cinéma & Séries";
+  const TV_CAT_SPORT = "⚽ Sport";
+  const TV_CAT_INFO = "📰 Info & Actualités";
+  const TV_CAT_DOCS = "🌍 Documentaires";
+  const TV_CAT_KIDS = "🧸 Jeunesse & Animés";
+  const TV_CAT_MUSIC = "🎵 Musique & Divertissement";
+
+  const TV_SPORT_ALL = "🏆 Tous les sports";
+  const TV_SPORT_FOOT = "⚽ Football";
+  const TV_SPORT_BASKET = "🏀 Basket & NBA";
+  const TV_SPORT_TENNIS = "🎾 Tennis";
+  const TV_SPORT_AUTO = "🏎️ Auto / F1 & Moto";
+  const TV_SPORT_COMBAT = "🥊 Combat (MMA / UFC / Boxe)";
+  const TV_SPORT_RUGBY = "🏉 Rugby";
+  const TV_SPORT_OTHER = "🚴 Cyclisme, Golf & Autres";
+
+  const TV_ALL_SPORT_DISCIPLINES = [
+    TV_SPORT_ALL, TV_SPORT_FOOT, TV_SPORT_BASKET, TV_SPORT_TENNIS,
+    TV_SPORT_AUTO, TV_SPORT_COMBAT, TV_SPORT_RUGBY, TV_SPORT_OTHER
+  ];
+
+  const TV_PRIORITY_RULES = [
+    [/\btf1\b(?!.*(series|films|1\b))/i, 1],
+    [/\bfrance\s*2\b|\bfr2\b/i, 2],
+    [/\bfrance\s*3\b|\bfr3\b/i, 3],
+    [/\bcanal\s*\+(?!.*(cinema|sport|foot|360|doc|kids|grand|series|box|decal|live))|\bcanal\s*plus\b(?!.*(cinema|sport|foot|360|doc|kids|grand|series))/i, 4],
+    [/\bfrance\s*5\b|\bfr5\b/i, 5],
+    [/\bm6\b(?!.*(music|boutique))/i, 6],
+    [/\barte\b/i, 7], [/\bc8\b/i, 8], [/\bw9\b/i, 9], [/\btmc\b/i, 10],
+    [/\btfx\b|\bnt1\b/i, 11], [/\bnrj\s*12\b/i, 12], [/\blcp\b|public\s*senat/i, 13],
+    [/\bfrance\s*4\b|\bfr4\b/i, 14], [/\bbfm\s*tv\b|\bbfmtv\b/i, 15], [/\bcnews\b/i, 16],
+    [/\bcstar\b/i, 17], [/\bgulli\b/i, 18], [/\bt18\b|\bnovo\s*19\b/i, 19],
+    [/tf1\s*series/i, 20], [/l\s*'?\s*equipe|equipe\s*21/i, 21], [/\b6ter\b/i, 22],
+    [/rmc\s*story/i, 23], [/rmc\s*decouverte/i, 24], [/cherie\s*25/i, 25],
+    [/\blci\b/i, 26], [/france\s*info/i, 27],
+    [/canal\s*\+?\s*grand\s*ecran/i, 30], [/canal\s*\+?\s*box\s*office/i, 31],
+    [/canal\s*\+?\s*cinema/i, 32], [/canal\s*\+?\s*series/i, 33],
+    [/canal\s*\+?\s*sport\s*360/i, 34], [/canal\s*\+?\s*foot/i, 35],
+    [/canal\s*\+?\s*sport(?!.*360)/i, 36], [/canal\s*\+?\s*doc/i, 37],
+    [/canal\s*\+?\s*kids/i, 38], [/canal\s*\+?\s*live/i, 39],
+    [/bein\s*sports?\s*1\b/i, 40], [/bein\s*sports?\s*2\b/i, 41],
+    [/bein\s*sports?\s*3\b/i, 42], [/bein\s*sports?\s*max/i, 43],
+    [/rmc\s*sport\s*1\b/i, 45], [/rmc\s*sport\s*2\b/i, 46], [/rmc\s*sport/i, 47],
+    [/dazn\s*1\b|dazn\s*ligue/i, 48], [/\bdazn\b/i, 49],
+    [/eurosport\s*1\b/i, 50], [/eurosport\s*2\b/i, 51], [/infosport/i, 52],
+    [/foot\s*\+|multisports/i, 53], [/rugby\s*\+/i, 54], [/golf\s*\+/i, 55],
+    [/automoto|auto\s*moto/i, 56], [/sport\s*en\s*france/i, 57], [/equidia/i, 58],
+    [/\bocs\b/i, 60], [/cine\s*\+/i, 62],
+    [/paramount|tcm\s*cinema|action\b|warner\s*tv|syfy|13e?me?\s*rue|polar\s*\+|serie\s*club|teva|paris\s*premiere|rtl9|ab1|novelas/i, 65],
+    [/national\s*geo|nat\s*geo|discovery|planete\s*\+|ushuaia|histoire|animaux|science\s*&?\s*vie|chasse\s*&?\s*peche|trek|crime\s*district|museum|voyage/i, 72],
+    [/disney\s*channel|disney\s*junior|cartoon\s*network|boomerang|boing|canal\s*j|tiji|piwi|teletoon|nickelodeon|mangas|game\s*one|j-?one/i, 78],
+    [/euronews|france\s*24|bfm\s*business|tv5\s*monde|mtv|nrj\s*hits|m6\s*music|trace|mezzo|rfm\s*tv|melody|mcm|comedy\s*central/i, 84]
+  ];
+
+  function tvStripAccents(raw) {
+    return String(raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+
+  function tvCleanName(raw) {
+    return tvStripAccents(raw)
+      .toLowerCase()
+      .replace(/^\s*(\[?[a-z]{2}\]?\s*[:|\-/]+\s*)+/, "")
+      .replace(/\b(fhd|uhd|4k|8k|hd|sd|hevc|h265|h264|vip|raw|backup|low|50fps|60fps|fr|france|french|multi|vf|vostfr|live|tv\s*live)\b/g, " ")
+      .replace(/[|\[\](){}_•·]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function tvPriorityScore(ch) {
+    const clean = tvCleanName(ch.name);
+    const raw = tvStripAccents(ch.name).toLowerCase();
+    for (const [re, rank] of TV_PRIORITY_RULES) {
+      if (re.test(clean) || re.test(raw)) {
+        const q = /(4k|uhd)/.test(raw) ? 0 : /(fhd|1080)/.test(raw) ? 1 : /\bhd\b/.test(raw) ? 2 : /(sd|low)/.test(raw) ? 5 : 2;
+        return rank * 10 + q;
+      }
+    }
+    return /(^|\[|\b)(fr|france|french|tnt)(\b|\]|[:|\-/])/i.test(raw + " " + tvStripAccents(ch.category || "")) ? 1000 : 5000;
+  }
+
+  function isWebFrenchChannel(ch) {
+    const full = tvStripAccents(`${ch.name || ""} ${ch.category || ""} ${(ch.genres || []).join(" ")}`).toLowerCase();
+    if (/^\s*(\[?(uk|us|usa|es|esp|it|ita|de|ger|pt|por|nl|ar|arab|tr|tur|pl|ru|ro|al|be\s*nl|ch\s*de|ca\s*en|br|mx|in|pk|gr|se|no|dk|fi)\]?\s*[:|\-/])/.test(full)) return false;
+    if (/(^|\b|\[)(fr|fra|france|french|francais|tnt|canal\s*\+|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\s*25|6ter|lci|ocs|cine\s*\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\s*'?\s*equipe)(\b|\]|$)/i.test(full)) return true;
+    return tvPriorityScore(ch) < 100;
+  }
+
+  function classifyWebTvChannel(ch) {
+    const hay = tvStripAccents(`${ch.name || ""} ${ch.category || ""} ${(ch.genres || []).join(" ")}`).toLowerCase();
+    const genres = [];
+    const addG = (g) => { if (!genres.includes(g)) genres.push(g); };
+    const isFr = isWebFrenchChannel(ch);
+    const prio = tvPriorityScore(ch);
+    if (isFr && prio < 900) addG(TV_CAT_ESSENTIALS);
+    if (/\b(tf1|france\s*[2345]|fr[2345]|canal\s*\+|canal\s*plus|m6|arte|c8|w9|tmc|tfx|nt1|nrj\s*12|lcp|public\s*senat|bfm\s*tv|bfmtv|cnews|cstar|gulli|t18|novo\s*19|tf1\s*series|l\s*'?\s*equipe|6ter|rmc\s*story|rmc\s*decouverte|cherie\s*25|lci|france\s*info|tv5|paris\s*premiere|teva|rtl9|ab1)\b/i.test(hay)) addG(TV_CAT_TNT);
+    const isSport = /(sport|bein|rmc\s*sport|eurosport|dazn|l\s*'?\s*equipe|infosport|canal\s*\+?\s*(foot|sport|live)|foot\s*\+|rugby\s*\+|golf\s*\+|automoto|auto\s*moto|equidia|nba|nfl|nhl|mlb|ufc|mma|fight|boxe|boxing|tennis|f1|formula|motogp|motorsport|wwe|catch|cycling|cyclisme|espn|sky\s*sport|bt\s*sport|tnt\s*sport|eleven|multisport|ligue\s*1|champions)/i.test(hay);
+    if (isSport) addG(TV_CAT_SPORT);
+    if (/(cine\s*\+|\bocs\b|canal\s*\+?\s*(cinema|grand\s*ecran|box\s*office|series)|paramount|tcm|action\b|warner|syfy|13e?me?\s*rue|polar\s*\+|serie\s*club|tf1\s*series|novelas|film|cinema|movies?|series?|hollywood|hbo|showtime)/i.test(hay)) addG(TV_CAT_CINEMA);
+    if (/(bfm|cnews|lci|france\s*info|france\s*24|euronews|lcp|public\s*senat|news|info|actu|cnn|bbc\s*world|al\s*jazeera|bloomberg|cnbc|i24)/i.test(hay)) addG(TV_CAT_INFO);
+    if (/(doc|national\s*geo|nat\s*geo|discovery|planete|ushuaia|histoire|animaux|science\s*&?\s*vie|chasse|peche|trek|crime\s*district|museum|voyage|rmc\s*decouverte|rmc\s*story|arte|france\s*5|investigat|nature)/i.test(hay)) addG(TV_CAT_DOCS);
+    if (/(gulli|disney|cartoon|boomerang|boing|canal\s*j|canal\s*\+?\s*kids|tiji|piwi|teletoon|nickelodeon|nick\s*jr|mangas|game\s*one|j-?one|kids|jeunesse|junior|baby|toon|anime|france\s*4)/i.test(hay)) addG(TV_CAT_KIDS);
+    if (/(music|musique|mtv|nrj\s*hits|m6\s*music|trace|mezzo|rfm\s*tv|melody|mcm|cstar|hits|concert|comedy\s*central|bet\b|divertissement)/i.test(hay)) addG(TV_CAT_MUSIC);
+    if (!genres.length && isFr) addG(TV_CAT_ESSENTIALS);
+
+    const sports = [];
+    const addS = (s) => { if (!sports.includes(s)) sports.push(s); };
+    if (/(foot|soccer|bein|dazn|ligue\s*1|canal\s*\+?\s*(foot|sport|live)|rmc\s*sport|l\s*'?\s*equipe|eurosport|infosport|multisport|champions|premier\s*league|la\s*liga|serie\s*a|bundesliga|om\s*tv|ol\s*tv|psg)/i.test(hay)) addS(TV_SPORT_FOOT);
+    if (/(basket|nba|bein\s*sports?\s*[123]|bein\s*sports?\s*max|l\s*'?\s*equipe|sport\s*en\s*france|euroleague|skweek|dazn|canal\s*\+?\s*sport)/i.test(hay)) addS(TV_SPORT_BASKET);
+    if (/(tennis|eurosport|bein\s*sports?|l\s*'?\s*equipe|canal\s*\+?\s*sport|wta|atp|roland|wimbledon)/i.test(hay)) addS(TV_SPORT_TENNIS);
+    if (/(f1|formula|moto|motogp|automoto|auto\s*moto|canal\s*\+?\s*sport|canal\s*\+?\s*360|eurosport|motorsport|nascar|wrc|rally|racing|l\s*'?\s*equipe)/i.test(hay)) addS(TV_SPORT_AUTO);
+    if (/(rmc\s*sport|ufc|mma|boxe|boxing|fight|kombat|combat|dazn|wwe|catch|ab1|canal\s*\+?\s*sport|l\s*'?\s*equipe)/i.test(hay)) addS(TV_SPORT_COMBAT);
+    if (/(rugby|canal\s*\+(?!.*(cinema|kids|doc))|canal\s*\+?\s*sport|bein\s*sports?|eurosport|france\s*[23]|tf1|l\s*'?\s*equipe|top\s*14)/i.test(hay)) addS(TV_SPORT_RUGBY);
+    if (/(cycl|golf|equidia|hipp|cheval|turf|eurosport|l\s*'?\s*equipe|sport\s*en\s*france|extreme|nautical|voile|ski|hiver|hand|volley|athle|chasse|peche|olymp|esport)/i.test(hay)) addS(TV_SPORT_OTHER);
+    if (!sports.length && isSport) addS(TV_SPORT_OTHER);
+
+    const merged = Array.from(new Set([...genres, ...sports, ...(Array.isArray(ch.genres) ? ch.genres : [])].filter(Boolean)));
+    const primaryCat = genres.find(g => g !== TV_CAT_ESSENTIALS) || genres[0] || ch.category || "TV en direct";
+    return Object.assign({}, ch, {
+      category: primaryCat,
+      genres: merged,
+      _isFr: isFr,
+      _prio: prio
+    });
+  }
+
+  function organizeWebTvChannels(rawList) {
+    const sorted = (rawList || [])
+      .map(classifyWebTvChannel)
+      .sort((a, b) => {
+        if (a._isFr !== b._isFr) return a._isFr ? -1 : 1;
+        if (a._prio !== b._prio) return a._prio - b._prio;
+        return tvStripAccents(a.name).localeCompare(tvStripAccents(b.name), "fr");
+      })
+      .map((ch, idx) => Object.assign({}, ch, { channelNumber: idx + 1 }));
+
+    const mainOrder = [TV_CAT_ESSENTIALS, TV_CAT_TNT, TV_CAT_SPORT, TV_CAT_CINEMA, TV_CAT_INFO, TV_CAT_DOCS, TV_CAT_KIDS, TV_CAT_MUSIC];
+    const cats = mainOrder.filter(cat => sorted.some(c => c.category === cat || (c.genres || []).includes(cat)));
+    for (const ch of sorted) {
+      if (ch.category && !cats.includes(ch.category) && !TV_ALL_SPORT_DISCIPLINES.includes(ch.category)) {
+        cats.push(ch.category);
+        if (cats.length >= 16) break;
+      }
+    }
+    const sportDisciplines = TV_ALL_SPORT_DISCIPLINES.filter(d => d === TV_SPORT_ALL || sorted.some(c => (c.genres || []).includes(d)));
+    return { channels: sorted, categories: cats, sportDisciplines };
+  }
+
+  function matchesWebTvSearch(ch, rawQuery) {
+    const q = tvStripAccents(rawQuery).toLowerCase().trim();
+    if (!q) return true;
+    const hay = tvStripAccents(`${ch.channelNumber || ""} ${ch.name || ""} ${tvCleanName(ch.name)} ${ch.category || ""} ${(ch.genres || []).join(" ")}`).toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    if (tokens.every(t => hay.includes(t))) return true;
+    const aliasMap = {
+      foot: TV_SPORT_FOOT, football: TV_SPORT_FOOT, "ligue 1": TV_SPORT_FOOT, ligue1: TV_SPORT_FOOT, champions: TV_SPORT_FOOT,
+      basket: TV_SPORT_BASKET, nba: TV_SPORT_BASKET,
+      tennis: TV_SPORT_TENNIS, roland: TV_SPORT_TENNIS,
+      f1: TV_SPORT_AUTO, "formule 1": TV_SPORT_AUTO, moto: TV_SPORT_AUTO, motogp: TV_SPORT_AUTO, auto: TV_SPORT_AUTO,
+      ufc: TV_SPORT_COMBAT, mma: TV_SPORT_COMBAT, boxe: TV_SPORT_COMBAT, combat: TV_SPORT_COMBAT, catch: TV_SPORT_COMBAT,
+      rugby: TV_SPORT_RUGBY, "top 14": TV_SPORT_RUGBY, top14: TV_SPORT_RUGBY,
+      golf: TV_SPORT_OTHER, cyclisme: TV_SPORT_OTHER, velo: TV_SPORT_OTHER, cheval: TV_SPORT_OTHER,
+      sport: TV_CAT_SPORT, sports: TV_CAT_SPORT, tnt: TV_CAT_TNT,
+      film: TV_CAT_CINEMA, films: TV_CAT_CINEMA, cine: TV_CAT_CINEMA, cinema: TV_CAT_CINEMA,
+      info: TV_CAT_INFO, news: TV_CAT_INFO, actu: TV_CAT_INFO,
+      doc: TV_CAT_DOCS, docu: TV_CAT_DOCS, documentaire: TV_CAT_DOCS,
+      enfant: TV_CAT_KIDS, jeunesse: TV_CAT_KIDS, kids: TV_CAT_KIDS, anime: TV_CAT_KIDS,
+      musique: TV_CAT_MUSIC, music: TV_CAT_MUSIC
+    };
+    const cat = aliasMap[q];
+    return Boolean(cat && (ch.category === cat || (ch.genres || []).includes(cat)));
+  }
+
+  // ==================== MOTEUR EPG XMLTV FR (AVANT / EN COURS / APRÈS + LOGOS 480x480) ====================
+  function normalizeTvEpgKey(raw) {
+    let s = tvCleanName(raw).replace(/\+/g, "plus").replace(/&/g, "et").replace(/[^a-z0-9]/g, "");
+    const aliases = {
+      fr2: "france2", france2tv: "france2", fr3: "france3", france3tv: "france3",
+      fr4: "france4", france4tv: "france4", fr5: "france5", france5tv: "france5",
+      cplus: "canalplus", canal: "canalplus", bfm: "bfmtv", nt1: "tfx",
+      lachainelequipe: "lequipe", lequipe21: "lequipe", equipe: "lequipe", equipe21: "lequipe",
+      tf1seriesetfilms: "tf1seriesfilms", lachaineparlementaire: "lcp", lcppublicsenat: "lcp"
+    };
+    if (aliases[s]) return aliases[s];
+    if (s.startsWith("beinsport") && !s.startsWith("beinsports")) return "beinsports" + s.slice("beinsport".length);
+    return s;
+  }
+
+  function parseXmltvTimeMs(raw) {
+    const m = String(raw || "").trim().match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-]\d{2})(\d{2}))?/);
+    if (!m) return 0;
+    const [, y, mo, d, h, mi, s, tzH, tzM] = m;
+    if (tzH) {
+      const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${tzH}:${tzM || "00"}`;
+      const t = Date.parse(iso);
+      return Number.isFinite(t) ? t : 0;
+    }
+    return new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)).getTime();
+  }
+
+  function decodeXmlEntities(str) {
+    return String(str || "")
+      .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+  }
+
+  function parseXmltvText(xmlText, nowMs) {
+    const winStart = nowMs - 4 * 3600 * 1000;
+    const winEnd = nowMs + 6 * 3600 * 1000;
+    const idToNames = new Map();
+    const idToIcon = new Map();
+    const idToProgs = new Map();
+
+    const chRe = /<channel\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/channel>/gi;
+    let m;
+    while ((m = chRe.exec(xmlText)) !== null) {
+      const cid = m[1];
+      const body = m[2];
+      const names = [];
+      const dnRe = /<display-name[^>]*>([\s\S]*?)<\/display-name>/gi;
+      let dn;
+      while ((dn = dnRe.exec(body)) !== null) {
+        const txt = decodeXmlEntities(dn[1]).trim();
+        if (txt) names.push(txt);
+      }
+      idToNames.set(cid, names);
+      const ic = body.match(/<icon\s+src="([^"]+)"/i);
+      if (ic && ic[1]) idToIcon.set(cid, ic[1]);
+    }
+
+    const pRe = /<programme\s+start="([^"]+)"\s+stop="([^"]+)"\s+channel="([^"]+)"[^>]*>([\s\S]*?)<\/programme>/gi;
+    while ((m = pRe.exec(xmlText)) !== null) {
+      const sMs = parseXmltvTimeMs(m[1]);
+      const eMs = parseXmltvTimeMs(m[2]);
+      if (!sMs || eMs <= sMs || eMs < winStart || sMs > winEnd) continue;
+      const cid = m[3];
+      const body = m[4];
+      const tm = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (!tm) continue;
+      const title = decodeXmlEntities(tm[1]).trim();
+      if (!title) continue;
+      const dm = body.match(/<desc[^>]*>([\s\S]*?)<\/desc>/i);
+      const desc = dm ? decodeXmlEntities(dm[1]).trim().slice(0, 220) : "";
+      if (!idToProgs.has(cid)) idToProgs.set(cid, []);
+      idToProgs.get(cid).push({ title, desc, startMs: sMs, stopMs: eMs });
+    }
+
+    const epgMap = {};
+    const logoMap = {};
+    for (const [cid, names] of idToNames.entries()) {
+      const progs = (idToProgs.get(cid) || []).sort((a, b) => a.startMs - b.startMs);
+      const icon = idToIcon.get(cid) || "";
+      const keys = new Set([...names, cid.split(".")[0]].map(normalizeTvEpgKey).filter(Boolean));
+      for (const k of keys) {
+        if (icon && !logoMap[k]) logoMap[k] = icon;
+        if (progs.length && !epgMap[k]) epgMap[k] = { channelName: names[0] || cid, icon, schedule: progs };
+      }
+    }
+    return { epgMap, logoMap };
+  }
+
+  let webTvEpgLoading = false;
+  async function loadWebTvEpg(includeFull = true) {
+    const now = Date.now();
+    if (state.tvEpgFetchedAt && (now - state.tvEpgFetchedAt) < 25 * 60 * 1000 && (!includeFull || state.tvEpgLoadedFull)) {
+      return;
+    }
+    if (webTvEpgLoading) return;
+    webTvEpgLoading = true;
+    try {
+      const fetchXml = async (url) => {
+        const res = await fetch(url, { mode: "cors" });
+        if (!res.ok) return "";
+        return await res.text();
+      };
+      if (!Object.keys(state.tvEpgMap).length) {
+        const tntXml = await fetchXml("https://xmltvfr.fr/xmltv/xmltv_tnt.xml");
+        if (tntXml) {
+          const { epgMap, logoMap } = parseXmltvText(tntXml, Date.now());
+          Object.assign(state.tvEpgMap, epgMap);
+          Object.assign(state.tvEpgLogos, logoMap);
+          state.tvEpgFetchedAt = Date.now();
+          if (isProfileTvMode() && !document.getElementById("tab-home")?.classList.contains("hidden")) renderTvGrid();
+          if (state.isLiveTvPlayback) updateTvBoxHudEpgNow();
+        }
+      }
+      if (includeFull) {
+        const fullXml = await fetchXml("https://xmltvfr.fr/xmltv/xmltv_fr.xml");
+        if (fullXml) {
+          const { epgMap, logoMap } = parseXmltvText(fullXml, Date.now());
+          Object.assign(state.tvEpgMap, epgMap);
+          Object.assign(state.tvEpgLogos, logoMap);
+          state.tvEpgLoadedFull = true;
+          state.tvEpgFetchedAt = Date.now();
+          if (isProfileTvMode() && !document.getElementById("tab-home")?.classList.contains("hidden")) renderTvGrid();
+          if (state.isLiveTvPlayback) updateTvBoxHudEpgNow();
+        }
+      }
+    } catch {} finally {
+      webTvEpgLoading = false;
+    }
+  }
+
+  function getWebTvEpg(ch) {
+    if (!ch || !state.tvEpgMap) return null;
+    const key = normalizeTvEpgKey(ch.name || "");
+    if (!key) return null;
+    let entry = state.tvEpgMap[key];
+    if (!entry) {
+      const keys = Object.keys(state.tvEpgMap);
+      const match = keys.find(k => k.length >= 3 && ((key.startsWith(k) && key.length - k.length <= 4) || (k.startsWith(key) && k.length - key.length <= 4)))
+        || keys.find(k => k.length >= 5 && (key.includes(k) || k.includes(key)));
+      if (match) entry = state.tvEpgMap[match];
+    }
+    if (!entry || !entry.schedule?.length) return null;
+    const now = Date.now();
+    const list = entry.schedule;
+    const idx = list.findIndex(p => now >= p.startMs && now < p.stopMs);
+    const current = idx >= 0 ? list[idx] : null;
+    const previous = idx > 0 ? list[idx - 1] : [...list].reverse().find(p => p.stopMs <= now) || null;
+    const next = (idx >= 0 && idx + 1 < list.length) ? list[idx + 1] : list.find(p => p.startMs >= now) || null;
+    return { channelName: entry.channelName, icon: entry.icon, previous, current, next, schedule: list };
+  }
+
+  function getWebBestTvLogo(ch) {
+    const own = String(ch?.poster || ch?.background || "").trim();
+    if (own) return own;
+    const key = normalizeTvEpgKey(ch?.name || "");
+    if (!key) return "";
+    if (state.tvEpgLogos[key]) return state.tvEpgLogos[key];
+    const k2 = Object.keys(state.tvEpgLogos).find(k => k.length >= 3 && ((key.startsWith(k) && key.length - k.length <= 3) || (k.startsWith(key) && k.length - key.length <= 3)));
+    return k2 ? state.tvEpgLogos[k2] : "";
+  }
+
+  function formatEpgRange(prog) {
+    if (!prog) return "—";
+    const f = (ms) => {
+      const d = new Date(ms);
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    };
+    return `${f(prog.startMs)} – ${f(prog.stopMs)}`;
+  }
+
   function formatTvClock() {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function openWebTvActionMenu(ch) {
+    const fav = isTvChannelFav(ch);
+    openGlobalWebActionSheet(`${ch.channelNumber ? ch.channelNumber + " • " : ""}${ch.name}`, [
+      { label: "▶ Regarder en direct", onClick: () => openTvChannel(ch) },
+      {
+        label: fav ? "★ Retirer des Favoris TV" : "☆ Ajouter aux Favoris TV",
+        onClick: () => {
+          toggleTvFavorite(ch);
+          showToast(isTvChannelFav(ch) ? "⭐ Ajouté aux Favoris TV" : "Retiré des Favoris TV");
+        }
+      }
+    ]);
   }
 
   function createTvChannelCard(ch, indexNum) {
@@ -1884,24 +2252,28 @@
     card.tabIndex = 0;
     card.setAttribute("aria-label", `Chaîne ${indexNum} : ${ch.name}, ${ch.category || "TV en direct"}`);
 
-    const logo = ch.poster || ch.background || "";
+    const logo = getWebBestTvLogo(ch);
+    const epg = getWebTvEpg(ch);
+    const curProg = epg?.current || null;
+    const pct = curProg ? Math.max(0, Math.min(100, ((Date.now() - curProg.startMs) / Math.max(1, curProg.stopMs - curProg.startMs)) * 100)) : 0;
     const initials = String(ch.name || "TV").replace(/[^A-Za-z0-9+]/g, " ").trim().split(/\s+/).slice(0, 2).map(w => w.slice(0, 3)).join(" ").toUpperCase() || "TV";
     const fav = isTvChannelFav(ch);
 
     card.innerHTML = `
-      <div class="tv-ch-top">
-        <span class="tv-ch-num">${indexNum}</span>
-        <div class="tv-ch-badges">
-          <span class="tv-ch-live-tag">DIRECT</span>
-          <button class="tv-ch-fav-btn ${fav ? "is-fav" : ""}" type="button" aria-label="${fav ? "Retirer des favoris TV" : "Ajouter aux favoris TV"}">${fav ? "★" : "☆"}</button>
-        </div>
-      </div>
       <div class="tv-ch-logo-box">
         ${logo ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />` : `<span class="tv-ch-monogram">${escapeHtml(initials)}</span>`}
+        <div class="tv-ch-overlay-top">
+          <span class="tv-ch-num">${indexNum}</span>
+          <div class="tv-ch-badges">
+            <span class="tv-ch-live-tag">DIRECT</span>
+            <button class="tv-ch-fav-btn ${fav ? "is-fav" : ""}" type="button" aria-label="${fav ? "Retirer des favoris TV" : "Ajouter aux favoris TV"}">${fav ? "★" : "☆"}</button>
+          </div>
+        </div>
+        ${curProg ? `<div class="tv-ch-epg-bar"><div class="tv-ch-epg-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>` : ""}
       </div>
       <div class="tv-ch-foot">
         <span class="tv-ch-name">${escapeHtml(ch.name)}</span>
-        <span class="tv-ch-cat">${escapeHtml(ch.category || (ch.genres && ch.genres[0]) || "Chaîne en direct")}</span>
+        <span class="tv-ch-cat">${escapeHtml(curProg ? curProg.title : (ch.category || "TV en direct"))}</span>
       </div>
     `;
 
@@ -1909,7 +2281,10 @@
     favBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       toggleTvFavorite(ch);
+      favBtn.classList.toggle("is-fav", isTvChannelFav(ch));
+      favBtn.textContent = isTvChannelFav(ch) ? "★" : "☆";
     });
+    bindLongPressGesture(card, () => openWebTvActionMenu(ch));
     card.addEventListener("click", () => openTvChannel(ch));
     card.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
@@ -1920,10 +2295,216 @@
     return card;
   }
 
+  let tvBoxClockTimer = null;
+
+  function updateTvBoxHudEpgNow() {
+    const ch = state.activeTvChannel;
+    if (!ch) return;
+    const logo = getWebBestTvLogo(ch);
+    const epg = getWebTvEpg(ch);
+    const fav = isTvChannelFav(ch);
+
+    const clockEl = document.getElementById("tv-box-clock");
+    if (clockEl) clockEl.textContent = formatTvClock();
+    const favBtn = document.getElementById("btn-tv-player-fav");
+    if (favBtn) {
+      favBtn.textContent = fav ? "★ Favori TV" : "☆ Favori TV";
+      favBtn.classList.toggle("is-fav", fav);
+    }
+    const logoEl = document.getElementById("tv-box-logo");
+    if (logoEl) {
+      logoEl.innerHTML = logo ? `<img src="${escapeHtml(logo)}" alt="" />` : escapeHtml(String(ch.name || "TV").slice(0, 4).toUpperCase());
+    }
+    const numEl = document.getElementById("tv-box-ch-num");
+    if (numEl) numEl.textContent = ch.channelNumber ? String(ch.channelNumber) : "";
+    const nameEl = document.getElementById("tv-box-ch-name");
+    if (nameEl) nameEl.textContent = ch.name || "";
+    const catEl = document.getElementById("tv-box-ch-cat");
+    if (catEl) catEl.textContent = ch.category ? `• ${ch.category}` : "";
+
+    const nowEl = document.getElementById("tv-box-epg-now");
+    const barEl = document.getElementById("tv-box-epg-bar");
+    const prevEl = document.getElementById("tv-box-epg-prev");
+    const nextEl = document.getElementById("tv-box-epg-next");
+
+    if (epg?.current) {
+      const rem = Math.max(0, Math.round((epg.current.stopMs - Date.now()) / 60000));
+      const pct = Math.max(0, Math.min(100, ((Date.now() - epg.current.startMs) / Math.max(1, epg.current.stopMs - epg.current.startMs)) * 100));
+      if (nowEl) nowEl.textContent = `${epg.current.title} (${formatEpgRange(epg.current)} • ${rem} min restantes)`;
+      if (barEl) barEl.style.width = `${pct.toFixed(1)}%`;
+      if (prevEl) prevEl.textContent = epg.previous ? `Précédent : ${epg.previous.title} (${formatEpgRange(epg.previous)})` : "";
+      if (nextEl) nextEl.textContent = epg.next ? `À suivre : ${epg.next.title} (${formatEpgRange(epg.next)})` : "";
+    } else {
+      if (nowEl) nowEl.textContent = "Diffusion en direct • Guide TV EPG & Contrôle du direct actifs";
+      if (barEl) barEl.style.width = "0%";
+      if (prevEl) prevEl.textContent = "";
+      if (nextEl) nextEl.textContent = "";
+    }
+
+    // Badge EN DIRECT vs DIFFÉRÉ -MM:SS (Contrôle du direct Freebox Pop)
+    let behindSec = 0;
+    try {
+      if (videoEl.seekable && videoEl.seekable.length > 0) {
+        const liveEnd = videoEl.seekable.end(videoEl.seekable.length - 1);
+        if (Number.isFinite(liveEnd) && liveEnd > 5) {
+          behindSec = Math.max(0, Math.floor(liveEnd - videoEl.currentTime));
+        }
+      }
+    } catch {}
+    const badge = document.getElementById("tv-box-live-badge");
+    const badgeTxt = document.getElementById("tv-box-live-txt");
+    const liveBtn = document.getElementById("btn-tv-go-live");
+    const isShift = behindSec >= 8;
+    if (badge) badge.classList.toggle("is-timeshift", isShift);
+    if (badgeTxt) {
+      badgeTxt.textContent = isShift
+        ? `DIFFÉRÉ -${String(Math.floor(behindSec / 60)).padStart(2, "0")}:${String(behindSec % 60).padStart(2, "0")}`
+        : "EN DIRECT";
+    }
+    if (liveBtn) liveBtn.classList.toggle("is-live", !isShift);
+    const playBtn = document.getElementById("btn-tv-play-pause");
+    if (playBtn) playBtn.textContent = videoEl.paused ? "▶ Reprendre" : "⏸ Pause";
+    const srcBtn = document.getElementById("btn-tv-open-sources");
+    if (srcBtn) {
+      srcBtn.classList.toggle("hidden", (state.activeStreams || []).length <= 1);
+      srcBtn.textContent = `Flux (${(state.activeStreams || []).length})`;
+    }
+  }
+
+  function seekWebLiveTimeshift(deltaSec) {
+    if (!state.isLiveTvPlayback) return;
+    showHud(true);
+    try {
+      let minT = 0;
+      let maxT = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : (videoEl.currentTime + 60);
+      if (videoEl.seekable && videoEl.seekable.length > 0) {
+        minT = videoEl.seekable.start(0);
+        maxT = videoEl.seekable.end(videoEl.seekable.length - 1);
+      }
+      const target = Math.max(minT, Math.min(maxT, videoEl.currentTime + deltaSec));
+      videoEl.currentTime = target;
+      const lbl = deltaSec <= -60 ? `${Math.round(deltaSec / 60)} min` : deltaSec >= 60 ? `+${Math.round(deltaSec / 60)} min` : (deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`);
+      showToast(`⏪ Contrôle du direct : ${lbl}`);
+      updateTvBoxHudEpgNow();
+    } catch {
+      showToast("Retour arrière indisponible sur ce flux");
+    }
+  }
+
+  function returnWebLiveToDirect() {
+    if (!state.isLiveTvPlayback) return;
+    showHud(true);
+    try {
+      if (hlsInstance && Number.isFinite(hlsInstance.liveSyncPosition) && hlsInstance.liveSyncPosition > 0) {
+        videoEl.currentTime = hlsInstance.liveSyncPosition;
+      } else if (videoEl.seekable && videoEl.seekable.length > 0) {
+        videoEl.currentTime = Math.max(0, videoEl.seekable.end(videoEl.seekable.length - 1) - 1);
+      } else if (state.activeTvChannel) {
+        openTvChannel(state.activeTvChannel);
+        return;
+      }
+      videoEl.play().catch(() => {});
+      showToast("🔴 Retour au Direct");
+      updateTvBoxHudEpgNow();
+    } catch {
+      if (state.activeTvChannel) openTvChannel(state.activeTvChannel);
+    }
+  }
+
+  function zapWebTvChannel(delta) {
+    const list = state.tvChannels || [];
+    if (!list.length) return;
+    const cur = state.activeTvChannel;
+    const idx = cur ? list.findIndex(c => `${c.type}:${c.id}` === `${cur.type}:${cur.id}`) : -1;
+    const nextIdx = idx < 0 ? 0 : ((idx + delta) % list.length + list.length) % list.length;
+    openTvChannel(list[nextIdx]);
+  }
+
+  function renderWebTvEpgDrawer() {
+    const drawer = document.getElementById("tv-epg-drawer");
+    if (!drawer) return;
+    const curCh = state.activeTvChannel;
+    const curEpg = getWebTvEpg(curCh);
+    const p = activeProfile();
+    const favs = loadTvFavsForProfile(p);
+    const selCat = state.tvEpgFilterCat || "__all__";
+    const all = state.tvChannels || [];
+    let list = all;
+    if (selCat === "__favs__") list = favs;
+    else if (selCat !== "__all__") list = all.filter(c => c.category === selCat || (c.genres || []).includes(selCat));
+
+    const sub = document.getElementById("tv-epg-subtitle");
+    if (sub) sub.textContent = `Sélectionnez n'importe quelle chaîne pour zapper instantanément • ${list.length} chaînes`;
+
+    const slotsEl = document.getElementById("tv-epg-current-slots");
+    if (slotsEl) {
+      if (curEpg && (curEpg.previous || curEpg.current || curEpg.next)) {
+        const slotHtml = (cls, lbl, prog) => `
+          <div class="tv-epg-slot-card ${cls}">
+            <span class="tv-epg-slot-lbl">${lbl}</span>
+            <span class="tv-epg-slot-title">${escapeHtml(prog ? prog.title : "Non communiqué")}</span>
+            <span class="tv-epg-slot-time">${escapeHtml(formatEpgRange(prog))}</span>
+          </div>`;
+        slotsEl.innerHTML = slotHtml("is-prev", "PRÉCÉDENT", curEpg.previous) + slotHtml("is-now", "EN COURS", curEpg.current) + slotHtml("is-next", "À SUIVRE", curEpg.next);
+        slotsEl.classList.remove("hidden");
+      } else {
+        slotsEl.innerHTML = "";
+        slotsEl.classList.add("hidden");
+      }
+    }
+
+    const filtersEl = document.getElementById("tv-epg-filters");
+    if (filtersEl) {
+      filtersEl.innerHTML = "";
+      const addF = (id, label) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-cat-pill" + (selCat === id ? " active" : "");
+        b.textContent = label;
+        b.addEventListener("click", () => { state.tvEpgFilterCat = id; renderWebTvEpgDrawer(); });
+        filtersEl.appendChild(b);
+      };
+      addF("__all__", `Toutes (${all.length})`);
+      if (favs.length) addF("__favs__", `⭐ Favoris (${favs.length})`);
+      (state.tvCategories || []).slice(0, 8).forEach(cat => addF(cat, cat));
+    }
+
+    const listEl = document.getElementById("tv-epg-list");
+    if (listEl) {
+      listEl.innerHTML = "";
+      list.forEach((ch, i) => {
+        const isCur = curCh && `${curCh.type}:${curCh.id}` === `${ch.type}:${ch.id}`;
+        const itemEpg = getWebTvEpg(ch);
+        const itemLogo = getWebBestTvLogo(ch);
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "tv-epg-row" + (isCur ? " is-current" : "");
+        row.innerHTML = `
+          <span class="tv-box-ch-num" style="min-width:30px;font-size:0.95rem">${ch.channelNumber || (i + 1)}</span>
+          <div class="tv-epg-row-logo">${itemLogo ? `<img src="${escapeHtml(itemLogo)}" alt="" loading="lazy" />` : escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase())}</div>
+          <div class="tv-epg-row-info">
+            <span class="tv-epg-row-ch">${escapeHtml(ch.name)}</span>
+            <span class="tv-epg-row-prog">${escapeHtml(itemEpg?.current ? `▶ ${itemEpg.current.title} (${formatEpgRange(itemEpg.current)})` : (ch.category || "TV en direct"))}</span>
+            ${itemEpg?.next ? `<span class="tv-epg-row-next">À suivre : ${escapeHtml(itemEpg.next.title)} (${escapeHtml(formatEpgRange(itemEpg.next))})</span>` : ""}
+          </div>
+          ${isCur ? `<span style="color:#e50914;font-size:0.72rem;font-weight:900">EN LECTURE</span>` : ""}
+        `;
+        row.addEventListener("click", () => {
+          drawer.classList.add("hidden");
+          if (!isCur) openTvChannel(ch);
+        });
+        listEl.appendChild(row);
+      });
+    }
+  }
+
   async function openTvChannel(ch) {
     const p = activeProfile();
     if (!p || !ch) return;
     saveLastTvChannel(ch, p);
+    state.isLiveTvPlayback = true;
+    state.activeTvChannel = ch;
+    loadWebTvEpg(true);
     showPlayerLoadingImmediate(ch.name);
 
     const bases = [];
@@ -1956,8 +2537,7 @@
     state.currentEpisodes = [];
     state.currentEpisodeId = null;
     state.currentEpisodeTitle = null;
-    await openPlayerWithList(streams, 0, ch.name, 0);
-    renderTvGrid();
+    await openPlayerWithList(streams, 0, ch.name, 0, { isLiveTv: true, tvChannel: ch });
   }
 
   function renderTvGrid() {
@@ -1968,39 +2548,50 @@
     const favs = loadTvFavsForProfile(p);
     const lastCh = loadLastTvChannel(p);
     const selCat = state.tvSelectedCategory || "__all__";
+    const selSport = state.tvSelectedSportDiscipline || TV_SPORT_ALL;
+    const isSportSel = selCat === TV_CAT_SPORT;
     const allChannels = state.tvChannels || [];
 
     let visible = allChannels;
     if (selCat === "__favs__") {
       visible = favs;
+    } else if (isSportSel) {
+      const allSport = allChannels.filter(c => c.category === TV_CAT_SPORT || (Array.isArray(c.genres) && c.genres.includes(TV_CAT_SPORT)));
+      visible = selSport === TV_SPORT_ALL ? allSport : allSport.filter(c => Array.isArray(c.genres) && c.genres.includes(selSport));
     } else if (selCat !== "__all__") {
       visible = allChannels.filter(c => c.category === selCat || (Array.isArray(c.genres) && c.genres.includes(selCat)));
     }
 
+    const hasEpg = Object.keys(state.tvEpgMap || {}).length > 0;
     container.innerHTML = `
       <div class="tv-freebox-header">
         <div class="tv-header-left">
           <div class="tv-live-row">
-            <span class="tv-live-pill"><span class="tv-live-dot"></span>EN DIRECT</span>
+            <span class="tv-live-pill"><span class="tv-live-dot"></span>BOX TV EN DIRECT</span>
             <span id="tv-live-clock" class="tv-clock">${formatTvClock()}</span>
-            <span class="tv-clock">${allChannels.length} chaîne${allChannels.length > 1 ? "s" : ""}</span>
+            <span class="tv-clock">${allChannels.length} chaîne${allChannels.length > 1 ? "s" : ""} triées FR</span>
+            ${hasEpg ? `<span class="tv-clock" style="color:#4ade80;font-weight:800">• Guide EPG actif</span>` : ""}
           </div>
           <h1 class="tv-header-title">Pinceflix TV — ${escapeHtml(p?.name || "Chaînes TV")}</h1>
-          <div class="tv-header-sub">Zapping direct sans films ni séries • Sélectionnez une chaîne pour la lancer immédiatement</div>
+          <div class="tv-header-sub">Chaînes françaises prioritaires, sports par discipline, guide TV EPG et retour en arrière • Maintenez sur une chaîne pour l'ajouter aux Favoris TV.</div>
         </div>
         <div class="tv-header-actions">
           ${lastCh ? `<button id="btn-tv-resume-last" class="btn-primary" type="button">▶ Reprendre : ${escapeHtml(lastCh.name)}</button>` : ""}
-          <button id="btn-tv-refresh" class="btn-secondary" type="button">Actualiser les chaînes</button>
+          <button id="btn-tv-refresh" class="btn-secondary" type="button">Actualiser</button>
         </div>
       </div>
       <div id="tv-cat-bar" class="tv-cat-bar" role="tablist" aria-label="Catégories de chaînes TV"></div>
+      <div id="tv-sport-bar-wrap" class="tv-sport-bar-wrap hidden"></div>
       <div id="tv-channel-grid" class="tv-channel-grid"></div>
     `;
 
     container.querySelector("#btn-tv-resume-last")?.addEventListener("click", () => {
       if (lastCh) openTvChannel(lastCh);
     });
-    container.querySelector("#btn-tv-refresh")?.addEventListener("click", () => loadHome());
+    container.querySelector("#btn-tv-refresh")?.addEventListener("click", () => {
+      state.tvEpgFetchedAt = 0;
+      loadHome();
+    });
 
     const catBar = container.querySelector("#tv-cat-bar");
     const addPill = (id, label) => {
@@ -2010,6 +2601,7 @@
       b.textContent = label;
       b.addEventListener("click", () => {
         state.tvSelectedCategory = id;
+        if (id === TV_CAT_SPORT) state.tvSelectedSportDiscipline = TV_SPORT_ALL;
         renderTvGrid();
       });
       catBar.appendChild(b);
@@ -2018,9 +2610,29 @@
     if (favs.length) addPill("__favs__", `⭐ Favoris (${favs.length})`);
     (state.tvCategories || []).forEach(cat => addPill(cat, cat));
 
+    // Sous-barre des disciplines sportives (affichée sur Sport ou en accès rapide sur Toutes)
+    const sportWrap = container.querySelector("#tv-sport-bar-wrap");
+    if (sportWrap && (state.tvSportDisciplines || []).length > 1 && (isSportSel || selCat === "__all__")) {
+      sportWrap.classList.remove("hidden");
+      sportWrap.innerHTML = `<div class="tv-sport-bar-label">${isSportSel ? "Disciplines sportives :" : "Accès direct par discipline sportive :"}</div><div class="tv-cat-bar" id="tv-sport-bar"></div>`;
+      const sBar = sportWrap.querySelector("#tv-sport-bar");
+      state.tvSportDisciplines.forEach(disc => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-cat-pill tv-sport-pill" + (isSportSel && selSport === disc ? " active" : "");
+        b.textContent = disc;
+        b.addEventListener("click", () => {
+          state.tvSelectedCategory = TV_CAT_SPORT;
+          state.tvSelectedSportDiscipline = disc;
+          renderTvGrid();
+        });
+        sBar.appendChild(b);
+      });
+    }
+
     const grid = container.querySelector("#tv-channel-grid");
     if (!visible.length) {
-      grid.innerHTML = `<div class="status-text" style="grid-column:1/-1;padding:18px 4px">${selCat === "__favs__" ? "Aucune chaîne favorite pour l'instant. Cliquez sur ☆ sur une chaîne pour l'épingler ici." : "Aucune chaîne trouvée dans cette catégorie."}</div>`;
+      grid.innerHTML = `<div class="status-text" style="grid-column:1/-1;padding:18px 4px">${selCat === "__favs__" ? "Aucune chaîne favorite. Maintenez sur une chaîne (ou cliquez ☆) pour l'épingler ici." : "Aucune chaîne trouvée dans cette catégorie."}</div>`;
       return;
     }
     visible.forEach((ch, i) => {
@@ -2099,11 +2711,15 @@
         }
       }
 
-      state.tvChannels = Array.from(channelMap.values());
-      state.tvCategories = Array.from(categorySet);
+      const organized = organizeWebTvChannels(Array.from(channelMap.values()));
+      state.tvChannels = organized.channels;
+      state.tvCategories = organized.categories;
+      state.tvSportDisciplines = organized.sportDisciplines;
       state.tvSelectedCategory = "__all__";
+      state.tvSelectedSportDiscipline = TV_SPORT_ALL;
       state.allCatalogItems = [];
       renderTvGrid();
+      loadWebTvEpg(true);
     } catch (err) {
       container.innerHTML = `<div class="status-text">Erreur lors du chargement des chaînes TV (${escapeHtml(err.message)}).</div>`;
     }
@@ -2634,62 +3250,74 @@
     status.textContent = "Recherche en cours...";
     grid.innerHTML = "";
 
-    // MODE TV ISOLÉ : recherche 100 % chaînes TV uniquement (aucun film ni série Cinemeta/TMDB !)
+    // MODE TV ISOLÉ : recherche instantanée 0 ms + historique + recherche distante non-bloquante (0 film/série !)
     if (isProfileTvMode(p)) {
       document.getElementById("search-filter-row")?.classList.add("hidden");
       document.getElementById("search-people-section")?.classList.add("hidden");
-      const qLow = q.toLowerCase();
+      addWebSearchHistory(q);
       const seen = new Set();
       const matched = [];
       (state.tvChannels || []).forEach(ch => {
-        const hay = `${ch.channelNumber || ""} ${ch.name || ""} ${ch.category || ""} ${(ch.genres || []).join(" ")}`.toLowerCase();
-        if (hay.includes(qLow)) {
+        if (matchesWebTvSearch(ch, q)) {
           const k = `${ch.type}:${ch.id}`;
           if (!seen.has(k)) { seen.add(k); matched.push(ch); }
         }
       });
 
+      // Affichage INSTANTANÉ (0 ms) des résultats locaux !
+      grid.className = "tv-channel-grid";
+      grid.style.padding = "12px 16px";
+      const renderTvSearchHits = () => {
+        grid.innerHTML = "";
+        status.textContent = matched.length ? `${matched.length} chaîne${matched.length > 1 ? "s" : ""} trouvée${matched.length > 1 ? "s" : ""} pour « ${q} »` : `Aucune chaîne TV trouvée pour « ${q} ».`;
+        matched.forEach((ch, i) => grid.appendChild(createTvChannelCard(ch, ch.channelNumber || (i + 1))));
+      };
+      renderTvSearchHits();
+
+      // Complément distant en arrière-plan (ne bloque jamais l'affichage instantané !)
       const manifestUrls = getProfileAllManifestUrls(p);
       const tvSearchJobs = [];
       for (const mUrl of manifestUrls) {
         const b = baseUrl(mUrl);
         try {
-          const mf = (mUrl === p.manifestUrl && state.manifest) ? state.manifest : await fetchJson(`${b}/manifest.json`, 8000);
+          const mf = (mUrl === p.manifestUrl && state.manifest) ? state.manifest : await fetchJson(`${b}/manifest.json`, 6000);
           const cats = (mf?.catalogs || []).filter(c => {
             const ex = c.extra || [];
             const hasSearch = ex.some(x => x.name.toLowerCase() === "search");
             const otherReq = ex.some(x => x.isRequired && x.name.toLowerCase() !== "search");
             return hasSearch && !otherReq && isTvCatalogDescriptor(c);
           });
-          cats.forEach(cat => {
+          cats.slice(0, 6).forEach(cat => {
             tvSearchJobs.push(
-              fetchJson(`${b}/catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(q)}.json`, 10000)
+              fetchJson(`${b}/catalog/${encodeURIComponent(cat.type)}/${encodeURIComponent(cat.id)}/search=${encodeURIComponent(q)}.json`, 7000)
                 .then(d => ({ base: b, cat, metas: d?.metas || [] }))
             );
           });
         } catch {}
       }
-      const resHits = await Promise.allSettled(tvSearchJobs);
-      for (const r of resHits) {
-        if (r.status !== "fulfilled") continue;
-        for (const item of r.value.metas) {
-          if (/^(tt\d+|tmdb:\d+)$/i.test(String(item.id)) && (item.type === "movie" || item.type === "series")) continue;
-          const k = `${item.type}:${item.id}`;
-          if (!seen.has(k)) {
-            seen.add(k);
-            matched.push(Object.assign({}, item, {
-              category: r.value.cat.name || "TV en direct",
-              sourceBaseUrl: r.value.base,
-              channelNumber: matched.length + 1
-            }));
+      if (tvSearchJobs.length) {
+        const resHits = await Promise.allSettled(tvSearchJobs);
+        let addedAny = false;
+        for (const r of resHits) {
+          if (r.status !== "fulfilled") continue;
+          for (const item of r.value.metas) {
+            if (/^(tt\d+|tmdb:\d+)$/i.test(String(item.id)) && (item.type === "movie" || item.type === "series")) continue;
+            const k = `${item.type}:${item.id}`;
+            if (!seen.has(k)) {
+              seen.add(k);
+              addedAny = true;
+              matched.push(classifyWebTvChannel(Object.assign({}, item, {
+                category: r.value.cat.name || "TV en direct",
+                sourceBaseUrl: r.value.base,
+                channelNumber: matched.length + 1
+              })));
+            }
           }
         }
+        if (addedAny && (document.getElementById("search-input")?.value || "").trim() === q) {
+          renderTvSearchHits();
+        }
       }
-
-      grid.className = "tv-channel-grid";
-      grid.style.padding = "12px 16px";
-      status.textContent = matched.length ? `${matched.length} chaîne${matched.length > 1 ? "s" : ""} trouvée${matched.length > 1 ? "s" : ""}` : "Aucune chaîne TV trouvée.";
-      matched.forEach((ch, i) => grid.appendChild(createTvChannelCard(ch, ch.channelNumber || (i + 1))));
       return;
     }
 
@@ -3920,8 +4548,31 @@
     }
   }
 
+  function isActivePlayerHudHidden() {
+    if (state.isLiveTvPlayback) {
+      const tvHud = document.getElementById("tv-box-hud");
+      return !tvHud || tvHud.classList.contains("hud-hidden");
+    }
+    return nfHud.classList.contains("hud-hidden");
+  }
+
   function showHud(autoHide = true) {
     clearTimeout(hudHideTimer);
+    if (state.isLiveTvPlayback) {
+      const tvHud = document.getElementById("tv-box-hud");
+      nfHud.classList.add("hidden");
+      if (tvHud) {
+        tvHud.classList.remove("hidden");
+        tvHud.classList.remove("hud-hidden");
+        updateTvBoxHudEpgNow();
+      }
+      playerOverlay.classList.add("hud-visible");
+      if (autoHide) scheduleHudHide();
+      return;
+    }
+    const tvHud = document.getElementById("tv-box-hud");
+    if (tvHud) tvHud.classList.add("hidden");
+    nfHud.classList.remove("hidden");
     syncHudTimelineNow();
     nfHud.classList.remove("hud-hidden");
     nfHud.removeAttribute("aria-hidden");
@@ -3941,8 +4592,14 @@
 
   function hideHud(force = false) {
     clearTimeout(hudHideTimer);
-    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) return;
+    const tvEpgDr = document.getElementById("tv-epg-drawer");
+    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden") || (tvEpgDr && !tvEpgDr.classList.contains("hidden"))) return;
     if (!force && videoEl.paused) return;
+    if (state.isLiveTvPlayback) {
+      document.getElementById("tv-box-hud")?.classList.add("hud-hidden");
+      playerOverlay.classList.remove("hud-visible");
+      return;
+    }
     const alreadyHidden = nfHud.classList.contains("hud-hidden");
     nfHud.classList.add("hud-hidden");
     // Retire le HUD de l'arbre d'accessibilité + parque le focus sur #vo-focus-park (-200px hors-écran) :
@@ -5337,8 +5994,17 @@
     }
   }
 
-  async function openPlayerWithList(streams, startIdx, title, resumeSeconds = 0) {
+  async function openPlayerWithList(streams, startIdx, title, resumeSeconds = 0, opts = {}) {
     webHasQueuedNextEpisode = false;
+    state.isLiveTvPlayback = Boolean(opts && opts.isLiveTv);
+    state.activeTvChannel = state.isLiveTvPlayback ? (opts.tvChannel || state.activeTvChannel || null) : null;
+    if (tvBoxClockTimer) { clearInterval(tvBoxClockTimer); tvBoxClockTimer = null; }
+    document.getElementById("tv-epg-drawer")?.classList.add("hidden");
+    if (state.isLiveTvPlayback) {
+      tvBoxClockTimer = setInterval(() => {
+        if (state.isLiveTvPlayback && !playerOverlay.classList.contains("hidden")) updateTvBoxHudEpgNow();
+      }, 2000);
+    }
     releaseIntroAudio();
     unlockSafariSpeech();
     state.activeStreams = streams;
@@ -5395,8 +6061,12 @@
       wantAudioDesc: state.activeAdMode
     });
     resetPlayerNetflixOverlays();
-    loadWebSkipSegments();
-    preloadWebEndSuggestions();
+    if (!state.isLiveTvPlayback) {
+      loadWebSkipSegments();
+      preloadWebEndSuggestions();
+    } else {
+      updateTvBoxHudEpgNow();
+    }
   }
 
   const CLOUD_REMUX_URL = "https://pinceflix-hls-v3.onrender.com";
@@ -6080,20 +6750,28 @@
   }
 
   playerStage.addEventListener("click", (e) => {
-    if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice, .nf-skip-btn, .nf-next-ep-card, .nf-end-suggestions")) return;
+    if (e.target.closest("button, input, a, label, .nf-sheet, .mkv-notice, .nf-skip-btn, .nf-next-ep-card, .nf-end-suggestions, .tv-epg-drawer, .tv-box-bottom")) return;
 
-    // Fermer d'abord un tiroir ouvert (Audio & ST ou Sources) au clic à l'extérieur
-    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
+    // Fermer d'abord un tiroir ouvert (Audio & ST, Sources ou Guide EPG) au clic à l'extérieur
+    const tvEpgDr = document.getElementById("tv-epg-drawer");
+    if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden") || (tvEpgDr && !tvEpgDr.classList.contains("hidden"))) {
       avDrawer.classList.add("hidden");
       sourcesDrawer.classList.add("hidden");
+      tvEpgDr?.classList.add("hidden");
       scheduleHudHide();
+      return;
+    }
+
+    if (state.isLiveTvPlayback) {
+      if (isActivePlayerHudHidden()) showHud(true);
+      else hideHud(true);
       return;
     }
 
     // Si VoiceOver Apple système est actif en mode "voiceover", éviter tout double-tap accidentel
     if (voiceOverDetected && state.settings.mode === "voiceover") {
       clearTimeout(singleTapHudTimer);
-      if (nfHud.classList.contains("hud-hidden")) showHud(true);
+      if (isActivePlayerHudHidden()) showHud(true);
       else hideHud(true);
       return;
     }
@@ -6438,17 +7116,24 @@
       showHud(false);
     } else if (e.key === "Escape" || e.key === "BrowserBack" || e.key === "GoBack") {
       e.preventDefault();
-      if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
+      const tvEpgDr = document.getElementById("tv-epg-drawer");
+      if (tvEpgDr && !tvEpgDr.classList.contains("hidden")) {
+        tvEpgDr.classList.add("hidden");
+        showHud(true);
+      } else if (!avDrawer.classList.contains("hidden") || !sourcesDrawer.classList.contains("hidden")) {
         avDrawer.classList.add("hidden");
         sourcesDrawer.classList.add("hidden");
         scheduleHudHide();
-      } else if (!nfHud.classList.contains("hud-hidden")) {
+      } else if (!isActivePlayerHudHidden()) {
         // 1er appui sur Retour / Échap lorsque l'interface du lecteur est visible -> masque le HUD
         hideHud(true);
       } else if (!document.fullscreenElement) {
-        // 2e appui lorsque l'interface est déjà masquée -> quitte l'épisode
+        // 2e appui lorsque l'interface est déjà masquée -> quitte l'épisode / la chaîne
         closePlayer();
       }
+    } else if (state.isLiveTvPlayback && isActivePlayerHudHidden()) {
+      if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); zapWebTvChannel(+1); }
+      else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); zapWebTvChannel(-1); }
     }
   });
 
@@ -6528,18 +7213,27 @@
   }
 
   function closePlayer() {
-    const curPos = realCurrentTime();
-    const curDur = realDuration();
-    if (!webHasQueuedNextEpisode) {
-      const endCardVisible = nextEpCard && !nextEpCard.classList.contains("hidden");
-      const nearEnd = curDur > 30 && (curPos / curDur) >= 0.90;
-      if ((endCardVisible || nearEnd) && getNextEpisodeObj()) {
-        queueNextEpisodeWebIfAvailable();
-      } else {
-        saveWatchProgress(curPos, curDur, true);
+    const wasLiveTv = state.isLiveTvPlayback;
+    if (!wasLiveTv) {
+      const curPos = realCurrentTime();
+      const curDur = realDuration();
+      if (!webHasQueuedNextEpisode) {
+        const endCardVisible = nextEpCard && !nextEpCard.classList.contains("hidden");
+        const nearEnd = curDur > 30 && (curPos / curDur) >= 0.90;
+        if ((endCardVisible || nearEnd) && getNextEpisodeObj()) {
+          queueNextEpisodeWebIfAvailable();
+        } else {
+          saveWatchProgress(curPos, curDur, true);
+        }
       }
+      trackerScrobble("stop", curPos, curDur).catch(() => {});
     }
-    trackerScrobble("stop", curPos, curDur).catch(() => {});
+    if (tvBoxClockTimer) { clearInterval(tvBoxClockTimer); tvBoxClockTimer = null; }
+    state.isLiveTvPlayback = false;
+    state.activeTvChannel = null;
+    document.getElementById("tv-box-hud")?.classList.add("hidden");
+    document.getElementById("tv-epg-drawer")?.classList.add("hidden");
+    nfHud.classList.remove("hidden");
     resetPlayerNetflixOverlays();
     stopSubtitleTicker();
     clearTimeout(playbackCheckTimer);
@@ -6562,10 +7256,48 @@
     mkvNotice.classList.add("hidden");
     sourcesDrawer.classList.add("hidden");
     avDrawer.classList.add("hidden");
-    refreshOpenDetailResumeButton();
+    if (!wasLiveTv) refreshOpenDetailResumeButton();
   }
 
   document.getElementById("btn-close-player").addEventListener("click", closePlayer);
+  document.getElementById("btn-tv-close-player")?.addEventListener("click", closePlayer);
+  document.getElementById("btn-tv-player-fav")?.addEventListener("click", () => {
+    if (!state.activeTvChannel) return;
+    toggleTvFavorite(state.activeTvChannel);
+    updateTvBoxHudEpgNow();
+    showToast(isTvChannelFav(state.activeTvChannel) ? "⭐ Ajouté aux Favoris TV" : "Retiré des Favoris TV");
+  });
+  document.getElementById("btn-tv-ch-prev")?.addEventListener("click", () => zapWebTvChannel(-1));
+  document.getElementById("btn-tv-ch-next")?.addEventListener("click", () => zapWebTvChannel(+1));
+  document.getElementById("btn-tv-rw-5m")?.addEventListener("click", () => seekWebLiveTimeshift(-300));
+  document.getElementById("btn-tv-rw-1m")?.addEventListener("click", () => seekWebLiveTimeshift(-60));
+  document.getElementById("btn-tv-rw-10s")?.addEventListener("click", () => seekWebLiveTimeshift(-10));
+  document.getElementById("btn-tv-ff-30s")?.addEventListener("click", () => seekWebLiveTimeshift(+30));
+  document.getElementById("btn-tv-go-live")?.addEventListener("click", () => returnWebLiveToDirect());
+  document.getElementById("btn-tv-play-pause")?.addEventListener("click", () => {
+    if (videoEl.paused) videoEl.play().catch(() => {}); else videoEl.pause();
+    updateTvBoxHudEpgNow();
+    showHud(true);
+  });
+  document.getElementById("btn-tv-open-epg")?.addEventListener("click", () => {
+    loadWebTvEpg(true);
+    renderWebTvEpgDrawer();
+    document.getElementById("tv-epg-drawer")?.classList.remove("hidden");
+    clearTimeout(hudHideTimer);
+  });
+  document.getElementById("btn-tv-close-epg")?.addEventListener("click", () => {
+    document.getElementById("tv-epg-drawer")?.classList.add("hidden");
+    showHud(true);
+  });
+  document.getElementById("btn-tv-open-sources")?.addEventListener("click", () => {
+    renderPlayerSourcesDrawer();
+    sourcesDrawer.classList.remove("hidden");
+    clearTimeout(hudHideTimer);
+  });
+  document.getElementById("btn-tv-fullscreen")?.addEventListener("click", () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else playerOverlay.requestFullscreen?.().catch(() => { videoEl.webkitEnterFullscreen?.(); });
+  });
   document.getElementById("btn-copy-stream").addEventListener("click", () => navigator.clipboard?.writeText(state.currentStreamUrl));
 
   function updateVoiceButton() {
@@ -6583,19 +7315,28 @@
     syncPlayPauseButtonUi(true);
     stopSubtitleTicker();
     stopSpeech();
-    saveWatchProgress(realCurrentTime(), realDuration());
-    trackerScrobble("pause", realCurrentTime(), realDuration()).catch(() => {});
+    if (!state.isLiveTvPlayback) {
+      saveWatchProgress(realCurrentTime(), realDuration());
+      trackerScrobble("pause", realCurrentTime(), realDuration()).catch(() => {});
+    } else {
+      updateTvBoxHudEpgNow();
+    }
     showHud(false);
   });
 
   videoEl.addEventListener("play", () => {
     syncPlayPauseButtonUi(false);
     updateMediaSessionHandlers();
-    startSubtitleTicker();
-    trackerScrobble("start", realCurrentTime(), realDuration()).catch(() => {});
+    if (!state.isLiveTvPlayback) {
+      startSubtitleTicker();
+      trackerScrobble("start", realCurrentTime(), realDuration()).catch(() => {});
+    } else {
+      updateTvBoxHudEpgNow();
+    }
   });
 
   videoEl.addEventListener("timeupdate", () => {
+    if (state.isLiveTvPlayback) return;
     const cur = realCurrentTime();
     const dur = realDuration();
 

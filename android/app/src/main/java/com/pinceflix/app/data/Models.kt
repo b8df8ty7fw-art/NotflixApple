@@ -306,7 +306,9 @@ data class PlaybackRequest(
     val episodeTitle: String?,
     val allEpisodes: List<VideoEpisode>,
     val startAtSeconds: Double,
-    val canonicalContentId: String? = null
+    val canonicalContentId: String? = null,
+    val isLiveTv: Boolean = false,
+    val tvChannel: TvChannelItem? = null
 )
 
 data class CastMember(
