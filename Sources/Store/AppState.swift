@@ -2879,7 +2879,7 @@ final class AppState: ObservableObject {
                             profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
                             profiles[idx].extraManifestURLs = extraURLs
-                            if profiles[idx].colorHex.isEmpty, let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            if (profiles[idx].colorHex?.isEmpty ?? true), let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
                             if profiles[idx].avatarImageBase64 == nil && (profiles[idx].avatarImageUrl?.isEmpty ?? true),
                                let rUrl = rp.avatarUrl, !rUrl.isEmpty {
                                 profiles[idx].avatarImageUrl = rUrl
@@ -2893,7 +2893,7 @@ final class AppState: ObservableObject {
                             profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
                             profiles[idx].extraManifestURLs = extraURLs
-                            if profiles[idx].colorHex.isEmpty, let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            if (profiles[idx].colorHex?.isEmpty ?? true), let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
                             if profiles[idx].avatarImageBase64 == nil && (profiles[idx].avatarImageUrl?.isEmpty ?? true),
                                let rUrl = rp.avatarUrl, !rUrl.isEmpty {
                                 profiles[idx].avatarImageUrl = rUrl
@@ -3319,7 +3319,7 @@ final class AppState: ObservableObject {
             "screensaverDelaySeconds": (sDict["screensaverDelaySeconds"] as? NSNumber)?.intValue ?? 300,
             "posterCardSize": (sDict["posterCardSize"] as? String) ?? PosterCardSize.standard.rawValue,
             "tmdbApiKey": profile.tmdbApiKey ?? "",
-            "avatarColorHex": profile.colorHex,
+            "avatarColorHex": profile.colorHex ?? "",
             "avatarImageUrl": profile.avatarImageUrl ?? "",
             "avatarImageBase64": b64,
             "avatarDeleted": avatarMeta.deleted && b64.isEmpty && (profile.avatarImageUrl?.isEmpty ?? true),
@@ -3449,7 +3449,7 @@ final class AppState: ObservableObject {
         }
         saveCustomAvatarMap(for: profile, base64: finalAvatarB64, url: finalAvatarUrl)
 
-        let remoteColor: String = {
+        let remoteColor: String? = {
             if let c = (cfg["avatarColorHex"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), c.hasPrefix("#") {
                 return c
             }
