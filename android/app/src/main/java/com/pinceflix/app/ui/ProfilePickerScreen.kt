@@ -1,6 +1,7 @@
 package com.pinceflix.app.ui
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.*
@@ -51,6 +54,7 @@ import coil.compose.AsyncImage
 import com.pinceflix.app.data.AddonProfile
 import com.pinceflix.app.data.QRCodeHelper
 import com.pinceflix.app.store.AppState
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 
 fun parseHexColor(hex: String): Color = try {
@@ -141,7 +145,11 @@ fun ProfileAvatarContent(
 @Composable
 fun ProfilePickerScreen(appState: AppState) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showAddForm by remember { mutableStateOf(false) }
+    var showNuvioEmailForm by remember { mutableStateOf(false) }
+    var nuvioEmailIn by remember { mutableStateOf("") }
+    var nuvioPassIn by remember { mutableStateOf("") }
     var isManaging by remember { mutableStateOf(false) }
     var editingProfileId by remember { mutableStateOf<String?>(null) }
     var avatarUrlDraft by remember { mutableStateOf("") }
@@ -279,7 +287,10 @@ fun ProfilePickerScreen(appState: AppState) {
             Spacer(Modifier.height(28.dp))
         } else {
             Text(
-                "Connectez votre compte Nuvio par QR Code pour retrouver automatiquement tous vos profils AIOStreams et votre historique.",
+                if (appState.isTV)
+                    "Connectez votre compte Nuvio par QR Code (recommandé sur TV) ou par e-mail pour retrouver automatiquement tous vos profils, réglages et votre historique."
+                else
+                    "Connectez votre compte Nuvio par QR Code (recommandé) ou par e-mail et mot de passe pour retrouver automatiquement tous vos profils, réglages et votre historique.",
                 color = Color.White.copy(alpha = 0.72f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.widthIn(max = 560.dp)
@@ -287,15 +298,18 @@ fun ProfilePickerScreen(appState: AppState) {
             Spacer(Modifier.height(20.dp))
         }
 
-        // QR Code Nuvio direct dès l'écran « Qui est-ce ? » (zéro saisie pénible sur Android TV !)
+        // QR Code Nuvio en priorité dès l'écran « Qui est-ce ? » (avec lien direct sur mobile/tablette + bascule e-mail)
         val qr = appState.nuvioQR
         if (qr != null) {
             val bmp = remember(qr.qrURL) { QRCodeHelper.generate(qr.qrURL, 380) }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF14141C))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
                     .padding(20.dp)
             ) {
                 if (bmp != null) {
@@ -320,15 +334,93 @@ fun ProfilePickerScreen(appState: AppState) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Scannez avec votre téléphone ou ouvrez ${qr.verificationURI}",
+                    if (appState.isTV)
+                        "Scannez avec votre téléphone ou ouvrez ${qr.verificationURI}"
+                    else
+                        "Scannez ce QR code ou ouvrez le lien directement sur cet appareil :",
                     color = Color.White.copy(alpha = 0.75f),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center
                 )
+                if (!appState.isTV) {
+                    Spacer(Modifier.height(10.dp))
+                    PinceflixFocusButton(
+                        text = "Ouvrir nuvio.tv/link sur cet appareil",
+                        icon = Icons.Default.Language,
+                        primary = true,
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(qr.qrURL))) }
+                        }
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PinceflixFocusButton(text = "Nouveau QR", onClick = { appState.startNuvioQRLogin() })
+                    PinceflixFocusButton(
+                        text = "Par e-mail",
+                        icon = Icons.Default.Email,
+                        onClick = {
+                            appState.cancelNuvioQR()
+                            showNuvioEmailForm = true
+                        }
+                    )
                     PinceflixFocusButton(text = "Annuler", onClick = { appState.cancelNuvioQR() })
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        // Option directe par e-mail & mot de passe (idéal sur smartphone & tablette Android)
+        if (showNuvioEmailForm && appState.nuvioEmail == null) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF14141C))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Connexion Nuvio par e-mail et mot de passe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                PinceflixTvTextField(
+                    value = nuvioEmailIn,
+                    onValueChange = { nuvioEmailIn = it },
+                    label = "Adresse e-mail Nuvio",
+                    isTV = appState.isTV,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                PinceflixTvTextField(
+                    value = nuvioPassIn,
+                    onValueChange = { nuvioPassIn = it },
+                    label = "Mot de passe Nuvio",
+                    isTV = appState.isTV,
+                    isPassword = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PinceflixFocusButton(
+                        text = if (appState.isSyncingNuvio) "Connexion..." else "Se connecter",
+                        icon = Icons.Default.Email,
+                        primary = true,
+                        onClick = {
+                            if (nuvioEmailIn.isNotBlank() && nuvioPassIn.isNotBlank()) {
+                                val e = nuvioEmailIn
+                                val p = nuvioPassIn
+                                nuvioPassIn = ""
+                                appState.signInNuvio(e, p)
+                            }
+                        }
+                    )
+                    PinceflixFocusButton(
+                        text = "QR Code",
+                        icon = Icons.Default.QrCode2,
+                        onClick = {
+                            showNuvioEmailForm = false
+                            appState.startNuvioQRLogin()
+                        }
+                    )
+                    PinceflixFocusButton(text = "Fermer", onClick = { showNuvioEmailForm = false })
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -456,9 +548,27 @@ fun ProfilePickerScreen(appState: AppState) {
             PinceflixFocusButton(
                 text = if (appState.nuvioEmail != null) "Synchroniser Nuvio" else "Connexion Nuvio (QR Code)",
                 icon = Icons.Default.QrCode2,
-                primary = !isManaging,
-                onClick = { appState.startNuvioQRLogin() }
+                primary = !isManaging && !showNuvioEmailForm,
+                onClick = {
+                    if (appState.nuvioEmail != null) {
+                        scope.launch { appState.syncWithNuvio(true) }
+                    } else {
+                        showNuvioEmailForm = false
+                        appState.startNuvioQRLogin()
+                    }
+                }
             )
+            if (appState.nuvioEmail == null) {
+                PinceflixFocusButton(
+                    text = "E-mail & mot de passe",
+                    icon = Icons.Default.Email,
+                    primary = showNuvioEmailForm,
+                    onClick = {
+                        appState.cancelNuvioQR()
+                        showNuvioEmailForm = !showNuvioEmailForm
+                    }
+                )
+            }
 
             // Épuration demandée : masquer la case manuelle AIOStreams dès que les profils Nuvio sont présents
             if (appState.profiles.isEmpty()) {

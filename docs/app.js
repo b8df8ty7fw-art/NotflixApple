@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.62.0";
+  const APP_VERSION = "3.63.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -8772,9 +8772,29 @@
     if (sess) localStorage.setItem(NUVIO_SESSION_KEY, JSON.stringify(sess));
     else localStorage.removeItem(NUVIO_SESSION_KEY);
   }
+  let webNuvioAuthMode = "qr"; // "qr" (prioritaire) | "email"
+
+  function setWebNuvioAuthMode(mode) {
+    webNuvioAuthMode = mode === "email" ? "email" : "qr";
+    const tabQr = document.getElementById("tab-nuvio-mode-qr");
+    const tabEmail = document.getElementById("tab-nuvio-mode-email");
+    const qrSec = document.getElementById("nuvio-qr-section");
+    const fields = document.getElementById("nuvio-login-fields");
+    const loggedIn = Boolean(loadNuvioSession()?.email);
+    if (tabQr) { tabQr.classList.toggle("active", webNuvioAuthMode === "qr"); tabQr.setAttribute("aria-selected", String(webNuvioAuthMode === "qr")); }
+    if (tabEmail) { tabEmail.classList.toggle("active", webNuvioAuthMode === "email"); tabEmail.setAttribute("aria-selected", String(webNuvioAuthMode === "email")); }
+    if (!loggedIn) {
+      if (qrSec) qrSec.classList.toggle("hidden", webNuvioAuthMode !== "qr");
+      if (fields) fields.classList.toggle("hidden", webNuvioAuthMode !== "email");
+      if (webNuvioAuthMode === "email") stopNuvioQrPolling();
+    }
+  }
+
   function updateNuvioUi(msg) {
     const sess = loadNuvioSession();
     const stEl = document.getElementById("nuvio-sync-status");
+    const modeTabs = document.getElementById("nuvio-auth-mode-tabs");
+    const qrSec = document.getElementById("nuvio-qr-section");
     const fields = document.getElementById("nuvio-login-fields");
     const qrBox = document.getElementById("nuvio-qr-box");
     const btnQr = document.getElementById("btn-nuvio-qr");
@@ -8782,7 +8802,10 @@
     const btnSync = document.getElementById("btn-nuvio-sync");
     const btnOut = document.getElementById("btn-nuvio-logout");
     const btnProf = document.getElementById("btn-profile-nuvio");
+    const btnProfEmail = document.getElementById("btn-profile-nuvio-email");
     if (sess && sess.email) {
+      if (modeTabs) modeTabs.classList.add("hidden");
+      if (qrSec) qrSec.classList.add("hidden");
       if (fields) fields.classList.add("hidden");
       if (qrBox) qrBox.classList.add("hidden");
       if (btnQr) btnQr.classList.add("hidden");
@@ -8790,14 +8813,17 @@
       if (btnSync) btnSync.classList.remove("hidden");
       if (btnOut) btnOut.classList.remove("hidden");
       if (btnProf) btnProf.textContent = `Synchro Nuvio : ${sess.email}`;
-      if (stEl) stEl.textContent = msg || `✅ Connecté à Nuvio (${sess.email}) — profils, historique et liste synchronisés.`;
+      if (btnProfEmail) btnProfEmail.classList.add("hidden");
+      if (stEl) stEl.textContent = msg || `✅ Connecté à Nuvio (${sess.email}) — profils, réglages, Mode TV et historique synchronisés.`;
     } else {
-      if (fields) fields.classList.remove("hidden");
+      if (modeTabs) modeTabs.classList.remove("hidden");
       if (btnQr) btnQr.classList.remove("hidden");
       if (btnIn) btnIn.classList.remove("hidden");
       if (btnSync) btnSync.classList.add("hidden");
       if (btnOut) btnOut.classList.add("hidden");
-      if (btnProf) btnProf.textContent = "Connecter compte Nuvio (Synchro)";
+      if (btnProf) btnProf.textContent = "📱 Connexion Nuvio (QR Code)";
+      if (btnProfEmail) btnProfEmail.classList.remove("hidden");
+      setWebNuvioAuthMode(webNuvioAuthMode);
       if (stEl && msg) stEl.textContent = msg;
     }
   }
@@ -9558,7 +9584,7 @@
     updateActiveAvatarBtn();
     renderProfileScreen();
   }
-  document.getElementById("btn-nuvio-login")?.addEventListener("click", async () => {
+  async function submitWebNuvioEmailLogin() {
     const email = (document.getElementById("input-nuvio-email")?.value || "").trim();
     const pass = document.getElementById("input-nuvio-pass")?.value || "";
     if (!email || !pass) { updateNuvioUi("Entrez votre e-mail et votre mot de passe Nuvio."); return; }
@@ -9586,7 +9612,7 @@
     } catch (e) {
       updateNuvioUi(`❌ Connexion Nuvio échouée : ${e.message || e}`);
     }
-  });
+  }
   document.getElementById("btn-nuvio-sync")?.addEventListener("click", async () => {
     await nuvioSyncAll(true);
     loadHome();
@@ -9704,11 +9730,31 @@
     saveNuvioSession(null);
     updateNuvioUi("Déconnecté du compte Nuvio.");
   });
+  document.getElementById("nuvio-login-fields")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    submitWebNuvioEmailLogin();
+  });
+  document.getElementById("tab-nuvio-mode-qr")?.addEventListener("click", () => {
+    setWebNuvioAuthMode("qr");
+  });
+  document.getElementById("tab-nuvio-mode-email")?.addEventListener("click", () => {
+    setWebNuvioAuthMode("email");
+    setTimeout(() => document.getElementById("input-nuvio-email")?.focus(), 40);
+  });
+  document.getElementById("btn-nuvio-switch-email")?.addEventListener("click", () => {
+    setWebNuvioAuthMode("email");
+    setTimeout(() => document.getElementById("input-nuvio-email")?.focus(), 40);
+  });
+  document.getElementById("btn-nuvio-switch-qr")?.addEventListener("click", () => {
+    setWebNuvioAuthMode("qr");
+    document.getElementById("btn-nuvio-qr")?.click();
+  });
   document.getElementById("btn-profile-nuvio")?.addEventListener("click", () => {
     profileScreen.classList.add("hidden");
     appShell.classList.remove("hidden");
     switchTab("settings");
     openSettingsCategory("accounts");
+    setWebNuvioAuthMode("qr");
     updateNuvioUi();
     setTimeout(() => {
       document.getElementById("nuvio-sync-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -9716,6 +9762,18 @@
     if (!loadNuvioSession()) {
       document.getElementById("btn-nuvio-qr")?.click();
     }
+  });
+  document.getElementById("btn-profile-nuvio-email")?.addEventListener("click", () => {
+    profileScreen.classList.add("hidden");
+    appShell.classList.remove("hidden");
+    switchTab("settings");
+    openSettingsCategory("accounts");
+    setWebNuvioAuthMode("email");
+    updateNuvioUi();
+    setTimeout(() => {
+      document.getElementById("input-nuvio-email")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("input-nuvio-email")?.focus();
+    }, 80);
   });
 
   // ==================== LIAISON QR CODE & SYNCHRO TRAKT + SIMKL ====================

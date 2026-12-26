@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.63.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.63.0 : Connexion Nuvio avec QR Code en priorité (et lien direct nuvio.tv/link sur iPhone/iPad/Mac) + sélecteur clair « E-mail & mot de passe » avec remplissage automatique Trousseau iCloud.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.62.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.62.0 : Synchronisation cloud anti-écrasement des photos de profil (médiathèque, URL, couleur) + votes J'aime/Je n'aime pas synchronisés pour une parité totale entre Apple TV, iPhone, iPad, Mac, Android TV et Web App.",

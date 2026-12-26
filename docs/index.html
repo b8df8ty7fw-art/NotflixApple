@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.62.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.62.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.62.0" />
-  <link rel="stylesheet" href="styles.css?v=3.62.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.63.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.63.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.63.0" />
+  <link rel="stylesheet" href="styles.css?v=3.63.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.62.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.63.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -52,7 +52,8 @@
       <div id="profile-grid" class="profile-grid" role="list"></div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
         <button id="btn-manage-bottom" class="btn-outline-wide" type="button">Gérer les profils</button>
-        <button id="btn-profile-nuvio" class="btn-primary" type="button">Connecter compte Nuvio (Synchro)</button>
+        <button id="btn-profile-nuvio" class="btn-primary" type="button">📱 Connexion Nuvio (QR Code)</button>
+        <button id="btn-profile-nuvio-email" class="btn-secondary" type="button">✉️ E-mail &amp; mot de passe</button>
       </div>
     </main>
   </section>
@@ -294,22 +295,34 @@
         <div class="settings-cat-panel hidden" data-spanel="accounts">
           <h2 class="section-heading">Compte Nuvio (Profils, AIOStreams &amp; Historique)</h2>
           <div class="settings-card">
-            <div id="nuvio-sync-status" class="status-text">Non connecté — connectez votre compte Nuvio par QR Code ou e-mail pour synchroniser vos profils, addons AIOStreams, votre liste et « Reprendre la lecture » sur tous vos appareils.</div>
-            <div id="nuvio-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
-              <img id="nuvio-qr-img" src="" alt="QR Code connexion Nuvio" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
-              <div id="nuvio-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
-              <a id="nuvio-qr-link" class="btn-primary" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Ouvrir nuvio.tv/link sur cet appareil</a>
-              <div id="nuvio-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code ou cliquez le bouton ci-dessus puis revenez sur Pinceflix.</div>
+            <div id="nuvio-sync-status" class="status-text">Non connecté — connectez votre compte Nuvio par QR Code (recommandé) ou par e-mail et mot de passe pour synchroniser tous vos profils, réglages, Mode TV et votre historique.</div>
+            <div id="nuvio-auth-mode-tabs" class="pill-row" role="tablist" aria-label="Méthode de connexion Nuvio" style="margin:6px 0 8px">
+              <button id="tab-nuvio-mode-qr" class="pill-btn active" type="button" role="tab" aria-selected="true">📱 QR Code (Recommandé)</button>
+              <button id="tab-nuvio-mode-email" class="pill-btn" type="button" role="tab" aria-selected="false">✉️ E-mail &amp; mot de passe</button>
             </div>
-            <div id="nuvio-login-fields">
-              <label class="field-label" for="input-nuvio-email">Ou e-mail du compte Nuvio</label>
-              <input id="input-nuvio-email" class="input" type="email" placeholder="votre-email@exemple.com" autocomplete="email" />
+            <div id="nuvio-qr-section">
+              <div id="nuvio-qr-box" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0">
+                <img id="nuvio-qr-img" src="" alt="QR Code connexion Nuvio" style="width:200px;height:200px;background:#fff;padding:10px;border-radius:14px" />
+                <div id="nuvio-qr-code" style="font-size:28px;font-weight:900;letter-spacing:5px;font-family:monospace"></div>
+                <a id="nuvio-qr-link" class="btn-primary" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Ouvrir nuvio.tv/link sur cet appareil</a>
+                <div id="nuvio-qr-hint" class="status-text" style="padding:0;text-align:center">Scannez le QR code ou cliquez le bouton ci-dessus puis revenez sur Pinceflix.</div>
+              </div>
+              <div class="modal-actions">
+                <button id="btn-nuvio-qr" class="btn-primary" type="button">📱 Afficher le QR Code Nuvio</button>
+                <button id="btn-nuvio-switch-email" class="btn-ghost" type="button">Préférer e-mail &amp; mot de passe</button>
+              </div>
+            </div>
+            <form id="nuvio-login-fields" class="hidden" autocomplete="on" style="display:flex;flex-direction:column;gap:8px">
+              <label class="field-label" for="input-nuvio-email">Adresse e-mail Nuvio</label>
+              <input id="input-nuvio-email" class="input" type="email" placeholder="votre-email@exemple.com" autocomplete="email" inputmode="email" />
               <label class="field-label" for="input-nuvio-pass">Mot de passe Nuvio</label>
               <input id="input-nuvio-pass" class="input" type="password" placeholder="Mot de passe Nuvio" autocomplete="current-password" />
-            </div>
+              <div class="modal-actions">
+                <button id="btn-nuvio-login" class="btn-primary" type="submit">Se connecter par e-mail</button>
+                <button id="btn-nuvio-switch-qr" class="btn-ghost" type="button">Revenir au QR Code</button>
+              </div>
+            </form>
             <div class="modal-actions">
-              <button id="btn-nuvio-qr" class="btn-primary" type="button">Connexion par QR Code Nuvio</button>
-              <button id="btn-nuvio-login" class="btn-secondary" type="button">Se connecter par e-mail</button>
               <button id="btn-nuvio-sync" class="btn-secondary hidden" type="button">Synchroniser maintenant</button>
               <button id="btn-nuvio-logout" class="btn-ghost hidden" type="button">Déconnecter</button>
             </div>
@@ -884,6 +897,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.62.0"></script>
+  <script src="app.js?v=3.63.0"></script>
 </body>
 </html>

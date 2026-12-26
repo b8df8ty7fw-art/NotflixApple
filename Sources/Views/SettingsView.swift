@@ -143,6 +143,7 @@ struct SettingsView: View {
     @State private var newName = ""
     @State private var newURL = ""
     @State private var showManualSourceForm = false
+    @State private var nuvioLoginMode = "qr" // "qr" (prioritaire) | "email"
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
     @State private var tmdbKeyInput = ""
@@ -495,47 +496,88 @@ struct SettingsView: View {
                     appState.signOutNuvio()
                 }
             } else {
-                Text("Scannez le QR code avec votre téléphone (le plus simple sur Apple TV) ou connectez-vous par e-mail pour synchroniser automatiquement tous vos profils, AIOStreams et « Reprendre la lecture ».")
+                Text("Connectez-vous par QR Code (recommandé en priorité) ou par e-mail et mot de passe pour synchroniser tous vos profils, réglages, Mode TV et votre historique.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                if let qr = appState.nuvioQRSession {
-                    qrDisplayBlock(
-                        qrURL: qr.verificationURIComplete,
-                        userCode: qr.userCode,
-                        verifyURI: qr.verificationURI,
-                        waitingText: "En attente de validation sur Nuvio..."
-                    )
-                    Button("Générer un nouveau QR Code") { appState.startNuvioQRLogin() }
-                    Button("Annuler le QR Code", role: .destructive) { appState.cancelNuvioQRLogin() }
-                } else {
-                    if !appState.nuvioQRStatus.isEmpty {
-                        Text(appState.nuvioQRStatus).font(.caption).foregroundStyle(.orange)
-                    }
+                #if os(tvOS)
+                HStack(spacing: 12) {
                     Button {
-                        appState.startNuvioQRLogin()
+                        nuvioLoginMode = "qr"
                     } label: {
-                        Label("Se connecter par QR Code Nuvio", systemImage: "qrcode")
+                        Label("QR Code (Prioritaire)", systemImage: "qrcode")
                     }
-                }
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: nuvioLoginMode == "qr", horizontalPadding: 14, verticalPadding: 8))
 
-                TextField("Ou e-mail du compte Nuvio", text: $nuvioEmailInput)
-                    #if os(iOS)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    #endif
-                SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
-                if !appState.nuvioSyncStatus.isEmpty {
-                    Text(appState.nuvioSyncStatus).font(.caption).foregroundStyle(.orange)
+                    Button {
+                        nuvioLoginMode = "email"
+                        appState.cancelNuvioQRLogin()
+                    } label: {
+                        Label("E-mail & mot de passe", systemImage: "envelope.fill")
+                    }
+                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: nuvioLoginMode == "email", horizontalPadding: 14, verticalPadding: 8))
                 }
-                Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter par e-mail") {
-                    let e = nuvioEmailInput
-                    let p = nuvioPasswordInput
-                    nuvioPasswordInput = ""
-                    Task { await appState.signInNuvio(email: e, password: p) }
+                #else
+                Picker("Méthode de connexion", selection: $nuvioLoginMode) {
+                    Text("QR Code (Recommandé)").tag("qr")
+                    Text("E-mail & mot de passe").tag("email")
                 }
-                .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+                .pickerStyle(.segmented)
+                .onChange(of: nuvioLoginMode) { _, newMode in
+                    if newMode == "email" { appState.cancelNuvioQRLogin() }
+                }
+                #endif
+
+                if nuvioLoginMode == "qr" {
+                    if let qr = appState.nuvioQRSession {
+                        qrDisplayBlock(
+                            qrURL: qr.verificationURIComplete,
+                            userCode: qr.userCode,
+                            verifyURI: qr.verificationURI,
+                            waitingText: "En attente de validation sur Nuvio..."
+                        )
+                        #if !os(tvOS)
+                        if let directUrl = URL(string: qr.verificationURIComplete) {
+                            Link(destination: directUrl) {
+                                Label("Ouvrir nuvio.tv/link sur cet appareil", systemImage: "safari.fill")
+                            }
+                        }
+                        #endif
+                        Button("Générer un nouveau QR Code") { appState.startNuvioQRLogin() }
+                        Button("Annuler le QR Code", role: .destructive) { appState.cancelNuvioQRLogin() }
+                    } else {
+                        if !appState.nuvioQRStatus.isEmpty {
+                            Text(appState.nuvioQRStatus).font(.caption).foregroundStyle(.orange)
+                        }
+                        Button {
+                            appState.startNuvioQRLogin()
+                        } label: {
+                            Label("Se connecter par QR Code Nuvio", systemImage: "qrcode")
+                        }
+                    }
+                } else {
+                    TextField("Adresse e-mail Nuvio", text: $nuvioEmailInput)
+                        #if os(iOS)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                    SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
+                        #if os(iOS)
+                        .textContentType(.password)
+                        #endif
+                    if !appState.nuvioSyncStatus.isEmpty {
+                        Text(appState.nuvioSyncStatus).font(.caption).foregroundStyle(.orange)
+                    }
+                    Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter par e-mail") {
+                        let e = nuvioEmailInput
+                        let p = nuvioPasswordInput
+                        nuvioPasswordInput = ""
+                        Task { await appState.signInNuvio(email: e, password: p) }
+                    }
+                    .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+                }
             }
         }
 

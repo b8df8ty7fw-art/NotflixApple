@@ -122,6 +122,7 @@ struct ProfilePickerView: View {
     @State private var pickedPhotoItem: PhotosPickerItem? = nil
     #endif
     @State private var showNuvioLogin = false
+    @State private var nuvioLoginMode = "qr" // "qr" (prioritaire) | "email"
     @State private var nuvioEmailInput = ""
     @State private var nuvioPasswordInput = ""
     #if os(tvOS)
@@ -404,86 +405,151 @@ struct ProfilePickerView: View {
                                 }
                             }
                         } else {
-                            Section("Connexion rapide par QR Code (Recommandé)") {
-                                if let qr = appState.nuvioQRSession {
-                                    VStack(spacing: 14) {
-                                        if let uiImg = NuvioQRCodeGenerator.image(for: qr.verificationURIComplete) {
-                                            Image(uiImage: uiImg)
-                                                .interpolation(.none)
-                                                .resizable()
-                                                .scaledToFit()
-                                                .frame(width: 220, height: 220)
-                                                .padding(14)
-                                                .background(Color.white)
-                                                .clipShape(RoundedRectangle(cornerRadius: 16))
-                                                .accessibilityLabel("QR code de connexion Nuvio. Allez sur \(qr.verificationURI) avec le code \(qr.userCode)")
-                                        }
-                                        Text(qr.userCode)
-                                            .font(.system(size: 34, weight: .black, design: .monospaced))
-                                            .kerning(4)
-                                            .foregroundStyle(.white)
-                                        Text("Scannez ce QR code avec votre téléphone ou ouvrez \(qr.verificationURI)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .multilineTextAlignment(.center)
-                                        HStack(spacing: 8) {
-                                            ProgressView()
-                                            Text("En attente d'autorisation sur le site Nuvio...")
+                            Section("Méthode de connexion Nuvio") {
+                                #if os(tvOS)
+                                HStack(spacing: 12) {
+                                    Button {
+                                        nuvioLoginMode = "qr"
+                                        if appState.nuvioQRSession == nil { appState.startNuvioQRLogin() }
+                                    } label: {
+                                        Label("QR Code (Prioritaire)", systemImage: "qrcode")
+                                    }
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: nuvioLoginMode == "qr", horizontalPadding: 16, verticalPadding: 10))
+
+                                    Button {
+                                        nuvioLoginMode = "email"
+                                        appState.cancelNuvioQRLogin()
+                                    } label: {
+                                        Label("E-mail & mot de passe", systemImage: "envelope.fill")
+                                    }
+                                    .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: nuvioLoginMode == "email", horizontalPadding: 16, verticalPadding: 10))
+                                }
+                                #else
+                                Picker("Méthode de connexion", selection: $nuvioLoginMode) {
+                                    Text("QR Code (Recommandé)").tag("qr")
+                                    Text("E-mail & mot de passe").tag("email")
+                                }
+                                .pickerStyle(.segmented)
+                                .onChange(of: nuvioLoginMode) { _, newMode in
+                                    if newMode == "qr" {
+                                        if appState.nuvioQRSession == nil { appState.startNuvioQRLogin() }
+                                    } else {
+                                        appState.cancelNuvioQRLogin()
+                                    }
+                                }
+                                #endif
+                            }
+
+                            if nuvioLoginMode == "qr" {
+                                Section("Connexion rapide par QR Code (Recommandé)") {
+                                    if let qr = appState.nuvioQRSession {
+                                        VStack(spacing: 14) {
+                                            if let uiImg = NuvioQRCodeGenerator.image(for: qr.verificationURIComplete) {
+                                                Image(uiImage: uiImg)
+                                                    .interpolation(.none)
+                                                    .resizable()
+                                                    .scaledToFit()
+                                                    .frame(width: 210, height: 210)
+                                                    .padding(14)
+                                                    .background(Color.white)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                                                    .accessibilityLabel("QR code de connexion Nuvio. Allez sur \(qr.verificationURI) avec le code \(qr.userCode)")
+                                            }
+                                            Text(qr.userCode)
+                                                .font(.system(size: 32, weight: .black, design: .monospaced))
+                                                .kerning(4)
+                                                .foregroundStyle(.white)
+                                            #if !os(tvOS)
+                                            if let directUrl = URL(string: qr.verificationURIComplete) {
+                                                Link(destination: directUrl) {
+                                                    Label("Ouvrir nuvio.tv/link sur cet appareil", systemImage: "safari.fill")
+                                                        .font(.subheadline.bold())
+                                                        .frame(maxWidth: .infinity)
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .tint(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                            }
+                                            #endif
+                                            Text("Scannez ce QR code ou ouvrez \(qr.verificationURI)")
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
+                                                .multilineTextAlignment(.center)
+                                            HStack(spacing: 8) {
+                                                ProgressView()
+                                                Text("En attente d'autorisation sur le site Nuvio...")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+
+                                        Button("Générer un nouveau QR Code") {
+                                            appState.startNuvioQRLogin()
+                                        }
+                                    } else {
+                                        if !appState.nuvioQRStatus.isEmpty {
+                                            Text(appState.nuvioQRStatus)
+                                                .font(.caption)
+                                                .foregroundStyle(.orange)
+                                        }
+                                        Button {
+                                            appState.startNuvioQRLogin()
+                                        } label: {
+                                            Label("Afficher le QR Code Nuvio", systemImage: "qrcode")
                                         }
                                     }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-
-                                    Button("Générer un nouveau QR Code") {
-                                        appState.startNuvioQRLogin()
+                                    Button {
+                                        nuvioLoginMode = "email"
+                                        appState.cancelNuvioQRLogin()
+                                    } label: {
+                                        Label("Préférer e-mail et mot de passe", systemImage: "envelope")
                                     }
-                                } else {
-                                    if !appState.nuvioQRStatus.isEmpty {
-                                        Text(appState.nuvioQRStatus)
+                                }
+                            } else {
+                                Section("Connexion par e-mail et mot de passe Nuvio") {
+                                    TextField("Adresse e-mail Nuvio", text: $nuvioEmailInput)
+                                        #if os(iOS)
+                                        .keyboardType(.emailAddress)
+                                        .textContentType(.emailAddress)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        #endif
+                                    SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
+                                        #if os(iOS)
+                                        .textContentType(.password)
+                                        #endif
+                                    if !appState.nuvioSyncStatus.isEmpty {
+                                        Text(appState.nuvioSyncStatus)
                                             .font(.caption)
                                             .foregroundStyle(.orange)
                                     }
-                                    Button {
-                                        appState.startNuvioQRLogin()
-                                    } label: {
-                                        Label("Afficher le QR Code Nuvio", systemImage: "qrcode")
-                                    }
-                                }
-                            }
-
-                            Section("Ou par e-mail et mot de passe Nuvio") {
-                                TextField("E-mail Nuvio", text: $nuvioEmailInput)
-                                    #if os(iOS)
-                                    .keyboardType(.emailAddress)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    #endif
-                                SecureField("Mot de passe Nuvio", text: $nuvioPasswordInput)
-                                if !appState.nuvioSyncStatus.isEmpty {
-                                    Text(appState.nuvioSyncStatus)
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                }
-                                Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter et importer") {
-                                    let e = nuvioEmailInput
-                                    let p = nuvioPasswordInput
-                                    nuvioPasswordInput = ""
-                                    Task {
-                                        await appState.signInNuvio(email: e, password: p)
-                                        if appState.nuvioEmail != nil {
-                                            showNuvioLogin = false
+                                    Button(appState.isSyncingNuvio ? "Connexion..." : "Se connecter et importer") {
+                                        let e = nuvioEmailInput
+                                        let p = nuvioPasswordInput
+                                        nuvioPasswordInput = ""
+                                        Task {
+                                            await appState.signInNuvio(email: e, password: p)
+                                            if appState.nuvioEmail != nil {
+                                                showNuvioLogin = false
+                                            }
                                         }
                                     }
+                                    .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
+
+                                    Button {
+                                        nuvioLoginMode = "qr"
+                                        appState.startNuvioQRLogin()
+                                    } label: {
+                                        Label("Revenir au QR Code Nuvio", systemImage: "qrcode")
+                                    }
                                 }
-                                .disabled(appState.isSyncingNuvio || nuvioEmailInput.trimmingCharacters(in: .whitespaces).isEmpty || nuvioPasswordInput.isEmpty)
                             }
                         }
                     }
                     .navigationTitle("Compte Nuvio")
                     .onAppear {
-                        if appState.nuvioEmail == nil && appState.nuvioQRSession == nil {
+                        if appState.nuvioEmail == nil && nuvioLoginMode == "qr" && appState.nuvioQRSession == nil {
                             appState.startNuvioQRLogin()
                         }
                     }

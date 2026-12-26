@@ -454,30 +454,78 @@ private fun CategoryDetailContent(
                             PinceflixFocusButton(text = "Déconnecter", onClick = { appState.signOutNuvio() })
                         }
                     } else {
-                        val qr = appState.nuvioQR
-                        if (qr != null) {
-                            QRBlock(qr, "En attente sur Nuvio...", { appState.startNuvioQRLogin() }, { appState.cancelNuvioQR() })
-                        } else {
-                            PinceflixFocusButton(
-                                text = "Se connecter par QR Code Nuvio",
-                                primary = true,
+                        var nuvioLoginMethod by remember { mutableStateOf("qr") } // "qr" prioritaire | "email"
+                        Text(
+                            "Choisissez votre méthode de connexion : QR Code en priorité (recommandé) ou adresse e-mail & mot de passe.",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PinceflixFocusPill(
+                                text = "QR Code (Recommandé)",
+                                icon = Icons.Default.QrCode2,
+                                selected = nuvioLoginMethod == "qr",
+                                onClick = { nuvioLoginMethod = "qr" },
                                 modifier = firstMod.then(leftBackMod),
-                                onClick = { appState.startNuvioQRLogin() }
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 8.dp
+                            )
+                            PinceflixFocusPill(
+                                text = "E-mail & mot de passe",
+                                icon = Icons.Default.Email,
+                                selected = nuvioLoginMethod == "email",
+                                onClick = {
+                                    appState.cancelNuvioQR()
+                                    nuvioLoginMethod = "email"
+                                },
+                                fontSize = 13.sp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 8.dp
                             )
                         }
-                        PinceflixTvTextField(value = nuvioEmailIn, onValueChange = onNuvioEmail, label = "Ou e-mail Nuvio", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
-                        PinceflixTvTextField(value = nuvioPassIn, onValueChange = onNuvioPass, label = "Mot de passe Nuvio", isTV = appState.isTV, isPassword = true, modifier = Modifier.fillMaxWidth())
-                        PinceflixFocusButton(
-                            text = "Se connecter par e-mail",
-                            primary = true,
-                            modifier = leftBackMod,
-                            onClick = {
-                                if (nuvioEmailIn.isNotBlank() && nuvioPassIn.isNotBlank()) {
-                                    appState.signInNuvio(nuvioEmailIn, nuvioPassIn)
-                                    onNuvioPass("")
+                        if (appState.nuvioStatus.isNotBlank()) {
+                            Text(appState.nuvioStatus, color = Color(0xFFFBBF24), fontSize = 12.sp)
+                        }
+                        if (nuvioLoginMethod == "qr") {
+                            val qr = appState.nuvioQR
+                            if (qr != null) {
+                                QRBlock(qr, "En attente sur Nuvio...", { appState.startNuvioQRLogin() }, { appState.cancelNuvioQR() })
+                                if (!appState.isTV) {
+                                    PinceflixFocusButton(
+                                        text = "Ouvrir nuvio.tv/link sur cet appareil",
+                                        icon = Icons.Default.Language,
+                                        primary = true,
+                                        onClick = {
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(qr.qrURL))) }
+                                        }
+                                    )
                                 }
+                            } else {
+                                PinceflixFocusButton(
+                                    text = "Se connecter par QR Code Nuvio",
+                                    icon = Icons.Default.QrCode2,
+                                    primary = true,
+                                    modifier = leftBackMod,
+                                    onClick = { appState.startNuvioQRLogin() }
+                                )
                             }
-                        )
+                        } else {
+                            PinceflixTvTextField(value = nuvioEmailIn, onValueChange = onNuvioEmail, label = "Adresse e-mail Nuvio", isTV = appState.isTV, modifier = Modifier.fillMaxWidth())
+                            PinceflixTvTextField(value = nuvioPassIn, onValueChange = onNuvioPass, label = "Mot de passe Nuvio", isTV = appState.isTV, isPassword = true, modifier = Modifier.fillMaxWidth())
+                            PinceflixFocusButton(
+                                text = if (appState.isSyncingNuvio) "Connexion..." else "Se connecter par e-mail",
+                                icon = Icons.Default.Email,
+                                primary = true,
+                                modifier = leftBackMod,
+                                onClick = {
+                                    if (nuvioEmailIn.isNotBlank() && nuvioPassIn.isNotBlank()) {
+                                        appState.signInNuvio(nuvioEmailIn, nuvioPassIn)
+                                        onNuvioPass("")
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
 
