@@ -318,9 +318,10 @@ fun TvFreeboxChannelCard(
 }
 
 @Composable
-fun TvHomeScreen(appState: AppState) {
+fun TvFreeboxHomeScreen(appState: AppState) {
     val context = LocalContext.current
     val activity = remember(context) { context as? android.app.Activity }
+    val scope = rememberCoroutineScope()
     var clockText by remember { mutableStateOf(formatTvClockNow()) }
     var actionMenuChannel by remember { mutableStateOf<TvChannelItem?>(null) }
 
@@ -497,7 +498,7 @@ fun TvHomeScreen(appState: AppState) {
                         text = "Actualiser",
                         icon = Icons.Default.Refresh,
                         primary = false,
-                        onClick = { appState.refreshHome(); appState.refreshTvEpg(forceFull = true) }
+                        onClick = { scope.launch { appState.refreshHome() }; appState.refreshTvEpg(forceFull = true) }
                     )
                 }
 
