@@ -60,8 +60,10 @@ object CalendarService {
         }
     }
 
+    private val PARIS_TZ: TimeZone = TimeZone.getTimeZone("Europe/Paris")
+
     private fun todayMidnightMs(): Long {
-        val cal = Calendar.getInstance()
+        val cal = Calendar.getInstance(PARIS_TZ)
         cal.set(Calendar.HOUR_OF_DAY, 0)
         cal.set(Calendar.MINUTE, 0)
         cal.set(Calendar.SECOND, 0)
@@ -74,11 +76,168 @@ object CalendarService {
         if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) return 0L
         return try {
             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            fmt.timeZone = TimeZone.getDefault()
+            fmt.timeZone = PARIS_TZ
             fmt.parse(clean)?.time ?: 0L
         } catch (_: Exception) {
             0L
         }
+    }
+
+    private fun todayIso(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        fmt.timeZone = PARIS_TZ
+        return fmt.format(Date())
+    }
+
+    /** Convertit un timestamp ISO-8601 (ex. TVMaze airstamp `2026-12-28T01:00:00+00:00`) en (dateIso, heure) STRICTEMENT en heure de Paris (Europe/Paris, été/hiver auto). */
+    private fun parisDateTimeFromIso(rawIso: String?): Pair<String, String>? {
+        val s = rawIso?.trim() ?: return null
+        if (!s.contains("T")) return null
+        val tPart = s.substringAfter("T")
+        // Ignore uniquement les dates-seules TMDB/Cinemeta encodées en minuit UTC (T00:00:00Z / T00:00:00.000Z)
+        if (tPart.equals("00:00:00Z", true) || tPart.equals("00:00:00.000Z", true)) return null
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+        )
+        for (pat in patterns) {
+            try {
+                val parser = SimpleDateFormat(pat, Locale.US)
+                if (pat.endsWith("'Z'")) parser.timeZone = TimeZone.getTimeZone("UTC")
+                val d = parser.parse(s) ?: continue
+                val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = PARIS_TZ }
+                val timeFmt = SimpleDateFormat("HH'h'mm", Locale.FRANCE).apply { timeZone = PARIS_TZ }
+                return dateFmt.format(d) to timeFmt.format(d)
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    /** Convertit une date + heure locale d'origine (ex. 2026-12-27 20:00 America/New_York) en (dateIso, heure) exacte en France (ex. 2026-12-28, 02h00). */
+    private fun convertOriginToParis(airDateIso: String, originTimeHm: String, originTzId: String): Pair<String, String> {
+        val cleanDate = airDateIso.trim().take(10)
+        val cleanTime = originTimeHm.trim().replace("h", ":").take(5)
+        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDate) || !Regex("^\\d{2}:\\d{2}$").matches(cleanTime)) {
+            return cleanDate to cleanTime.replace(":", "h")
+        }
+        return try {
+            val tz = TimeZone.getTimeZone(originTzId.ifBlank { "America/New_York" })
+            val parser = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = tz }
+            val d = parser.parse("$cleanDate $cleanTime") ?: return cleanDate to cleanTime.replace(":", "h")
+            val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = PARIS_TZ }
+            val timeFmt = SimpleDateFormat("HH'h'mm", Locale.FRANCE).apply { timeZone = PARIS_TZ }
+            dateFmt.format(d) to timeFmt.format(d)
+        } catch (_: Exception) {
+            cleanDate to cleanTime.replace(":", "h")
+        }
+    }
+
+    /** Déduit l'heure + fuseau horaire d'origine réel d'une chaîne/plateforme pour conversion exacte vers Europe/Paris. */
+    private fun inferOriginSchedule(networkNames: List<String>, originCountries: List<String> = emptyList(), origLang: String? = null): Pair<String, String> {
+        val joined = networkNames.joinToString(" ").lowercase()
+        val countries = originCountries.map { it.uppercase() }.toSet()
+        return when {
+            joined.contains("netflix") || joined.contains("disney") || joined.contains("apple") || joined.contains("paramount") || joined.contains("hulu") || joined.contains("peacock") -> "00:00" to "America/Los_Angeles"
+            joined.contains("prime") || joined.contains("amazon") -> "00:00" to "UTC"
+            joined.contains("fox") || joined.contains("abc") || joined.contains("cbs") || joined.contains("nbc") || joined.contains("cw") || joined.contains("comedy central") -> "20:00" to "America/New_York"
+            joined.contains("hbo") || joined.contains("max") || joined.contains("amc") || joined.contains("showtime") || joined.contains("fx") || joined.contains("starz") || joined.contains("syfy") || joined.contains("usa network") -> "21:00" to "America/New_York"
+            joined.contains("tf1") || joined.contains("france") || joined.contains("m6") || joined.contains("canal") || joined.contains("arte") || joined.contains("ocs") || joined.contains("w9") || joined.contains("tmc") || "FR" in countries || origLang.equals("fr", true) -> "21:10" to "Europe/Paris"
+            joined.contains("bbc") || joined.contains("itv") || joined.contains("channel 4") || joined.contains("sky") || "GB" in countries -> "21:00" to "Europe/London"
+            joined.contains("crunchyroll") || joined.contains("tokyo") || joined.contains("fuji") || joined.contains("mbs") || joined.contains("nhk") || "JP" in countries || origLang.equals("ja", true) -> "23:30" to "Asia/Tokyo"
+            "KR" in countries || origLang.equals("ko", true) -> "22:00" to "Asia/Seoul"
+            "US" in countries -> "20:00" to "America/New_York"
+            else -> "00:00" to "America/Los_Angeles"
+        }
+    }
+
+    private data class TvMazeEpInfo(
+        val season: Int,
+        val episode: Int,
+        val code: String,
+        val name: String,
+        val parisDateIso: String,
+        val parisTime: String,
+        val summary: String?
+    )
+
+    private data class TvMazeShowSchedule(
+        val showName: String,
+        val scheduleTime: String?,
+        val originTimezone: String?,
+        val networkNames: List<String>,
+        val episodesByCode: Map<String, TvMazeEpInfo>,
+        val allFutureEpisodes: List<TvMazeEpInfo>
+    )
+
+    private fun stripHtmlTags(raw: String?): String =
+        raw?.replace(Regex("<[^>]+>"), " ")?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+
+    private fun fetchTvMazeSchedule(imdbId: String?, showName: String, recentCutoffMs: Long): TvMazeShowSchedule? {
+        var showObj: JSONObject? = null
+        if (!imdbId.isNullOrBlank() && imdbId.startsWith("tt")) {
+            val txt = getString("https://api.tvmaze.com/lookup/shows?imdb=$imdbId")
+            if (!txt.isNullOrBlank()) showObj = try { JSONObject(txt) } catch (_: Exception) { null }
+        }
+        if (showObj == null && showName.isNotBlank()) {
+            val q = URLEncoder.encode(showName, "UTF-8")
+            val txt = getString("https://api.tvmaze.com/singlesearch/shows?q=$q")
+            if (!txt.isNullOrBlank()) showObj = try { JSONObject(txt) } catch (_: Exception) { null }
+        }
+        val show = showObj ?: return null
+        val tvmId = show.optInt("id", 0)
+        if (tvmId <= 0) return null
+
+        val netObj = show.optJSONObject("network")
+        val webObj = show.optJSONObject("webChannel")
+        val netNames = listOfNotNull(netObj?.optString("name")?.takeIf { it.isNotBlank() }, webObj?.optString("name")?.takeIf { it.isNotBlank() })
+        val tzId = netObj?.optJSONObject("country")?.optString("timezone")?.takeIf { it.isNotBlank() }
+            ?: webObj?.optJSONObject("country")?.optString("timezone")?.takeIf { it.isNotBlank() }
+        val schedTime = show.optJSONObject("schedule")?.optString("time")?.takeIf { Regex("^\\d{2}:\\d{2}").matches(it) }
+
+        val epsTxt = getString("https://api.tvmaze.com/shows/$tvmId/episodes") ?: return null
+        val arr = try { JSONArray(epsTxt) } catch (_: Exception) { return null }
+        val byCode = LinkedHashMap<String, TvMazeEpInfo>()
+        val future = mutableListOf<TvMazeEpInfo>()
+
+        for (i in 0 until arr.length()) {
+            val ep = arr.optJSONObject(i) ?: continue
+            val sNum = ep.optInt("season", 0)
+            val eNum = ep.optInt("number", 0)
+            if (sNum <= 0 || eNum <= 0) continue
+            val airstamp = ep.optString("airstamp").trim()
+            val airdate = ep.optString("airdate").trim().take(10)
+            val airtime = ep.optString("airtime").trim().take(5)
+            val parisPair = parisDateTimeFromIso(airstamp) ?: run {
+                if (airdate.length < 10) return@run null
+                val (defTime, defTz) = inferOriginSchedule(netNames)
+                val useTime = if (Regex("^\\d{2}:\\d{2}$").matches(airtime)) airtime else (schedTime ?: defTime)
+                val useTz = tzId ?: defTz
+                convertOriginToParis(airdate, useTime, useTz)
+            } ?: continue
+            if (parseIsoDateToMs(parisPair.first) < recentCutoffMs) continue
+            val code = "S%02dE%02d".format(sNum, eNum)
+            val info = TvMazeEpInfo(
+                season = sNum,
+                episode = eNum,
+                code = code,
+                name = ep.optString("name").trim(),
+                parisDateIso = parisPair.first,
+                parisTime = parisPair.second,
+                summary = stripHtmlTags(ep.optString("summary")).takeIf { it.isNotBlank() }
+            )
+            byCode[code] = info
+            future.add(info)
+        }
+        return TvMazeShowSchedule(
+            showName = show.optString("name").ifBlank { showName },
+            scheduleTime = schedTime,
+            originTimezone = tzId,
+            networkNames = netNames,
+            episodesByCode = byCode,
+            allFutureEpisodes = future
+        )
     }
 
     fun formatFrenchDateHeader(iso: String): String {
@@ -86,7 +245,7 @@ object CalendarService {
         if (ms <= 0L) return iso
         val today = todayMidnightMs()
         val diffDays = ((ms - today).toDouble() / 86_400_000.0).roundToInt()
-        val full = SimpleDateFormat("EEEE d MMMM yyyy", Locale.FRANCE).format(Date(ms))
+        val full = SimpleDateFormat("EEEE d MMMM yyyy", Locale.FRANCE).apply { timeZone = PARIS_TZ }.format(Date(ms))
             .replaceFirstChar { it.uppercase(Locale.FRANCE) }
         return when (diffDays) {
             0 -> "Aujourd'hui • $full"
@@ -111,48 +270,10 @@ object CalendarService {
         }
     }
 
-    private fun todayIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
     fun formatShortFrenchDate(iso: String): String {
         val ms = parseIsoDateToMs(iso)
         if (ms <= 0L) return iso
-        return SimpleDateFormat("d MMM", Locale.FRANCE).format(Date(ms))
-    }
-
-    /** Convertit un ISO timestamp (ex. TVMaze airstamp ou released ISO) en heure locale FR (HH:mm). */
-    private fun extractParisTimeFromIso(rawIso: String?): String? {
-        val s = rawIso?.trim() ?: return null
-        if (!s.contains("T")) return null
-        val tPart = s.substringAfter("T")
-        if (tPart.startsWith("00:00:00")) return null
-        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
-        for (pat in patterns) {
-            try {
-                val parser = SimpleDateFormat(pat, Locale.US)
-                if (pat.endsWith("'Z'")) parser.timeZone = TimeZone.getTimeZone("UTC")
-                val d = parser.parse(s) ?: continue
-                val outFmt = SimpleDateFormat("HH:mm", Locale.FRANCE)
-                outFmt.timeZone = TimeZone.getTimeZone("Europe/Paris")
-                return outFmt.format(d)
-            } catch (_: Exception) {}
-        }
-        val m = Regex("(\\d{2}:\\d{2})").find(tPart)
-        return m?.groupValues?.getOrNull(1)?.takeIf { it != "00:00" }
-    }
-
-    /** Déduit l'horaire réel de sortie en France selon la chaîne/plateforme (TMDB networks ou langue/pays). */
-    private fun inferSeriesAirTimeFr(networkNames: List<String>, origLang: String? = null, rawIso: String? = null): String {
-        extractParisTimeFromIso(rawIso)?.let { return it }
-        val joined = networkNames.joinToString(" ").lowercase()
-        return when {
-            joined.contains("hbo") || joined.contains("max") || joined.contains("amc") || joined.contains("showtime") || joined.contains("fx") || joined.contains("starz") -> "03:00"
-            joined.contains("netflix") || joined.contains("prime") || joined.contains("amazon") || joined.contains("disney") || joined.contains("apple") || joined.contains("paramount") || joined.contains("hulu") -> "09:00"
-            joined.contains("tf1") || joined.contains("france") || joined.contains("m6") || joined.contains("canal") || joined.contains("arte") || joined.contains("ocs") || joined.contains("w9") || joined.contains("tmc") -> "21:10"
-            joined.contains("crunchyroll") || joined.contains("tokyo") || joined.contains("fuji") || joined.contains("mbs") || joined.contains("nhk") || origLang.equals("ja", true) -> "18:00"
-            origLang.equals("ko", true) -> "16:00"
-            origLang.equals("fr", true) -> "21:10"
-            else -> "09:00"
-        }
+        return SimpleDateFormat("d MMM", Locale.FRANCE).apply { timeZone = PARIS_TZ }.format(Date(ms))
     }
 
     suspend fun loadCalendar(
@@ -164,7 +285,7 @@ object CalendarService {
     ): List<CalendarEntry> = withContext(Dispatchers.IO) {
         val todayMs = todayMidnightMs()
         val recentCutoffMs = todayMs - 7L * 86_400_000L
-        val maxFutureMs = todayMs + 365L * 86_400_000L
+        val maxFutureMs = todayMs + 730L * 86_400_000L
         val followedIds = (followedSeries + followedMovies).map { it.id.substringBefore(":").lowercase() }.toSet()
         val followedNames = (followedSeries + followedMovies).map { it.name.trim().lowercase() }.toSet()
         val key = tmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
@@ -185,19 +306,29 @@ object CalendarService {
             val ms = parseIsoDateToMs(e.dateIso)
             if (ms < recentCutoffMs || ms > maxFutureMs) return
             val enriched = if (e.isRecommended) e else e.copy(isRecommended = isEntryRecommended(e.preview, e.isFollowed))
-            val dedup = "${enriched.kind}:${enriched.title.lowercase().trim()}:${enriched.dateIso}:${enriched.episodeCode ?: ""}"
+            val dedup = if (enriched.kind == "episode" && !enriched.episodeCode.isNullOrBlank()) {
+                "episode:${enriched.title.lowercase().trim()}:${enriched.episodeCode}"
+            } else {
+                "${enriched.kind}:${enriched.title.lowercase().trim()}:${enriched.dateIso}"
+            }
             synchronized(lock) {
                 if (seenKeys.add(dedup)) entries.add(enriched)
             }
         }
 
         coroutineScope {
-            // 1) Épisodes à venir des SÉRIES SUIVIES (Historique + Ma liste)
-            val followedJobs = followedSeries.distinctBy { it.id.substringBefore(":") }.take(14).map { ser ->
+            // 1) TOUS LES ÉPISODES PLANIFIÉS DES SÉRIES SUIVIES (jusqu'à la fin de la saison + saisons suivantes, fuseau exact Europe/Paris !)
+            val followedJobs = followedSeries.distinctBy { it.id.substringBefore(":") }.take(24).map { ser ->
                 async {
-                    var found = false
                     val baseId = ser.id.substringBefore(":")
-                    // 1a) TMDB API directe si clé profil configurée
+                    val tvmDeferred = async { fetchTvMazeSchedule(baseId.takeIf { it.startsWith("tt") }, ser.name, recentCutoffMs) }
+                    var displayTitle = ser.name
+                    var displayPoster = ser.poster
+                    var showPreview = ser
+                    var addedFromTmdbOrMeta = 0
+                    val tvm = tvmDeferred.await()
+
+                    // 1a) TMDB API directe : récupère TOUTE la saison en cours + la saison suivante si planifiée
                     if (key != null) {
                         val tid = resolveTmdbTvId(baseId, key)
                         if (tid != null) {
@@ -205,50 +336,90 @@ object CalendarService {
                             if (!txt.isNullOrBlank()) {
                                 try {
                                     val obj = JSONObject(txt)
-                                    val nxt = obj.optJSONObject("next_episode_to_air")
-                                    val air = nxt?.optString("air_date")?.take(10)
-                                    if (!air.isNullOrBlank() && parseIsoDateToMs(air) >= recentCutoffMs) {
-                                        val sNum = nxt.optInt("season_number", 1)
-                                        val eNum = nxt.optInt("episode_number", 1)
-                                        val rawEpName = nxt.optString("name").trim()
-                                        val epName = if (rawEpName.isNotEmpty() && StremioClient.needsFrenchTranslation(rawEpName)) {
-                                            StremioClient.translateToFrench(rawEpName)
-                                        } else rawEpName
-                                        val rawOv = nxt.optString("overview").trim().ifBlank { obj.optString("overview").trim() }
-                                        val ov = if (rawOv.isNotEmpty() && StremioClient.needsFrenchTranslation(rawOv)) {
-                                            StremioClient.translateToFrench(rawOv)
-                                        } else rawOv
-                                        val poster = obj.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: ser.poster
-                                        val code = "S%02dE%02d".format(sNum, eNum)
-                                        val nets = mutableListOf<String>()
-                                        obj.optJSONArray("networks")?.let { na -> for (ni in 0 until na.length()) na.optJSONObject(ni)?.optString("name")?.let(nets::add) }
-                                        val origLang = obj.optString("original_language").takeIf { it.isNotBlank() }
-                                        val airTime = inferSeriesAirTimeFr(nets, origLang, null)
-                                        addEntry(
-                                            CalendarEntry(
-                                                id = "fep_${baseId}_$code",
-                                                kind = "episode",
-                                                dateIso = air,
-                                                airTime = airTime,
-                                                title = obj.optString("name").ifBlank { ser.name },
-                                                subtitle = if (epName.isNotBlank()) "$code • $epName" else code,
-                                                episodeCode = code,
-                                                overview = ov.takeIf { it.isNotBlank() },
-                                                poster = poster,
-                                                isFollowed = true,
-                                                isRecommended = true,
-                                                preview = ser.copy(poster = poster ?: ser.poster)
+                                    displayTitle = obj.optString("name").ifBlank { ser.name }
+                                    displayPoster = obj.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: ser.poster
+                                    val showOv = obj.optString("overview").trim()
+                                    val nets = mutableListOf<String>()
+                                    obj.optJSONArray("networks")?.let { na -> for (ni in 0 until na.length()) na.optJSONObject(ni)?.optString("name")?.let(nets::add) }
+                                    val originC = mutableListOf<String>()
+                                    obj.optJSONArray("origin_country")?.let { ca -> for (ci in 0 until ca.length()) ca.optString(ci)?.takeIf { it.isNotBlank() }?.let(originC::add) }
+                                    val origLang = obj.optString("original_language").takeIf { it.isNotBlank() }
+                                    val (defTime, defTz) = inferOriginSchedule(nets + (tvm?.networkNames ?: emptyList()), originC, origLang)
+                                    val useTime = tvm?.scheduleTime ?: defTime
+                                    val useTz = tvm?.originTimezone ?: defTz
+                                    showPreview = ser.copy(name = displayTitle, poster = displayPoster ?: ser.poster)
+
+                                    val seasonNums = linkedSetOf<Int>()
+                                    val nxtS = obj.optJSONObject("next_episode_to_air")?.optInt("season_number", 0) ?: 0
+                                    val lastS = obj.optJSONObject("last_episode_to_air")?.optInt("season_number", 0) ?: 0
+                                    val maxS = obj.optInt("number_of_seasons", 0)
+                                    if (nxtS > 0) seasonNums.add(nxtS)
+                                    if (lastS > 0) seasonNums.add(lastS)
+                                    if (maxS > 0) seasonNums.add(maxS)
+                                    obj.optJSONArray("seasons")?.let { sa ->
+                                        for (si in 0 until sa.length()) {
+                                            val so = sa.optJSONObject(si) ?: continue
+                                            val sn = so.optInt("season_number", 0)
+                                            val sAir = so.optString("air_date").take(10)
+                                            if (sn > 0 && (sn >= maxOf(nxtS, lastS, 1) || parseIsoDateToMs(sAir) >= recentCutoffMs)) {
+                                                seasonNums.add(sn)
+                                            }
+                                        }
+                                    }
+
+                                    for (sNumTarget in seasonNums.sorted().takeLast(3)) {
+                                        val sTxt = getString("https://api.themoviedb.org/3/tv/$tid/season/$sNumTarget?api_key=$key&language=fr-FR") ?: continue
+                                        val sObj = try { JSONObject(sTxt) } catch (_: Exception) { continue }
+                                        val epsArr = sObj.optJSONArray("episodes") ?: continue
+                                        for (ei in 0 until epsArr.length()) {
+                                            val ep = epsArr.optJSONObject(ei) ?: continue
+                                            val air = ep.optString("air_date").take(10)
+                                            if (air.length < 10) continue
+                                            val sNum = ep.optInt("season_number", sNumTarget)
+                                            val eNum = ep.optInt("episode_number", ei + 1)
+                                            if (sNum <= 0 || eNum <= 0) continue
+                                            val code = "S%02dE%02d".format(sNum, eNum)
+                                            val tvmEp = tvm?.episodesByCode?.get(code)
+                                            val (parisDate, parisTime) = if (tvmEp != null) {
+                                                tvmEp.parisDateIso to tvmEp.parisTime
+                                            } else {
+                                                convertOriginToParis(air, useTime, useTz)
+                                            }
+                                            if (parseIsoDateToMs(parisDate) < recentCutoffMs) continue
+                                            val rawEpName = ep.optString("name").trim().ifBlank { tvmEp?.name.orEmpty() }
+                                            val epName = if (rawEpName.isNotEmpty() && StremioClient.needsFrenchTranslation(rawEpName)) {
+                                                StremioClient.translateToFrench(rawEpName)
+                                            } else rawEpName
+                                            val rawOv = ep.optString("overview").trim().ifBlank { tvmEp?.summary ?: showOv }
+                                            val ov = if (rawOv.isNotEmpty() && StremioClient.needsFrenchTranslation(rawOv)) {
+                                                StremioClient.translateToFrench(rawOv)
+                                            } else rawOv
+                                            addEntry(
+                                                CalendarEntry(
+                                                    id = "fep_${baseId}_$code",
+                                                    kind = "episode",
+                                                    dateIso = parisDate,
+                                                    airTime = parisTime,
+                                                    title = displayTitle,
+                                                    subtitle = if (epName.isNotBlank()) "$code • $epName" else code,
+                                                    episodeCode = code,
+                                                    overview = ov.takeIf { it.isNotBlank() },
+                                                    poster = displayPoster,
+                                                    isFollowed = true,
+                                                    isRecommended = true,
+                                                    preview = showPreview
+                                                )
                                             )
-                                        )
-                                        found = true
+                                            addedFromTmdbOrMeta++
+                                        }
                                     }
                                 } catch (_: Exception) {}
                             }
                         }
                     }
 
-                    // 1b) Source gratuite TMDB FR (Elfhosted) — fonctionne sans aucune clé API !
-                    if (!found && (baseId.startsWith("tt") || baseId.startsWith("tmdb:"))) {
+                    // 1b) Source gratuite TMDB FR (Elfhosted) — TOUS les épisodes planifiés jusqu'à la fin de saison (ZÉRO limite à 3 !)
+                    if (addedFromTmdbOrMeta == 0 && (baseId.startsWith("tt") || baseId.startsWith("tmdb:"))) {
                         val enc = URLEncoder.encode(baseId, "UTF-8").replace("+", "%20")
                         val txt = getString("$PUBLIC_TMDB_FR/meta/series/$enc.json")
                         if (!txt.isNullOrBlank()) {
@@ -256,82 +427,78 @@ object CalendarService {
                                 val meta = JSONObject(txt).optJSONObject("meta")
                                 val videos = meta?.optJSONArray("videos")
                                 if (videos != null) {
-                                    val poster = meta.optString("poster").takeIf { it.startsWith("http") } ?: ser.poster
-                                    val sName = meta.optString("name").ifBlank { ser.name }
-                                    var addedCount = 0
+                                    displayPoster = meta.optString("poster").takeIf { it.startsWith("http") } ?: ser.poster
+                                    displayTitle = meta.optString("name").ifBlank { ser.name }
+                                    showPreview = ser.copy(name = displayTitle, poster = displayPoster ?: ser.poster)
+                                    val metaCountry = meta.optString("country").trim()
+                                    val (defTime, defTz) = inferOriginSchedule(tvm?.networkNames ?: listOfNotNull(metaCountry.takeIf { it.isNotBlank() }))
+                                    val useTime = tvm?.scheduleTime ?: defTime
+                                    val useTz = tvm?.originTimezone ?: defTz
                                     for (i in 0 until videos.length()) {
                                         val v = videos.optJSONObject(i) ?: continue
-                                        val rel = v.optString("released").take(10)
-                                        if (parseIsoDateToMs(rel) < recentCutoffMs) continue
+                                        val relRaw = v.optString("released")
+                                        val rel = relRaw.take(10)
+                                        if (rel.length < 10) continue
                                         val sNum = v.optInt("season", 1)
                                         val eNum = v.optInt("episode", 1)
-                                        if (sNum <= 0) continue
-                                        val rawT = v.optString("title").ifBlank { v.optString("name") }.trim()
-                                        val epT = if (rawT.isNotEmpty() && StremioClient.needsFrenchTranslation(rawT)) StremioClient.translateToFrench(rawT) else rawT
-                                        val rawOv = v.optString("overview").trim()
-                                        val ov = if (rawOv.isNotEmpty() && StremioClient.needsFrenchTranslation(rawOv)) StremioClient.translateToFrench(rawOv) else rawOv
+                                        if (sNum <= 0 || eNum <= 0) continue
                                         val code = "S%02dE%02d".format(sNum, eNum)
-                                        val airTime = inferSeriesAirTimeFr(emptyList(), null, v.optString("released"))
+                                        val tvmEp = tvm?.episodesByCode?.get(code)
+                                        val (parisDate, parisTime) = when {
+                                            tvmEp != null -> tvmEp.parisDateIso to tvmEp.parisTime
+                                            else -> parisDateTimeFromIso(relRaw) ?: convertOriginToParis(rel, useTime, useTz)
+                                        }
+                                        if (parseIsoDateToMs(parisDate) < recentCutoffMs) continue
+                                        val rawT = v.optString("title").ifBlank { v.optString("name") }.trim().ifBlank { tvmEp?.name.orEmpty() }
+                                        val epT = if (rawT.isNotEmpty() && StremioClient.needsFrenchTranslation(rawT)) StremioClient.translateToFrench(rawT) else rawT
+                                        val rawOv = v.optString("overview").trim().ifBlank { tvmEp?.summary.orEmpty() }
+                                        val ov = if (rawOv.isNotEmpty() && StremioClient.needsFrenchTranslation(rawOv)) StremioClient.translateToFrench(rawOv) else rawOv
                                         addEntry(
                                             CalendarEntry(
-                                                id = "efep_${baseId}_${code}_$rel",
+                                                id = "efep_${baseId}_$code",
                                                 kind = "episode",
-                                                dateIso = rel,
-                                                airTime = airTime,
-                                                title = sName,
+                                                dateIso = parisDate,
+                                                airTime = parisTime,
+                                                title = displayTitle,
                                                 subtitle = if (epT.isNotBlank()) "$code • $epT" else code,
                                                 episodeCode = code,
                                                 overview = ov.takeIf { it.isNotBlank() },
-                                                poster = poster,
+                                                poster = displayPoster,
                                                 isFollowed = true,
                                                 isRecommended = true,
-                                                preview = ser.copy(name = sName, poster = poster ?: ser.poster)
+                                                preview = showPreview
                                             )
                                         )
-                                        found = true
-                                        addedCount++
-                                        if (addedCount >= 3) break
+                                        addedFromTmdbOrMeta++
                                     }
                                 }
                             } catch (_: Exception) {}
                         }
                     }
 
-                    // 1c) Secours TVMaze gratuit par IMDb
-                    if (!found && baseId.startsWith("tt")) {
-                        val txt = getString("https://api.tvmaze.com/lookup/shows?imdb=$baseId&embed=nextepisode")
-                        if (!txt.isNullOrBlank()) {
-                            try {
-                                val obj = JSONObject(txt)
-                                val nxt = obj.optJSONObject("_embedded")?.optJSONObject("nextepisode")
-                                val air = nxt?.optString("airdate")?.take(10)
-                                if (!air.isNullOrBlank() && parseIsoDateToMs(air) >= recentCutoffMs) {
-                                    val sNum = nxt.optInt("season", 1)
-                                    val eNum = nxt.optInt("number", 1)
-                                    val rawT = nxt.optString("name").trim()
-                                    val epT = if (rawT.isNotEmpty() && StremioClient.needsFrenchTranslation(rawT)) StremioClient.translateToFrench(rawT) else rawT
-                                    val code = "S%02dE%02d".format(sNum, eNum)
-                                    val tvMazeTime = extractParisTimeFromIso(nxt.optString("airstamp"))
-                                        ?: nxt.optString("airtime").takeIf { Regex("^\\d{2}:\\d{2}").matches(it) }
-                                        ?: inferSeriesAirTimeFr(listOfNotNull(obj.optJSONObject("network")?.optString("name"), obj.optJSONObject("webChannel")?.optString("name")))
-                                    addEntry(
-                                        CalendarEntry(
-                                            id = "tvm_${baseId}_$code",
-                                            kind = "episode",
-                                            dateIso = air,
-                                            airTime = tvMazeTime,
-                                            title = ser.name,
-                                            subtitle = if (epT.isNotBlank()) "$code • $epT" else code,
-                                            episodeCode = code,
-                                            overview = null,
-                                            poster = ser.poster,
-                                            isFollowed = true,
-                                            isRecommended = true,
-                                            preview = ser
-                                        )
-                                    )
-                                }
-                            } catch (_: Exception) {}
+                    // 1c) Complément TVMaze complet : ajoute TOUS les épisodes planifiés restants de la saison / saisons suivantes (fuseau exact Europe/Paris !)
+                    if (tvm != null) {
+                        for (ep in tvm.allFutureEpisodes) {
+                            val rawT = ep.name.trim()
+                            val epT = if (rawT.isNotEmpty() && StremioClient.needsFrenchTranslation(rawT)) StremioClient.translateToFrench(rawT) else rawT
+                            val rawOv = ep.summary.orEmpty()
+                            val ov = if (rawOv.isNotEmpty() && StremioClient.needsFrenchTranslation(rawOv)) StremioClient.translateToFrench(rawOv) else rawOv
+                            addEntry(
+                                CalendarEntry(
+                                    id = "tvm_${baseId}_${ep.code}",
+                                    kind = "episode",
+                                    dateIso = ep.parisDateIso,
+                                    airTime = ep.parisTime,
+                                    title = displayTitle,
+                                    subtitle = if (epT.isNotBlank()) "${ep.code} • $epT" else ep.code,
+                                    episodeCode = ep.code,
+                                    overview = ov.takeIf { it.isNotBlank() },
+                                    poster = displayPoster,
+                                    isFollowed = true,
+                                    isRecommended = true,
+                                    preview = showPreview
+                                )
+                            )
                         }
                     }
                 }
@@ -482,17 +649,29 @@ object CalendarService {
                                 val imdb = meta.optString("imdb_id").takeIf { it.startsWith("tt") }
                                 val finalId = imdb ?: id
                                 val isFol = finalId.lowercase() in followedIds || id.lowercase() in followedIds || sName.lowercase() in followedNames
+                                val tvmTrend = fetchTvMazeSchedule(imdb, sName, todayMs)
+                                val metaCountry = meta.optString("country").trim()
+                                val (defTime, defTz) = inferOriginSchedule(tvmTrend?.networkNames ?: listOfNotNull(metaCountry.takeIf { it.isNotBlank() }))
+                                val useTime = tvmTrend?.scheduleTime ?: defTime
+                                val useTz = tvmTrend?.originTimezone ?: defTz
                                 var added = 0
                                 for (i in 0 until videos.length()) {
                                     val v = videos.optJSONObject(i) ?: continue
-                                    val rel = v.optString("released").take(10)
-                                    if (parseIsoDateToMs(rel) < todayMs) continue
+                                    val relRaw = v.optString("released")
+                                    val rel = relRaw.take(10)
+                                    if (rel.length < 10) continue
                                     val sNum = v.optInt("season", 1)
                                     val eNum = v.optInt("episode", 1)
-                                    if (sNum <= 0) continue
+                                    if (sNum <= 0 || eNum <= 0) continue
+                                    val code = "S%02dE%02d".format(sNum, eNum)
+                                    val tvmEp = tvmTrend?.episodesByCode?.get(code)
+                                    val (parisDate, parisTime) = when {
+                                        tvmEp != null -> tvmEp.parisDateIso to tvmEp.parisTime
+                                        else -> parisDateTimeFromIso(relRaw) ?: convertOriginToParis(rel, useTime, useTz)
+                                    }
+                                    if (parseIsoDateToMs(parisDate) < todayMs) continue
                                     val rawT = v.optString("title").ifBlank { v.optString("name") }.trim()
                                     val epT = if (rawT.isNotEmpty() && StremioClient.needsFrenchTranslation(rawT)) StremioClient.translateToFrench(rawT) else rawT
-                                    val code = "S%02dE%02d".format(sNum, eNum)
                                     val prev = MetaPreview(
                                         id = finalId,
                                         type = "series",
@@ -501,13 +680,12 @@ object CalendarService {
                                         background = meta.optString("background").takeIf { it.startsWith("http") },
                                         description = meta.optString("description").takeIf { it.isNotBlank() }
                                     )
-                                    val airTime = inferSeriesAirTimeFr(emptyList(), null, v.optString("released"))
                                     addEntry(
                                         CalendarEntry(
-                                            id = "tep_${id}_${code}_$rel",
+                                            id = "tep_${id}_$code",
                                             kind = "episode",
-                                            dateIso = rel,
-                                            airTime = airTime,
+                                            dateIso = parisDate,
+                                            airTime = parisTime,
                                             title = sName,
                                             subtitle = if (epT.isNotBlank()) "$code • $epT" else code,
                                             episodeCode = code,
@@ -518,7 +696,7 @@ object CalendarService {
                                         )
                                     )
                                     added++
-                                    if (added >= 2) break
+                                    if (!isFol && added >= 4) break
                                 }
                             }
                         }.awaitAll()
@@ -536,6 +714,7 @@ object CalendarService {
         entries.sortedWith(
             compareBy<CalendarEntry> { parseIsoDateToMs(it.dateIso) < todayMs }
                 .thenBy { parseIsoDateToMs(it.dateIso) }
+                .thenBy { it.airTime?.replace("h", ":") ?: "99:99" }
                 .thenByDescending { it.isFollowed }
                 .thenBy { it.title.lowercase() }
         )

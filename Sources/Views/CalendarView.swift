@@ -17,26 +17,34 @@ struct CalendarEntry: Identifiable, Hashable {
 
 enum CalendarService {
     private static let publicTmdbFr = "https://tmdb.elfhosted.com/%7B%22language%22%3A%22fr-FR%22%7D"
+    private static let parisTimeZone = TimeZone(identifier: "Europe/Paris") ?? .current
+
+    private static var parisCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = parisTimeZone
+        return cal
+    }
 
     static func parseIsoDate(_ iso: String?) -> Date? {
         guard let raw = iso?.trimmingCharacters(in: .whitespacesAndNewlines), raw.count >= 10 else { return nil }
         let prefix = String(raw.prefix(10))
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone.current
+        f.timeZone = parisTimeZone
         f.dateFormat = "yyyy-MM-dd"
         return f.date(from: prefix)
     }
 
     static func todayStart() -> Date {
-        Calendar.current.startOfDay(for: Date())
+        parisCalendar.startOfDay(for: Date())
     }
 
     static func formatFrenchDateHeader(_ iso: String) -> String {
         guard let date = parseIsoDate(iso) else { return iso }
-        let diff = Calendar.current.dateComponents([.day], from: todayStart(), to: Calendar.current.startOfDay(for: date)).day ?? 0
+        let diff = parisCalendar.dateComponents([.day], from: todayStart(), to: parisCalendar.startOfDay(for: date)).day ?? 0
         let f = DateFormatter()
         f.locale = Locale(identifier: "fr_FR")
+        f.timeZone = parisTimeZone
         f.dateFormat = "EEEE d MMMM yyyy"
         let raw = f.string(from: date)
         let full = raw.prefix(1).uppercased() + raw.dropFirst()
@@ -50,7 +58,7 @@ enum CalendarService {
 
     static func countdownLabel(_ iso: String) -> String {
         guard let date = parseIsoDate(iso) else { return "" }
-        let diff = Calendar.current.dateComponents([.day], from: todayStart(), to: Calendar.current.startOfDay(for: date)).day ?? 0
+        let diff = parisCalendar.dateComponents([.day], from: todayStart(), to: parisCalendar.startOfDay(for: date)).day ?? 0
         switch diff {
         case 0: return "Aujourd'hui"
         case 1: return "Demain"
@@ -65,6 +73,7 @@ enum CalendarService {
     private static func todayIsoString() -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = parisTimeZone
         f.dateFormat = "yyyy-MM-dd"
         return f.string(from: Date())
     }
@@ -73,12 +82,17 @@ enum CalendarService {
         guard let date = parseIsoDate(iso) else { return iso }
         let f = DateFormatter()
         f.locale = Locale(identifier: "fr_FR")
+        f.timeZone = parisTimeZone
         f.dateFormat = "d MMM"
         return f.string(from: date)
     }
 
-    static func extractParisTimeFromIso(_ raw: String?) -> String? {
+    /// Convertit un timestamp ISO-8601 (ex. TVMaze `2026-12-28T01:00:00+00:00`) en (dateIso, heure) STRICTEMENT en heure de Paris (Europe/Paris, été/hiver auto).
+    static func parisDateTimeFromIso(_ raw: String?) -> (String, String)? {
         guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), s.contains("T"), s.count >= 16 else { return nil }
+        let lower = s.lowercased()
+        // Ignore uniquement les placeholders date-seule minuit UTC (TMDB/Cinemeta)
+        if lower.hasSuffix("t00:00:00z") || lower.hasSuffix("t00:00:00.000z") { return nil }
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var parsed = iso.date(from: s)
@@ -87,40 +101,171 @@ enum CalendarService {
             parsed = iso.date(from: s)
         }
         guard let date = parsed else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "fr_FR")
-        f.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
-        f.dateFormat = "HH:mm"
-        let out = f.string(from: date)
-        return (out == "00:00" || out == "01:00" || out == "02:00") ? nil : out
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = parisTimeZone
+        df.dateFormat = "yyyy-MM-dd"
+        let tf = DateFormatter()
+        tf.locale = Locale(identifier: "fr_FR")
+        tf.timeZone = parisTimeZone
+        tf.dateFormat = "HH'h'mm"
+        return (df.string(from: date), tf.string(from: date))
     }
 
-    static func inferSeriesAirTimeFr(networkNames: [String] = [], originCountries: [String] = [], originalLanguage: String? = nil) -> String {
+    /// Convertit une date + heure locale d'origine (ex. 2026-12-27 20:00 America/New_York) en (dateIso, heure) exacte en France (ex. 2026-12-28, 02h00).
+    static func convertOriginToParis(airDateIso: String, originTimeHm: String, originTzId: String) -> (String, String) {
+        let cleanDate = String(airDateIso.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10))
+        let cleanTime = String(originTimeHm.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "h", with: ":").prefix(5))
+        guard cleanDate.count == 10, cleanTime.count == 5 else {
+            return (cleanDate, cleanTime.replacingOccurrences(of: ":", with: "h"))
+        }
+        let tz = TimeZone(identifier: originTzId.isEmpty ? "America/New_York" : originTzId) ?? TimeZone(identifier: "America/New_York") ?? parisTimeZone
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = tz
+        parser.dateFormat = "yyyy-MM-dd HH:mm"
+        guard let d = parser.date(from: "\(cleanDate) \(cleanTime)") else {
+            return (cleanDate, cleanTime.replacingOccurrences(of: ":", with: "h"))
+        }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = parisTimeZone
+        df.dateFormat = "yyyy-MM-dd"
+        let tf = DateFormatter()
+        tf.locale = Locale(identifier: "fr_FR")
+        tf.timeZone = parisTimeZone
+        tf.dateFormat = "HH'h'mm"
+        return (df.string(from: d), tf.string(from: d))
+    }
+
+    static func inferOriginSchedule(networkNames: [String] = [], originCountries: [String] = [], originalLanguage: String? = nil) -> (String, String) {
         let joined = networkNames.joined(separator: " ").lowercased()
         let countries = Set(originCountries.map { $0.uppercased() })
         let lang = (originalLanguage ?? "").lowercased()
-        if joined.contains("netflix") || joined.contains("prime") || joined.contains("amazon")
-            || joined.contains("disney") || joined.contains("apple") || joined.contains("paramount") {
-            return "09:00"
+        if joined.contains("netflix") || joined.contains("disney") || joined.contains("apple") || joined.contains("paramount") || joined.contains("hulu") || joined.contains("peacock") {
+            return ("00:00", "America/Los_Angeles")
         }
-        if joined.contains("hbo") || joined.contains("max") || joined.contains("showtime")
-            || joined.contains("starz") || joined.contains("amc") || joined.contains("fx")
-            || joined.contains("cbs") || joined.contains("nbc") || joined.contains("abc") || joined.contains("fox") {
-            return "03:00"
+        if joined.contains("prime") || joined.contains("amazon") {
+            return ("00:00", "UTC")
         }
-        if joined.contains("tf1") || joined.contains("france ") || joined.contains("m6")
-            || joined.contains("arte") || joined.contains("canal") || joined.contains("ocs")
-            || countries.contains("FR") || lang == "fr" {
-            return "21:10"
+        if joined.contains("fox") || joined.contains("abc") || joined.contains("cbs") || joined.contains("nbc") || joined.contains("cw") || joined.contains("comedy central") {
+            return ("20:00", "America/New_York")
         }
-        if joined.contains("crunchyroll") || joined.contains("tokyo") || joined.contains("mbs")
-            || joined.contains("fuji") || joined.contains("nhk") || countries.contains("JP") || lang == "ja" {
-            return "18:00"
+        if joined.contains("hbo") || joined.contains("max") || joined.contains("showtime") || joined.contains("starz") || joined.contains("amc") || joined.contains("fx") || joined.contains("syfy") {
+            return ("21:00", "America/New_York")
+        }
+        if joined.contains("tf1") || joined.contains("france ") || joined.contains("m6") || joined.contains("arte") || joined.contains("canal") || joined.contains("ocs") || countries.contains("FR") || lang == "fr" {
+            return ("21:10", "Europe/Paris")
+        }
+        if joined.contains("bbc") || joined.contains("itv") || joined.contains("channel 4") || joined.contains("sky") || countries.contains("GB") {
+            return ("21:00", "Europe/London")
+        }
+        if joined.contains("crunchyroll") || joined.contains("tokyo") || joined.contains("mbs") || joined.contains("fuji") || joined.contains("nhk") || countries.contains("JP") || lang == "ja" {
+            return ("23:30", "Asia/Tokyo")
         }
         if countries.contains("KR") || lang == "ko" {
-            return "15:00"
+            return ("22:00", "Asia/Seoul")
         }
-        return "09:00"
+        if countries.contains("US") {
+            return ("20:00", "America/New_York")
+        }
+        return ("00:00", "America/Los_Angeles")
+    }
+
+    private struct TvMazeEpInfo {
+        let season: Int
+        let episode: Int
+        let code: String
+        let name: String
+        let parisDateIso: String
+        let parisTime: String
+        let summary: String?
+    }
+
+    private struct TvMazeShowSchedule {
+        let showName: String
+        let scheduleTime: String?
+        let originTimezone: String?
+        let networkNames: [String]
+        let episodesByCode: [String: TvMazeEpInfo]
+        let allFutureEpisodes: [TvMazeEpInfo]
+    }
+
+    private static func stripHtml(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let cleaned = raw.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private static func fetchTvMazeSchedule(imdbId: String?, showName: String, recentCutoff: Date) async -> TvMazeShowSchedule? {
+        var showObj: [String: Any]? = nil
+        if let imdbId, imdbId.hasPrefix("tt"),
+           let txt = await StremioClient.shared.fetchRawString("https://api.tvmaze.com/lookup/shows?imdb=\(imdbId)"),
+           let d = txt.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            showObj = obj
+        }
+        if showObj == nil && !showName.isEmpty,
+           let q = showName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let txt = await StremioClient.shared.fetchRawString("https://api.tvmaze.com/singlesearch/shows?q=\(q)"),
+           let d = txt.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            showObj = obj
+        }
+        guard let show = showObj, let tvmId = show["id"] as? Int, tvmId > 0 else { return nil }
+        let netObj = show["network"] as? [String: Any]
+        let webObj = show["webChannel"] as? [String: Any]
+        let netNames = [netObj?["name"] as? String, webObj?["name"] as? String].compactMap { $0?.nilIfEmpty }
+        let tzId = ((netObj?["country"] as? [String: Any])?["timezone"] as? String)?.nilIfEmpty
+            ?? ((webObj?["country"] as? [String: Any])?["timezone"] as? String)?.nilIfEmpty
+        let schedTimeRaw = ((show["schedule"] as? [String: Any])?["time"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let schedTime = (schedTimeRaw?.count == 5 && schedTimeRaw?.contains(":") == true) ? schedTimeRaw : nil
+
+        guard let epsTxt = await StremioClient.shared.fetchRawString("https://api.tvmaze.com/shows/\(tvmId)/episodes"),
+              let ed = epsTxt.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: ed) as? [[String: Any]] else { return nil }
+
+        var byCode: [String: TvMazeEpInfo] = [:]
+        var future: [TvMazeEpInfo] = []
+        let (defTime, defTz) = inferOriginSchedule(networkNames: netNames)
+
+        for ep in arr {
+            let sNum = ep["season"] as? Int ?? 0
+            let eNum = ep["number"] as? Int ?? 0
+            guard sNum > 0, eNum > 0 else { continue }
+            let airstamp = ep["airstamp"] as? String
+            let airdate = (ep["airdate"] as? String).map { String($0.prefix(10)) } ?? ""
+            let airtimeRaw = (ep["airtime"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let parisPair: (String, String)? = parisDateTimeFromIso(airstamp) ?? {
+                guard airdate.count == 10 else { return nil }
+                let useTime = (airtimeRaw.count == 5 && airtimeRaw.contains(":")) ? airtimeRaw : (schedTime ?? defTime)
+                let useTz = tzId ?? defTz
+                return convertOriginToParis(airDateIso: airdate, originTimeHm: useTime, originTzId: useTz)
+            }()
+            guard let (pDate, pTime) = parisPair, let parsedDate = parseIsoDate(pDate), parsedDate >= recentCutoff else { continue }
+            let code = String(format: "S%02dE%02d", sNum, eNum)
+            let info = TvMazeEpInfo(
+                season: sNum,
+                episode: eNum,
+                code: code,
+                name: (ep["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                parisDateIso: pDate,
+                parisTime: pTime,
+                summary: stripHtml(ep["summary"] as? String)
+            )
+            byCode[code] = info
+            future.append(info)
+        }
+        return TvMazeShowSchedule(
+            showName: (show["name"] as? String)?.nilIfEmpty ?? showName,
+            scheduleTime: schedTime,
+            originTimezone: tzId,
+            networkNames: netNames,
+            episodesByCode: byCode,
+            allFutureEpisodes: future
+        )
     }
 
     private static func matchesUserTaste(genres: [String]?, genreWeights: [String: Double]) -> Bool {
@@ -141,8 +286,8 @@ enum CalendarService {
         kidsMode: Bool = false
     ) async -> [CalendarEntry] {
         let today = todayStart()
-        let recentCutoff = Calendar.current.date(byAdding: .day, value: -7, to: today) ?? today
-        let maxFuture = Calendar.current.date(byAdding: .day, value: 365, to: today) ?? today
+        let recentCutoff = parisCalendar.date(byAdding: .day, value: -7, to: today) ?? today
+        let maxFuture = parisCalendar.date(byAdding: .day, value: 730, to: today) ?? today
         let followedIds = Set((followedSeries + followedMovies).map { ($0.id.components(separatedBy: ":").first ?? $0.id).lowercased() })
         let followedNames = Set((followedSeries + followedMovies).map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         let key = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -153,7 +298,10 @@ enum CalendarService {
             func add(_ e: CalendarEntry, cutoff: Date, maxF: Date, kidsOnly: Bool) {
                 guard let d = CalendarService.parseIsoDate(e.dateIso), d >= cutoff, d <= maxF else { return }
                 if kidsOnly && !StremioClient.isAllowedInKidsMode(e.preview) { return }
-                let k = "\(e.kind):\(e.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)):\(e.dateIso):\(e.episodeCode ?? "")"
+                let normTitle = e.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let k = (e.kind == "episode" && !(e.episodeCode ?? "").isEmpty)
+                    ? "episode:\(normTitle):\(e.episodeCode!)"
+                    : "\(e.kind):\(normTitle):\(e.dateIso)"
                 if seen.insert(k).inserted { list.append(e) }
             }
             func movieCount() -> Int { list.filter { $0.kind == "movie" }.count }
@@ -161,106 +309,139 @@ enum CalendarService {
         }
         let collector = Collector()
 
-        // Dédupliquer les séries suivies
+        // Dédupliquer les séries suivies (jusqu'à 24 séries suivies)
         var uniqSeries: [MetaPreview] = []
         var seenSer = Set<String>()
         for s in followedSeries {
             let b = s.id.components(separatedBy: ":").first ?? s.id
             if seenSer.insert(b).inserted { uniqSeries.append(s) }
-            if uniqSeries.count >= 14 { break }
+            if uniqSeries.count >= 24 { break }
         }
 
         await withTaskGroup(of: Void.self) { group in
-            // 1) Épisodes à venir des séries suivies
+            // 1) TOUS les épisodes planifiés jusqu'à la fin de saison & saisons suivantes (fuseau exact Europe/Paris !)
             for ser in uniqSeries {
                 group.addTask {
                     let baseId = ser.id.components(separatedBy: ":").first ?? ser.id
-                    var found = false
+                    async let tvmTask = fetchTvMazeSchedule(imdbId: baseId.hasPrefix("tt") ? baseId : nil, showName: ser.name, recentCutoff: recentCutoff)
+                    var displayTitle = ser.name
+                    var displayPoster = ser.poster
+                    var showPreview = ser
+                    var addedFromTmdbOrMeta = 0
+                    let tvm = await tvmTask
+
                     if let key {
                         if let tid = await resolveTmdbTvId(baseId: baseId, apiKey: key),
                            let txt = await StremioClient.shared.fetchRawString("https://api.themoviedb.org/3/tv/\(tid)?api_key=\(key)&language=fr-FR"),
                            let d = txt.data(using: .utf8),
-                           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                           let nxt = obj["next_episode_to_air"] as? [String: Any],
-                           let air = (nxt["air_date"] as? String).map({ String($0.prefix(10)) }),
-                           let airDate = parseIsoDate(air), airDate >= recentCutoff {
-                            let sNum = nxt["season_number"] as? Int ?? 1
-                            let eNum = nxt["episode_number"] as? Int ?? 1
-                            let rawT = (nxt["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
-                            let rawOv = ((nxt["overview"] as? String)?.nilIfEmpty ?? (obj["overview"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
-                            let poster = (obj["poster_path"] as? String)?.nilIfEmpty.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? ser.poster
-                            let code = String(format: "S%02dE%02d", sNum, eNum)
-                            let sName = (obj["name"] as? String)?.nilIfEmpty ?? ser.name
+                           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                            displayTitle = (obj["name"] as? String)?.nilIfEmpty ?? ser.name
+                            displayPoster = (obj["poster_path"] as? String)?.nilIfEmpty.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? ser.poster
+                            let showOv = (obj["overview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             let netNames = ((obj["networks"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
                             let originC = (obj["origin_country"] as? [String]) ?? []
                             let origLang = obj["original_language"] as? String
-                            let airTime = inferSeriesAirTimeFr(networkNames: netNames, originCountries: originC, originalLanguage: origLang)
+                            let (defTime, defTz) = inferOriginSchedule(networkNames: netNames + (tvm?.networkNames ?? []), originCountries: originC, originalLanguage: origLang)
+                            let useTime = tvm?.scheduleTime ?? defTime
+                            let useTz = tvm?.originTimezone ?? defTz
                             let tmdbGenres = ((obj["genres"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-                            let prev = MetaPreview(id: ser.id, type: ser.type, name: sName, poster: poster, background: ser.background, description: ov.nilIfEmpty ?? ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: tmdbGenres.isEmpty ? ser.genres : tmdbGenres)
-                            await collector.add(
-                                CalendarEntry(id: "fep_\(baseId)_\(code)", kind: "episode", dateIso: air, airTime: airTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: poster, isFollowed: true, isRecommended: true, preview: prev),
-                                cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
-                            )
-                            found = true
+                            showPreview = MetaPreview(id: ser.id, type: ser.type, name: displayTitle, poster: displayPoster, background: ser.background, description: showOv.nilIfEmpty ?? ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: tmdbGenres.isEmpty ? ser.genres : tmdbGenres)
+
+                            var seasonSet = Set<Int>()
+                            let nxtS = (obj["next_episode_to_air"] as? [String: Any])?["season_number"] as? Int ?? 0
+                            let lastS = (obj["last_episode_to_air"] as? [String: Any])?["season_number"] as? Int ?? 0
+                            let maxS = obj["number_of_seasons"] as? Int ?? 0
+                            if nxtS > 0 { seasonSet.insert(nxtS) }
+                            if lastS > 0 { seasonSet.insert(lastS) }
+                            if maxS > 0 { seasonSet.insert(maxS) }
+                            if let seasons = obj["seasons"] as? [[String: Any]] {
+                                for so in seasons {
+                                    let sn = so["season_number"] as? Int ?? 0
+                                    let sAir = (so["air_date"] as? String).map { String($0.prefix(10)) }
+                                    if sn > 0 && (sn >= max(nxtS, max(lastS, 1)) || (parseIsoDate(sAir).map { $0 >= recentCutoff } ?? false)) {
+                                        seasonSet.insert(sn)
+                                    }
+                                }
+                            }
+
+                            for sTarget in seasonSet.sorted().suffix(3) {
+                                guard let sTxt = await StremioClient.shared.fetchRawString("https://api.themoviedb.org/3/tv/\(tid)/season/\(sTarget)?api_key=\(key)&language=fr-FR"),
+                                      let sd = sTxt.data(using: .utf8),
+                                      let sObj = try? JSONSerialization.jsonObject(with: sd) as? [String: Any],
+                                      let eps = sObj["episodes"] as? [[String: Any]] else { continue }
+                                for (ei, ep) in eps.enumerated() {
+                                    guard let airRaw = ep["air_date"] as? String, airRaw.count >= 10 else { continue }
+                                    let air = String(airRaw.prefix(10))
+                                    let sNum = ep["season_number"] as? Int ?? sTarget
+                                    let eNum = ep["episode_number"] as? Int ?? (ei + 1)
+                                    guard sNum > 0, eNum > 0 else { continue }
+                                    let code = String(format: "S%02dE%02d", sNum, eNum)
+                                    let tvmEp = tvm?.episodesByCode[code]
+                                    let (pDate, pTime) = tvmEp.map { ($0.parisDateIso, $0.parisTime) }
+                                        ?? convertOriginToParis(airDateIso: air, originTimeHm: useTime, originTzId: useTz)
+                                    guard let ad = parseIsoDate(pDate), ad >= recentCutoff else { continue }
+                                    let rawT = ((ep["name"] as? String)?.nilIfEmpty ?? tvmEp?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
+                                    let rawOv = ((ep["overview"] as? String)?.nilIfEmpty ?? tvmEp?.summary ?? showOv).trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
+                                    await collector.add(
+                                        CalendarEntry(id: "fep_\(baseId)_\(code)", kind: "episode", dateIso: pDate, airTime: pTime, title: displayTitle, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: displayPoster, isFollowed: true, isRecommended: true, preview: showPreview),
+                                        cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
+                                    )
+                                    addedFromTmdbOrMeta += 1
+                                }
+                            }
                         }
                     }
 
-                    if !found && (baseId.hasPrefix("tt") || baseId.hasPrefix("tmdb:")) {
+                    if addedFromTmdbOrMeta == 0 && (baseId.hasPrefix("tt") || baseId.hasPrefix("tmdb:")) {
                         let enc = baseId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? baseId
                         if let txt = await StremioClient.shared.fetchRawString("\(publicTmdbFr)/meta/series/\(enc).json"),
                            let d = txt.data(using: .utf8),
                            let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                            let meta = root["meta"] as? [String: Any],
                            let videos = meta["videos"] as? [[String: Any]] {
-                            let sName = (meta["name"] as? String)?.nilIfEmpty ?? ser.name
-                            let poster = (meta["poster"] as? String)?.hasPrefix("http") == true ? (meta["poster"] as? String) : ser.poster
-                            var added = 0
+                            displayTitle = (meta["name"] as? String)?.nilIfEmpty ?? ser.name
+                            displayPoster = (meta["poster"] as? String)?.hasPrefix("http") == true ? (meta["poster"] as? String) : ser.poster
+                            let metaGenres = (meta["genres"] as? [String]) ?? ser.genres
+                            showPreview = MetaPreview(id: ser.id, type: ser.type, name: displayTitle, poster: displayPoster, background: ser.background, description: ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: metaGenres)
+                            let metaCountry = (meta["country"] as? String) ?? ""
+                            let (defTime, defTz) = inferOriginSchedule(networkNames: tvm?.networkNames ?? (metaCountry.isEmpty ? [] : [metaCountry]))
+                            let useTime = tvm?.scheduleTime ?? defTime
+                            let useTz = tvm?.originTimezone ?? defTz
                             for v in videos {
                                 guard let relRaw = v["released"] as? String, relRaw.count >= 10 else { continue }
                                 let rel = String(relRaw.prefix(10))
-                                guard let rd = parseIsoDate(rel), rd >= recentCutoff else { continue }
                                 let sNum = v["season"] as? Int ?? 1
                                 let eNum = v["episode"] as? Int ?? 1
-                                if sNum <= 0 { continue }
-                                let rawT = ((v["title"] as? String)?.nilIfEmpty ?? (v["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
-                                let rawOv = (v["overview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
+                                if sNum <= 0 || eNum <= 0 { continue }
                                 let code = String(format: "S%02dE%02d", sNum, eNum)
-                                let metaGenres = (meta["genres"] as? [String]) ?? ser.genres
-                                let airTime = extractParisTimeFromIso(relRaw) ?? inferSeriesAirTimeFr(networkNames: [(meta["country"] as? String) ?? ""], originCountries: [], originalLanguage: nil)
-                                let prev = MetaPreview(id: ser.id, type: ser.type, name: sName, poster: poster, background: ser.background, description: ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: metaGenres)
+                                let tvmEp = tvm?.episodesByCode[code]
+                                let (pDate, pTime) = tvmEp.map { ($0.parisDateIso, $0.parisTime) }
+                                    ?? parisDateTimeFromIso(relRaw)
+                                    ?? convertOriginToParis(airDateIso: rel, originTimeHm: useTime, originTzId: useTz)
+                                guard let rd = parseIsoDate(pDate), rd >= recentCutoff else { continue }
+                                let rawT = ((v["title"] as? String)?.nilIfEmpty ?? (v["name"] as? String)?.nilIfEmpty ?? tvmEp?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
+                                let rawOv = ((v["overview"] as? String)?.nilIfEmpty ?? tvmEp?.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
                                 await collector.add(
-                                    CalendarEntry(id: "efep_\(baseId)_\(code)_\(rel)", kind: "episode", dateIso: rel, airTime: airTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: poster, isFollowed: true, isRecommended: true, preview: prev),
+                                    CalendarEntry(id: "efep_\(baseId)_\(code)", kind: "episode", dateIso: pDate, airTime: pTime, title: displayTitle, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: displayPoster, isFollowed: true, isRecommended: true, preview: showPreview),
                                     cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                                 )
-                                found = true
-                                added += 1
-                                if added >= 3 { break }
+                                addedFromTmdbOrMeta += 1
                             }
                         }
                     }
 
-                    if !found && baseId.hasPrefix("tt") {
-                        if let txt = await StremioClient.shared.fetchRawString("https://api.tvmaze.com/lookup/shows?imdb=\(baseId)&embed=nextepisode"),
-                           let d = txt.data(using: .utf8),
-                           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                           let emb = obj["_embedded"] as? [String: Any],
-                           let nxt = emb["nextepisode"] as? [String: Any],
-                           let air = (nxt["airdate"] as? String).map({ String($0.prefix(10)) }),
-                           let ad = parseIsoDate(air), ad >= recentCutoff {
-                            let sNum = nxt["season"] as? Int ?? 1
-                            let eNum = nxt["number"] as? Int ?? 1
-                            let rawT = (nxt["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
-                            let code = String(format: "S%02dE%02d", sNum, eNum)
-                            let airTime = extractParisTimeFromIso(nxt["airstamp"] as? String)
-                                ?? (nxt["airtime"] as? String)?.nilIfEmpty
-                                ?? inferSeriesAirTimeFr(networkNames: [((obj["webChannel"] as? [String: Any])?["name"] as? String) ?? ((obj["network"] as? [String: Any])?["name"] as? String) ?? ""], originCountries: [], originalLanguage: nil)
+                    // Complément TVMaze complet : ajoute TOUS les épisodes planifiés restants (ex. Les Simpson / Les Griffin jusqu'à fin de saison & saison suivante !)
+                    if let tvm {
+                        for ep in tvm.allFutureEpisodes {
+                            let epT = (!ep.name.isEmpty && StremioClient.needsFrenchTranslation(ep.name)) ? await StremioClient.shared.translateToFrench(ep.name) : ep.name
+                            let rawOv = ep.summary ?? ""
+                            let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
                             await collector.add(
-                                CalendarEntry(id: "tvm_\(baseId)_\(code)", kind: "episode", dateIso: air, airTime: airTime, title: ser.name, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: nil, poster: ser.poster, isFollowed: true, isRecommended: true, preview: ser),
+                                CalendarEntry(id: "tvm_\(baseId)_\(ep.code)", kind: "episode", dateIso: ep.parisDateIso, airTime: ep.parisTime, title: displayTitle, subtitle: epT.isEmpty ? ep.code : "\(ep.code) • \(epT)", episodeCode: ep.code, overview: ov.nilIfEmpty, poster: displayPoster, isFollowed: true, isRecommended: true, preview: showPreview),
                                 cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                             )
                         }
@@ -382,27 +563,35 @@ enum CalendarService {
                             let imdb = (meta["imdb_id"] as? String)?.hasPrefix("tt") == true ? (meta["imdb_id"] as? String) : nil
                             let finalId = imdb ?? cid
                             let isFol = followedIds.contains(finalId.lowercased()) || followedIds.contains(cid.lowercased()) || followedNames.contains(sName.lowercased())
+                            let tvmTrend = await fetchTvMazeSchedule(imdbId: imdb, showName: sName, recentCutoff: today)
+                            let metaCountry = (meta["country"] as? String) ?? ""
+                            let (defTime, defTz) = inferOriginSchedule(networkNames: tvmTrend?.networkNames ?? (metaCountry.isEmpty ? [] : [metaCountry]))
+                            let useTime = tvmTrend?.scheduleTime ?? defTime
+                            let useTz = tvmTrend?.originTimezone ?? defTz
                             var added = 0
                             for v in videos {
                                 guard let relRaw = v["released"] as? String, relRaw.count >= 10 else { continue }
                                 let rel = String(relRaw.prefix(10))
-                                guard let rd = parseIsoDate(rel), rd >= today else { continue }
                                 let sNum = v["season"] as? Int ?? 1
                                 let eNum = v["episode"] as? Int ?? 1
-                                if sNum <= 0 { continue }
+                                if sNum <= 0 || eNum <= 0 { continue }
+                                let code = String(format: "S%02dE%02d", sNum, eNum)
+                                let tvmEp = tvmTrend?.episodesByCode[code]
+                                let (pDate, pTime) = tvmEp.map { ($0.parisDateIso, $0.parisTime) }
+                                    ?? parisDateTimeFromIso(relRaw)
+                                    ?? convertOriginToParis(airDateIso: rel, originTimeHm: useTime, originTzId: useTz)
+                                guard let rd = parseIsoDate(pDate), rd >= today else { continue }
                                 let rawT = ((v["title"] as? String)?.nilIfEmpty ?? (v["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                                 let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
-                                let code = String(format: "S%02dE%02d", sNum, eNum)
                                 let sGenres = meta["genres"] as? [String]
                                 let isRec = isFol || matchesUserTaste(genres: sGenres, genreWeights: genreWeights)
-                                let airTime = extractParisTimeFromIso(relRaw) ?? inferSeriesAirTimeFr(networkNames: [(meta["country"] as? String) ?? ""], originCountries: [], originalLanguage: nil)
                                 let prev = MetaPreview(id: finalId, type: "series", name: sName, poster: poster, background: meta["background"] as? String, description: meta["description"] as? String, releaseInfo: nil, imdbRating: nil, genres: sGenres)
                                 await collector.add(
-                                    CalendarEntry(id: "tep_\(cid)_\(code)_\(rel)", kind: "episode", dateIso: rel, airTime: airTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: (v["overview"] as? String)?.nilIfEmpty, poster: poster, isFollowed: isFol, isRecommended: isRec, preview: prev),
+                                    CalendarEntry(id: "tep_\(cid)_\(code)", kind: "episode", dateIso: pDate, airTime: pTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: (v["overview"] as? String)?.nilIfEmpty, poster: poster, isFollowed: isFol, isRecommended: isRec, preview: prev),
                                     cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                                 )
                                 added += 1
-                                if added >= 2 { break }
+                                if !isFol && added >= 4 { break }
                             }
                         }
                     }
@@ -418,6 +607,9 @@ enum CalendarService {
             let pastB = db < today
             if pastA != pastB { return !pastA }
             if da != db { return da < db }
+            let ta = (a.airTime ?? "99:99").replacingOccurrences(of: "h", with: ":")
+            let tb = (b.airTime ?? "99:99").replacingOccurrences(of: "h", with: ":")
+            if ta != tb { return ta < tb }
             if a.isFollowed != b.isFollowed { return a.isFollowed }
             return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
         }

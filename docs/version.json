@@ -1,8 +1,8 @@
 {
-  "version": "3.71.0",
-  "build": 125,
+  "version": "3.72.0",
+  "build": 126,
   "releaseDate": "2026-12-26",
-  "notes": "v3.71.0 : Audio d'introduction garanti dès l'ouverture sur le dernier profil actif sur Web App (Safari iOS/iPadOS/Chrome) — si le navigateur bloque l'autoplay avant le 1er toucher, le logo PINCEFLIX reste affiché sans se lancer en silence et 1 seul toucher lance immédiatement l'audio + l'animation synchronisés vers votre profil.",
+  "notes": "v3.72.0 : Calendrier calibré sur l'heure exacte de France (Europe/Paris, changement été/hiver et bascule de date inclus, ex. 20h00 US ET -> 02h00 le lendemain en France) et affichage intégral de TOUS les épisodes planifiés jusqu'à la fin de la saison (et saisons suivantes) pour vos séries suivies (Les Simpson, Les Griffin, etc.) sur toutes les plateformes.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

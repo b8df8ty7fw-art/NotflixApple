@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.71.0";
+  const APP_VERSION = "3.72.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -5011,28 +5011,115 @@
     } catch { return iso; }
   }
 
-  function webExtractParisTimeFromIso(raw) {
-    const s = String(raw || "").trim();
-    if (!s.includes("T") || s.length < 16) return null;
-    const d = new Date(s);
-    if (Number.isNaN(d.getTime())) return null;
+  function webFormatParisDateParts(dateObj) {
     try {
-      const hm = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
-      if (hm === "00:00" || hm === "01:00" || hm === "02:00") return null;
-      return hm;
-    } catch { return null; }
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Europe/Paris",
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
+      }).formatToParts(dateObj);
+      const get = (t) => parts.find(p => p.type === t)?.value || "";
+      const hh = get("hour") === "24" ? "00" : get("hour");
+      return { dateIso: `${get("year")}-${get("month")}-${get("day")}`, airTime: `${hh}h${get("minute")}` };
+    } catch {
+      return null;
+    }
   }
 
-  function webInferSeriesAirTimeFr(networkNames = [], originCountries = [], originalLanguage = "") {
+  /** Convertit un timestamp ISO-8601 (ex. TVMaze `2026-12-28T01:00:00+00:00`) en { dateIso, airTime } STRICTEMENT en heure de Paris (été/hiver auto). */
+  function webParisDateTimeFromIso(raw) {
+    const s = String(raw || "").trim();
+    if (!s.includes("T") || s.length < 16) return null;
+    const low = s.toLowerCase();
+    // Ignore uniquement les placeholders date-seule minuit UTC (TMDB/Cinemeta)
+    if (low.endsWith("t00:00:00z") || low.endsWith("t00:00:00.000z")) return null;
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return null;
+    return webFormatParisDateParts(d);
+  }
+
+  /** Convertit une date + heure locale d'origine (ex. 2026-12-27 20:00 America/New_York) en { dateIso, airTime } exacte en France (ex. 2026-12-28, 02h00). */
+  function webConvertOriginToParis(airDateIso, originTimeHm, originTzId) {
+    const cleanDate = String(airDateIso || "").trim().slice(0, 10);
+    const cleanTime = String(originTimeHm || "").trim().replace("h", ":").slice(0, 5);
+    const dm = cleanDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const tm = cleanTime.match(/^(\d{2}):(\d{2})$/);
+    if (!dm || !tm) return { dateIso: cleanDate, airTime: cleanTime.replace(":", "h") };
+    const y = Number(dm[1]), mo = Number(dm[2]), da = Number(dm[3]), hh = Number(tm[1]), mi = Number(tm[2]);
+    const tz = originTzId || "America/New_York";
+    try {
+      const targetWallUtc = Date.UTC(y, mo - 1, da, hh, mi, 0);
+      const probe = new Date(targetWallUtc);
+      const pParts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
+      }).formatToParts(probe);
+      const pg = (t) => Number(pParts.find(p => p.type === t)?.value || 0);
+      const pHour = pg("hour") === 24 ? 0 : pg("hour");
+      const probeAsWallUtc = Date.UTC(pg("year"), pg("month") - 1, pg("day"), pHour, pg("minute"), 0);
+      const exactUtcMs = targetWallUtc + (targetWallUtc - probeAsWallUtc);
+      return webFormatParisDateParts(new Date(exactUtcMs)) || { dateIso: cleanDate, airTime: cleanTime.replace(":", "h") };
+    } catch {
+      return { dateIso: cleanDate, airTime: cleanTime.replace(":", "h") };
+    }
+  }
+
+  function webInferOriginSchedule(networkNames = [], originCountries = [], originalLanguage = "") {
     const joined = (networkNames || []).join(" ").toLowerCase();
     const countries = new Set((originCountries || []).map(c => String(c || "").toUpperCase()));
     const lang = String(originalLanguage || "").toLowerCase();
-    if (/netflix|prime|amazon|disney|apple|paramount/.test(joined)) return "09:00";
-    if (/hbo|\bmax\b|showtime|starz|\bamc\b|\bfx\b|\bcbs\b|\bnbc\b|\babc\b|\bfox\b/.test(joined)) return "03:00";
-    if (/tf1|france |m6|arte|canal|ocs/.test(joined) || countries.has("FR") || lang === "fr") return "21:10";
-    if (/crunchyroll|tokyo|mbs|fuji|nhk/.test(joined) || countries.has("JP") || lang === "ja") return "18:00";
-    if (countries.has("KR") || lang === "ko") return "15:00";
-    return "09:00";
+    if (/netflix|disney|apple|paramount|hulu|peacock/.test(joined)) return { time: "00:00", tz: "America/Los_Angeles" };
+    if (/prime|amazon/.test(joined)) return { time: "00:00", tz: "UTC" };
+    if (/\bfox\b|\babc\b|\bcbs\b|\bnbc\b|\bcw\b|comedy central/.test(joined)) return { time: "20:00", tz: "America/New_York" };
+    if (/hbo|\bmax\b|showtime|starz|\bamc\b|\bfx\b|syfy/.test(joined)) return { time: "21:00", tz: "America/New_York" };
+    if (/tf1|france |m6|arte|canal|ocs/.test(joined) || countries.has("FR") || lang === "fr") return { time: "21:10", tz: "Europe/Paris" };
+    if (/bbc|itv|channel 4|sky/.test(joined) || countries.has("GB")) return { time: "21:00", tz: "Europe/London" };
+    if (/crunchyroll|tokyo|mbs|fuji|nhk/.test(joined) || countries.has("JP") || lang === "ja") return { time: "23:30", tz: "Asia/Tokyo" };
+    if (countries.has("KR") || lang === "ko") return { time: "22:00", tz: "Asia/Seoul" };
+    if (countries.has("US")) return { time: "20:00", tz: "America/New_York" };
+    return { time: "00:00", tz: "America/Los_Angeles" };
+  }
+
+  async function fetchWebTvMazeSchedule(imdbId, showName, recentCutoffMs) {
+    try {
+      let show = null;
+      if (imdbId && String(imdbId).startsWith("tt")) {
+        show = await fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(imdbId)}`, 6000).catch(() => null);
+      }
+      if (!show && showName) {
+        show = await fetchJson(`https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(showName)}`, 6000).catch(() => null);
+      }
+      if (!show?.id) return null;
+      const netNames = [show?.network?.name, show?.webChannel?.name].filter(Boolean);
+      const tzId = show?.network?.country?.timezone || show?.webChannel?.country?.timezone || "";
+      const schedTime = /^\d{2}:\d{2}$/.test(String(show?.schedule?.time || "").trim()) ? String(show.schedule.time).trim() : "";
+      const eps = await fetchJson(`https://api.tvmaze.com/shows/${show.id}/episodes`, 7000).catch(() => null);
+      if (!Array.isArray(eps)) return null;
+      const def = webInferOriginSchedule(netNames);
+      const byCode = new Map();
+      const allFuture = [];
+      for (const ep of eps) {
+        const sNum = Number(ep.season || 0);
+        const eNum = Number(ep.number || 0);
+        if (sNum <= 0 || eNum <= 0) continue;
+        const airdate = String(ep.airdate || "").slice(0, 10);
+        const airtime = String(ep.airtime || "").trim().slice(0, 5);
+        const paris = webParisDateTimeFromIso(ep.airstamp)
+          || (airdate.length === 10
+            ? webConvertOriginToParis(airdate, /^\d{2}:\d{2}$/.test(airtime) ? airtime : (schedTime || def.time), tzId || def.tz)
+            : null);
+        if (!paris || webParseIsoDateMs(paris.dateIso) < recentCutoffMs) continue;
+        const code = `S${String(sNum).padStart(2, "0")}E${String(eNum).padStart(2, "0")}`;
+        const summary = String(ep.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        const info = { season: sNum, episode: eNum, code, name: String(ep.name || "").trim(), parisDateIso: paris.dateIso, parisTime: paris.airTime, summary };
+        byCode.set(code, info);
+        allFuture.push(info);
+      }
+      return { showName: show.name || showName, scheduleTime: schedTime, originTimezone: tzId, networkNames: netNames, episodesByCode: byCode, allFutureEpisodes: allFuture };
+    } catch {
+      return null;
+    }
   }
 
   function matchesWebCalendarTaste(genres, weights) {
@@ -5150,8 +5237,8 @@
 
     const todayMs = webTodayMidnightMs();
     const recentCutoffMs = todayMs - 7 * 86400000;
-    const maxFutureMs = todayMs + 365 * 86400000;
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const maxFutureMs = todayMs + 730 * 86400000;
+    const todayIso = (webFormatParisDateParts(new Date())?.dateIso) || new Date().toISOString().slice(0, 10);
     const key = (p?.tmdbKey || "").trim();
     const kidsMode = isProfileKidsMode(p);
     const tasteWeights = computeGenreWeights();
@@ -5174,18 +5261,27 @@
       const ms = webParseIsoDateMs(e.dateIso);
       if (ms < recentCutoffMs || ms > maxFutureMs) return;
       if (kidsMode && !isAllowedInWebKidsMode(e.preview)) return;
-      const k = `${e.kind}:${String(e.title || "").trim().toLowerCase()}:${e.dateIso}:${e.episodeCode || ""}`;
+      const normTitle = String(e.title || "").trim().toLowerCase();
+      const k = (e.kind === "episode" && e.episodeCode)
+        ? `episode:${normTitle}:${e.episodeCode}`
+        : `${e.kind}:${normTitle}:${e.dateIso}`;
       if (!seen.has(k)) { seen.add(k); entries.push(e); }
     };
 
     try {
       const jobs = [];
 
-      // 1) Prochains épisodes des séries suivies
-      followedSeries.slice(0, 12).forEach(ser => {
+      // 1) TOUS les épisodes planifiés jusqu'à la fin de saison & saisons suivantes pour chaque série suivie (fuseau exact Europe/Paris !)
+      followedSeries.slice(0, 24).forEach(ser => {
         jobs.push((async () => {
           const baseId = String(ser.id).split(":")[0];
-          let found = false;
+          const tvmPromise = fetchWebTvMazeSchedule(baseId.startsWith("tt") ? baseId : "", ser.name, recentCutoffMs);
+          let displayTitle = ser.name;
+          let displayPoster = ser.poster || "";
+          let showPreview = ser;
+          let addedFromTmdbOrMeta = 0;
+          const tvm = await tvmPromise;
+
           if (key) {
             try {
               let tid = baseId.toLowerCase().startsWith("tmdb:") ? Number(baseId.slice(5)) : null;
@@ -5195,100 +5291,139 @@
               }
               if (tid) {
                 const tv = await fetchJson(`https://api.themoviedb.org/3/tv/${tid}?api_key=${encodeURIComponent(key)}&language=fr-FR`, 7000);
-                const nxt = tv?.next_episode_to_air;
-                const air = String(nxt?.air_date || "").slice(0, 10);
-                if (air && webParseIsoDateMs(air) >= recentCutoffMs) {
-                  const code = `S${String(nxt.season_number || 1).padStart(2, "0")}E${String(nxt.episode_number || 1).padStart(2, "0")}`;
-                  let epT = String(nxt.name || "").trim();
-                  if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
-                  let ov = String(nxt.overview || tv.overview || "").trim();
-                  if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
-                  const poster = tv.poster_path ? `https://image.tmdb.org/t/p/w500${tv.poster_path}` : (ser.poster || "");
+                if (tv) {
+                  displayTitle = tv.name || ser.name;
+                  displayPoster = tv.poster_path ? `https://image.tmdb.org/t/p/w500${tv.poster_path}` : (ser.poster || "");
                   const netNames = (tv.networks || []).map(n => n?.name).filter(Boolean);
-                  const airTime = webInferSeriesAirTimeFr(netNames, tv.origin_country || [], tv.original_language || "");
+                  const def = webInferOriginSchedule([...netNames, ...(tvm?.networkNames || [])], tv.origin_country || [], tv.original_language || "");
+                  const useTime = tvm?.scheduleTime || def.time;
+                  const useTz = tvm?.originTimezone || def.tz;
                   const genres = (tv.genres || []).map(g => g?.name).filter(Boolean);
-                  addEntry({
-                    id: `fep_${baseId}_${code}`,
-                    kind: "episode",
-                    dateIso: air,
-                    airTime,
-                    title: tv.name || ser.name,
-                    subtitle: epT ? `${code} • ${epT}` : code,
-                    episodeCode: code,
-                    overview: ov,
-                    poster,
-                    isFollowed: true,
-                    isRecommended: true,
-                    preview: Object.assign({}, ser, { poster: poster || ser.poster, genres: genres.length ? genres : ser.genres })
+                  showPreview = Object.assign({}, ser, { name: displayTitle, poster: displayPoster || ser.poster, genres: genres.length ? genres : ser.genres });
+
+                  const seasonSet = new Set();
+                  const nxtS = Number(tv?.next_episode_to_air?.season_number || 0);
+                  const lastS = Number(tv?.last_episode_to_air?.season_number || 0);
+                  const maxS = Number(tv?.number_of_seasons || 0);
+                  if (nxtS > 0) seasonSet.add(nxtS);
+                  if (lastS > 0) seasonSet.add(lastS);
+                  if (maxS > 0) seasonSet.add(maxS);
+                  (tv.seasons || []).forEach(so => {
+                    const sn = Number(so?.season_number || 0);
+                    const sAir = String(so?.air_date || "").slice(0, 10);
+                    if (sn > 0 && (sn >= Math.max(nxtS, lastS, 1) || webParseIsoDateMs(sAir) >= recentCutoffMs)) {
+                      seasonSet.add(sn);
+                    }
                   });
-                  found = true;
+                  const targets = Array.from(seasonSet).sort((a, b) => a - b).slice(-3);
+                  const seasonRes = await Promise.allSettled(targets.map(sn => fetchJson(`https://api.themoviedb.org/3/tv/${tid}/season/${sn}?api_key=${encodeURIComponent(key)}&language=fr-FR`, 7000)));
+                  for (const sr of seasonRes) {
+                    if (sr.status !== "fulfilled" || !Array.isArray(sr.value?.episodes)) continue;
+                    for (const ep of sr.value.episodes) {
+                      const air = String(ep?.air_date || "").slice(0, 10);
+                      const sNum = Number(ep?.season_number || 0);
+                      const eNum = Number(ep?.episode_number || 0);
+                      if (air.length < 10 || sNum <= 0 || eNum <= 0) continue;
+                      const code = `S${String(sNum).padStart(2, "0")}E${String(eNum).padStart(2, "0")}`;
+                      const tvmEp = tvm?.episodesByCode?.get(code);
+                      const paris = tvmEp
+                        ? { dateIso: tvmEp.parisDateIso, airTime: tvmEp.parisTime }
+                        : webConvertOriginToParis(air, useTime, useTz);
+                      if (webParseIsoDateMs(paris.dateIso) < recentCutoffMs) continue;
+                      let epT = String(ep.name || tvmEp?.name || "").trim();
+                      if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+                      let ov = String(ep.overview || tvmEp?.summary || tv.overview || "").trim();
+                      if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
+                      addEntry({
+                        id: `fep_${baseId}_${code}`,
+                        kind: "episode",
+                        dateIso: paris.dateIso,
+                        airTime: paris.airTime,
+                        title: displayTitle,
+                        subtitle: epT ? `${code} • ${epT}` : code,
+                        episodeCode: code,
+                        overview: ov,
+                        poster: displayPoster,
+                        isFollowed: true,
+                        isRecommended: true,
+                        preview: showPreview
+                      });
+                      addedFromTmdbOrMeta++;
+                    }
+                  }
                 }
               }
             } catch {}
           }
-          if (!found && (baseId.startsWith("tt") || baseId.startsWith("tmdb:"))) {
+          if (addedFromTmdbOrMeta === 0 && (baseId.startsWith("tt") || baseId.startsWith("tmdb:"))) {
             try {
               const d = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/meta/series/${encodeURIComponent(baseId)}.json`, 8000);
               const meta = d?.meta;
               const vids = meta?.videos || [];
-              let added = 0;
-              for (const v of vids) {
-                const relRaw = String(v.released || "");
-                const rel = relRaw.slice(0, 10);
-                if (webParseIsoDateMs(rel) < recentCutoffMs || (v.season || 1) <= 0) continue;
-                const code = `S${String(v.season || 1).padStart(2, "0")}E${String(v.episode || 1).padStart(2, "0")}`;
-                let epT = String(v.title || v.name || "").trim();
-                if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
-                let ov = String(v.overview || "").trim();
-                if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
-                const poster = meta.poster || ser.poster || "";
-                const airTime = webExtractParisTimeFromIso(relRaw) || webInferSeriesAirTimeFr([meta.country || ""], [], "");
-                addEntry({
-                  id: `efep_${baseId}_${code}_${rel}`,
-                  kind: "episode",
-                  dateIso: rel,
-                  airTime,
-                  title: meta.name || ser.name,
-                  subtitle: epT ? `${code} • ${epT}` : code,
-                  episodeCode: code,
-                  overview: ov,
-                  poster,
-                  isFollowed: true,
-                  isRecommended: true,
-                  preview: Object.assign({}, ser, { name: meta.name || ser.name, poster: poster || ser.poster, genres: meta.genres || ser.genres })
-                });
-                found = true;
-                added++;
-                if (added >= 3) break;
+              if (meta) {
+                displayTitle = meta.name || ser.name;
+                displayPoster = meta.poster || ser.poster || "";
+                showPreview = Object.assign({}, ser, { name: displayTitle, poster: displayPoster || ser.poster, genres: meta.genres || ser.genres });
+                const def = webInferOriginSchedule(tvm?.networkNames?.length ? tvm.networkNames : [meta.country || ""]);
+                const useTime = tvm?.scheduleTime || def.time;
+                const useTz = tvm?.originTimezone || def.tz;
+                for (const v of vids) {
+                  const relRaw = String(v.released || "");
+                  const rel = relRaw.slice(0, 10);
+                  const sNum = Number(v.season || 1);
+                  const eNum = Number(v.episode || 1);
+                  if (rel.length < 10 || sNum <= 0 || eNum <= 0) continue;
+                  const code = `S${String(sNum).padStart(2, "0")}E${String(eNum).padStart(2, "0")}`;
+                  const tvmEp = tvm?.episodesByCode?.get(code);
+                  const paris = tvmEp
+                    ? { dateIso: tvmEp.parisDateIso, airTime: tvmEp.parisTime }
+                    : (webParisDateTimeFromIso(relRaw) || webConvertOriginToParis(rel, useTime, useTz));
+                  if (webParseIsoDateMs(paris.dateIso) < recentCutoffMs) continue;
+                  let epT = String(v.title || v.name || tvmEp?.name || "").trim();
+                  if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+                  let ov = String(v.overview || tvmEp?.summary || "").trim();
+                  if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
+                  addEntry({
+                    id: `efep_${baseId}_${code}`,
+                    kind: "episode",
+                    dateIso: paris.dateIso,
+                    airTime: paris.airTime,
+                    title: displayTitle,
+                    subtitle: epT ? `${code} • ${epT}` : code,
+                    episodeCode: code,
+                    overview: ov,
+                    poster: displayPoster,
+                    isFollowed: true,
+                    isRecommended: true,
+                    preview: showPreview
+                  });
+                  addedFromTmdbOrMeta++;
+                }
               }
             } catch {}
           }
-          if (!found && baseId.startsWith("tt")) {
-            try {
-              const tv = await fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(baseId)}&embed=nextepisode`, 6000);
-              const nxt = tv?._embedded?.nextepisode;
-              const air = String(nxt?.airdate || "").slice(0, 10);
-              if (air && webParseIsoDateMs(air) >= recentCutoffMs) {
-                const code = `S${String(nxt.season || 1).padStart(2, "0")}E${String(nxt.number || 1).padStart(2, "0")}`;
-                let epT = String(nxt.name || "").trim();
-                if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
-                const airTime = webExtractParisTimeFromIso(nxt.airstamp) || (nxt.airtime || null) || webInferSeriesAirTimeFr([tv?.webChannel?.name || tv?.network?.name || ""], [], "");
-                addEntry({
-                  id: `tvm_${baseId}_${code}`,
-                  kind: "episode",
-                  dateIso: air,
-                  airTime,
-                  title: ser.name,
-                  subtitle: epT ? `${code} • ${epT}` : code,
-                  episodeCode: code,
-                  overview: "",
-                  poster: ser.poster || "",
-                  isFollowed: true,
-                  isRecommended: true,
-                  preview: ser
-                });
-              }
-            } catch {}
+          // Complément TVMaze complet : ajoute TOUS les épisodes planifiés restants (jusqu'à la fin de la saison & saisons suivantes !)
+          if (tvm?.allFutureEpisodes?.length) {
+            for (const ep of tvm.allFutureEpisodes) {
+              let epT = String(ep.name || "").trim();
+              if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+              let ov = String(ep.summary || "").trim();
+              if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
+              addEntry({
+                id: `tvm_${baseId}_${ep.code}`,
+                kind: "episode",
+                dateIso: ep.parisDateIso,
+                airTime: ep.parisTime,
+                title: displayTitle,
+                subtitle: epT ? `${ep.code} • ${epT}` : ep.code,
+                episodeCode: ep.code,
+                overview: ov,
+                poster: displayPoster,
+                isFollowed: true,
+                isRecommended: true,
+                preview: showPreview
+              });
+            }
           }
         })());
       });
@@ -5391,20 +5526,30 @@
             const isFol = followedIds.has(String(finalId).toLowerCase()) || followedIds.has(String(cand.id).toLowerCase()) || followedNames.has(String(meta.name).trim().toLowerCase());
             const genres = meta.genres || [];
             const isRec = isFol || matchesWebCalendarTaste(genres, tasteWeights);
+            const tvmTrend = await fetchWebTvMazeSchedule(meta.imdb_id || "", meta.name, todayMs);
+            const def = webInferOriginSchedule(tvmTrend?.networkNames?.length ? tvmTrend.networkNames : [meta.country || ""]);
+            const useTime = tvmTrend?.scheduleTime || def.time;
+            const useTz = tvmTrend?.originTimezone || def.tz;
             let added = 0;
             for (const v of meta.videos) {
               const relRaw = String(v.released || "");
               const rel = relRaw.slice(0, 10);
-              if (webParseIsoDateMs(rel) < todayMs || (v.season || 1) <= 0) continue;
-              const code = `S${String(v.season || 1).padStart(2, "0")}E${String(v.episode || 1).padStart(2, "0")}`;
+              const sNum = Number(v.season || 1);
+              const eNum = Number(v.episode || 1);
+              if (rel.length < 10 || sNum <= 0 || eNum <= 0) continue;
+              const code = `S${String(sNum).padStart(2, "0")}E${String(eNum).padStart(2, "0")}`;
+              const tvmEp = tvmTrend?.episodesByCode?.get(code);
+              const paris = tvmEp
+                ? { dateIso: tvmEp.parisDateIso, airTime: tvmEp.parisTime }
+                : (webParisDateTimeFromIso(relRaw) || webConvertOriginToParis(rel, useTime, useTz));
+              if (webParseIsoDateMs(paris.dateIso) < todayMs) continue;
               let epT = String(v.title || v.name || "").trim();
               if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
-              const airTime = webExtractParisTimeFromIso(relRaw) || webInferSeriesAirTimeFr([meta.country || ""], [], "");
               addEntry({
-                id: `tep_${cand.id}_${code}_${rel}`,
+                id: `tep_${cand.id}_${code}`,
                 kind: "episode",
-                dateIso: rel,
-                airTime,
+                dateIso: paris.dateIso,
+                airTime: paris.airTime,
                 title: meta.name,
                 subtitle: epT ? `${code} • ${epT}` : code,
                 episodeCode: code,
@@ -5415,7 +5560,7 @@
                 preview: { id: finalId, type: "series", name: meta.name, poster, background: meta.background || "", description: meta.description || "", genres }
               });
               added++;
-              if (added >= 2) break;
+              if (!isFol && added >= 4) break;
             }
           }));
         } catch {}
@@ -5430,6 +5575,9 @@
         const pastB = db < todayMs;
         if (pastA !== pastB) return pastA ? 1 : -1;
         if (da !== db) return da - db;
+        const ta = String(a.airTime || "99:99").replace("h", ":");
+        const tb = String(b.airTime || "99:99").replace("h", ":");
+        if (ta !== tb) return ta.localeCompare(tb);
         if (a.isFollowed !== b.isFollowed) return a.isFollowed ? -1 : 1;
         return String(a.title || "").localeCompare(String(b.title || ""), "fr");
       });

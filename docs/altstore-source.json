@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.72.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.72.0 : Calendrier calibré sur le fuseau exact de France (Europe/Paris avec décalage d'heure et de jour, ex. 02h00 pour les diffusions US 20h00) et affichage complet de TOUS les épisodes planifiés jusqu'à la fin de saison et saisons suivantes pour vos séries suivies sur toutes les plateformes.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.71.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.71.0 : Correctif définitif de l'audio d'introduction au démarrage direct sur le dernier profil actif (Web App Safari iOS/iPadOS/Chrome + alignement multiplateforme).",
