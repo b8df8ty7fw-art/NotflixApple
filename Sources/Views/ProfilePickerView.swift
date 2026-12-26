@@ -118,6 +118,9 @@ struct ProfilePickerView: View {
     @State private var draftColor = "#B91C1C"
     @State private var draftAvatarBase64: String? = nil
     @State private var draftAvatarUrl: String = ""
+    @State private var draftSelectedSourceIds: Set<String> = []
+    @State private var draftKidsMode: Bool = false
+    @State private var draftShowCustomUrl: Bool = false
     #if os(iOS)
     @State private var pickedPhotoItem: PhotosPickerItem? = nil
     #endif
@@ -173,17 +176,25 @@ struct ProfilePickerView: View {
                         .foregroundStyle(.white)
 
                     if useHorizontalLayout {
-                        // iPad & Apple TV : rangée horizontale centrée avec focusSection pour navigation 100 % fluide
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 32) {
-                                profileTiles
+                        // iPad & Apple TV : rangée horizontale centrée avec focus immédiat sur le DERNIER profil sélectionné !
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 32) {
+                                    profileTiles
+                                }
+                                .padding(.horizontal, 40)
+                                .padding(.vertical, 16)
                             }
-                            .padding(.horizontal, 40)
-                            .padding(.vertical, 16)
+                            #if os(tvOS)
+                            .focusSection()
+                            #endif
+                            .onAppear {
+                                focusLastActiveProfile(scrollProxy: proxy)
+                            }
+                            .onChange(of: appState.showProfilePicker) { _, shown in
+                                if shown { focusLastActiveProfile(scrollProxy: proxy) }
+                            }
                         }
-                        #if os(tvOS)
-                        .focusSection()
-                        #endif
                     } else {
                         // iPhone : grille 2 colonnes centrée
                         ScrollView {
@@ -196,11 +207,19 @@ struct ProfilePickerView: View {
 
                     HStack(spacing: 20) {
                         Button {
+                            openCreateProfileEditor()
+                        } label: {
+                            Label("Ajouter un profil", systemImage: "plus.circle.fill")
+                                .font(.headline.bold())
+                        }
+                        .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: false, horizontalPadding: 22, verticalPadding: 13))
+
+                        Button {
                             isManaging.toggle()
                             #if os(tvOS)
-                            if let firstId = appState.profiles.first?.id {
+                            if let targetId = appState.activeProfileId ?? appState.profiles.first?.id {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                    focusedProfileId = firstId
+                                    focusedProfileId = targetId
                                 }
                             }
                             #endif
@@ -227,32 +246,68 @@ struct ProfilePickerView: View {
 
                     Spacer()
                 }
-                #if os(tvOS)
-                .onAppear {
-                    if focusedProfileId == nil, let firstId = appState.profiles.first?.id {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            focusedProfileId = firstId
-                        }
-                    }
-                }
-                #endif
             }
             .sheet(isPresented: $showEditor) {
+                let sources = appState.availableCatalogSources()
+                let chosenSources = sources.filter { draftSelectedSourceIds.contains($0.id) }
+                let hasStreamingSelected = chosenSources.contains { !$0.isTvSource } || !draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasTvOnlySelected = !chosenSources.isEmpty && chosenSources.allSatisfy(\.isTvSource) && draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let canSave = !chosenSources.isEmpty || !draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingProfile != nil)
+
                 NavigationStack {
                     Form {
                         Section("Informations du profil") {
-                            TextField("Nom du profil (ex. Salon, Famille, Invité...)", text: $draftName)
-                            TextField("Lien manifest.json AIOStreams", text: $draftURL)
-                                #if os(iOS)
-                                .keyboardType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                #endif
-                            TextField("Clé API TMDB (optionnel, titres/synopsis FR)", text: $draftTmdbKey)
+                            TextField("Nom du profil (ex. Enfant, Invité, Salon, TV...)", text: $draftName)
+                            TextField("Clé API TMDB isolée à ce profil (optionnel)", text: $draftTmdbKey)
                                 #if os(iOS)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 #endif
+                        }
+
+                        if !sources.isEmpty {
+                            Section("Catalogues & sources à activer") {
+                                ForEach(sources) { src in
+                                    Toggle(isOn: Binding(
+                                        get: { draftSelectedSourceIds.contains(src.id) },
+                                        set: { on in
+                                            if on { draftSelectedSourceIds.insert(src.id) }
+                                            else { draftSelectedSourceIds.remove(src.id) }
+                                        }
+                                    )) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(src.label).font(.subheadline.bold())
+                                            Text(src.subtitle).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if hasStreamingSelected && !hasTvOnlySelected {
+                            Section("Options du profil") {
+                                Toggle(isOn: $draftKidsMode) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Mode Enfant (Jeunesse filtrée)").font(.subheadline.bold())
+                                        Text("N'affiche que les dessins animés et contenus jeunesse adaptés aux enfants.").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+
+                        Section("Lien manifest.json personnalisé (optionnel)") {
+                            if draftShowCustomUrl || sources.isEmpty {
+                                TextField("URL manifest.json AIOStreams", text: $draftURL)
+                                    #if os(iOS)
+                                    .keyboardType(.URL)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    #endif
+                            } else {
+                                Button("Utiliser un autre lien manifest.json personnalisé") {
+                                    draftShowCustomUrl = true
+                                }
+                            }
                         }
 
                         Section("Photo & Icône du profil") {
@@ -318,36 +373,57 @@ struct ProfilePickerView: View {
                         }
 
                         Section {
-                            Button("Enregistrer") {
+                            Button(editingProfile == nil ? "Créer le profil" : "Enregistrer") {
+                                let primarySrc = chosenSources.first(where: { !$0.isTvSource }) ?? chosenSources.first
+                                let customClean = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let finalUrl = !customClean.isEmpty ? customClean : (primarySrc?.manifestURL ?? editingProfile?.manifestURL ?? "")
+                                var extras: [String] = []
+                                for s in chosenSources {
+                                    if !extras.contains(s.manifestURL) { extras.append(s.manifestURL) }
+                                    for ex in s.extraURLs where !extras.contains(ex) { extras.append(ex) }
+                                }
+                                if !customClean.isEmpty && !extras.contains(customClean) { extras.append(customClean) }
+                                extras.removeAll { $0 == finalUrl }
+                                let tvFlag = hasTvOnlySelected
+                                let kidsFlag = tvFlag ? false : draftKidsMode
+
                                 if let existing = editingProfile {
                                     appState.updateProfile(
                                         existing,
                                         name: draftName,
-                                        manifestURL: draftURL,
+                                        manifestURL: finalUrl,
                                         colorHex: draftColor,
                                         tmdbApiKey: draftTmdbKey,
                                         avatarImageBase64: draftAvatarBase64,
                                         avatarImageUrl: draftAvatarUrl,
-                                        updateAvatar: true
+                                        updateAvatar: true,
+                                        extraManifestURLs: extras,
+                                        isTvMode: tvFlag,
+                                        isKidsMode: kidsFlag
                                     )
                                     if appState.activeProfileId == existing.id {
                                         Task { await appState.refreshHome() }
                                     }
                                 } else {
+                                    let fallbackName = tvFlag ? "TV" : (kidsFlag ? "Enfant" : "Profil \(appState.profiles.count + 1)")
+                                    let finalName = draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackName : draftName
                                     Task {
                                         await appState.addProfile(
-                                            name: draftName,
-                                            manifestURL: draftURL,
+                                            name: finalName,
+                                            manifestURL: finalUrl,
                                             colorHex: draftColor,
                                             tmdbApiKey: draftTmdbKey,
                                             avatarImageBase64: draftAvatarBase64,
-                                            avatarImageUrl: draftAvatarUrl
+                                            avatarImageUrl: draftAvatarUrl,
+                                            extraManifestURLs: extras,
+                                            isTvMode: tvFlag,
+                                            isKidsMode: kidsFlag
                                         )
                                     }
                                 }
                                 showEditor = false
                             }
-                            .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!canSave)
 
                             if let existing = editingProfile {
                                 Button("Supprimer ce profil", role: .destructive) {
@@ -571,19 +647,71 @@ struct ProfilePickerView: View {
         }
     }
 
+    private func focusLastActiveProfile(scrollProxy: ScrollViewProxy) {
+        let targetId = appState.activeProfileId ?? appState.profiles.first?.id
+        guard let targetId else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            withAnimation(.easeOut(duration: 0.18)) {
+                scrollProxy.scrollTo(targetId, anchor: .center)
+            }
+            #if os(tvOS)
+            focusedProfileId = targetId
+            #endif
+        }
+    }
+
+    private func openCreateProfileEditor() {
+        let sources = appState.availableCatalogSources()
+        editingProfile = nil
+        draftName = ""
+        draftURL = ""
+        draftTmdbKey = ""
+        draftColor = palette[appState.profiles.count % palette.count]
+        draftAvatarBase64 = nil
+        draftAvatarUrl = ""
+        draftKidsMode = false
+        if let defSrc = sources.first(where: { !$0.isTvSource }) ?? sources.first {
+            draftSelectedSourceIds = [defSrc.id]
+        } else {
+            draftSelectedSourceIds = []
+        }
+        draftShowCustomUrl = sources.isEmpty
+        showEditor = true
+    }
+
+    private func openEditProfileEditor(_ profile: AddonProfile) {
+        let sources = appState.availableCatalogSources()
+        editingProfile = profile
+        draftName = profile.name
+        draftURL = ""
+        draftTmdbKey = profile.tmdbApiKey ?? ""
+        draftColor = profile.colorHex ?? "#B91C1C"
+        draftAvatarBase64 = profile.avatarImageBase64
+        draftAvatarUrl = profile.avatarImageUrl ?? ""
+        draftKidsMode = appState.isProfileKidsMode(profile)
+        let isTv = appState.isProfileTvMode(profile)
+        let profUrls = Set(([profile.manifestURL] + (profile.extraManifestURLs ?? [])).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        let matched = Set(sources.filter { src in
+            isTv ? src.isTvSource : (!src.isTvSource && profUrls.contains(src.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()))
+        }.map(\.id))
+        if !matched.isEmpty {
+            draftSelectedSourceIds = matched
+        } else if let fb = sources.first(where: { $0.isTvSource == isTv }) {
+            draftSelectedSourceIds = [fb.id]
+        } else {
+            draftSelectedSourceIds = []
+        }
+        draftShowCustomUrl = sources.isEmpty
+        showEditor = true
+    }
+
     @ViewBuilder
     private var profileTiles: some View {
         ForEach(appState.profiles) { profile in
+            let isLastActive = (profile.id == appState.activeProfileId)
             Button {
                 if isManaging {
-                    editingProfile = profile
-                    draftName = profile.name
-                    draftURL = profile.manifestURL
-                    draftTmdbKey = profile.tmdbApiKey ?? ""
-                    draftColor = profile.colorHex ?? "#B91C1C"
-                    draftAvatarBase64 = profile.avatarImageBase64
-                    draftAvatarUrl = profile.avatarImageUrl ?? ""
-                    showEditor = true
+                    openEditProfileEditor(profile)
                 } else {
                     Task { await appState.selectProfile(profile) }
                 }
@@ -596,6 +724,10 @@ struct ProfilePickerView: View {
                             avatarImageUrl: profile.avatarImageUrl,
                             size: avatarSize,
                             isEditing: isManaging
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: avatarSize * 0.12)
+                                .stroke(isLastActive ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.clear, lineWidth: 3)
                         )
                         VStack(alignment: .trailing, spacing: 4) {
                             if appState.isProfileTvMode(profile) {
@@ -625,6 +757,7 @@ struct ProfilePickerView: View {
                         .lineLimit(1)
                 }
             }
+            .id(profile.id)
             #if os(tvOS)
             .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 20))
             .focused($focusedProfileId, equals: profile.id)
@@ -634,39 +767,30 @@ struct ProfilePickerView: View {
             .accessibilityLabel(isManaging ? "Modifier le profil \(profile.name)" : "Ouvrir le profil \(profile.name)")
         }
 
-        // Épuration demandée : Nuvio synchronise tous les profils ; « Source manuelle » n'apparaît qu'en mode Gérer ou si aucun profil n'existe
-        if isManaging || appState.profiles.isEmpty {
-            Button {
-                editingProfile = nil
-                draftName = ""
-                draftURL = ""
-                draftTmdbKey = ""
-                draftColor = palette[appState.profiles.count % palette.count]
-                draftAvatarBase64 = nil
-                draftAvatarUrl = ""
-                showEditor = true
-            } label: {
-                VStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: avatarSize * 0.12)
-                        .strokeBorder(Color.gray.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [8]))
-                        .frame(width: avatarSize, height: avatarSize)
-                        .overlay(
-                            Image(systemName: "plus")
-                                .font(.system(size: avatarSize * 0.32, weight: .bold))
-                                .foregroundStyle(.secondary)
-                        )
-                    Text("Source manuelle")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                }
+        // Tuile « + Ajouter » toujours accessible à droite des profils (création illimitée avec choix des catalogues)
+        Button {
+            openCreateProfileEditor()
+        } label: {
+            VStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: avatarSize * 0.12)
+                    .strokeBorder(Color.gray.opacity(0.65), style: StrokeStyle(lineWidth: 2, dash: [8]))
+                    .frame(width: avatarSize, height: avatarSize)
+                    .overlay(
+                        Image(systemName: "plus")
+                            .font(.system(size: avatarSize * 0.32, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                    )
+                Text("Ajouter")
+                    .font(.headline)
+                    .foregroundStyle(.white.opacity(0.85))
             }
-            #if os(tvOS)
-            .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: avatarSize * 0.12))
-            #else
-            .buttonStyle(.plain)
-            #endif
-            .accessibilityLabel("Ajouter une source manuelle")
         }
+        #if os(tvOS)
+        .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: avatarSize * 0.12))
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityLabel("Ajouter un nouveau profil")
     }
 }
 

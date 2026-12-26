@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.65.0";
+  const APP_VERSION = "3.66.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -1550,6 +1550,98 @@
     });
   }
 
+  function isLikelyWebTvManifestUrl(u) {
+    const low = String(u || "").toLowerCase();
+    return /iptv|\btv\b|m3u|xtream|live|tnt|freebox/.test(low);
+  }
+
+  function getAvailableWebCatalogSources() {
+    const out = [];
+    const seen = new Set();
+    const streamProf = state.profiles.find(p => !isProfileTvMode(p) && (p.manifestUrl || "").trim())
+      || state.profiles.find(p => (p.manifestUrl || "").trim());
+    if (streamProf) {
+      const nonTvExtras = (streamProf.extraManifestUrls || []).filter(u => !isLikelyWebTvManifestUrl(u));
+      out.push({
+        id: "streaming_main",
+        label: "Streaming complet (Films & Séries)",
+        subtitle: `Catalogue principal (${streamProf.name})`,
+        manifestUrl: streamProf.manifestUrl,
+        extraUrls: nonTvExtras,
+        isTvSource: false
+      });
+      seen.add(streamProf.manifestUrl.trim().toLowerCase());
+    }
+    const tvProf = state.profiles.find(p => isProfileTvMode(p) && (p.manifestUrl || "").trim());
+    if (tvProf) {
+      out.push({
+        id: "tv_live_main",
+        label: "Chaînes TV en direct (Mode TV Freebox)",
+        subtitle: `Catalogue TV (${tvProf.name})`,
+        manifestUrl: tvProf.manifestUrl,
+        extraUrls: tvProf.extraManifestUrls || [],
+        isTvSource: true
+      });
+      seen.add(tvProf.manifestUrl.trim().toLowerCase());
+    } else {
+      const tvExtra = state.profiles.flatMap(p => p.extraManifestUrls || []).find(isLikelyWebTvManifestUrl);
+      if (tvExtra) {
+        out.push({
+          id: "tv_live_main",
+          label: "Chaînes TV en direct (Mode TV Freebox)",
+          subtitle: "Source TV détectée",
+          manifestUrl: tvExtra,
+          extraUrls: [tvExtra],
+          isTvSource: true
+        });
+        seen.add(tvExtra.trim().toLowerCase());
+      }
+    }
+    let idx = 1;
+    for (const p of state.profiles) {
+      for (const raw of [p.manifestUrl, ...(p.extraManifestUrls || [])]) {
+        const clean = String(raw || "").trim();
+        if (!clean || seen.has(clean.toLowerCase())) continue;
+        seen.add(clean.toLowerCase());
+        let host = `Source #${idx}`;
+        try { host = new URL(clean).host || host; } catch {}
+        const tvLike = isLikelyWebTvManifestUrl(clean);
+        out.push({
+          id: `extra_${idx++}`,
+          label: tvLike ? `Source TV (${host})` : `Catalogue additionnel (${host})`,
+          subtitle: `Issu du profil ${p.name}`,
+          manifestUrl: clean,
+          extraUrls: [clean],
+          isTvSource: tvLike
+        });
+      }
+    }
+    return out;
+  }
+
+  const WEB_DELETED_EXTRA_PROFS_KEY = "pf_deleted_extra_profile_ids_v1";
+  function getDeletedWebExtraProfileIds() {
+    return new Set(loadJSON(WEB_DELETED_EXTRA_PROFS_KEY, []));
+  }
+  function saveDeletedWebExtraProfileIds(setObj) {
+    try { localStorage.setItem(WEB_DELETED_EXTRA_PROFS_KEY, JSON.stringify(Array.from(setObj))); } catch {}
+  }
+  function pushWebPrimaryExtraProfilesSync() {
+    const primary = state.profiles.find(p => p.nuvioProfileIndex === 1);
+    if (primary) schedulePushWebProfileConfig(primary, true);
+  }
+
+  function focusActiveProfileTile() {
+    requestAnimationFrame(() => {
+      const target = profileGrid.querySelector(".profile-tile.is-active-profile")
+        || profileGrid.querySelector(".profile-tile");
+      if (target) {
+        try { target.scrollIntoView({ inline: "center", block: "nearest" }); } catch {}
+        try { target.focus({ preventScroll: true }); } catch { try { target.focus(); } catch {} }
+      }
+    });
+  }
+
   function renderProfileScreen() {
     profileTitle.textContent = state.manageMode ? "Gérer les profils" : "Qui est-ce ?";
     btnToggleManage.textContent = state.manageMode ? "Terminé" : "Modifier";
@@ -1560,7 +1652,9 @@
     state.profiles.forEach(prof => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "profile-tile";
+      const isLastActive = prof.id === state.activeId;
+      btn.className = "profile-tile" + (isLastActive ? " is-active-profile" : "");
+      btn.dataset.profileId = prof.id;
       btn.setAttribute("role", "listitem");
       const tvMode = isProfileTvMode(prof);
       const kidsMode = isProfileKidsMode(prof);
@@ -1581,19 +1675,17 @@
       profileGrid.appendChild(btn);
     });
 
-    // Épuration demandée : Nuvio synchronise tous les profils ; le bouton « + Source manuelle » n'apparaît qu'en mode Gérer ou si aucun profil n'existe
-    if (state.manageMode || state.profiles.length === 0) {
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "profile-tile";
-      addBtn.setAttribute("aria-label", "Ajouter une source manuelle");
-      addBtn.innerHTML = `
-        <div class="avatar-box avatar-add" aria-hidden="true">+</div>
-        <span class="profile-name">Source manuelle</span>
-      `;
-      addBtn.addEventListener("click", () => openProfileModal(null));
-      profileGrid.appendChild(addBtn);
-    }
+    // Tuile « + Ajouter » toujours accessible à droite des profils (création illimitée avec choix des catalogues)
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "profile-tile";
+    addBtn.setAttribute("aria-label", "Ajouter un nouveau profil");
+    addBtn.innerHTML = `
+      <div class="avatar-box avatar-add" aria-hidden="true">+</div>
+      <span class="profile-name">Ajouter</span>
+    `;
+    addBtn.addEventListener("click", () => openProfileModal(null));
+    profileGrid.appendChild(addBtn);
   }
 
   function showProfileScreen(manage = false) {
@@ -1601,10 +1693,12 @@
     appShell.classList.add("hidden");
     profileScreen.classList.remove("hidden");
     renderProfileScreen();
+    focusActiveProfileTile();
   }
 
-  btnToggleManage.addEventListener("click", () => { state.manageMode = !state.manageMode; renderProfileScreen(); });
-  btnManageBottom.addEventListener("click", () => { state.manageMode = !state.manageMode; renderProfileScreen(); });
+  btnToggleManage.addEventListener("click", () => { state.manageMode = !state.manageMode; renderProfileScreen(); focusActiveProfileTile(); });
+  btnManageBottom.addEventListener("click", () => { state.manageMode = !state.manageMode; renderProfileScreen(); focusActiveProfileTile(); });
+  document.getElementById("btn-add-profile-bottom")?.addEventListener("click", () => openProfileModal(null));
 
   // ==================== MODAL PROFIL ====================
   const profileModal = document.getElementById("profile-modal");
@@ -1673,16 +1767,71 @@
     }
   });
 
+  const modalSourcesWrap = document.getElementById("modal-sources-wrap");
+  const modalSourcesList = document.getElementById("modal-sources-list");
+  const modalKidsWrap = document.getElementById("modal-kids-wrap");
+  const inputProfKids = document.getElementById("input-prof-kids");
+  const modalCustomUrlDetails = document.getElementById("modal-custom-url-details");
+  let modalCurrentSources = [];
+
+  function syncModalKidsVisibility() {
+    if (!modalKidsWrap) return;
+    const checkedIds = new Set(Array.from(modalSourcesList?.querySelectorAll("input[type='checkbox']:checked") || []).map(el => el.dataset.srcId));
+    const chosen = modalCurrentSources.filter(s => checkedIds.has(s.id));
+    const customUrl = (inputProfUrl?.value || "").trim();
+    const tvOnly = chosen.length > 0 && chosen.every(s => s.isTvSource) && !customUrl;
+    modalKidsWrap.classList.toggle("hidden", tvOnly);
+  }
+
   function openProfileModal(prof) {
     state.editingProfileId = prof ? prof.id : null;
     modalTitle.textContent = prof ? "Modifier le profil" : "Ajouter un profil";
     inputProfName.value = prof ? prof.name : "";
-    inputProfUrl.value = prof ? prof.manifestUrl : "";
+    inputProfUrl.value = "";
     inputProfTmdb.value = prof ? (prof.tmdbKey || "") : "";
     state.selectedColor = prof ? (prof.color || AVATAR_COLORS[0].bg) : AVATAR_COLORS[state.profiles.length % AVATAR_COLORS.length].bg;
     const existingImg = prof ? getProfileAvatarSrc(prof) : "";
     state.selectedAvatarImage = existingImg;
     if (inputProfAvatarUrl) inputProfAvatarUrl.value = existingImg.startsWith("data:") ? "" : existingImg;
+    if (inputProfKids) inputProfKids.checked = prof ? isProfileKidsMode(prof) : false;
+
+    modalCurrentSources = getAvailableWebCatalogSources();
+    if (modalSourcesWrap && modalSourcesList) {
+      modalSourcesList.innerHTML = "";
+      if (modalCurrentSources.length) {
+        modalSourcesWrap.classList.remove("hidden");
+        const profIsTv = prof ? isProfileTvMode(prof) : false;
+        const profUrls = new Set(prof ? [prof.manifestUrl, ...(prof.extraManifestUrls || [])].map(u => String(u || "").trim().toLowerCase()) : []);
+        let prechecked = new Set();
+        if (prof) {
+          modalCurrentSources.forEach(s => {
+            if (profIsTv ? s.isTvSource : (!s.isTvSource && profUrls.has(s.manifestUrl.trim().toLowerCase()))) {
+              prechecked.add(s.id);
+            }
+          });
+          if (!prechecked.size) {
+            const fb = modalCurrentSources.find(s => s.isTvSource === profIsTv);
+            if (fb) prechecked.add(fb.id);
+          }
+        } else {
+          const defSrc = modalCurrentSources.find(s => !s.isTvSource) || modalCurrentSources[0];
+          if (defSrc) prechecked.add(defSrc.id);
+        }
+        modalCurrentSources.forEach(src => {
+          const lbl = document.createElement("label");
+          lbl.className = "modal-source-row";
+          lbl.innerHTML = `<span>${escapeHtml(src.label)}<small>${escapeHtml(src.subtitle)}</small></span><input type="checkbox" data-src-id="${escapeHtml(src.id)}" ${prechecked.has(src.id) ? "checked" : ""} />`;
+          lbl.querySelector("input")?.addEventListener("change", syncModalKidsVisibility);
+          modalSourcesList.appendChild(lbl);
+        });
+        if (modalCustomUrlDetails) modalCustomUrlDetails.open = false;
+      } else {
+        modalSourcesWrap.classList.add("hidden");
+        if (modalCustomUrlDetails) modalCustomUrlDetails.open = true;
+        if (prof) inputProfUrl.value = prof.manifestUrl || "";
+      }
+    }
+    syncModalKidsVisibility();
     btnDeleteProfile.classList.toggle("hidden", !prof);
     renderColorPicker();
     refreshModalAvatarPreview();
@@ -1690,48 +1839,91 @@
     inputProfName.focus();
   }
 
-  document.getElementById("btn-cancel-profile").addEventListener("click", () => profileModal.classList.add("hidden"));
+  document.getElementById("btn-cancel-profile").addEventListener("click", () => {
+    profileModal.classList.add("hidden");
+    focusActiveProfileTile();
+  });
 
   document.getElementById("btn-save-profile").addEventListener("click", () => {
-    const name = inputProfName.value.trim() || "Profil";
-    const url = inputProfUrl.value.trim();
-    const tmdbKey = inputProfTmdb.value.trim();
-    const avatarImage = String(state.selectedAvatarImage || "").trim();
-    if (!url) {
-      alert("Veuillez coller le lien manifest.json de votre profil AIOStreams.");
+    const customUrl = inputProfUrl.value.trim();
+    const checkedIds = new Set(Array.from(modalSourcesList?.querySelectorAll("input[type='checkbox']:checked") || []).map(el => el.dataset.srcId));
+    const chosen = modalCurrentSources.filter(s => checkedIds.has(s.id));
+    const primarySrc = chosen.find(s => !s.isTvSource) || chosen[0] || null;
+    const editingExisting = state.editingProfileId ? state.profiles.find(x => x.id === state.editingProfileId) : null;
+    const finalUrl = customUrl || primarySrc?.manifestUrl || editingExisting?.manifestUrl || "";
+    if (!finalUrl) {
+      alert("Veuillez cocher au moins un catalogue ou coller un lien manifest.json.");
       return;
     }
-    if (state.editingProfileId) {
-      const p = state.profiles.find(x => x.id === state.editingProfileId);
-      if (p) {
-        p.name = name; p.manifestUrl = url; p.color = state.selectedColor;
-        saveScopedTmdbForProfile(p, tmdbKey);
-        saveCustomAvatarForProfile(p, avatarImage, true);
-        schedulePushWebProfileConfig(p, true);
-      }
+    const extraSet = new Set();
+    chosen.forEach(s => {
+      if (s.manifestUrl) extraSet.add(s.manifestUrl);
+      (s.extraUrls || []).forEach(u => { if (u) extraSet.add(u); });
+    });
+    if (customUrl) extraSet.add(customUrl);
+    extraSet.delete(finalUrl);
+    const extraManifestUrls = Array.from(extraSet);
+
+    const tvOnly = chosen.length > 0 && chosen.every(s => s.isTvSource) && !customUrl;
+    const kidsFlag = tvOnly ? false : Boolean(inputProfKids?.checked);
+    const fallbackName = tvOnly ? "TV" : (kidsFlag ? "Enfant" : `Profil ${state.profiles.length + 1}`);
+    const name = inputProfName.value.trim() || fallbackName;
+    const tmdbKey = inputProfTmdb.value.trim();
+    const avatarImage = String(state.selectedAvatarImage || "").trim();
+
+    if (editingExisting) {
+      editingExisting.name = name;
+      editingExisting.manifestUrl = finalUrl;
+      editingExisting.extraManifestUrls = extraManifestUrls;
+      editingExisting.color = state.selectedColor;
+      setProfileTvMode(editingExisting, tvOnly, false);
+      setProfileKidsMode(editingExisting, kidsFlag, false);
+      saveScopedTmdbForProfile(editingExisting, tmdbKey);
+      saveCustomAvatarForProfile(editingExisting, avatarImage, true);
+      if (editingExisting.nuvioProfileIndex != null) schedulePushWebProfileConfig(editingExisting, true);
+      else pushWebPrimaryExtraProfilesSync();
+      saveState();
+      profileModal.classList.add("hidden");
+      renderProfileScreen();
+      updateActiveAvatarBtn();
+      if (state.activeId === editingExisting.id && !appShell.classList.contains("hidden")) loadHome();
     } else {
-      const id = "prof_" + Date.now();
-      const newProf = { id, name, manifestUrl: url, tmdbKey, color: state.selectedColor, avatarImage };
+      const id = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : ("prof_" + Date.now());
+      const newProf = {
+        id, name, manifestUrl: finalUrl, extraManifestUrls, tmdbKey,
+        color: state.selectedColor, avatarImage, isTvMode: tvOnly, isKidsMode: kidsFlag,
+        nuvioProfileIndex: null
+      };
       state.profiles.push(newProf);
+      setProfileTvMode(newProf, tvOnly, false);
+      setProfileKidsMode(newProf, kidsFlag, false);
       saveScopedTmdbForProfile(newProf, tmdbKey);
       saveCustomAvatarForProfile(newProf, avatarImage);
       state.activeId = id;
+      saveState();
+      pushWebPrimaryExtraProfilesSync();
+      profileModal.classList.add("hidden");
+      selectProfile(id);
     }
-    saveState();
-    profileModal.classList.add("hidden");
-    renderProfileScreen();
-    updateActiveAvatarBtn();
   });
 
   btnDeleteProfile.addEventListener("click", () => {
     if (!state.editingProfileId) return;
+    const target = state.profiles.find(x => x.id === state.editingProfileId);
     state.profiles = state.profiles.filter(x => x.id !== state.editingProfileId);
+    if (target && target.nuvioProfileIndex == null) {
+      const del = getDeletedWebExtraProfileIds();
+      del.add(target.id);
+      saveDeletedWebExtraProfileIds(del);
+      pushWebPrimaryExtraProfilesSync();
+    }
     if (state.activeId === state.editingProfileId) {
       state.activeId = state.profiles[0] ? state.profiles[0].id : null;
     }
     saveState();
     profileModal.classList.add("hidden");
     renderProfileScreen();
+    focusActiveProfileTile();
   });
 
   // ==================== NAVIGATION & CHARGEMENT PARALLÈLE ====================
@@ -9564,7 +9756,8 @@
           }
         }
         state.profiles.sort((a, b) => (a.nuvioProfileIndex ?? 999) - (b.nuvioProfileIndex ?? 999));
-        if (!state.activeId || !state.profiles.some(p => p.id === state.activeId) || previouslyMissingPrimary) {
+        // Toujours préserver le dernier profil actif (y compris profils #2, #3 ou profils personnalisés #4+)
+        if (!state.activeId || !state.profiles.some(p => p.id === state.activeId)) {
           const primaryProf = state.profiles.find(p => p.nuvioProfileIndex === 1) || state.profiles[0];
           if (primaryProf) state.activeId = primaryProf.id;
         }
@@ -9572,11 +9765,16 @@
         renderProfileScreen();
         updateActiveAvatarBtn();
       }
-      // Synchronisation cloud bidirectionnelle de la configuration de TOUS les profils (Mode TV, réglages, Voix HD, sous-titres, clé TMDB, avatar, favoris TV...)
+      // Synchronisation cloud bidirectionnelle de la configuration de TOUS les profils (Mode TV, Mode Enfant, profils supplémentaires...)
       await syncAllWebProfileConfigsWithNuvio();
 
       const targetProfileId = state.activeId;
-      const profIdx = activeProfile()?.nuvioProfileIndex || 1;
+      const profIdx = activeProfile()?.nuvioProfileIndex;
+      // Garder les profils supplémentaires (#4, #5, Enfant, Invité...) 100 % isolés de l'historique Nuvio du profil #1 !
+      if (profIdx == null) {
+        updateNuvioUi(`Synchronisé avec Nuvio (${state.profiles.length} profils)`);
+        return;
+      }
       if (!activeProfile()?.tmdbKey) {
         await pullNuvioTmdbKey(profIdx);
       }
@@ -9817,7 +10015,7 @@
         rating: r.rating, ts: r.updatedAt || 0
       }));
 
-    return {
+    const payload = {
       version: 1,
       updatedAtMs,
       isTvMode: isProfileTvMode(prof),
@@ -9849,13 +10047,38 @@
       searchHistory: loadWebSearchHistory(prof).slice(0, 10),
       contentRatings: ratingsArr
     };
+    if (prof.nuvioProfileIndex === 1) {
+      payload.extraProfiles = state.profiles.filter(x => x.nuvioProfileIndex == null).slice(0, 12).map(ep => {
+        const av = getProfileAvatarSrc(ep);
+        const isData = av.startsWith("data:");
+        const eb64 = isData ? av.split(",")[1] || "" : "";
+        return {
+          id: ep.id,
+          name: ep.name,
+          manifestUrl: ep.manifestUrl,
+          extraManifestUrls: ep.extraManifestUrls || [],
+          colorHex: ep.color || "#1d4ed8",
+          tmdbApiKey: (ep.tmdbKey || "").trim(),
+          isTvMode: isProfileTvMode(ep),
+          isKidsMode: isProfileKidsMode(ep),
+          avatarImageUrl: isData ? "" : av,
+          avatarImageBase64: eb64.length <= 160000 ? eb64 : ""
+        };
+      });
+      payload.deletedExtraProfileIds = Array.from(getDeletedWebExtraProfileIds());
+    }
+    return payload;
   }
 
   function schedulePushWebProfileConfig(prof, immediate = false) {
     if (!prof || suppressWebProfileCloudPush) return;
     const now = Date.now();
     setWebProfileCfgTs(prof, now);
-    if (!loadNuvioSession() || prof.nuvioProfileIndex == null) return;
+    if (!loadNuvioSession()) return;
+    if (prof.nuvioProfileIndex == null) {
+      pushWebPrimaryExtraProfilesSync();
+      return;
+    }
     const profIdx = prof.nuvioProfileIndex;
     const snapshot = buildWebProfileConfigPayload(prof, now);
     if (webProfileConfigPushTimers.has(profIdx)) {
@@ -9966,6 +10189,36 @@
         saveRatingsMapForProfile(mergedR, prof);
       }
       setWebProfileCfgTs(prof, Number(cfg.updatedAtMs) || Date.now());
+
+      if (prof.nuvioProfileIndex === 1) {
+        const delSet = getDeletedWebExtraProfileIds();
+        if (Array.isArray(cfg.deletedExtraProfileIds)) {
+          cfg.deletedExtraProfileIds.forEach(idStr => { if (idStr) delSet.add(String(idStr)); });
+          saveDeletedWebExtraProfileIds(delSet);
+        }
+        if (Array.isArray(cfg.extraProfiles)) {
+          state.profiles = state.profiles.filter(x => !(x.nuvioProfileIndex == null && delSet.has(x.id)));
+          for (const eo of cfg.extraProfiles) {
+            if (!eo || !eo.id || !eo.name || !eo.manifestUrl || delSet.has(eo.id)) continue;
+            const eAvB64 = String(eo.avatarImageBase64 || "").trim();
+            const eAvUrl = String(eo.avatarImageUrl || "").trim();
+            const eAv = eAvB64 ? (eAvB64.startsWith("data:") ? eAvB64 : `data:image/jpeg;base64,${eAvB64}`) : eAvUrl;
+            let ex = state.profiles.find(x => x.id === eo.id);
+            if (!ex) {
+              ex = { id: eo.id, name: eo.name, manifestUrl: eo.manifestUrl, nuvioProfileIndex: null };
+              state.profiles.push(ex);
+            }
+            ex.name = eo.name;
+            ex.manifestUrl = eo.manifestUrl;
+            ex.extraManifestUrls = Array.isArray(eo.extraManifestUrls) ? eo.extraManifestUrls.filter(Boolean) : [];
+            ex.color = eo.colorHex || "#1d4ed8";
+            setProfileTvMode(ex, Boolean(eo.isTvMode), false);
+            setProfileKidsMode(ex, Boolean(eo.isKidsMode), false);
+            saveScopedTmdbForProfile(ex, String(eo.tmdbApiKey || "").trim());
+            if (eAv) saveCustomAvatarForProfile(ex, eAv, false);
+          }
+        }
+      }
 
       if (isActive) {
         loadScopedSettingsForProfile(prof);

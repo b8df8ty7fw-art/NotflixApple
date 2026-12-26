@@ -35,6 +35,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class CatalogSourceOption(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val manifestUrl: String,
+    val extraUrls: List<String> = emptyList(),
+    val isTvSource: Boolean = false
+)
+
 class AppState(application: Application) : AndroidViewModel(application) {
     private val appCtx: Context = application.applicationContext
     private val prefs = appCtx.getSharedPreferences("pinceflix_android_v1", Context.MODE_PRIVATE)
@@ -827,22 +836,241 @@ class AppState(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // MARK: - Profils
+    // MARK: - Profils & Sources de catalogues
 
-    fun addProfile(name: String, manifestUrl: String, colorHex: String = "#B91C1C") {
+    fun availableCatalogSources(): List<CatalogSourceOption> {
+        val out = mutableListOf<CatalogSourceOption>()
+        val seenUrls = mutableSetOf<String>()
+
+        // 1) Catalogue Streaming complet (AIOStreams / Films & Séries)
+        val streamProf = profiles.firstOrNull { !isProfileTvMode(it) && it.manifestURL.isNotBlank() }
+            ?: profiles.firstOrNull { it.manifestURL.isNotBlank() }
+        if (streamProf != null) {
+            val nonTvExtras = streamProf.extraManifestURLs.filterNot { isLikelyTvManifestUrl(it) }
+            out.add(
+                CatalogSourceOption(
+                    id = "streaming_main",
+                    label = "Streaming complet (Films & Séries)",
+                    subtitle = "Catalogue principal (${streamProf.name})",
+                    manifestUrl = streamProf.manifestURL,
+                    extraUrls = nonTvExtras,
+                    isTvSource = false
+                )
+            )
+            seenUrls.add(streamProf.manifestURL.trim().lowercase())
+        }
+
+        // 2) Catalogue Chaînes TV en direct (profil TV ou addon TV existant)
+        val tvProf = profiles.firstOrNull { isProfileTvMode(it) && it.manifestURL.isNotBlank() }
+        if (tvProf != null) {
+            out.add(
+                CatalogSourceOption(
+                    id = "tv_live_main",
+                    label = "Chaînes TV en direct (Mode TV Freebox)",
+                    subtitle = "Catalogue TV (${tvProf.name})",
+                    manifestUrl = tvProf.manifestURL,
+                    extraUrls = tvProf.extraManifestURLs,
+                    isTvSource = true
+                )
+            )
+            seenUrls.add(tvProf.manifestURL.trim().lowercase())
+        } else {
+            val tvExtraUrl = profiles.flatMap { it.extraManifestURLs }.firstOrNull { isLikelyTvManifestUrl(it) }
+            if (tvExtraUrl != null) {
+                out.add(
+                    CatalogSourceOption(
+                        id = "tv_live_main",
+                        label = "Chaînes TV en direct (Mode TV Freebox)",
+                        subtitle = "Source TV détectée",
+                        manifestUrl = tvExtraUrl,
+                        extraUrls = listOf(tvExtraUrl),
+                        isTvSource = true
+                    )
+                )
+                seenUrls.add(tvExtraUrl.trim().lowercase())
+            }
+        }
+
+        // 3) Autres sources distinctes présentes sur le compte
+        var extraIdx = 1
+        for (prof in profiles) {
+            val allUrls = listOf(prof.manifestURL) + prof.extraManifestURLs
+            for (u in allUrls) {
+                val clean = u.trim()
+                if (clean.isEmpty() || !seenUrls.add(clean.lowercase())) continue
+                val host = runCatching { URL(clean).host }.getOrNull() ?: "Source #$extraIdx"
+                val tvLike = isLikelyTvManifestUrl(clean)
+                out.add(
+                    CatalogSourceOption(
+                        id = "extra_$extraIdx",
+                        label = if (tvLike) "Source TV ($host)" else "Catalogue additionnel ($host)",
+                        subtitle = "Issu du profil ${prof.name}",
+                        manifestUrl = clean,
+                        extraUrls = listOf(clean),
+                        isTvSource = tvLike
+                    )
+                )
+                extraIdx++
+            }
+        }
+        return out
+    }
+
+    private fun isLikelyTvManifestUrl(url: String): Boolean {
+        val low = url.lowercase()
+        return low.contains("iptv") || low.contains("tv") || low.contains("m3u") ||
+            low.contains("xtream") || low.contains("live") || low.contains("tnt") || low.contains("freebox")
+    }
+
+    private fun getDeletedExtraProfileIds(): MutableSet<String> {
+        val raw = prefs.getString("deleted_extra_profile_ids", null) ?: return mutableSetOf()
+        return try {
+            val a = JSONArray(raw)
+            (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotBlank) }.toMutableSet()
+        } catch (_: Exception) { mutableSetOf() }
+    }
+
+    private fun saveDeletedExtraProfileIds(ids: Set<String>) {
+        prefs.edit().putString("deleted_extra_profile_ids", JSONArray(ids.toList()).toString()).apply()
+    }
+
+    private fun pushPrimaryExtraProfilesSync() {
+        val primary = profiles.firstOrNull { it.nuvioProfileIndex == 1 } ?: return
+        schedulePushProfileConfig(primary, immediate = true)
+    }
+
+    fun addProfile(
+        name: String,
+        manifestUrl: String,
+        colorHex: String = "#B91C1C",
+        extraManifestUrls: List<String> = emptyList(),
+        tmdbApiKey: String? = null,
+        isTvMode: Boolean = false,
+        isKidsMode: Boolean = false,
+        avatarImageBase64: String? = null,
+        avatarImageUrl: String? = null
+    ) {
         val cleanUrl = manifestUrl.trim()
         if (cleanUrl.isEmpty()) return
+        val effKids = if (isTvMode) false else isKidsMode
+        val cleanTmdb = tmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanB64 = avatarImageBase64?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanImgUrl = avatarImageUrl?.trim()?.takeIf { it.isNotEmpty() }
         val p = AddonProfile(
-            name = name.trim().ifEmpty { "Profil AIOStreams" },
+            name = name.trim().ifEmpty { "Nouveau profil" },
             manifestURL = cleanUrl,
-            colorHex = colorHex
+            colorHex = colorHex,
+            tmdbApiKey = cleanTmdb,
+            nuvioProfileIndex = null,
+            isTvMode = isTvMode,
+            isKidsMode = effKids,
+            extraManifestURLs = extraManifestUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            avatarImageBase64 = cleanB64,
+            avatarImageUrl = cleanImgUrl
         )
+        val ed = prefs.edit()
+            .putBoolean("tv_mode_${p.id}", isTvMode)
+            .putBoolean("kids_mode_${p.id}", effKids)
+        if (cleanTmdb != null) ed.putString("tmdb_key_${p.id}", cleanTmdb)
+        if (cleanB64 != null) ed.putString("avatar_b64_${p.id}", cleanB64)
+        if (cleanImgUrl != null) ed.putString("avatar_url_${p.id}", cleanImgUrl)
+        ed.apply()
+
         profiles = profiles + p
         activeProfileId = p.id
         showProfilePicker = false
+        selectedTab = 0
+        homeRows = emptyList()
+        heroSlides = emptyList()
         loadProfileScopedData(p.id)
         persistProfileScopedData()
+        pushPrimaryExtraProfilesSync()
         viewModelScope.launch { refreshHome() }
+    }
+
+    fun updateProfileDetails(
+        profile: AddonProfile,
+        name: String,
+        manifestUrl: String,
+        extraManifestUrls: List<String>,
+        colorHex: String,
+        tmdbApiKey: String?,
+        isTvMode: Boolean,
+        isKidsMode: Boolean,
+        avatarImageBase64: String?,
+        avatarImageUrl: String?
+    ) {
+        val cleanName = name.trim().ifEmpty { profile.name }
+        val cleanUrl = manifestUrl.trim().ifEmpty { profile.manifestURL }
+        val effKids = if (isTvMode) false else isKidsMode
+        val cleanTmdb = tmdbApiKey?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanB64 = avatarImageBase64?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanImgUrl = avatarImageUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanExtras = extraManifestUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+        val ed = prefs.edit()
+            .putBoolean("tv_mode_${profile.id}", isTvMode)
+            .putBoolean("kids_mode_${profile.id}", effKids)
+        profile.nuvioProfileIndex?.let { idx ->
+            ed.putBoolean("tv_mode_nuvio_$idx", isTvMode)
+            ed.putBoolean("kids_mode_nuvio_$idx", effKids)
+        }
+        if (cleanTmdb != null) {
+            ed.putString("tmdb_key_${profile.id}", cleanTmdb)
+            profile.nuvioProfileIndex?.let { ed.putString("tmdb_key_nuvio_$it", cleanTmdb) }
+        } else {
+            ed.remove("tmdb_key_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("tmdb_key_nuvio_$it") }
+        }
+        if (cleanB64 != null) {
+            ed.putString("avatar_b64_${profile.id}", cleanB64)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_b64_nuvio_$it", cleanB64) }
+        } else {
+            ed.remove("avatar_b64_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("avatar_b64_nuvio_$it") }
+        }
+        if (cleanImgUrl != null) {
+            ed.putString("avatar_url_${profile.id}", cleanImgUrl)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_url_nuvio_$it", cleanImgUrl) }
+        } else {
+            ed.remove("avatar_url_${profile.id}")
+            profile.nuvioProfileIndex?.let { ed.remove("avatar_url_nuvio_$it") }
+        }
+        val isDeletingAvatar = cleanB64 == null && cleanImgUrl == null
+        val ts = System.currentTimeMillis()
+        ed.putBoolean("avatar_deleted_${profile.id}", isDeletingAvatar)
+        ed.putLong("avatar_ts_${profile.id}", ts)
+        profile.nuvioProfileIndex?.let {
+            ed.putBoolean("avatar_deleted_nuvio_$it", isDeletingAvatar)
+            ed.putLong("avatar_ts_nuvio_$it", ts)
+        }
+        ed.apply()
+
+        val updated = profile.copy(
+            name = cleanName,
+            manifestURL = cleanUrl,
+            extraManifestURLs = cleanExtras,
+            colorHex = colorHex.ifBlank { profile.colorHex },
+            tmdbApiKey = cleanTmdb,
+            isTvMode = isTvMode,
+            isKidsMode = effKids,
+            avatarImageBase64 = cleanB64,
+            avatarImageUrl = cleanImgUrl
+        )
+        profiles = profiles.map { if (it.id == profile.id) updated else it }
+        persistProfileScopedData()
+        if (profile.nuvioProfileIndex != null) {
+            schedulePushProfileConfig(updated, immediate = true)
+        } else {
+            pushPrimaryExtraProfilesSync()
+        }
+        if (activeProfileId == profile.id) {
+            homeRows = emptyList()
+            heroSlides = emptyList()
+            calendarEntries = emptyList()
+            calendarLoadedAtMs = 0L
+            viewModelScope.launch { refreshHome() }
+        }
     }
 
     fun selectProfile(profile: AddonProfile) {
@@ -864,6 +1092,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     fun deleteProfile(profile: AddonProfile) {
         profiles = profiles.filterNot { it.id == profile.id }
+        if (profile.nuvioProfileIndex == null) {
+            val del = getDeletedExtraProfileIds()
+            del.add(profile.id)
+            saveDeletedExtraProfileIds(del)
+            pushPrimaryExtraProfilesSync()
+        }
         if (activeProfileId == profile.id) {
             activeProfileId = profiles.firstOrNull()?.id
             loadProfileScopedData(activeProfileId)
@@ -1791,17 +2025,24 @@ class AppState(application: Application) : AndroidViewModel(application) {
                     }
                     current.sortBy { it.nuvioProfileIndex ?: 999 }
                     profiles = current
-                    if (activeProfileId == null || profiles.none { it.id == activeProfileId } || wasMissingPrimary) {
+                    // Toujours préserver le dernier profil actif (y compris profils 2, 3 ou profils personnalisés 4+)
+                    if (activeProfileId == null || profiles.none { it.id == activeProfileId }) {
                         activeProfileId = profiles.firstOrNull { it.nuvioProfileIndex == 1 }?.id ?: profiles.firstOrNull()?.id
                         loadProfileScopedData(activeProfileId)
                     }
                     persistProfileScopedData()
                 }
             }
-            // Synchronisation cloud complète de TOUS les profils (Mode TV, langue, Voix HD, sous-titres, clé TMDB, avatar, favoris TV...)
+            // Synchronisation cloud complète de TOUS les profils (Mode TV, Mode Enfant, profils supplémentaires, réglages, avatar...)
             syncAllProfileConfigsWithNuvio()
 
-            val profIdx = activeProfile?.nuvioProfileIndex ?: 1
+            // Ne synchroniser l'historique & Ma liste Nuvio que si le profil actif est un profil Nuvio (#1..#3) :
+            // les profils supplémentaires créés dans Pinceflix (#4, #5, Enfant, Invité...) gardent un historique 100 % isolé !
+            val profIdx = activeProfile?.nuvioProfileIndex
+            if (profIdx == null) {
+                nuvioStatus = "Synchronisé avec Nuvio (${profiles.size} profils)"
+                return
+            }
             val creds = nuvio.pullProviderCredentials(profIdx)
             // Clé TMDB strictement isolée au profil actif (jamais partagée entre profils)
             if (activeProfile?.tmdbApiKey.isNullOrBlank() && !creds.tmdbKey.isNullOrBlank()) saveActiveProfileTmdbKey(creds.tmdbKey, pushCloud = false)
@@ -2000,6 +2241,26 @@ class AppState(application: Application) : AndroidViewModel(application) {
             )
         }
         cfg.put("contentRatings", ratingsArr)
+        if (profile.nuvioProfileIndex == 1) {
+            val extrasArr = JSONArray()
+            for (ep in profiles.filter { it.nuvioProfileIndex == null }.take(12)) {
+                extrasArr.put(
+                    JSONObject()
+                        .put("id", ep.id)
+                        .put("name", ep.name)
+                        .put("manifestUrl", ep.manifestURL)
+                        .put("extraManifestUrls", JSONArray(ep.extraManifestURLs))
+                        .put("colorHex", ep.colorHex)
+                        .put("tmdbApiKey", ep.tmdbApiKey ?: "")
+                        .put("isTvMode", isProfileTvMode(ep))
+                        .put("isKidsMode", isProfileKidsMode(ep))
+                        .put("avatarImageUrl", ep.avatarImageUrl ?: "")
+                        .put("avatarImageBase64", ep.avatarImageBase64?.takeIf { it.length <= 160_000 } ?: "")
+                )
+            }
+            cfg.put("extraProfiles", extrasArr)
+            cfg.put("deletedExtraProfileIds", JSONArray(getDeletedExtraProfileIds().toList()))
+        }
         return cfg
     }
 
@@ -2007,7 +2268,11 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         setProfileConfigUpdatedAt(profile, now)
         if (nuvioEmail == null) return
-        val profIdx = profile.nuvioProfileIndex ?: return
+        val profIdx = profile.nuvioProfileIndex
+        if (profIdx == null) {
+            pushPrimaryExtraProfilesSync()
+            return
+        }
         val snapshot = buildProfileConfigJson(profile, now)
         profileConfigPushJobs[profIdx]?.cancel()
         profileConfigPushJobs[profIdx] = viewModelScope.launch {
@@ -2196,6 +2461,49 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 tvChannels = emptyList()
                 calendarEntries = emptyList()
                 viewModelScope.launch { refreshHome() }
+            }
+        }
+        if (profile.nuvioProfileIndex == 1) {
+            val remoteDel = cfg.optJSONArray("deletedExtraProfileIds")
+            val delSet = getDeletedExtraProfileIds()
+            if (remoteDel != null) {
+                for (i in 0 until remoteDel.length()) {
+                    remoteDel.optString(i).takeIf(String::isNotBlank)?.let { delSet.add(it) }
+                }
+                saveDeletedExtraProfileIds(delSet)
+            }
+            val remoteExtras = cfg.optJSONArray("extraProfiles")
+            if (remoteExtras != null) {
+                val mergedList = profiles.filterNot { it.nuvioProfileIndex == null && delSet.contains(it.id) }.toMutableList()
+                for (i in 0 until remoteExtras.length()) {
+                    val eo = remoteExtras.optJSONObject(i) ?: continue
+                    val eid = eo.optString("id").trim()
+                    val ename = eo.optString("name").trim()
+                    val eurl = eo.optString("manifestUrl").trim()
+                    if (eid.isEmpty() || ename.isEmpty() || eurl.isEmpty() || delSet.contains(eid)) continue
+                    val exArr = eo.optJSONArray("extraManifestUrls")
+                    val exList = if (exArr != null) (0 until exArr.length()).mapNotNull { exArr.optString(it).takeIf(String::isNotBlank) } else emptyList()
+                    val eTv = eo.optBoolean("isTvMode", false)
+                    val eKids = eo.optBoolean("isKidsMode", false)
+                    val eTmdb = eo.optString("tmdbApiKey").trim().takeIf { it.isNotEmpty() }
+                    val eColor = eo.optString("colorHex", "#1D4ED8").ifBlank { "#1D4ED8" }
+                    val eImgUrl = eo.optString("avatarImageUrl").trim().takeIf { it.isNotEmpty() }
+                    val eImgB64 = eo.optString("avatarImageBase64").trim().takeIf { it.isNotEmpty() }
+                    ed.putBoolean("tv_mode_$eid", eTv)
+                    ed.putBoolean("kids_mode_$eid", eKids)
+                    if (eTmdb != null) ed.putString("tmdb_key_$eid", eTmdb)
+                    if (eImgB64 != null) ed.putString("avatar_b64_$eid", eImgB64)
+                    if (eImgUrl != null) ed.putString("avatar_url_$eid", eImgUrl)
+                    val idxEx = mergedList.indexOfFirst { it.id == eid }
+                    val newObj = AddonProfile(
+                        id = eid, name = ename, manifestURL = eurl, colorHex = eColor,
+                        tmdbApiKey = eTmdb, nuvioProfileIndex = null, isTvMode = eTv, isKidsMode = eKids,
+                        extraManifestURLs = exList, avatarImageBase64 = eImgB64, avatarImageUrl = eImgUrl
+                    )
+                    if (idxEx >= 0) mergedList[idxEx] = newObj else mergedList.add(newObj)
+                }
+                ed.apply()
+                profiles = mergedList
             }
         }
         return needsBackfillPush

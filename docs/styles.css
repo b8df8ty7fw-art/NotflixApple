@@ -1419,6 +1419,41 @@ input.input:focus-visible {
   border-radius: 6px;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
 }
+.profile-tile.is-active-profile .avatar-box {
+  box-shadow: 0 0 0 3px #e50914;
+}
+.modal-sources-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.modal-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  cursor: pointer;
+}
+.modal-source-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+.modal-source-row small {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.62);
+}
+.modal-kids-wrap {
+  margin-bottom: 6px;
+}
 .avatar-box { position: relative; }
 
 .advanced-details {

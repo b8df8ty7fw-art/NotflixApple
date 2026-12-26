@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.65.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.65.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.65.0" />
-  <link rel="stylesheet" href="styles.css?v=3.65.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.66.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.66.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.66.0" />
+  <link rel="stylesheet" href="styles.css?v=3.66.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.65.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.66.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -51,6 +51,7 @@
     <main class="profile-grid-wrap">
       <div id="profile-grid" class="profile-grid" role="list"></div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
+        <button id="btn-add-profile-bottom" class="btn-secondary" type="button">+ Ajouter un profil</button>
         <button id="btn-manage-bottom" class="btn-outline-wide" type="button">Gérer les profils</button>
         <button id="btn-profile-nuvio" class="btn-primary" type="button">📱 Connexion Nuvio (QR Code)</button>
         <button id="btn-profile-nuvio-email" class="btn-secondary" type="button">✉️ E-mail &amp; mot de passe</button>
@@ -63,10 +64,27 @@
     <div class="modal-card">
       <h2 id="modal-title">Ajouter un profil</h2>
       <label class="field-label" for="input-prof-name">Nom du profil</label>
-      <input id="input-prof-name" class="input" type="text" placeholder="Ex. Salon, Famille, Invité..." autocomplete="off" />
+      <input id="input-prof-name" class="input" type="text" placeholder="Ex. Enfant, Invité, Salon, TV..." autocomplete="off" />
 
-      <label class="field-label" for="input-prof-url">Lien manifest.json AIOStreams</label>
-      <input id="input-prof-url" class="input" type="url" placeholder="https://aiostreams.noplay.fr/stremio/.../manifest.json" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      <div id="modal-sources-wrap" class="hidden">
+        <div class="field-label">Catalogues &amp; sources à activer</div>
+        <div id="modal-sources-list" class="modal-sources-list"></div>
+      </div>
+
+      <div id="modal-kids-wrap" class="modal-kids-wrap">
+        <label class="toggle-row">
+          <span>🧸 Mode Enfant (Jeunesse filtrée)</span>
+          <input id="input-prof-kids" type="checkbox" />
+        </label>
+      </div>
+
+      <details id="modal-custom-url-details" class="advanced-details">
+        <summary>Lien manifest.json personnalisé (optionnel)</summary>
+        <div style="margin-top:8px">
+          <label class="field-label" for="input-prof-url">Lien manifest.json AIOStreams</label>
+          <input id="input-prof-url" class="input" type="url" placeholder="https://aiostreams.noplay.fr/stremio/.../manifest.json" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        </div>
+      </details>
 
       <label class="field-label" for="input-prof-tmdb">Clé API TMDB (isolée uniquement à ce profil)</label>
       <input id="input-prof-tmdb" class="input" type="text" placeholder="Optionnel : clé API TMDB dédiée à ce profil (non partagée)" autocomplete="off" autocapitalize="none" spellcheck="false" />
@@ -926,6 +944,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.65.0"></script>
+  <script src="app.js?v=3.66.0"></script>
 </body>
 </html>

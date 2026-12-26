@@ -104,6 +104,15 @@ enum PosterCardSize: String, CaseIterable, Identifiable {
     }
 }
 
+struct CatalogSourceOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+    let subtitle: String
+    let manifestURL: String
+    let extraURLs: [String]
+    let isTvSource: Bool
+}
+
 struct HomeRow: Identifiable {
     let id: String
     let title: String
@@ -2327,26 +2336,150 @@ final class AppState: ObservableObject {
         persist()
     }
 
-    func addProfile(name: String, manifestURL: String, colorHex: String = "#B91C1C", tmdbApiKey: String? = nil, avatarImageBase64: String? = nil, avatarImageUrl: String? = nil) async {
+    private func isLikelyTvManifestURL(_ url: String) -> Bool {
+        let low = url.lowercased()
+        return low.contains("iptv") || low.contains("tv") || low.contains("m3u")
+            || low.contains("xtream") || low.contains("live") || low.contains("tnt") || low.contains("freebox")
+    }
+
+    func availableCatalogSources() -> [CatalogSourceOption] {
+        var out: [CatalogSourceOption] = []
+        var seen = Set<String>()
+
+        if let streamProf = profiles.first(where: { !isProfileTvMode($0) && !$0.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            ?? profiles.first(where: { !$0.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            let nonTvExtras = (streamProf.extraManifestURLs ?? []).filter { !isLikelyTvManifestURL($0) }
+            out.append(CatalogSourceOption(
+                id: "streaming_main",
+                label: "Streaming complet (Films & Séries)",
+                subtitle: "Catalogue principal (\(streamProf.name))",
+                manifestURL: streamProf.manifestURL,
+                extraURLs: nonTvExtras,
+                isTvSource: false
+            ))
+            seen.insert(streamProf.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+
+        if let tvProf = profiles.first(where: { isProfileTvMode($0) && !$0.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            out.append(CatalogSourceOption(
+                id: "tv_live_main",
+                label: "Chaînes TV en direct (Mode TV Freebox)",
+                subtitle: "Catalogue TV (\(tvProf.name))",
+                manifestURL: tvProf.manifestURL,
+                extraURLs: tvProf.extraManifestURLs ?? [],
+                isTvSource: true
+            ))
+            seen.insert(tvProf.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        } else if let tvExtra = profiles.flatMap({ $0.extraManifestURLs ?? [] }).first(where: { isLikelyTvManifestURL($0) }) {
+            out.append(CatalogSourceOption(
+                id: "tv_live_main",
+                label: "Chaînes TV en direct (Mode TV Freebox)",
+                subtitle: "Source TV détectée",
+                manifestURL: tvExtra,
+                extraURLs: [tvExtra],
+                isTvSource: true
+            ))
+            seen.insert(tvExtra.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+
+        var extraIdx = 1
+        for prof in profiles {
+            let allUrls = [prof.manifestURL] + (prof.extraManifestURLs ?? [])
+            for raw in allUrls {
+                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty, seen.insert(clean.lowercased()).inserted else { continue }
+                let host = URL(string: clean)?.host ?? "Source #\(extraIdx)"
+                let tvLike = isLikelyTvManifestURL(clean)
+                out.append(CatalogSourceOption(
+                    id: "extra_\(extraIdx)",
+                    label: tvLike ? "Source TV (\(host))" : "Catalogue additionnel (\(host))",
+                    subtitle: "Issu du profil \(prof.name)",
+                    manifestURL: clean,
+                    extraURLs: [clean],
+                    isTvSource: tvLike
+                ))
+                extraIdx += 1
+            }
+        }
+        return out
+    }
+
+    private func getDeletedExtraProfileIds() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "pf_deleted_extra_profile_ids_v1") ?? [])
+    }
+
+    private func saveDeletedExtraProfileIds(_ ids: Set<String>) {
+        UserDefaults.standard.set(Array(ids), forKey: "pf_deleted_extra_profile_ids_v1")
+    }
+
+    private func stableUuid(from rawId: String) -> UUID {
+        if let u = UUID(uuidString: rawId) { return u }
+        var h1: UInt64 = 1_469_598_103_934_665_603
+        var h2: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for b in rawId.utf8 {
+            h1 ^= UInt64(b); h1 &*= 1_099_511_628_211
+            h2 ^= UInt64(b); h2 &*= 6_364_136_223_846_793_005
+        }
+        let s = String(format: "%08x-%04x-4%03x-8%03x-%012x",
+                       UInt32(h1 >> 32), UInt16((h1 >> 16) & 0xFFFF), UInt16(h1 & 0x0FFF),
+                       UInt16((h2 >> 48) & 0x0FFF), h2 & 0xFFFF_FFFF_FFFF)
+        return UUID(uuidString: s) ?? UUID()
+    }
+
+    private func pushPrimaryExtraProfilesSync() {
+        guard let primary = profiles.first(where: { $0.nuvioProfileIndex == 1 }) else { return }
+        schedulePushProfileConfig(for: primary, immediate: true)
+    }
+
+    func addProfile(
+        name: String,
+        manifestURL: String,
+        colorHex: String = "#B91C1C",
+        tmdbApiKey: String? = nil,
+        avatarImageBase64: String? = nil,
+        avatarImageUrl: String? = nil,
+        extraManifestURLs: [String] = [],
+        isTvMode: Bool = false,
+        isKidsMode: Bool = false
+    ) async {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAvatarUrl = avatarImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanURL.isEmpty else { return }
+        let effKids = isTvMode ? false : isKidsMode
+        let cleanExtras = Array(NSOrderedSet(array: extraManifestURLs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }).compactMap { $0 as? String })
         let profile = AddonProfile(
-            name: cleanName.isEmpty ? "Profil AIOStreams" : cleanName,
+            name: cleanName.isEmpty ? (isTvMode ? "TV" : (effKids ? "Enfant" : "Nouveau profil")) : cleanName,
             manifestURL: cleanURL,
             colorHex: colorHex,
             tmdbApiKey: (cleanKey?.isEmpty == false) ? cleanKey : nil,
+            nuvioProfileIndex: nil,
+            isTvMode: isTvMode,
+            isKidsMode: effKids,
+            extraManifestURLs: cleanExtras.isEmpty ? nil : cleanExtras,
             avatarImageBase64: (avatarImageBase64?.isEmpty == false) ? avatarImageBase64 : nil,
             avatarImageUrl: (cleanAvatarUrl?.isEmpty == false) ? cleanAvatarUrl : nil
         )
+        var tvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+        tvMap[profile.id.uuidString] = isTvMode
+        UserDefaults.standard.set(tvMap, forKey: tvModeMapKey)
+        var kidsMap = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
+        kidsMap[profile.id.uuidString] = effKids
+        UserDefaults.standard.set(kidsMap, forKey: kidsModeMapKey)
+
         profiles.append(profile)
         saveCustomAvatarMap(for: profile, base64: profile.avatarImageBase64, url: profile.avatarImageUrl)
         saveScopedTmdbKeyMap(for: profile, key: profile.tmdbApiKey)
         activeProfileId = profile.id
         showProfilePicker = false
+        loadProfileScopedData(for: profile.id)
+        loadTvScopedData(for: profile)
+        homeRows = []
+        heroSlides = []
+        homeHero = nil
         persist()
+        pushPrimaryExtraProfilesSync()
         await refreshHome()
     }
 
@@ -2389,14 +2522,48 @@ final class AppState: ObservableObject {
         schedulePushProfileConfig(for: profiles[idx], immediate: true)
     }
 
-    func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String, tmdbApiKey: String?, avatarImageBase64: String? = nil, avatarImageUrl: String? = nil, updateAvatar: Bool = false) {
+    func updateProfile(
+        _ profile: AddonProfile,
+        name: String,
+        manifestURL: String,
+        colorHex: String,
+        tmdbApiKey: String?,
+        avatarImageBase64: String? = nil,
+        avatarImageUrl: String? = nil,
+        updateAvatar: Bool = false,
+        extraManifestURLs: [String]? = nil,
+        isTvMode: Bool? = nil,
+        isKidsMode: Bool? = nil
+    ) {
         guard let idx = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[idx].name = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? profile.name : name.trimmingCharacters(in: .whitespacesAndNewlines)
-        profiles[idx].manifestURL = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUrl = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanUrl.isEmpty { profiles[idx].manifestURL = cleanUrl }
+        if let extras = extraManifestURLs {
+            let cleanExtras = Array(NSOrderedSet(array: extras.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }).compactMap { $0 as? String })
+            profiles[idx].extraManifestURLs = cleanExtras.isEmpty ? nil : cleanExtras
+        }
         profiles[idx].colorHex = colorHex
         let cleanKey = tmdbApiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         profiles[idx].tmdbApiKey = (cleanKey?.isEmpty == false) ? cleanKey : nil
         saveScopedTmdbKeyMap(for: profiles[idx], key: profiles[idx].tmdbApiKey)
+        if let tv = isTvMode {
+            profiles[idx].isTvMode = tv
+            var tvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+            tvMap[profile.id.uuidString] = tv
+            if let nIdx = profile.nuvioProfileIndex { tvMap["nuvio_\(nIdx)"] = tv }
+            UserDefaults.standard.set(tvMap, forKey: tvModeMapKey)
+            tvModeVersion &+= 1
+        }
+        if let kids = isKidsMode {
+            let effKids = (isTvMode == true) ? false : kids
+            profiles[idx].isKidsMode = effKids
+            var kidsMap = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
+            kidsMap[profile.id.uuidString] = effKids
+            if let nIdx = profile.nuvioProfileIndex { kidsMap["nuvio_\(nIdx)"] = effKids }
+            UserDefaults.standard.set(kidsMap, forKey: kidsModeMapKey)
+            kidsModeVersion &+= 1
+        }
         if updateAvatar {
             let cleanB64 = avatarImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanUrl = avatarImageUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2407,7 +2574,11 @@ final class AppState: ObservableObject {
             setProfileAvatarMeta(for: profiles[idx], deleted: isDel, ts: Int64(Date().timeIntervalSince1970 * 1000.0))
         }
         persist()
-        schedulePushProfileConfig(for: profiles[idx], immediate: updateAvatar)
+        if profiles[idx].nuvioProfileIndex != nil {
+            schedulePushProfileConfig(for: profiles[idx], immediate: true)
+        } else {
+            pushPrimaryExtraProfilesSync()
+        }
     }
 
     func selectProfile(_ profile: AddonProfile) async {
@@ -2433,6 +2604,12 @@ final class AppState: ObservableObject {
 
     func deleteProfile(_ profile: AddonProfile) {
         profiles.removeAll { $0.id == profile.id }
+        if profile.nuvioProfileIndex == nil {
+            var del = getDeletedExtraProfileIds()
+            del.insert(profile.id.uuidString)
+            saveDeletedExtraProfileIds(del)
+            pushPrimaryExtraProfilesSync()
+        }
         if activeProfileId == profile.id {
             activeProfileId = profiles.first?.id
             loadProfileScopedData(for: activeProfileId)
@@ -2920,7 +3097,6 @@ final class AppState: ObservableObject {
                 let imported = try await NuvioSyncService.shared.pullProfilesWithAddons()
                 if !imported.isEmpty {
                     let palette = ["#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155"]
-                    let previouslyMissingPrimary = !profiles.contains(where: { $0.nuvioProfileIndex == 1 })
 
                     for (rp, manifestURL, extraURLs) in imported {
                         let cleanName = rp.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2984,9 +3160,8 @@ final class AppState: ObservableObject {
                     // Toujours ordonner les profils Nuvio par index croissant (#1 en premier, puis #2, #3...)
                     profiles.sort { ($0.nuvioProfileIndex ?? 999) < ($1.nuvioProfileIndex ?? 999) }
 
-                    if activeProfileId == nil
-                        || !profiles.contains(where: { $0.id == activeProfileId })
-                        || previouslyMissingPrimary {
+                    // Préserver STRICTEMENT le dernier profil actif (y compris profil #2, #3 ou profils personnalisés #4+)
+                    if activeProfileId == nil || !profiles.contains(where: { $0.id == activeProfileId }) {
                         let newActiveId = profiles.first(where: { $0.nuvioProfileIndex == 1 })?.id ?? profiles.first?.id
                         if newActiveId != activeProfileId {
                             activeProfileId = newActiveId
@@ -3000,11 +3175,18 @@ final class AppState: ObservableObject {
                 }
             }
 
-            // Synchronisation cloud complète de TOUS les profils (Mode TV, réglages, Voix HD, sous-titres, clé TMDB, avatar, favoris TV...)
+            // Synchronisation cloud complète de TOUS les profils (Mode TV, Mode Enfant, profils supplémentaires, réglages, avatar...)
             await syncAllProfileConfigsWithNuvio()
 
             let targetProfileId = activeProfile?.id
-            let profIdx = activeProfile?.nuvioProfileIndex ?? 1
+            // Ne synchroniser l'historique & Ma liste Nuvio que pour les profils Nuvio (#1..#3) :
+            // les profils personnalisés supplémentaires (#4, #5, Enfant, Invité...) gardent un historique 100 % isolé !
+            guard let profIdx = activeProfile?.nuvioProfileIndex else {
+                let fmt = DateFormatter()
+                fmt.timeStyle = .short
+                nuvioSyncStatus = "Synchronisé avec Nuvio (\(profiles.count) profil(s) • \(fmt.string(from: Date())))"
+                return
+            }
 
             // 0) Récupérer automatiquement la clé API TMDB pour CE profil uniquement + clés Trakt/Simkl
             if effectiveTmdbApiKey == nil,
@@ -3357,7 +3539,7 @@ final class AppState: ObservableObject {
                 ]
             }
 
-        return [
+        var payload: [String: Any] = [
             "version": 1,
             "updatedAtMs": NSNumber(value: updatedAtMs),
             "isTvMode": isProfileTvMode(profile),
@@ -3392,6 +3574,25 @@ final class AppState: ObservableObject {
             "searchHistory": Array(searches.prefix(10)),
             "contentRatings": ratingsArr
         ]
+        if profile.nuvioProfileIndex == 1 {
+            let extraArr: [[String: Any]] = profiles.filter { $0.nuvioProfileIndex == nil }.prefix(12).map { ep in
+                [
+                    "id": ep.id.uuidString,
+                    "name": ep.name,
+                    "manifestUrl": ep.manifestURL,
+                    "extraManifestUrls": ep.extraManifestURLs ?? [],
+                    "colorHex": ep.colorHex ?? "#1D4ED8",
+                    "tmdbApiKey": ep.tmdbApiKey ?? "",
+                    "isTvMode": isProfileTvMode(ep),
+                    "isKidsMode": isProfileKidsMode(ep),
+                    "avatarImageUrl": ep.avatarImageUrl ?? "",
+                    "avatarImageBase64": (ep.avatarImageBase64?.count ?? 0) <= 160_000 ? (ep.avatarImageBase64 ?? "") : ""
+                ]
+            }
+            payload["extraProfiles"] = extraArr
+            payload["deletedExtraProfileIds"] = Array(getDeletedExtraProfileIds())
+        }
+        return payload
     }
 
     private func getProfileAvatarMeta(for profile: AddonProfile) -> (deleted: Bool, ts: Int64) {
@@ -3419,7 +3620,11 @@ final class AppState: ObservableObject {
     private func schedulePushProfileConfig(for profile: AddonProfile, immediate: Bool = false) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         setProfileConfigUpdatedAt(for: profile, ts: nowMs)
-        guard nuvioEmail != nil, let profIdx = profile.nuvioProfileIndex else { return }
+        guard nuvioEmail != nil else { return }
+        guard let profIdx = profile.nuvioProfileIndex else {
+            pushPrimaryExtraProfilesSync()
+            return
+        }
         let snapshot = buildProfileConfigDict(for: profile, updatedAtMs: nowMs)
         profileConfigPushTasks[profIdx]?.cancel()
         profileConfigPushTasks[profIdx] = Task {
@@ -3608,6 +3813,50 @@ final class AppState: ObservableObject {
                 calendarEntries = []
                 calendarLoadedAt = .distantPast
                 Task { await refreshHome() }
+            }
+        }
+        if profile.nuvioProfileIndex == 1 {
+            var delSet = getDeletedExtraProfileIds()
+            if let rDel = cfg["deletedExtraProfileIds"] as? [String] {
+                for idStr in rDel where !idStr.isEmpty { delSet.insert(idStr) }
+                saveDeletedExtraProfileIds(delSet)
+            }
+            if let remoteExtras = cfg["extraProfiles"] as? [[String: Any]] {
+                var merged = profiles.filter { !($0.nuvioProfileIndex == nil && delSet.contains($0.id.uuidString)) }
+                var tvM = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+                var kidsM = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
+                for eo in remoteExtras {
+                    guard let eidRaw = (eo["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !eidRaw.isEmpty,
+                          let ename = (eo["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !ename.isEmpty,
+                          let eurl = (eo["manifestUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !eurl.isEmpty,
+                          !delSet.contains(eidRaw) else { continue }
+                    let uid = stableUuid(from: eidRaw)
+                    if delSet.contains(uid.uuidString) { continue }
+                    let exList = (eo["extraManifestUrls"] as? [String])?.filter { !$0.isEmpty }
+                    let eTv = (eo["isTvMode"] as? Bool) ?? false
+                    let eKids = (eo["isKidsMode"] as? Bool) ?? false
+                    let eTmdb = ((eo["tmdbApiKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    let eColor = ((eo["colorHex"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "#1D4ED8"
+                    let eImgUrl = ((eo["avatarImageUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    let eImgB64 = ((eo["avatarImageBase64"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    tvM[uid.uuidString] = eTv
+                    kidsM[uid.uuidString] = eKids
+                    let newObj = AddonProfile(
+                        id: uid, name: ename, manifestURL: eurl, colorHex: eColor, tmdbApiKey: eTmdb,
+                        nuvioProfileIndex: nil, isTvMode: eTv, isKidsMode: eKids,
+                        extraManifestURLs: exList, avatarImageBase64: eImgB64, avatarImageUrl: eImgUrl
+                    )
+                    saveScopedTmdbKeyMap(for: newObj, key: eTmdb)
+                    saveCustomAvatarMap(for: newObj, base64: eImgB64, url: eImgUrl)
+                    if let idxEx = merged.firstIndex(where: { $0.id == uid }) {
+                        merged[idxEx] = newObj
+                    } else {
+                        merged.append(newObj)
+                    }
+                }
+                UserDefaults.standard.set(tvM, forKey: tvModeMapKey)
+                UserDefaults.standard.set(kidsM, forKey: kidsModeMapKey)
+                profiles = merged
             }
         }
         return needsBackfillPush

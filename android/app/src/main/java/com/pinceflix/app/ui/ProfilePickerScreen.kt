@@ -18,13 +18,15 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -54,6 +58,7 @@ import coil.compose.AsyncImage
 import com.pinceflix.app.data.AddonProfile
 import com.pinceflix.app.data.QRCodeHelper
 import com.pinceflix.app.store.AppState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 
@@ -152,22 +157,83 @@ fun ProfilePickerScreen(appState: AppState) {
     var nuvioPassIn by remember { mutableStateOf("") }
     var isManaging by remember { mutableStateOf(false) }
     var editingProfileId by remember { mutableStateOf<String?>(null) }
-    var avatarUrlDraft by remember { mutableStateOf("") }
+    var draftName by remember { mutableStateOf("") }
+    var draftCustomUrl by remember { mutableStateOf("") }
+    var draftTmdbKey by remember { mutableStateOf("") }
+    var draftColor by remember { mutableStateOf("#1D4ED8") }
+    var draftAvatarB64 by remember { mutableStateOf<String?>(null) }
+    var draftAvatarUrl by remember { mutableStateOf("") }
+    var draftSelectedSourceIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var draftKidsMode by remember { mutableStateOf(false) }
+    var draftShowCustomUrl by remember { mutableStateOf(false) }
     var photoStatusMsg by remember { mutableStateOf("") }
-    var newName by remember { mutableStateOf("") }
-    var newUrl by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
+    val rowListState = rememberLazyListState()
     val palette = listOf("#B91C1C", "#1D4ED8", "#15803D", "#B45309", "#7E22CE", "#334155")
     val editingProfile = appState.profiles.firstOrNull { it.id == editingProfileId }
+    val catalogSources = remember(appState.profiles) { appState.availableCatalogSources() }
+    val profileFocusRequesters = remember(appState.profiles.map { it.id }) {
+        appState.profiles.map { FocusRequester() }
+    }
+
+    fun openCreateProfileForm() {
+        editingProfileId = null
+        draftName = ""
+        draftCustomUrl = ""
+        draftTmdbKey = ""
+        draftColor = palette[appState.profiles.size % palette.size]
+        draftAvatarB64 = null
+        draftAvatarUrl = ""
+        draftKidsMode = false
+        photoStatusMsg = ""
+        val defaultSrc = catalogSources.firstOrNull { !it.isTvSource } ?: catalogSources.firstOrNull()
+        draftSelectedSourceIds = if (defaultSrc != null) setOf(defaultSrc.id) else emptySet()
+        draftShowCustomUrl = catalogSources.isEmpty()
+        showNuvioEmailForm = false
+        appState.cancelNuvioQR()
+        showAddForm = true
+    }
+
+    fun openEditProfileForm(profile: AddonProfile) {
+        editingProfileId = profile.id
+        draftName = profile.name
+        draftCustomUrl = ""
+        draftTmdbKey = profile.tmdbApiKey ?: ""
+        draftColor = profile.colorHex
+        draftAvatarB64 = profile.avatarImageBase64
+        draftAvatarUrl = profile.avatarImageUrl ?: ""
+        draftKidsMode = appState.isProfileKidsMode(profile)
+        photoStatusMsg = ""
+        val profUrls = (listOf(profile.manifestURL) + profile.extraManifestURLs).map { it.trim().lowercase() }.toSet()
+        val matched = catalogSources.filter { src ->
+            if (appState.isProfileTvMode(profile)) src.isTvSource
+            else (!src.isTvSource && profUrls.contains(src.manifestUrl.trim().lowercase()))
+        }.map { it.id }.toSet()
+        draftSelectedSourceIds = matched.ifEmpty {
+            val fb = catalogSources.firstOrNull { it.isTvSource == appState.isProfileTvMode(profile) }
+            if (fb != null) setOf(fb.id) else emptySet()
+        }
+        draftShowCustomUrl = catalogSources.isEmpty()
+        showAddForm = true
+    }
+
+    // Focus automatique DIRECTEMENT sur le dernier profil sélectionné (profil #1, #2, #3, #4...) dès l'ouverture !
+    LaunchedEffect(appState.profiles.map { it.id }, appState.activeProfileId, showAddForm, showNuvioEmailForm, isManaging) {
+        if (!showAddForm && !showNuvioEmailForm && appState.profiles.isNotEmpty() && profileFocusRequesters.size == appState.profiles.size) {
+            val targetIdx = appState.profiles.indexOfFirst { it.id == appState.activeProfileId }.takeIf { it >= 0 } ?: 0
+            rowListState.scrollToItem(targetIdx)
+            delay(50)
+            runCatching { profileFocusRequesters[targetIdx].requestFocus() }
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val target = editingProfile ?: return@rememberLauncherForActivityResult
         if (uri != null) {
             val b64 = ProfilePhotoUtils.encodeUriToSquareBase64(context, uri)
             if (b64 != null) {
-                appState.updateProfileAvatar(target, base64 = b64, imageUrl = null)
-                avatarUrlDraft = ""
-                photoStatusMsg = "Photo enregistrée pour ${target.name} !"
+                draftAvatarB64 = b64
+                draftAvatarUrl = ""
+                photoStatusMsg = "Photo sélectionnée !"
             } else {
                 photoStatusMsg = "Impossible de lire cette image."
             }
@@ -192,7 +258,7 @@ fun ProfilePickerScreen(appState: AppState) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            if (isManaging) "Modifier l'icône d'un profil" else "Qui est-ce ?",
+            if (isManaging) "Modifier un profil" else "Qui est-ce ?",
             color = Color.White,
             fontSize = if (appState.isTV) 32.sp else 24.sp,
             fontWeight = FontWeight.Bold
@@ -201,29 +267,31 @@ fun ProfilePickerScreen(appState: AppState) {
 
         if (appState.profiles.isNotEmpty()) {
             LazyRow(
+                state = rowListState,
                 horizontalArrangement = Arrangement.spacedBy(if (appState.isTV) 28.dp else 16.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
-                items(appState.profiles, key = { it.id }) { profile ->
+                itemsIndexed(appState.profiles, key = { _, p -> p.id }) { idx, profile ->
                     val interactionSource = remember { MutableInteractionSource() }
                     var focused by remember { mutableStateOf(false) }
+                    val isLastActive = profile.id == appState.activeProfileId
                     val scale by animateFloatAsState(
                         targetValue = if (focused) 1.08f else 1.0f,
                         animationSpec = tween(durationMillis = 85),
                         label = "profileCardFocus"
                     )
                     val boxSize = if (appState.isTV) 168.dp else 112.dp
+                    val req = profileFocusRequesters.getOrNull(idx)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .then(if (req != null) Modifier.focusRequester(req) else Modifier)
                             .zIndex(if (focused) 10f else 0f)
                             .scale(scale)
                             .onFocusChanged { focused = it.isFocused || it.hasFocus }
                             .clickable(interactionSource = interactionSource, indication = null) {
                                 if (isManaging) {
-                                    editingProfileId = profile.id
-                                    avatarUrlDraft = profile.avatarImageUrl ?: ""
-                                    photoStatusMsg = ""
+                                    openEditProfileForm(profile)
                                 } else {
                                     appState.selectProfile(profile)
                                 }
@@ -236,8 +304,8 @@ fun ProfilePickerScreen(appState: AppState) {
                                 .then(if (focused) Modifier.shadow(18.dp, RoundedCornerShape(18.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
                                 .clip(RoundedCornerShape(18.dp))
                                 .border(
-                                    width = if (focused) 5.dp else 2.dp,
-                                    color = if (focused) Color.White else Color.White.copy(alpha = 0.22f),
+                                    width = if (focused) 5.dp else if (isLastActive) 3.dp else 2.dp,
+                                    color = if (focused) Color.White else if (isLastActive) Color(0xFFE50914) else Color.White.copy(alpha = 0.22f),
                                     shape = RoundedCornerShape(18.dp)
                                 ),
                             contentAlignment = Alignment.Center
@@ -290,6 +358,60 @@ fun ProfilePickerScreen(appState: AppState) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (focused) Color.White else Color.Transparent)
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Tuile « + Ajouter un profil » toujours accessible à droite des profils
+                item(key = "__add_profile_tile__") {
+                    val addInteraction = remember { MutableInteractionSource() }
+                    var addFocused by remember { mutableStateOf(false) }
+                    val addScale by animateFloatAsState(
+                        targetValue = if (addFocused) 1.08f else 1.0f,
+                        animationSpec = tween(durationMillis = 85),
+                        label = "addProfileFocus"
+                    )
+                    val boxSize = if (appState.isTV) 168.dp else 112.dp
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .zIndex(if (addFocused) 10f else 0f)
+                            .scale(addScale)
+                            .onFocusChanged { addFocused = it.isFocused || it.hasFocus }
+                            .clickable(interactionSource = addInteraction, indication = null) {
+                                openCreateProfileForm()
+                            }
+                            .padding(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(boxSize)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (addFocused) Color.White.copy(alpha = 0.16f) else Color(0xFF161622))
+                                .border(
+                                    width = if (addFocused) 5.dp else 2.dp,
+                                    color = if (addFocused) Color.White else Color.White.copy(alpha = 0.30f),
+                                    shape = RoundedCornerShape(18.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = "Ajouter un profil",
+                                tint = Color.White,
+                                modifier = Modifier.size(if (appState.isTV) 62.dp else 44.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Ajouter",
+                            color = if (addFocused) Color.Black else Color.White.copy(alpha = 0.85f),
+                            fontSize = if (appState.isTV) 20.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (addFocused) Color.White else Color.Transparent)
                                 .padding(horizontal = 14.dp, vertical = 4.dp)
                         )
                     }
@@ -447,11 +569,24 @@ fun ProfilePickerScreen(appState: AppState) {
             Spacer(Modifier.height(12.dp))
         }
 
-        // Éditeur de photo / icône du profil sélectionné en mode « Modifier »
-        if (isManaging && editingProfile != null) {
+        // Formulaire complet de création / édition de profil (avec choix des catalogues, Mode Enfant, photo et couleur)
+        if (showAddForm) {
+            val previewObj = AddonProfile(
+                id = editingProfile?.id ?: "draft",
+                name = draftName.ifBlank { "P" },
+                manifestURL = "",
+                colorHex = draftColor,
+                avatarImageBase64 = draftAvatarB64,
+                avatarImageUrl = draftAvatarUrl.trim().takeIf { it.isNotEmpty() }
+            )
+            val chosenSources = catalogSources.filter { draftSelectedSourceIds.contains(it.id) }
+            val hasStreamingSelected = chosenSources.any { !it.isTvSource } || draftCustomUrl.trim().isNotEmpty()
+            val hasTvOnlySelected = chosenSources.isNotEmpty() && chosenSources.all { it.isTvSource } && draftCustomUrl.trim().isEmpty()
+            val canSave = chosenSources.isNotEmpty() || draftCustomUrl.trim().isNotEmpty() || (editingProfile?.manifestURL?.isNotBlank() == true)
+
             Column(
                 modifier = Modifier
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = 600.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF15151E))
@@ -461,57 +596,95 @@ fun ProfilePickerScreen(appState: AppState) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     ProfileAvatarContent(
-                        profile = editingProfile,
-                        letterFontSize = 34.sp,
+                        profile = previewObj,
+                        letterFontSize = 32.sp,
                         modifier = Modifier
-                            .size(76.dp)
+                            .size(72.dp)
                             .clip(RoundedCornerShape(14.dp))
                     )
                     Column(Modifier.weight(1f)) {
-                        Text("Personnaliser « ${editingProfile.name} »", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("Choisissez une photo de votre médiathèque ou un lien image.", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                        Text(
+                            if (editingProfile != null) "Modifier « ${editingProfile.name} »" else "Créer un nouveau profil",
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 18.sp
+                        )
+                        Text(
+                            "Choisissez les catalogues à activer, la photo et la couleur.",
+                            color = Color.White.copy(alpha = 0.70f),
+                            fontSize = 12.sp
+                        )
                     }
                 }
+
+                PinceflixTvTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it },
+                    label = "Nom du profil (ex. Enfant, Invité, Salon, TV...)",
+                    isTV = appState.isTV,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (catalogSources.isNotEmpty()) {
+                    Text("Catalogues & sources à activer", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    catalogSources.forEach { src ->
+                        val checked = draftSelectedSourceIds.contains(src.id)
+                        PinceflixFocusButton(
+                            text = "${if (checked) "✓ " else ""}${src.label}",
+                            icon = if (checked) Icons.Default.Check else Icons.Default.Add,
+                            primary = checked,
+                            onClick = {
+                                draftSelectedSourceIds = if (checked) draftSelectedSourceIds - src.id else draftSelectedSourceIds + src.id
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (hasStreamingSelected && !hasTvOnlySelected) {
+                    PinceflixFocusButton(
+                        text = if (draftKidsMode) "✓ Mode Enfant (Jeunesse filtrée) : ACTIVÉ" else "Mode Enfant (Jeunesse filtrée) : Désactivé",
+                        primary = draftKidsMode,
+                        onClick = { draftKidsMode = !draftKidsMode },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     PinceflixFocusButton(
                         text = "Photo médiathèque",
                         icon = Icons.Default.PhotoLibrary,
-                        primary = true,
                         onClick = {
                             runCatching { photoPickerLauncher.launch("image/*") }
-                                .onFailure { photoStatusMsg = "Aucune galerie photo détectée sur cet appareil TV — utilisez un lien URL ci-dessous." }
+                                .onFailure { photoStatusMsg = "Aucune galerie sur cet appareil TV — utilisez un lien URL ci-dessous." }
                         }
                     )
-                    if (!editingProfile.avatarImageBase64.isNullOrBlank() || !editingProfile.avatarImageUrl.isNullOrBlank()) {
+                    if (!draftAvatarB64.isNullOrBlank() || draftAvatarUrl.isNotBlank()) {
                         PinceflixFocusButton(
                             text = "Supprimer photo",
                             icon = Icons.Default.Delete,
                             onClick = {
-                                appState.updateProfileAvatar(editingProfile, base64 = null, imageUrl = null)
-                                avatarUrlDraft = ""
-                                photoStatusMsg = "Photo supprimée."
+                                draftAvatarB64 = null
+                                draftAvatarUrl = ""
+                                photoStatusMsg = "Photo retirée."
                             }
                         )
                     }
                 }
+
                 PinceflixTvTextField(
-                    value = avatarUrlDraft,
-                    onValueChange = { avatarUrlDraft = it },
-                    label = "Ou coller l'URL d'une photo (optionnel)",
+                    value = draftAvatarUrl,
+                    onValueChange = {
+                        draftAvatarUrl = it
+                        if (it.trim().isNotEmpty()) draftAvatarB64 = null
+                    },
+                    label = "Ou lien URL d'une photo (optionnel)",
                     isTV = appState.isTV,
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (avatarUrlDraft.trim().isNotEmpty()) {
-                        PinceflixFocusButton(
-                            text = "Appliquer URL",
-                            primary = true,
-                            onClick = {
-                                appState.updateProfileAvatar(editingProfile, base64 = null, imageUrl = avatarUrlDraft.trim())
-                                photoStatusMsg = "Photo URL appliquée !"
-                            }
-                        )
-                    }
+                    Text("Couleur :", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
                     palette.forEach { hex ->
                         Box(
                             modifier = Modifier
@@ -519,23 +692,109 @@ fun ProfilePickerScreen(appState: AppState) {
                                 .clip(CircleShape)
                                 .background(parseHexColor(hex))
                                 .border(
-                                    width = if (editingProfile.colorHex.equals(hex, true)) 3.dp else 1.dp,
-                                    color = if (editingProfile.colorHex.equals(hex, true)) Color.White else Color.White.copy(alpha = 0.3f),
+                                    width = if (draftColor.equals(hex, true)) 3.dp else 1.dp,
+                                    color = if (draftColor.equals(hex, true)) Color.White else Color.White.copy(alpha = 0.3f),
                                     shape = CircleShape
                                 )
-                                .clickable {
-                                    appState.updateProfileAvatar(
-                                        editingProfile,
-                                        base64 = editingProfile.avatarImageBase64,
-                                        imageUrl = editingProfile.avatarImageUrl,
-                                        colorHex = hex
-                                    )
-                                }
+                                .clickable { draftColor = hex }
                         )
                     }
                 }
+
+                if (draftShowCustomUrl || catalogSources.isEmpty()) {
+                    PinceflixTvTextField(
+                        value = draftCustomUrl,
+                        onValueChange = { draftCustomUrl = it },
+                        label = "Lien manifest.json personnalisé (optionnel)",
+                        isTV = appState.isTV,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    PinceflixFocusButton(
+                        text = "Ajouter un lien manifest.json personnalisé",
+                        onClick = { draftShowCustomUrl = true }
+                    )
+                }
+
+                PinceflixTvTextField(
+                    value = draftTmdbKey,
+                    onValueChange = { draftTmdbKey = it },
+                    label = "Clé API TMDB isolée à ce profil (optionnel)",
+                    isTV = appState.isTV,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 if (photoStatusMsg.isNotBlank()) {
                     Text(photoStatusMsg, color = Color(0xFF4ADE80), fontSize = 12.sp)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    PinceflixFocusButton(
+                        text = if (editingProfile != null) "Enregistrer" else "Créer le profil",
+                        primary = true,
+                        enabled = canSave,
+                        onClick = {
+                            val primarySrc = chosenSources.firstOrNull { !it.isTvSource } ?: chosenSources.firstOrNull()
+                            val finalUrl = draftCustomUrl.trim().ifEmpty { primarySrc?.manifestUrl ?: editingProfile?.manifestURL ?: "" }
+                            val finalExtras = buildList {
+                                chosenSources.forEach { s ->
+                                    add(s.manifestUrl)
+                                    addAll(s.extraUrls)
+                                }
+                                if (draftCustomUrl.trim().isNotEmpty()) add(draftCustomUrl.trim())
+                            }.distinct().filter { it != finalUrl }
+                            val tvFlag = hasTvOnlySelected
+                            val kidsFlag = if (tvFlag) false else draftKidsMode
+
+                            if (editingProfile != null) {
+                                appState.updateProfileDetails(
+                                    profile = editingProfile,
+                                    name = draftName,
+                                    manifestUrl = finalUrl,
+                                    extraManifestUrls = finalExtras,
+                                    colorHex = draftColor,
+                                    tmdbApiKey = draftTmdbKey,
+                                    isTvMode = tvFlag,
+                                    isKidsMode = kidsFlag,
+                                    avatarImageBase64 = draftAvatarB64,
+                                    avatarImageUrl = draftAvatarUrl
+                                )
+                            } else {
+                                appState.addProfile(
+                                    name = draftName.ifBlank { if (tvFlag) "TV" else if (kidsFlag) "Enfant" else "Profil ${appState.profiles.size + 1}" },
+                                    manifestUrl = finalUrl,
+                                    colorHex = draftColor,
+                                    extraManifestUrls = finalExtras,
+                                    tmdbApiKey = draftTmdbKey,
+                                    isTvMode = tvFlag,
+                                    isKidsMode = kidsFlag,
+                                    avatarImageBase64 = draftAvatarB64,
+                                    avatarImageUrl = draftAvatarUrl
+                                )
+                            }
+                            showAddForm = false
+                            editingProfileId = null
+                            isManaging = false
+                        }
+                    )
+                    if (editingProfile != null && editingProfile.nuvioProfileIndex == null) {
+                        PinceflixFocusButton(
+                            text = "Supprimer",
+                            icon = Icons.Default.Delete,
+                            onClick = {
+                                appState.deleteProfile(editingProfile)
+                                showAddForm = false
+                                editingProfileId = null
+                            }
+                        )
+                    }
+                    PinceflixFocusButton(
+                        text = "Annuler",
+                        onClick = {
+                            showAddForm = false
+                            editingProfileId = null
+                        }
+                    )
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -545,25 +804,38 @@ fun ProfilePickerScreen(appState: AppState) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            PinceflixFocusButton(
+                text = "Ajouter un profil",
+                icon = Icons.Default.Add,
+                primary = showAddForm && editingProfile == null,
+                onClick = {
+                    if (showAddForm && editingProfile == null) showAddForm = false
+                    else openCreateProfileForm()
+                }
+            )
             if (appState.profiles.isNotEmpty()) {
                 PinceflixFocusButton(
-                    text = if (isManaging) "Terminer" else "Modifier les icônes",
+                    text = if (isManaging) "Terminer" else "Gérer les profils",
                     icon = Icons.Default.Edit,
                     primary = isManaging,
                     onClick = {
                         isManaging = !isManaging
-                        if (!isManaging) editingProfileId = null
+                        if (!isManaging) {
+                            editingProfileId = null
+                            showAddForm = false
+                        }
                     }
                 )
             }
             PinceflixFocusButton(
                 text = if (appState.nuvioEmail != null) "Synchroniser Nuvio" else "Connexion Nuvio (QR Code)",
                 icon = Icons.Default.QrCode2,
-                primary = !isManaging && !showNuvioEmailForm,
+                primary = !isManaging && !showNuvioEmailForm && !showAddForm,
                 onClick = {
                     if (appState.nuvioEmail != null) {
                         scope.launch { appState.syncWithNuvio(true) }
                     } else {
+                        showAddForm = false
                         showNuvioEmailForm = false
                         appState.startNuvioQRLogin()
                     }
@@ -575,58 +847,10 @@ fun ProfilePickerScreen(appState: AppState) {
                     icon = Icons.Default.Email,
                     primary = showNuvioEmailForm,
                     onClick = {
+                        showAddForm = false
                         appState.cancelNuvioQR()
                         showNuvioEmailForm = !showNuvioEmailForm
                     }
-                )
-            }
-
-            // Épuration demandée : masquer la case manuelle AIOStreams dès que les profils Nuvio sont présents
-            if (appState.profiles.isEmpty()) {
-                PinceflixFocusButton(
-                    text = "Source manuelle",
-                    icon = Icons.Default.Add,
-                    onClick = { showAddForm = !showAddForm }
-                )
-            }
-        }
-
-        if (showAddForm) {
-            Spacer(Modifier.height(20.dp))
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 480.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF15151E))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PinceflixTvTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = "Nom du profil (ex. Salon, Famille...)",
-                    isTV = appState.isTV,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                PinceflixTvTextField(
-                    value = newUrl,
-                    onValueChange = { newUrl = it },
-                    label = "URL manifest.json AIOStreams",
-                    isTV = appState.isTV,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                PinceflixFocusButton(
-                    text = "Ajouter et activer",
-                    primary = true,
-                    enabled = newUrl.trim().isNotEmpty(),
-                    onClick = {
-                        appState.addProfile(newName, newUrl)
-                        newName = ""
-                        newUrl = ""
-                        showAddForm = false
-                    },
-                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }

@@ -1,8 +1,8 @@
 {
-  "version": "3.65.0",
-  "build": 119,
+  "version": "3.66.0",
+  "build": 120,
   "releaseDate": "2026-12-26",
-  "notes": "v3.65.0 : Horaire de sortie (heure FR) sur les séries dans le Calendrier + onglet personnalisé « Pour vous », collections complètes à défilement infini (« Voir toute la collection → » en fin de ligne), séparation stricte Animés japonais vs Dessins animés enfants & adultes (+ Guerre, Western, Musique) et nouvelle option Mode Enfant (Jeunesse) activable par profil et synchronisée sur tous vos appareils.",
+  "notes": "v3.66.0 : Focus automatique sur le dernier profil sélectionné dès l'ouverture de « Qui est-ce ? » (zéro flèche bas), création illimitée de nouveaux profils (« + Ajouter un profil ») avec choix direct des catalogues à activer/désactiver (Streaming complet, Chaînes TV en direct, Mode Enfant) synchronisés via Nuvio, et persistance stricte du dernier profil actif à la réouverture de l'app.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
