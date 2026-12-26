@@ -75,7 +75,11 @@ fun IntroScreen(appState: AppState, onFinish: () -> Unit) {
     LaunchedEffect(Unit) {
         if (appState.introSoundMode == IntroSoundMode.CUSTOM) {
             launch(Dispatchers.IO) {
-                val created = runCatching { MediaPlayer.create(context.applicationContext, R.raw.intro_audio) }.getOrNull()
+                val created = runCatching {
+                    MediaPlayer.create(context.applicationContext, R.raw.intro_audio)?.apply {
+                        setVolume(1.0f, 1.0f)
+                    }
+                }.getOrNull()
                 if (created != null) {
                     withContext(Dispatchers.Main) {
                         if (!finished) {

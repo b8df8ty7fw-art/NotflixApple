@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.69.0";
+  const APP_VERSION = "3.70.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -602,6 +602,16 @@
 
   let suppressWebProfileCloudPush = false;
   let lastWebSavedSettingsSig = "";
+  const PROFILE_HISTORY_MAP_KEY = "pinceflix_profile_history_map_v1";
+
+  function loadScopedHistoryForProfile(prof) {
+    if (!prof) return null;
+    const map = loadJSON(PROFILE_HISTORY_MAP_KEY, {});
+    for (const k of profileTvKeys(prof)) {
+      if (Array.isArray(map[k])) return map[k];
+    }
+    return null;
+  }
 
   function saveState(triggerCloudPush = true) {
     localStorage.setItem(STORAGE.profiles, JSON.stringify(state.profiles));
@@ -610,6 +620,9 @@
     localStorage.setItem(STORAGE.history, JSON.stringify(state.history));
     const p = state.profiles.find(x => x.id === state.activeId) || state.profiles[0] || null;
     const keys = p ? profileTvKeys(p) : ["default"];
+    const hMap = loadJSON(PROFILE_HISTORY_MAP_KEY, {});
+    keys.forEach(k => { hMap[k] = (state.history || []).slice(0, 25); });
+    try { localStorage.setItem(PROFILE_HISTORY_MAP_KEY, JSON.stringify(hMap)); } catch {}
     const sMap = loadJSON(PROFILE_SETTINGS_MAP_KEY, {});
     keys.forEach(k => { sMap[k] = Object.assign({}, state.settings); });
     localStorage.setItem(PROFILE_SETTINGS_MAP_KEY, JSON.stringify(sMap));
@@ -799,7 +812,7 @@
   }
 
   function saveWatchProgress(position, duration, useKeepalive = false) {
-    if (!state.currentPreview || !Number.isFinite(position) || position < 5) return;
+    if (state.isLiveTvPlayback || !state.currentPreview || !Number.isFinite(position) || position < 1) return;
     let safeDur = Number.isFinite(duration) ? duration : 0;
     if (safeDur < 30 && state.hlsTotalDuration > 30) safeDur = state.hlsTotalDuration;
     if (safeDur < 30) {
@@ -827,6 +840,7 @@
     };
     state.history = deduplicateWebHistory([entry, ...state.history]).slice(0, 25);
     saveState();
+    upsertContinueWatchingRow();
     nuvioPushProgress(entry, useKeepalive).catch(() => {});
   }
 
@@ -1950,9 +1964,19 @@
     // Charge TOUS les réglages propres à ce profil (langue VF/VOSTFR, préférences par titre, voix HD, sous-titres, veille, affiches…)
     loadScopedSettingsForProfile(targetProf);
     if (typeof syncAllSettingsControlsFromState === "function") syncAllSettingsControlsFromState();
-    if (switched && loadNuvioSession()) {
-      state.history = [];
-      state.favs = [];
+    if (switched) {
+      const scopedHist = loadScopedHistoryForProfile(targetProf);
+      if (Array.isArray(scopedHist)) {
+        state.history = deduplicateWebHistory(scopedHist).slice(0, 25);
+      } else if (loadNuvioSession()) {
+        state.history = [];
+      }
+      if (loadNuvioSession()) state.favs = [];
+    } else if (!state.history.length) {
+      const scopedHist = loadScopedHistoryForProfile(targetProf);
+      if (Array.isArray(scopedHist) && scopedHist.length) {
+        state.history = deduplicateWebHistory(scopedHist).slice(0, 25);
+      }
     }
     if (targetProf) {
       lastWebSavedSettingsSig = JSON.stringify([targetProf.id, state.settings, state.titleLangPrefs, state.titleAdPrefs, targetProf.tmdbKey || "", targetProf.avatarImage || ""]);
@@ -2191,7 +2215,7 @@
 
   function renderContinueWatchingRow() {
     const active = deduplicateWebHistory(
-      state.history.filter(h => h.isUpNext || (h.duration > 30 && h.position >= 5 && (h.position / h.duration) < 0.94))
+      (state.history || []).filter(h => h.isUpNext || (h.duration > 30 && h.position >= 1 && (h.position / h.duration) < 0.94))
     ).filter(h => !(looksLikeRawMediaId(h.item?.name) && !h.item?.poster));
     if (!active.length) return null;
     const block = document.createElement("div");
@@ -2208,6 +2232,20 @@
       }));
     });
     return block;
+  }
+
+  function upsertContinueWatchingRow() {
+    if (isProfileTvMode()) return;
+    const oldCw = document.getElementById("continue-watching-row");
+    const newCw = renderContinueWatchingRow();
+    if (oldCw && newCw) {
+      oldCw.replaceWith(newCw);
+    } else if (!oldCw && newCw) {
+      const homeRows = document.getElementById("home-rows");
+      if (homeRows) homeRows.prepend(newCw);
+    } else if (oldCw && !newCw) {
+      oldCw.remove();
+    }
   }
 
   function shouldExcludeHomeCatalogWeb(title, id = "") {
@@ -2988,14 +3026,160 @@
     return `${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}`;
   }
 
+  // Registre intégré officiel des logos couleur HD sur fond blanc (identique Freebox Pop / OQEE)
+  const PTV_LOGO_BASE = "https://www.programme-tv.net/imgre/fit/~2~channel~";
+  const OFFICIAL_FR_TV_BADGES = {
+    tf1: { logo: `${PTV_LOGO_BASE}f2b6de26acc4dc3e.png/480x480/quality/100/tf1.png`, ring: "#1D4ED8" },
+    france2: { logo: `${PTV_LOGO_BASE}606394a5b095653a.png/480x480/quality/100/france-2.png`, ring: "#E11D48" },
+    france3: { logo: `${PTV_LOGO_BASE}61eebbb6e38360ae.png/480x480/quality/100/france-3.png`, ring: "#0284C7" },
+    canalplus: { logo: `${PTV_LOGO_BASE}897223a57e2e8ae5.png/480x480/quality/100/canal.png`, ring: "#111827" },
+    france5: { logo: `${PTV_LOGO_BASE}5f611b705ca3f017.png/480x480/quality/100/france-5.png`, ring: "#16A34A" },
+    m6: { logo: `${PTV_LOGO_BASE}46c2dbade9ac9fed.png/480x480/quality/100/m6.png`, ring: "#1E3A8A" },
+    arte: { logo: `${PTV_LOGO_BASE}d6bb7624abff43ac.png/480x480/quality/100/arte.png`, ring: "#EA580C" },
+    w9: { logo: `${PTV_LOGO_BASE}15acfc705e2d4dd8.png/480x480/quality/100/w9.png`, ring: "#7C3AED" },
+    tmc: { logo: `${PTV_LOGO_BASE}b2c9618d914140d0.png/480x480/quality/100/tmc.png`, ring: "#2563EB" },
+    tfx: { logo: `${PTV_LOGO_BASE}71e551462d6114e5.png/480x480/quality/100/tfx.png`, ring: "#E11D48" },
+    lcp: { logo: `${PTV_LOGO_BASE}080eb27517dd16c6.png/480x480/quality/100/la-chaine-parlementaire.png`, ring: "#1D4ED8" },
+    france4: { logo: `${PTV_LOGO_BASE}e02946cfb82e5310.png/480x480/quality/100/france-4.png`, ring: "#7C3AED" },
+    bfmtv: { logo: `${PTV_LOGO_BASE}9048e02338fb1134.png/480x480/quality/100/bfmtv.png`, ring: "#1D4ED8" },
+    cnews: { logo: `${PTV_LOGO_BASE}952ec4ae63b20c1b.png/480x480/quality/100/cnews.png`, ring: "#DC2626" },
+    cstar: { logo: `${PTV_LOGO_BASE}9583d8a6fa9d6ade.png/480x480/quality/100/cstar.png`, ring: "#111827" },
+    gulli: { logo: `${PTV_LOGO_BASE}059a8175b83117fd.png/480x480/quality/100/gulli.png`, ring: "#16A34A" },
+    t18: { logo: `${PTV_LOGO_BASE}3deccc95e7e75463.png/480x480/quality/100/t18.png`, ring: "#2563EB" },
+    novo19: { logo: `${PTV_LOGO_BASE}113b817bb2e5c3a6.png/480x480/quality/100/novo19.png`, ring: "#0284C7" },
+    tf1seriesfilms: { logo: `${PTV_LOGO_BASE}3104ccb3015a8669.png/480x480/quality/100/tf1-series-films.png`, ring: "#1D4ED8" },
+    lequipe: { logo: `${PTV_LOGO_BASE}060edf53b072af43.png/480x480/quality/100/l-equipe.png`, ring: "#DC2626" },
+    "6ter": { logo: `${PTV_LOGO_BASE}ceee54072118570a.png/480x480/quality/100/6ter.png`, ring: "#16A34A" },
+    rmcstory: { logo: `${PTV_LOGO_BASE}56b83775344955b8.png/480x480/quality/100/rmc-story.png`, ring: "#DC2626" },
+    rmcdecouverte: { logo: `${PTV_LOGO_BASE}a95c9fa646201300.png/480x480/quality/100/rmc-decouverte.png`, ring: "#0EA5E9" },
+    rmclife: { logo: `${PTV_LOGO_BASE}91bf2b7762746d0c.png/480x480/quality/100/rmc-life.png`, ring: "#E11D48" },
+    cherie25: { logo: `${PTV_LOGO_BASE}91bf2b7762746d0c.png/480x480/quality/100/rmc-life.png`, ring: "#E11D48" },
+    lci: { logo: `${PTV_LOGO_BASE}1314d39cfeea2a5c.png/480x480/quality/100/lci-la-chaine-info.png`, ring: "#1D4ED8" },
+    franceinfo: { logo: `${PTV_LOGO_BASE}367eff2d23ab1357.png/480x480/quality/100/franceinfo.png`, ring: "#EAB308" },
+    canalplusgrandecran: { logo: `${PTV_LOGO_BASE}6826f74c606125a6.png/480x480/quality/100/canal-grand-ecran.png`, ring: "#111827" },
+    canalplusboxoffice: { logo: `${PTV_LOGO_BASE}69a3e9057bb45421.png/480x480/quality/100/canal-box-office.png`, ring: "#111827" },
+    canalpluscinema: { logo: `${PTV_LOGO_BASE}0b078790aeb2d121.png/480x480/quality/100/canal-cinema.png`, ring: "#DC2626" },
+    canalpluscinemas: { logo: `${PTV_LOGO_BASE}0b078790aeb2d121.png/480x480/quality/100/canal-cinema.png`, ring: "#DC2626" },
+    canalplusdocs: { logo: `${PTV_LOGO_BASE}b0dab3f2632272a9.png/480x480/quality/100/canal-docs.png`, ring: "#0284C7" },
+    canalpluskids: { logo: `${PTV_LOGO_BASE}a0c591e8c97c5f9d.png/480x480/quality/100/canal-kids.png`, ring: "#F59E0B" },
+    canalplusfoot: { logo: `${PTV_LOGO_BASE}335ee2c06aacae64.png/480x480/quality/100/canal-foot.png`, ring: "#16A34A" },
+    canalplussport: { logo: `${PTV_LOGO_BASE}2b97b0fb1264c28d.png/480x480/quality/100/canal-sport.png`, ring: "#EAB308" },
+    canalplussport360: { logo: `${PTV_LOGO_BASE}c883cdc8949cc276.png/480x480/quality/100/canal-sport-360.png`, ring: "#EAB308" },
+    canalpluspremierleague: { logo: `${PTV_LOGO_BASE}6f1b7ba211ef9b56.png/480x480/quality/100/canal-premier-league.png`, ring: "#7C3AED" },
+    beinsports1: { logo: `${PTV_LOGO_BASE}8884f09c3361af44.png/480x480/quality/100/bein-sports-1.png`, ring: "#6D28D9" },
+    beinsports2: { logo: `${PTV_LOGO_BASE}2fa633f39d6c3033.png/480x480/quality/100/bein-sports-2.png`, ring: "#6D28D9" },
+    beinsports3: { logo: `${PTV_LOGO_BASE}d5aee128665b32a9.png/480x480/quality/100/bein-sports-3.png`, ring: "#6D28D9" },
+    beinsportsmax4: { logo: `${PTV_LOGO_BASE}f477968320ad7f2d.png/480x480/quality/100/bein-sports-max-4.png`, ring: "#6D28D9" },
+    beinsportsmax5: { logo: `${PTV_LOGO_BASE}c4ea43a2003fd8f8.png/480x480/quality/100/bein-sports-max-5.png`, ring: "#6D28D9" },
+    beinsportsmax6: { logo: `${PTV_LOGO_BASE}1c56a2b0848f53c9.png/480x480/quality/100/bein-sports-max-6.png`, ring: "#6D28D9" },
+    beinsportsmax7: { logo: `${PTV_LOGO_BASE}3f6b355dbbc53d15.png/480x480/quality/100/bein-sports-max-7.png`, ring: "#6D28D9" },
+    beinsportsmax8: { logo: `${PTV_LOGO_BASE}d158ab4de3140d50.png/480x480/quality/100/bein-sports-max-8.png`, ring: "#6D28D9" },
+    beinsportsmax9: { logo: `${PTV_LOGO_BASE}3149edbf3b3b1738.png/480x480/quality/100/bein-sports-max-9.png`, ring: "#6D28D9" },
+    beinsportsmax10: { logo: `${PTV_LOGO_BASE}57cc7cfcf4f15450.png/480x480/quality/100/bein-sports-max-10.png`, ring: "#6D28D9" },
+    eurosport1: { logo: `${PTV_LOGO_BASE}277882f801bd3f7b.png/480x480/quality/100/eurosport-1.png`, ring: "#1D4ED8" },
+    eurosport2: { logo: `${PTV_LOGO_BASE}196acf0142c66a68.png/480x480/quality/100/eurosport-2.png`, ring: "#1D4ED8" },
+    rmcsport1: { logo: `${PTV_LOGO_BASE}e08d0f4124b46a3e.png/480x480/quality/100/rmc-sport-1.png`, ring: "#DC2626" },
+    rmcsport2: { logo: `${PTV_LOGO_BASE}7123b0e700cbccac.png/480x480/quality/100/rmc-sport-2.png`, ring: "#DC2626" },
+    infosportplus: { logo: `${PTV_LOGO_BASE}fa910210e6776e9a.png/480x480/quality/100/infosport.png`, ring: "#DC2626" },
+    golfplus: { logo: `${PTV_LOGO_BASE}222f4c51ddee1398.png/480x480/quality/100/golf.png`, ring: "#16A34A" },
+    automoto: { logo: `${PTV_LOGO_BASE}af9996c05345acc0.png/480x480/quality/100/automoto.png`, ring: "#DC2626" },
+    equidia: { logo: `${PTV_LOGO_BASE}cef3a55acddd13b3.png/480x480/quality/100/equidia.png`, ring: "#16A34A" },
+    ocs: { logo: `${PTV_LOGO_BASE}7246bab97d61b8e2.png/480x480/quality/100/cine-premier.png`, ring: "#EA580C" },
+    cinepluspremier: { logo: `${PTV_LOGO_BASE}7246bab97d61b8e2.png/480x480/quality/100/cine-premier.png`, ring: "#EA580C" },
+    cineplusfrisson: { logo: `${PTV_LOGO_BASE}75b212bb20dd0d9f.png/480x480/quality/100/cine-frisson.png`, ring: "#DC2626" },
+    cineplusemotion: { logo: `${PTV_LOGO_BASE}a4315e8ee099e046.png/480x480/quality/100/cine-emotion.png`, ring: "#EC4899" },
+    cineplusfamily: { logo: `${PTV_LOGO_BASE}aa3a208e4af5aa5c.png/480x480/quality/100/cine-famiz.png`, ring: "#F59E0B" },
+    cineplusfamiz: { logo: `${PTV_LOGO_BASE}aa3a208e4af5aa5c.png/480x480/quality/100/cine-famiz.png`, ring: "#F59E0B" },
+    cineplusclassic: { logo: `${PTV_LOGO_BASE}2d69cbbd735c68d3.png/480x480/quality/100/cine-classic.png`, ring: "#6B7280" },
+    cineplusfestival: { logo: `${PTV_LOGO_BASE}1bda9959c4080bd1.png/480x480/quality/100/cine-club.png`, ring: "#7C3AED" },
+    parispremiere: { logo: `${PTV_LOGO_BASE}ecf598fd002ccb9a.png/480x480/quality/100/paris-premiere.png`, ring: "#EAB308" },
+    teva: { logo: `${PTV_LOGO_BASE}4421904d874fa072.png/480x480/quality/100/teva.png`, ring: "#EC4899" },
+    rtl9: { logo: `${PTV_LOGO_BASE}39e76725dfcc33a3.png/480x480/quality/100/rtl-9.png`, ring: "#DC2626" },
+    ab1: { logo: `${PTV_LOGO_BASE}a15b4a2cb74dfd54.png/480x480/quality/100/ab-1.png`, ring: "#EA580C" },
+    serieclub: { logo: `${PTV_LOGO_BASE}a341f0fb3b68e0be.png/480x480/quality/100/serieclub.png`, ring: "#7C3AED" },
+    polarplus: { logo: `${PTV_LOGO_BASE}138de7b2386a5c10.png/480x480/quality/100/polar.png`, ring: "#111827" },
+    tvbreizh: { logo: `${PTV_LOGO_BASE}eda4c23255b4fed2.png/480x480/quality/100/tvbreizh.png`, ring: "#111827" },
+    tcmcinema: { logo: `${PTV_LOGO_BASE}1380c434ba314175.png/480x480/quality/100/tcm-cinema.png`, ring: "#DC2626" },
+    warnertv: { logo: `${PTV_LOGO_BASE}6d75450123e766d6.png/480x480/quality/100/warner-tv.png`, ring: "#1D4ED8" },
+    "13emerue": { logo: `${PTV_LOGO_BASE}c7a8275787244ffe.png/480x480/quality/100/13eme-rue.png`, ring: "#DC2626" },
+    comedieplus: { logo: `${PTV_LOGO_BASE}b419616020702bc2.png/480x480/quality/100/comedie.png`, ring: "#F59E0B" },
+    comedycentral: { logo: `${PTV_LOGO_BASE}9c61401af35f66ed.png/480x480/quality/100/comedy-central.png`, ring: "#111827" },
+    novelas: { logo: `${PTV_LOGO_BASE}f3163a740d07c24f.png/480x480/quality/100/novelas-tv.png`, ring: "#EC4899" },
+    discoverychannel: { logo: `${PTV_LOGO_BASE}14a98ca33c9c2ff1.png/480x480/quality/100/discovery-channel.png`, ring: "#0284C7" },
+    nationalgeographic: { logo: `${PTV_LOGO_BASE}c00912008deb7144.png/480x480/quality/100/national-geographic.png`, ring: "#EAB308" },
+    natgeowild: { logo: `${PTV_LOGO_BASE}14a37deb1ba9efc4.png/480x480/quality/100/nat-geo-wild.png`, ring: "#EAB308" },
+    planeteplus: { logo: `${PTV_LOGO_BASE}475677d45988adc5.png/480x480/quality/100/planete.png`, ring: "#0284C7" },
+    ushuaiatv: { logo: `${PTV_LOGO_BASE}778073cbbd827d7a.png/480x480/quality/100/ushuaia-tv.png`, ring: "#16A34A" },
+    histoire: { logo: `${PTV_LOGO_BASE}354060da3ea6eca2.png/480x480/quality/100/histoire-tv.png`, ring: "#B45309" },
+    toutelhistoire: { logo: `${PTV_LOGO_BASE}37b4a846e6d5f66d.png/480x480/quality/100/toute-l-histoire.png`, ring: "#B45309" },
+    animaux: { logo: `${PTV_LOGO_BASE}d5bfad7c376468c6.png/480x480/quality/100/animaux.png`, ring: "#16A34A" },
+    scienceetvietv: { logo: `${PTV_LOGO_BASE}b6e7fa007605d89d.png/480x480/quality/100/science-vie-tv.png`, ring: "#DC2626" },
+    chasseetpeche: { logo: `${PTV_LOGO_BASE}1da0d9af361d68eb.png/480x480/quality/100/chasse-et-peche.png`, ring: "#15803D" },
+    trek: { logo: `${PTV_LOGO_BASE}12312ff19aafd42a.png/480x480/quality/100/trek.png`, ring: "#16A34A" },
+    crimedistrict: { logo: `${PTV_LOGO_BASE}1bcbad6f4e80e540.png/480x480/quality/100/crime-district.png`, ring: "#DC2626" },
+    disneychannel: { logo: `${PTV_LOGO_BASE}ab11120cc94674c8.png/480x480/quality/100/disney-channel.png`, ring: "#2563EB" },
+    disneyjunior: { logo: `${PTV_LOGO_BASE}a8f41a637b5bb2b8.png/480x480/quality/100/disney-junior.png`, ring: "#EC4899" },
+    cartoonnetwork: { logo: `${PTV_LOGO_BASE}98316e754a46584c.png/480x480/quality/100/cartoon-network.png`, ring: "#111827" },
+    boomerang: { logo: `${PTV_LOGO_BASE}2d1423f31cdcab25.png/480x480/quality/100/boomerang.png`, ring: "#0284C7" },
+    canalj: { logo: `${PTV_LOGO_BASE}af78921dcd4437f4.png/480x480/quality/100/canal-j.png`, ring: "#F59E0B" },
+    tiji: { logo: `${PTV_LOGO_BASE}bca7f0d3d25813cd.png/480x480/quality/100/tiji.png`, ring: "#EC4899" },
+    piwiplus: { logo: `${PTV_LOGO_BASE}c35f8535cf204eb6.png/480x480/quality/100/piwi.png`, ring: "#F59E0B" },
+    teletoonplus: { logo: `${PTV_LOGO_BASE}4812394f3595c85a.png/480x480/quality/100/teletoon.png`, ring: "#0284C7" },
+    nickelodeon: { logo: `${PTV_LOGO_BASE}96073033160e9e0f.png/480x480/quality/100/nickelodeon.png`, ring: "#EA580C" },
+    nickelodeonjunior: { logo: `${PTV_LOGO_BASE}4978e09688e54ba3.png/480x480/quality/100/nickelodeon-junior.png`, ring: "#0284C7" },
+    mangas: { logo: `${PTV_LOGO_BASE}a624ee4f7be827c4.png/480x480/quality/100/mangas.png`, ring: "#EA580C" },
+    euronews: { logo: `${PTV_LOGO_BASE}648eb1fd8a151da0.png/480x480/quality/100/euronews.png`, ring: "#1D4ED8" },
+    france24: { logo: `${PTV_LOGO_BASE}afbbeba076c073d9.png/480x480/quality/100/france-24.png`, ring: "#0284C7" },
+    bfmbusiness: { logo: `${PTV_LOGO_BASE}7eb91da112d351e5.png/480x480/quality/100/bfm-business.png`, ring: "#1D4ED8" },
+    tv5monde: { logo: `${PTV_LOGO_BASE}0231873fab336015.png/480x480/quality/100/tv5monde.png`, ring: "#0284C7" },
+    nrjhits: { logo: `${PTV_LOGO_BASE}5fcf445d3654fc44.png/480x480/quality/100/nrj-hits.png`, ring: "#DC2626" },
+    m6music: { logo: `${PTV_LOGO_BASE}b4eb6aa19b3ef5f1.png/480x480/quality/100/m6-music.png`, ring: "#7C3AED" },
+    mezzo: { logo: `${PTV_LOGO_BASE}f9c76c49decc08ac.png/480x480/quality/100/mezzo.png`, ring: "#DC2626" },
+    rfmtv: { logo: `${PTV_LOGO_BASE}c4e3c171a764c4e1.png/480x480/quality/100/rfm-tv.png`, ring: "#1D4ED8" },
+    melodytv: { logo: `${PTV_LOGO_BASE}627c155dadd4f6ca.png/480x480/quality/100/melody.png`, ring: "#EA580C" },
+    mcm: { logo: `${PTV_LOGO_BASE}9f3991bdc4b3b017.png/480x480/quality/100/mcm.png`, ring: "#DC2626" }
+  };
+
+  function getOfficialFrTvBadge(channelName) {
+    const key = normalizeTvEpgKey(channelName || "");
+    if (!key) return null;
+    if (OFFICIAL_FR_TV_BADGES[key]) return OFFICIAL_FR_TV_BADGES[key];
+    if (key.startsWith("france3")) return OFFICIAL_FR_TV_BADGES.france3;
+    if (key.startsWith("bfm")) return OFFICIAL_FR_TV_BADGES.bfmtv;
+    if (key.startsWith("beinsportsmax")) return OFFICIAL_FR_TV_BADGES.beinsportsmax4;
+    if (key.startsWith("beinsports")) return OFFICIAL_FR_TV_BADGES.beinsports1;
+    if (key.startsWith("rmcsport")) return OFFICIAL_FR_TV_BADGES.rmcsport1;
+    if (key.startsWith("canalpluslive") || key.startsWith("canalplus")) return OFFICIAL_FR_TV_BADGES.canalplus;
+    if (key.startsWith("tf1") && !key.includes("series")) return OFFICIAL_FR_TV_BADGES.tf1;
+    const pref = Object.keys(OFFICIAL_FR_TV_BADGES).find(k => k.length >= 4 && key.startsWith(k));
+    return pref ? OFFICIAL_FR_TV_BADGES[pref] : null;
+  }
+
+  function getWebOqeeBadgeInfo(ch) {
+    if (!ch) return { logoUrl: "", isLightBg: true, ringColor: "#D1D5DB" };
+    const official = getOfficialFrTvBadge(ch.name);
+    if (official) return { logoUrl: official.logo, isLightBg: true, ringColor: official.ring };
+    const key = normalizeTvEpgKey(ch.name || "");
+    if (key && state.tvEpgLogos) {
+      const xmlLogo = state.tvEpgLogos[key]
+        || state.tvEpgLogos[Object.keys(state.tvEpgLogos).find(k => k.length >= 3 && ((key.startsWith(k) && key.length - k.length <= 3) || (k.startsWith(key) && k.length - key.length <= 3))) || ""];
+      if (xmlLogo) return { logoUrl: xmlLogo, isLightBg: true, ringColor: "#D1D5DB" };
+    }
+    const own = String(ch.poster || ch.background || "").trim();
+    if (own) return { logoUrl: own, isLightBg: false, ringColor: "rgba(255,255,255,0.65)" };
+    return { logoUrl: "", isLightBg: true, ringColor: "#D1D5DB" };
+  }
+
   function getWebBestTvLogo(ch) {
-    const own = String(ch?.poster || ch?.background || "").trim();
-    if (own) return own;
+    const official = getOfficialFrTvBadge(ch?.name);
+    if (official) return official.logo;
     const key = normalizeTvEpgKey(ch?.name || "");
-    if (!key) return "";
-    if (state.tvEpgLogos[key]) return state.tvEpgLogos[key];
-    const k2 = Object.keys(state.tvEpgLogos).find(k => k.length >= 3 && ((key.startsWith(k) && key.length - k.length <= 3) || (k.startsWith(key) && k.length - key.length <= 3)));
-    return k2 ? state.tvEpgLogos[k2] : "";
+    if (key && state.tvEpgLogos) {
+      if (state.tvEpgLogos[key]) return state.tvEpgLogos[key];
+      const k2 = Object.keys(state.tvEpgLogos).find(k => k.length >= 3 && ((key.startsWith(k) && key.length - k.length <= 3) || (k.startsWith(key) && k.length - key.length <= 3)));
+      if (k2) return state.tvEpgLogos[k2];
+    }
+    return String(ch?.poster || ch?.background || "").trim();
   }
 
   function formatEpgRange(prog) {
@@ -3141,9 +3325,17 @@
     const clockEl = document.getElementById("tv-box-clock");
     if (clockEl) clockEl.textContent = formatTvClock();
 
+    const badgeInfo = getWebOqeeBadgeInfo(ch);
     const logoEl = document.getElementById("tv-box-logo");
     if (logoEl) {
-      logoEl.innerHTML = logo ? `<img src="${escapeHtml(logo)}" alt="" />` : escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase());
+      const mono = escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase());
+      logoEl.classList.toggle("is-dark-badge", !badgeInfo.isLightBg);
+      logoEl.style.borderColor = badgeInfo.ringColor || "rgba(255,255,255,0.88)";
+      if (badgeInfo.logoUrl) {
+        logoEl.innerHTML = `<img src="${escapeHtml(badgeInfo.logoUrl)}" alt="${escapeHtml(ch.name || "TV")}" onerror="this.remove();this.parentElement.textContent='${mono}'" />`;
+      } else {
+        logoEl.textContent = String(ch.name || "TV").slice(0, 3).toUpperCase();
+      }
     }
     const titleEl = document.getElementById("tv-box-prog-title");
     if (titleEl) titleEl.textContent = curP ? curP.title : (ch.name || "TV en direct");
@@ -3336,14 +3528,16 @@
         const numLabel = `${String(chNum).padStart(3, "0")} - ${ch.name}`;
         const itemEpg = getWebTvEpg(ch);
         const curP = itemEpg?.current || null;
-        const itemLogo = getWebBestTvLogo(ch);
+        const itemBadge = getWebOqeeBadgeInfo(ch);
+        const itemLogo = itemBadge.logoUrl;
+        const itemMono = escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase());
 
         const item = document.createElement("div");
         item.className = "tv-oqee-ch-item" + (isSel ? " is-highlighted" : "");
         item.dataset.idx = String(i);
         item.innerHTML = `
           <div class="tv-oqee-ch-main">
-            <div class="tv-oqee-ch-badge">${itemLogo ? `<img src="${escapeHtml(itemLogo)}" alt="" loading="lazy" />` : escapeHtml(String(ch.name || "TV").slice(0, 3).toUpperCase())}</div>
+            <div class="tv-oqee-ch-badge ${itemBadge.isLightBg ? "" : "is-dark-badge"}" style="border-color:${escapeHtml(itemBadge.ringColor)}">${itemLogo ? `<img src="${escapeHtml(itemLogo)}" alt="${escapeHtml(ch.name || "TV")}" loading="lazy" onerror="this.remove();this.parentElement.textContent='${itemMono}'" />` : itemMono}</div>
             <div class="tv-oqee-ch-text">
               <span class="tv-oqee-ch-prog">${escapeHtml(curP ? curP.title : ch.name)}</span>
               <span class="tv-oqee-ch-numline">${escapeHtml(numLabel)}</span>
@@ -4074,12 +4268,7 @@
       const resets = removed.map(h => ({ item: h.item, episodeId: h.episodeId || null, position: 0, duration: Math.max(h.duration || 1800, 1800), updatedAt: Date.now() }));
       nuvioPushProgressBatch(resets).catch(() => {});
     }
-    const oldRow = document.getElementById("continue-watching-row");
-    const newRow = renderContinueWatchingRow();
-    if (oldRow) {
-      if (newRow) oldRow.replaceWith(newRow);
-      else oldRow.remove();
-    }
+    upsertContinueWatchingRow();
   }
   function openGlobalWebActionSheet(title, actions) {
     document.getElementById("pf-watched-modal")?.remove();
@@ -8565,6 +8754,9 @@
     updateMediaSessionHandlers();
     startSubtitleTicker();
     evaluateSubtitlesNow(true);
+    if (!state.isLiveTvPlayback && state.currentPreview) {
+      saveWatchProgress(Math.max(realCurrentTime(), 2), realDuration(), false);
+    }
     if (!nfHud.classList.contains("hud-hidden")) {
       scheduleHudHide();
     }
@@ -8739,6 +8931,9 @@
     videoEl.querySelectorAll("track").forEach(tr => tr.remove());
     lastSpokenCueKey = "";
     lastSpokenVoText = "";
+    if (!state.isLiveTvPlayback && state.currentPreview) {
+      saveWatchProgress(realCurrentTime(), realDuration(), true);
+    }
     if (!videoEl.paused) {
       startSubtitleTicker();
       evaluateSubtitlesNow(true);
@@ -9310,32 +9505,105 @@
 
   // ==================== INTRO CINÉMATIQUE & SON ====================
   let introTimer = null;
+  let introUnlockCleanup = null;
+  let introAudioBufferPromise = null;
+
+  function prefetchIntroAudioBuffer() {
+    if (!introAudioBufferPromise) {
+      introAudioBufferPromise = fetch(`intro-audio.mp3?v=${APP_VERSION}`)
+        .then(r => r.ok ? r.arrayBuffer() : null)
+        .catch(() => null);
+    }
+    return introAudioBufferPromise;
+  }
+
+  function clearIntroUnlockListeners() {
+    if (typeof introUnlockCleanup === "function") {
+      try { introUnlockCleanup(); } catch {}
+      introUnlockCleanup = null;
+    }
+  }
 
   function releaseIntroAudio() {
+    clearIntroUnlockListeners();
     try {
       const audioEl = document.getElementById("intro-audio-el");
-      if (audioEl && audioEl.getAttribute("src")) {
+      if (audioEl) {
         audioEl.pause();
-        audioEl.removeAttribute("src");
-        audioEl.load();
+        audioEl.currentTime = 0;
       }
     } catch {}
   }
 
-  function playIntroSound() {
+  function playIntroSound(overlayEl, introStartTs) {
     const mode = state.settings.introSound || "custom";
     if (mode === "mute") return;
 
+    const unmuteBtn = overlayEl?.querySelector("#btn-intro-unmute");
+    const hideUnmute = () => unmuteBtn?.classList.add("hidden");
+
     if (mode === "custom" || mode === "krabs") {
+      const audioEl = document.getElementById("intro-audio-el");
+      if (!audioEl) return;
+      if (!audioEl.getAttribute("src")) audioEl.setAttribute("src", `intro-audio.mp3?v=${APP_VERSION}`);
+      audioEl.muted = false;
+      audioEl.volume = 1.0;
+      try { audioEl.currentTime = 0; } catch {}
+
+      const armGestureUnlock = () => {
+        clearIntroUnlockListeners();
+        if (unmuteBtn) unmuteBtn.classList.remove("hidden");
+        const unlock = () => {
+          clearIntroUnlockListeners();
+          hideUnmute();
+          try {
+            const elapsed = Math.max(0, (Date.now() - (introStartTs || Date.now())) / 1000);
+            audioEl.muted = false;
+            audioEl.volume = 1.0;
+            if (elapsed > 0.15 && elapsed < 1.8) audioEl.currentTime = elapsed;
+            else audioEl.currentTime = 0;
+            audioEl.play().catch(() => {});
+          } catch {}
+        };
+        const evs = ["pointerdown", "touchstart", "click", "keydown"];
+        evs.forEach(ev => window.addEventListener(ev, unlock, { capture: true, once: true, passive: true }));
+        introUnlockCleanup = () => evs.forEach(ev => window.removeEventListener(ev, unlock, { capture: true }));
+      };
+
       try {
-        const audioEl = document.getElementById("intro-audio-el");
-        if (audioEl) {
-          if (!audioEl.getAttribute("src")) audioEl.setAttribute("src", `intro-audio.mp3?v=${APP_VERSION}`);
-          audioEl.currentTime = 0;
-          audioEl.volume = 1.0;
-          audioEl.play().catch(() => {});
+        const playPromise = audioEl.play();
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise.then(() => {
+            hideUnmute();
+            clearIntroUnlockListeners();
+          }).catch(async () => {
+            // Tentative secours via Web Audio API si le navigateur l'autorise sans geste, sinon déverrouillage 1 tap
+            let playedViaCtx = false;
+            try {
+              const AudioCtx = window.AudioContext || window.webkitAudioContext;
+              const ab = await prefetchIntroAudioBuffer();
+              if (AudioCtx && ab) {
+                const ctx = new AudioCtx();
+                if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+                if (ctx.state === "running") {
+                  const decoded = await ctx.decodeAudioData(ab.slice(0));
+                  const src = ctx.createBufferSource();
+                  src.buffer = decoded;
+                  src.connect(ctx.destination);
+                  src.start(0);
+                  playedViaCtx = true;
+                  hideUnmute();
+                }
+              }
+            } catch {}
+            if (!playedViaCtx && overlayEl && !overlayEl.classList.contains("hidden")) {
+              armGestureUnlock();
+            }
+          });
         }
-      } catch {}
+      } catch {
+        armGestureUnlock();
+      }
       return;
     }
 
@@ -9343,6 +9611,7 @@
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
       const now = ctx.currentTime;
       const hit = (start, freqStart, freqEnd, dur, gainPeak, type = "triangle") => {
         const osc = ctx.createOscillator();
@@ -9368,12 +9637,14 @@
 
   function runIntro(onDone) {
     clearTimeout(introTimer);
+    clearIntroUnlockListeners();
     const currentOverlay = document.getElementById("intro-overlay");
     if (!currentOverlay) return;
     const clone = currentOverlay.cloneNode(true);
     currentOverlay.parentNode.replaceChild(clone, currentOverlay);
     clone.classList.remove("hidden");
-    playIntroSound();
+    const introStartTs = Date.now();
+    playIntroSound(clone, introStartTs);
 
     const finish = () => {
       clearTimeout(introTimer);
@@ -9949,9 +10220,7 @@
     }));
     state.history = deduplicateWebHistory(state.history).slice(0, 25);
     saveState();
-    const oldRow = document.getElementById("continue-watching-row");
-    const newRow = renderContinueWatchingRow();
-    if (oldRow && newRow) oldRow.replaceWith(newRow);
+    upsertContinueWatchingRow();
   }
   async function pullNuvioTmdbKey(profIdx) {
     try {
@@ -10149,7 +10418,7 @@
           webWatchedSet.delete(wk);
           continue;
         }
-        if (pos < 10 || dur < 30 || (pos / dur) >= 0.94) continue;
+        if (pos < 1 || dur < 30 || (pos / dur) >= 0.94) continue;
         const key = `${rec.content_type}:${rec.content_id}`;
         const ts = rec.last_watched || 0;
         const prev = latestByKey.get(key);
@@ -10181,17 +10450,14 @@
         const se = parseWebSE(h.episodeId);
         const wk = se ? `${baseCid}:${se}` : `${baseCid}:0:0`;
         if (webWatchedSet.has(wk)) return false;
-        return h.isUpNext || (h.position >= 5 && h.duration > 30 && (h.position / h.duration) < 0.95);
+        return h.isUpNext || (h.position >= 1 && h.duration > 30 && (h.position / h.duration) < 0.95);
       });
       state.history = deduplicateWebHistory([...freshHist, ...keptLocal]).slice(0, 25);
       await repairWebHistoryMetadata();
       state.history = deduplicateWebHistory(state.history).slice(0, 25);
       saveState(false);
       refreshOpenDetailResumeButton();
-      const oldCw = document.getElementById("continue-watching-row");
-      const newCw = renderContinueWatchingRow();
-      if (oldCw && newCw) oldCw.replaceWith(newCw);
-      else if (oldCw && !newCw) oldCw.remove();
+      upsertContinueWatchingRow();
       const nowTxt = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
       updateNuvioUi(`✅ Synchronisé avec Nuvio (${loadNuvioSession()?.email} • ${nowTxt})`);
     } catch (e) {
@@ -11018,9 +11284,7 @@
     if (changed) {
       state.history.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       saveState();
-      const oldCw = document.getElementById("continue-watching-row");
-      const newCw = renderContinueWatchingRow();
-      if (oldCw && newCw) oldCw.replaceWith(newCw);
+      upsertContinueWatchingRow();
     }
   }
 

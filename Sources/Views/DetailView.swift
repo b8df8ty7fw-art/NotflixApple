@@ -3703,7 +3703,8 @@ struct PlayerScreen: View {
         let ch = currentLiveTvChannel ?? request.tvChannel
         let chEpg = appState.epgForChannel(ch)
         let curP = chEpg?.current
-        let chLogo = ch.flatMap { appState.bestLogoForChannel($0) } ?? request.preview.poster
+        let chBadge = appState.oqeeBadgeForChannel(ch)
+        let chLogo = chBadge.logoUrl ?? request.preview.poster
         let isFav = ch.map { appState.isTvFavorite($0) } ?? false
         let isTimeshifted = tvTimeshiftOffsetSec >= 5
         let baseProg = curP?.progressFraction() ?? 0.88
@@ -3728,23 +3729,14 @@ struct PlayerScreen: View {
             VStack(spacing: 0) {
                 // HAUT GAUCHE : Logo rond blanc + Titre programme + Sous-titre | HAUT DROITE : Heure (Photo 3)
                 HStack(alignment: .center, spacing: 14) {
-                    ZStack {
-                        Circle().fill(Color.white)
-                        if let logoStr = chLogo, let url = URL(string: logoStr) {
-                            AsyncImage(url: url) { phase in
-                                if case .success(let img) = phase {
-                                    img.resizable().scaledToFit().padding(6)
-                                } else {
-                                    Text(String(activeTitle.prefix(3)).uppercased()).font(.caption.weight(.black)).foregroundStyle(.black)
-                                }
-                            }
-                        } else {
-                            Text(String(activeTitle.prefix(3)).uppercased()).font(.caption.weight(.black)).foregroundStyle(.black)
-                        }
-                    }
-                    .frame(width: isPlayerTV ? 58 : 44, height: isPlayerTV ? 58 : 44)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 2))
+                    oqeeChannelCircleBadge(
+                        logoUrl: chLogo,
+                        channelName: activeTitle,
+                        isLightBg: chBadge.isLightBg,
+                        ringHex: chBadge.ringColorHex,
+                        highlighted: false,
+                        size: isPlayerTV ? 58 : 44
+                    )
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(curP?.title ?? activeTitle)
@@ -4132,31 +4124,18 @@ struct PlayerScreen: View {
                                     let chNumLabel = String(format: "%03d - %@", chNum, ch.name)
                                     let itemEpg = appState.epgForChannel(ch)
                                     let itemProg = itemEpg?.current
-                                    let itemLogo = appState.bestLogoForChannel(ch)
+                                    let itemBadge = appState.oqeeBadgeForChannel(ch)
+                                    let itemLogo = itemBadge.logoUrl
 
                                     VStack(alignment: .leading, spacing: 8) {
                                         HStack(spacing: 14) {
-                                            ZStack {
-                                                Circle().fill(Color.white)
-                                                if let logoStr = itemLogo, let url = URL(string: logoStr) {
-                                                    AsyncImage(url: url) { phase in
-                                                        if case .success(let img) = phase {
-                                                            img.resizable().scaledToFit().padding(6)
-                                                        } else {
-                                                            Text(String(ch.name.prefix(3)).uppercased()).font(.caption2.weight(.black)).foregroundStyle(.black)
-                                                        }
-                                                    }
-                                                } else {
-                                                    Text(String(ch.name.prefix(3)).uppercased()).font(.caption2.weight(.black)).foregroundStyle(.black)
-                                                }
-                                            }
-                                            .frame(width: isPlayerTV ? 52 : 42, height: isPlayerTV ? 52 : 42)
-                                            .clipShape(Circle())
-                                            .overlay(
-                                                Circle().stroke(
-                                                    isSelected ? Color(red: 0.90, green: 0.04, blue: 0.08) : Color.white.opacity(0.55),
-                                                    lineWidth: isSelected ? 2.5 : 1.5
-                                                )
+                                            oqeeChannelCircleBadge(
+                                                logoUrl: itemLogo,
+                                                channelName: ch.name,
+                                                isLightBg: itemBadge.isLightBg,
+                                                ringHex: itemBadge.ringColorHex,
+                                                highlighted: isSelected,
+                                                size: isPlayerTV ? 52 : 42
                                             )
 
                                             VStack(alignment: .leading, spacing: 2) {
@@ -4378,6 +4357,42 @@ struct PlayerScreen: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func oqeeChannelCircleBadge(
+        logoUrl: String?,
+        channelName: String,
+        isLightBg: Bool,
+        ringHex: UInt32,
+        highlighted: Bool,
+        size: CGFloat
+    ) -> some View {
+        let r = Double((ringHex >> 16) & 0xFF) / 255.0
+        let g = Double((ringHex >> 8) & 0xFF) / 255.0
+        let b = Double(ringHex & 0xFF) / 255.0
+        let ringColor = Color(red: r, green: g, blue: b)
+        ZStack {
+            Circle().fill(isLightBg ? Color.white : Color(red: 0.11, green: 0.13, blue: 0.19))
+            if let logoStr = logoUrl, let url = URL(string: logoStr) {
+                AsyncImage(url: url) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFit().padding(5)
+                    } else {
+                        Text(String(channelName.prefix(3)).uppercased())
+                            .font(.caption2.weight(.black))
+                            .foregroundStyle(isLightBg ? Color.black : Color.white)
+                    }
+                }
+            } else {
+                Text(String(channelName.prefix(3)).uppercased())
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(isLightBg ? Color.black : Color.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(ringColor, lineWidth: highlighted ? 3.0 : 2.2))
     }
 
     @ViewBuilder

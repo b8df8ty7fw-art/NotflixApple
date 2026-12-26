@@ -249,8 +249,13 @@ struct IntroView: View {
             }
             do {
                 let session = AVAudioSession.sharedInstance()
-                // IMPORTANT tvOS 4K HDR : .ambient (jamais .moviePlayback dans l'intro) pour ne pas provoquer d'écran noir / bascule HDMI au lancement !
+                #if os(tvOS)
+                // IMPORTANT tvOS 4K HDR : .ambient pour ne pas provoquer d'écran noir / bascule HDMI au lancement !
                 try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+                #else
+                // iPhone / iPad : .playback joue le son d'intro même si le bouton silencieux matériel est activé !
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                #endif
                 try session.setActive(true)
                 let player = try AVAudioPlayer(data: data)
                 player.volume = 0.95

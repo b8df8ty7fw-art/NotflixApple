@@ -402,10 +402,156 @@ object TvCatalogOrganizer {
     }
 }
 
+data class TvOqeeBadgeInfo(
+    val logoUrl: String?,
+    val isLightBg: Boolean,
+    val ringColorHex: Long
+)
+
 object TvEpgService {
     private const val TNT_XMLTV_URL = "https://xmltvfr.fr/xmltv/xmltv_tnt.xml"
     private const val FULL_XMLTV_URL = "https://xmltvfr.fr/xmltv/xmltv_fr.xml"
     private const val CACHE_TTL_MS = 25 * 60 * 1000L
+    private const val PTV_BASE = "https://www.programme-tv.net/imgre/fit/~2~channel~"
+
+    // Registre intégré officiel des logos couleur HD 480x480 sur fond blanc (exact style Freebox Pop / OQEE)
+    private val officialFrBadges: Map<String, Pair<String, Long>> = mapOf(
+        "tf1" to ("${PTV_BASE}f2b6de26acc4dc3e.png/480x480/quality/100/tf1.png" to 0xFF1D4ED8L),
+        "france2" to ("${PTV_BASE}606394a5b095653a.png/480x480/quality/100/france-2.png" to 0xFFE11D48L),
+        "france3" to ("${PTV_BASE}61eebbb6e38360ae.png/480x480/quality/100/france-3.png" to 0xFF0284C7L),
+        "canalplus" to ("${PTV_BASE}897223a57e2e8ae5.png/480x480/quality/100/canal.png" to 0xFF111827L),
+        "france5" to ("${PTV_BASE}5f611b705ca3f017.png/480x480/quality/100/france-5.png" to 0xFF16A34AL),
+        "m6" to ("${PTV_BASE}46c2dbade9ac9fed.png/480x480/quality/100/m6.png" to 0xFF1E3A8AL),
+        "arte" to ("${PTV_BASE}d6bb7624abff43ac.png/480x480/quality/100/arte.png" to 0xFFEA580CL),
+        "w9" to ("${PTV_BASE}15acfc705e2d4dd8.png/480x480/quality/100/w9.png" to 0xFF7C3AEDL),
+        "tmc" to ("${PTV_BASE}b2c9618d914140d0.png/480x480/quality/100/tmc.png" to 0xFF2563EBL),
+        "tfx" to ("${PTV_BASE}71e551462d6114e5.png/480x480/quality/100/tfx.png" to 0xFFE11D48L),
+        "lcp" to ("${PTV_BASE}080eb27517dd16c6.png/480x480/quality/100/la-chaine-parlementaire.png" to 0xFF1D4ED8L),
+        "france4" to ("${PTV_BASE}e02946cfb82e5310.png/480x480/quality/100/france-4.png" to 0xFF7C3AEDL),
+        "bfmtv" to ("${PTV_BASE}9048e02338fb1134.png/480x480/quality/100/bfmtv.png" to 0xFF1D4ED8L),
+        "cnews" to ("${PTV_BASE}952ec4ae63b20c1b.png/480x480/quality/100/cnews.png" to 0xFFDC2626L),
+        "cstar" to ("${PTV_BASE}9583d8a6fa9d6ade.png/480x480/quality/100/cstar.png" to 0xFF111827L),
+        "gulli" to ("${PTV_BASE}059a8175b83117fd.png/480x480/quality/100/gulli.png" to 0xFF16A34AL),
+        "t18" to ("${PTV_BASE}3deccc95e7e75463.png/480x480/quality/100/t18.png" to 0xFF2563EBL),
+        "novo19" to ("${PTV_BASE}113b817bb2e5c3a6.png/480x480/quality/100/novo19.png" to 0xFF0284C7L),
+        "tf1seriesfilms" to ("${PTV_BASE}3104ccb3015a8669.png/480x480/quality/100/tf1-series-films.png" to 0xFF1D4ED8L),
+        "lequipe" to ("${PTV_BASE}060edf53b072af43.png/480x480/quality/100/l-equipe.png" to 0xFFDC2626L),
+        "6ter" to ("${PTV_BASE}ceee54072118570a.png/480x480/quality/100/6ter.png" to 0xFF16A34AL),
+        "rmcstory" to ("${PTV_BASE}56b83775344955b8.png/480x480/quality/100/rmc-story.png" to 0xFFDC2626L),
+        "rmcdecouverte" to ("${PTV_BASE}a95c9fa646201300.png/480x480/quality/100/rmc-decouverte.png" to 0xFF0EA5E9L),
+        "rmclife" to ("${PTV_BASE}91bf2b7762746d0c.png/480x480/quality/100/rmc-life.png" to 0xFFE11D48L),
+        "cherie25" to ("${PTV_BASE}91bf2b7762746d0c.png/480x480/quality/100/rmc-life.png" to 0xFFE11D48L),
+        "lci" to ("${PTV_BASE}1314d39cfeea2a5c.png/480x480/quality/100/lci-la-chaine-info.png" to 0xFF1D4ED8L),
+        "franceinfo" to ("${PTV_BASE}367eff2d23ab1357.png/480x480/quality/100/franceinfo.png" to 0xFFEAB308L),
+        "canalplusgrandecran" to ("${PTV_BASE}6826f74c606125a6.png/480x480/quality/100/canal-grand-ecran.png" to 0xFF111827L),
+        "canalplusboxoffice" to ("${PTV_BASE}69a3e9057bb45421.png/480x480/quality/100/canal-box-office.png" to 0xFF111827L),
+        "canalpluscinema" to ("${PTV_BASE}0b078790aeb2d121.png/480x480/quality/100/canal-cinema.png" to 0xFFDC2626L),
+        "canalpluscinemas" to ("${PTV_BASE}0b078790aeb2d121.png/480x480/quality/100/canal-cinema.png" to 0xFFDC2626L),
+        "canalplusdocs" to ("${PTV_BASE}b0dab3f2632272a9.png/480x480/quality/100/canal-docs.png" to 0xFF0284C7L),
+        "canalpluskids" to ("${PTV_BASE}a0c591e8c97c5f9d.png/480x480/quality/100/canal-kids.png" to 0xFFF59E0BL),
+        "canalplusfoot" to ("${PTV_BASE}335ee2c06aacae64.png/480x480/quality/100/canal-foot.png" to 0xFF16A34AL),
+        "canalplussport" to ("${PTV_BASE}2b97b0fb1264c28d.png/480x480/quality/100/canal-sport.png" to 0xFFEAB308L),
+        "canalplussport360" to ("${PTV_BASE}c883cdc8949cc276.png/480x480/quality/100/canal-sport-360.png" to 0xFFEAB308L),
+        "canalpluspremierleague" to ("${PTV_BASE}6f1b7ba211ef9b56.png/480x480/quality/100/canal-premier-league.png" to 0xFF7C3AEDL),
+        "beinsports1" to ("${PTV_BASE}8884f09c3361af44.png/480x480/quality/100/bein-sports-1.png" to 0xFF6D28D9L),
+        "beinsports2" to ("${PTV_BASE}2fa633f39d6c3033.png/480x480/quality/100/bein-sports-2.png" to 0xFF6D28D9L),
+        "beinsports3" to ("${PTV_BASE}d5aee128665b32a9.png/480x480/quality/100/bein-sports-3.png" to 0xFF6D28D9L),
+        "beinsportsmax4" to ("${PTV_BASE}f477968320ad7f2d.png/480x480/quality/100/bein-sports-max-4.png" to 0xFF6D28D9L),
+        "beinsportsmax5" to ("${PTV_BASE}c4ea43a2003fd8f8.png/480x480/quality/100/bein-sports-max-5.png" to 0xFF6D28D9L),
+        "beinsportsmax6" to ("${PTV_BASE}1c56a2b0848f53c9.png/480x480/quality/100/bein-sports-max-6.png" to 0xFF6D28D9L),
+        "beinsportsmax7" to ("${PTV_BASE}3f6b355dbbc53d15.png/480x480/quality/100/bein-sports-max-7.png" to 0xFF6D28D9L),
+        "beinsportsmax8" to ("${PTV_BASE}d158ab4de3140d50.png/480x480/quality/100/bein-sports-max-8.png" to 0xFF6D28D9L),
+        "beinsportsmax9" to ("${PTV_BASE}3149edbf3b3b1738.png/480x480/quality/100/bein-sports-max-9.png" to 0xFF6D28D9L),
+        "beinsportsmax10" to ("${PTV_BASE}57cc7cfcf4f15450.png/480x480/quality/100/bein-sports-max-10.png" to 0xFF6D28D9L),
+        "eurosport1" to ("${PTV_BASE}277882f801bd3f7b.png/480x480/quality/100/eurosport-1.png" to 0xFF1D4ED8L),
+        "eurosport2" to ("${PTV_BASE}196acf0142c66a68.png/480x480/quality/100/eurosport-2.png" to 0xFF1D4ED8L),
+        "rmcsport1" to ("${PTV_BASE}e08d0f4124b46a3e.png/480x480/quality/100/rmc-sport-1.png" to 0xFFDC2626L),
+        "rmcsport2" to ("${PTV_BASE}7123b0e700cbccac.png/480x480/quality/100/rmc-sport-2.png" to 0xFFDC2626L),
+        "infosportplus" to ("${PTV_BASE}fa910210e6776e9a.png/480x480/quality/100/infosport.png" to 0xFFDC2626L),
+        "golfplus" to ("${PTV_BASE}222f4c51ddee1398.png/480x480/quality/100/golf.png" to 0xFF16A34AL),
+        "automoto" to ("${PTV_BASE}af9996c05345acc0.png/480x480/quality/100/automoto.png" to 0xFFDC2626L),
+        "equidia" to ("${PTV_BASE}cef3a55acddd13b3.png/480x480/quality/100/equidia.png" to 0xFF16A34AL),
+        "ocs" to ("${PTV_BASE}7246bab97d61b8e2.png/480x480/quality/100/cine-premier.png" to 0xFFEA580CL),
+        "cinepluspremier" to ("${PTV_BASE}7246bab97d61b8e2.png/480x480/quality/100/cine-premier.png" to 0xFFEA580CL),
+        "cineplusfrisson" to ("${PTV_BASE}75b212bb20dd0d9f.png/480x480/quality/100/cine-frisson.png" to 0xFFDC2626L),
+        "cineplusemotion" to ("${PTV_BASE}a4315e8ee099e046.png/480x480/quality/100/cine-emotion.png" to 0xFFEC4899L),
+        "cineplusfamily" to ("${PTV_BASE}aa3a208e4af5aa5c.png/480x480/quality/100/cine-famiz.png" to 0xFFF59E0BL),
+        "cineplusfamiz" to ("${PTV_BASE}aa3a208e4af5aa5c.png/480x480/quality/100/cine-famiz.png" to 0xFFF59E0BL),
+        "cineplusclassic" to ("${PTV_BASE}2d69cbbd735c68d3.png/480x480/quality/100/cine-classic.png" to 0xFF6B7280L),
+        "cineplusfestival" to ("${PTV_BASE}1bda9959c4080bd1.png/480x480/quality/100/cine-club.png" to 0xFF7C3AEDL),
+        "parispremiere" to ("${PTV_BASE}ecf598fd002ccb9a.png/480x480/quality/100/paris-premiere.png" to 0xFFEAB308L),
+        "teva" to ("${PTV_BASE}4421904d874fa072.png/480x480/quality/100/teva.png" to 0xFFEC4899L),
+        "rtl9" to ("${PTV_BASE}39e76725dfcc33a3.png/480x480/quality/100/rtl-9.png" to 0xFFDC2626L),
+        "ab1" to ("${PTV_BASE}a15b4a2cb74dfd54.png/480x480/quality/100/ab-1.png" to 0xFFEA580CL),
+        "serieclub" to ("${PTV_BASE}a341f0fb3b68e0be.png/480x480/quality/100/serieclub.png" to 0xFF7C3AEDL),
+        "polarplus" to ("${PTV_BASE}138de7b2386a5c10.png/480x480/quality/100/polar.png" to 0xFF111827L),
+        "tvbreizh" to ("${PTV_BASE}eda4c23255b4fed2.png/480x480/quality/100/tvbreizh.png" to 0xFF111827L),
+        "tcmcinema" to ("${PTV_BASE}1380c434ba314175.png/480x480/quality/100/tcm-cinema.png" to 0xFFDC2626L),
+        "warnertv" to ("${PTV_BASE}6d75450123e766d6.png/480x480/quality/100/warner-tv.png" to 0xFF1D4ED8L),
+        "13emerue" to ("${PTV_BASE}c7a8275787244ffe.png/480x480/quality/100/13eme-rue.png" to 0xFFDC2626L),
+        "comedieplus" to ("${PTV_BASE}b419616020702bc2.png/480x480/quality/100/comedie.png" to 0xFFF59E0BL),
+        "comedycentral" to ("${PTV_BASE}9c61401af35f66ed.png/480x480/quality/100/comedy-central.png" to 0xFF111827L),
+        "novelas" to ("${PTV_BASE}f3163a740d07c24f.png/480x480/quality/100/novelas-tv.png" to 0xFFEC4899L),
+        "discoverychannel" to ("${PTV_BASE}14a98ca33c9c2ff1.png/480x480/quality/100/discovery-channel.png" to 0xFF0284C7L),
+        "nationalgeographic" to ("${PTV_BASE}c00912008deb7144.png/480x480/quality/100/national-geographic.png" to 0xFFEAB308L),
+        "natgeowild" to ("${PTV_BASE}14a37deb1ba9efc4.png/480x480/quality/100/nat-geo-wild.png" to 0xFFEAB308L),
+        "planeteplus" to ("${PTV_BASE}475677d45988adc5.png/480x480/quality/100/planete.png" to 0xFF0284C7L),
+        "ushuaiatv" to ("${PTV_BASE}778073cbbd827d7a.png/480x480/quality/100/ushuaia-tv.png" to 0xFF16A34AL),
+        "histoire" to ("${PTV_BASE}354060da3ea6eca2.png/480x480/quality/100/histoire-tv.png" to 0xFFB45309L),
+        "toutelhistoire" to ("${PTV_BASE}37b4a846e6d5f66d.png/480x480/quality/100/toute-l-histoire.png" to 0xFFB45309L),
+        "animaux" to ("${PTV_BASE}d5bfad7c376468c6.png/480x480/quality/100/animaux.png" to 0xFF16A34AL),
+        "scienceetvietv" to ("${PTV_BASE}b6e7fa007605d89d.png/480x480/quality/100/science-vie-tv.png" to 0xFFDC2626L),
+        "chasseetpeche" to ("${PTV_BASE}1da0d9af361d68eb.png/480x480/quality/100/chasse-et-peche.png" to 0xFF15803DL),
+        "trek" to ("${PTV_BASE}12312ff19aafd42a.png/480x480/quality/100/trek.png" to 0xFF16A34AL),
+        "crimedistrict" to ("${PTV_BASE}1bcbad6f4e80e540.png/480x480/quality/100/crime-district.png" to 0xFFDC2626L),
+        "disneychannel" to ("${PTV_BASE}ab11120cc94674c8.png/480x480/quality/100/disney-channel.png" to 0xFF2563EBL),
+        "disneyjunior" to ("${PTV_BASE}a8f41a637b5bb2b8.png/480x480/quality/100/disney-junior.png" to 0xFFEC4899L),
+        "cartoonnetwork" to ("${PTV_BASE}98316e754a46584c.png/480x480/quality/100/cartoon-network.png" to 0xFF111827L),
+        "boomerang" to ("${PTV_BASE}2d1423f31cdcab25.png/480x480/quality/100/boomerang.png" to 0xFF0284C7L),
+        "canalj" to ("${PTV_BASE}af78921dcd4437f4.png/480x480/quality/100/canal-j.png" to 0xFFF59E0BL),
+        "tiji" to ("${PTV_BASE}bca7f0d3d25813cd.png/480x480/quality/100/tiji.png" to 0xFFEC4899L),
+        "piwiplus" to ("${PTV_BASE}c35f8535cf204eb6.png/480x480/quality/100/piwi.png" to 0xFFF59E0BL),
+        "teletoonplus" to ("${PTV_BASE}4812394f3595c85a.png/480x480/quality/100/teletoon.png" to 0xFF0284C7L),
+        "nickelodeon" to ("${PTV_BASE}96073033160e9e0f.png/480x480/quality/100/nickelodeon.png" to 0xFFEA580CL),
+        "nickelodeonjunior" to ("${PTV_BASE}4978e09688e54ba3.png/480x480/quality/100/nickelodeon-junior.png" to 0xFF0284C7L),
+        "mangas" to ("${PTV_BASE}a624ee4f7be827c4.png/480x480/quality/100/mangas.png" to 0xFFEA580CL),
+        "euronews" to ("${PTV_BASE}648eb1fd8a151da0.png/480x480/quality/100/euronews.png" to 0xFF1D4ED8L),
+        "france24" to ("${PTV_BASE}afbbeba076c073d9.png/480x480/quality/100/france-24.png" to 0xFF0284C7L),
+        "bfmbusiness" to ("${PTV_BASE}7eb91da112d351e5.png/480x480/quality/100/bfm-business.png" to 0xFF1D4ED8L),
+        "tv5monde" to ("${PTV_BASE}0231873fab336015.png/480x480/quality/100/tv5monde.png" to 0xFF0284C7L),
+        "nrjhits" to ("${PTV_BASE}5fcf445d3654fc44.png/480x480/quality/100/nrj-hits.png" to 0xFFDC2626L),
+        "m6music" to ("${PTV_BASE}b4eb6aa19b3ef5f1.png/480x480/quality/100/m6-music.png" to 0xFF7C3AEDL),
+        "mezzo" to ("${PTV_BASE}f9c76c49decc08ac.png/480x480/quality/100/mezzo.png" to 0xFFDC2626L),
+        "rfmtv" to ("${PTV_BASE}c4e3c171a764c4e1.png/480x480/quality/100/rfm-tv.png" to 0xFF1D4ED8L),
+        "melodytv" to ("${PTV_BASE}627c155dadd4f6ca.png/480x480/quality/100/melody.png" to 0xFFEA580CL),
+        "mcm" to ("${PTV_BASE}9f3991bdc4b3b017.png/480x480/quality/100/mcm.png" to 0xFFDC2626L)
+    )
+
+    fun findOfficialBadge(channelName: String): TvOqeeBadgeInfo? {
+        val key = normalizeKey(channelName)
+        if (key.isEmpty()) return null
+        val hit = officialFrBadges[key]
+            ?: when {
+                key.startsWith("france3") -> officialFrBadges["france3"]
+                key.startsWith("bfm") -> officialFrBadges["bfmtv"]
+                key.startsWith("beinsportsmax") -> officialFrBadges["beinsportsmax4"]
+                key.startsWith("beinsports") -> officialFrBadges["beinsports1"]
+                key.startsWith("rmcsport") -> officialFrBadges["rmcsport1"]
+                key.startsWith("canalplus") -> officialFrBadges["canalplus"]
+                key.startsWith("tf1") && !key.contains("series") -> officialFrBadges["tf1"]
+                else -> officialFrBadges.entries.firstOrNull { (k, _) -> k.length >= 4 && key.startsWith(k) }?.value
+            }
+        return hit?.let { TvOqeeBadgeInfo(logoUrl = it.first, isLightBg = true, ringColorHex = it.second) }
+    }
+
+    fun resolveOqeeBadge(ch: TvChannelItem?): TvOqeeBadgeInfo {
+        if (ch == null) return TvOqeeBadgeInfo(null, true, 0xFFD1D5DBL)
+        findOfficialBadge(ch.name)?.let { return it }
+        findXmltvLogoForChannel(ch.name)?.let { return TvOqeeBadgeInfo(it, true, 0xFFD1D5DBL) }
+        val own = ch.logo?.trim()?.takeIf { it.isNotEmpty() }
+        if (own != null) return TvOqeeBadgeInfo(own, false, 0xCCFFFFFFL)
+        return TvOqeeBadgeInfo(null, true, 0xFFD1D5DBL)
+    }
 
     @Volatile private var cachedAtMs: Long = 0L
     @Volatile private var fullLoaded: Boolean = false
@@ -458,7 +604,7 @@ object TvEpgService {
         return hit
     }
 
-    fun findBestLogoForChannel(channelName: String): String? {
+    fun findXmltvLogoForChannel(channelName: String): String? {
         if (cachedLogos.isEmpty()) return null
         logoHitCache[channelName]?.let { return it.ifEmpty { null } }
         val key = normalizeKey(channelName)
@@ -469,6 +615,11 @@ object TvEpgService {
             }?.value
         if (logoHitCache.size < 4000) logoHitCache[channelName] = hit ?: ""
         return hit
+    }
+
+    fun findBestLogoForChannel(channelName: String): String? {
+        findOfficialBadge(channelName)?.logoUrl?.let { return it }
+        return findXmltvLogoForChannel(channelName)
     }
 
     suspend fun loadEpg(includeFullCatalog: Boolean = true): Map<String, TvChannelEpg> = withContext(Dispatchers.IO) {

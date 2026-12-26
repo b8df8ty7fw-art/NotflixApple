@@ -1562,7 +1562,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
             val touchHud = { lastInteractionMs = System.currentTimeMillis() }
             val chEpg = appState.epgForChannel(currentTvChannel)
             val curP = chEpg?.current
-            val chLogo = currentTvChannel?.let { appState.bestLogoForChannel(it) } ?: request.preview.poster
+            val chBadge = appState.oqeeBadgeForChannel(currentTvChannel)
+            val chLogo = chBadge.logoUrl ?: request.preview.poster
             val isFav = currentTvChannel?.let { appState.isTvFavorite(it) } == true
             val isTimeshifted = tvTimeshiftBehindSec >= 5L
             val baseProgress = curP?.progressFraction() ?: 0.88f
@@ -1588,25 +1589,13 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                         .fillMaxWidth()
                         .padding(horizontal = if (appState.isTV) 38.dp else 16.dp, vertical = if (appState.isTV) 28.dp else 16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(if (appState.isTV) 56.dp else 44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!chLogo.isNullOrBlank()) {
-                            AsyncImage(
-                                model = chLogo,
-                                contentDescription = activeTitle,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().padding(6.dp)
-                            )
-                        } else {
-                            Text(activeTitle.take(3).uppercase(), color = Color(0xFF111827), fontWeight = FontWeight.Black, fontSize = 14.sp)
-                        }
-                    }
+                    OqeeChannelCircleBadge(
+                        logoUrl = chLogo,
+                        channelName = activeTitle,
+                        isLightBg = chBadge.isLightBg,
+                        ringColor = Color(chBadge.ringColorHex),
+                        sizeDp = if (appState.isTV) 56.dp else 44.dp
+                    )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -2050,7 +2039,8 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                             val chNumLabel = "%03d - %s".format(chNum, ch.name)
                             val itemEpg = appState.epgForChannel(ch)
                             val itemProg = itemEpg?.current
-                            val itemLogo = appState.bestLogoForChannel(ch)
+                            val itemBadge = appState.oqeeBadgeForChannel(ch)
+                            val itemLogo = itemBadge.logoUrl
 
                             Column(
                                 modifier = Modifier
@@ -2078,30 +2068,15 @@ fun PlayerScreen(appState: AppState, request: PlaybackRequest, onExit: () -> Uni
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    // Logo circulaire blanc style OQEE (TF1, .2, .3, .4...)
-                                    Box(
-                                        modifier = Modifier
-                                            .size(if (appState.isTV) 50.dp else 42.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .border(
-                                                width = if (isSelected) 2.5.dp else 1.5.dp,
-                                                color = if (isSelected) Color(0xFFE50914) else Color.White.copy(alpha = 0.55f),
-                                                shape = CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (!itemLogo.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = itemLogo,
-                                                contentDescription = ch.name,
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier.fillMaxSize().padding(6.dp)
-                                            )
-                                        } else {
-                                            Text(ch.name.take(3).uppercase(), color = Color(0xFF111827), fontWeight = FontWeight.Black, fontSize = 12.sp)
-                                        }
-                                    }
+                                    // Logo circulaire officiel style OQEE / Freebox Pop (TF1 bleu, .2 rouge, .3 bleu ciel, .4 violet...)
+                                    OqeeChannelCircleBadge(
+                                        logoUrl = itemLogo,
+                                        channelName = ch.name,
+                                        isLightBg = itemBadge.isLightBg,
+                                        ringColor = Color(itemBadge.ringColorHex),
+                                        highlighted = isSelected,
+                                        sizeDp = if (appState.isTV) 50.dp else 42.dp
+                                    )
 
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
@@ -3477,6 +3452,47 @@ private fun OqeeHudMiniAction(
             fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
+    }
+}
+
+@Composable
+private fun OqeeChannelCircleBadge(
+    logoUrl: String?,
+    channelName: String,
+    isLightBg: Boolean,
+    ringColor: Color,
+    highlighted: Boolean = false,
+    sizeDp: androidx.compose.ui.unit.Dp
+) {
+    var imgFailed by remember(logoUrl) { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(if (isLightBg) Color.White else Color(0xFF1B2030))
+            .border(
+                width = if (highlighted) 3.dp else 2.2.dp,
+                color = ringColor,
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!logoUrl.isNullOrBlank() && !imgFailed) {
+            AsyncImage(
+                model = logoUrl,
+                contentDescription = channelName,
+                contentScale = ContentScale.Fit,
+                onError = { imgFailed = true },
+                modifier = Modifier.fillMaxSize().padding(5.dp)
+            )
+        } else {
+            Text(
+                channelName.take(3).uppercase(),
+                color = if (isLightBg) Color(0xFF111827) else Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 12.sp
+            )
+        }
     }
 }
 

@@ -301,9 +301,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
     }
 
     fun bestLogoForChannel(ch: TvChannelItem): String? {
-        val own = ch.logo?.trim()?.takeIf { it.isNotEmpty() }
-        return own ?: TvEpgService.findBestLogoForChannel(ch.name)
+        TvEpgService.findBestLogoForChannel(ch.name)?.let { return it }
+        return ch.logo?.trim()?.takeIf { it.isNotEmpty() }
     }
+
+    fun oqeeBadgeForChannel(ch: TvChannelItem?): TvOqeeBadgeInfo =
+        TvEpgService.resolveOqeeBadge(ch)
 
     fun refreshTvEpg(forceFull: Boolean = true) {
         if (isLoadingTvEpg) return

@@ -404,10 +404,17 @@ final class AppState: ObservableObject {
     }
 
     func bestLogoForChannel(_ ch: TvChannelItem) -> String? {
+        if let official = TvEpgService.shared.findBestLogo(for: ch.name), !official.isEmpty {
+            return official
+        }
         if let own = ch.logo?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
             return own
         }
-        return TvEpgService.shared.findBestLogo(for: ch.name)
+        return nil
+    }
+
+    func oqeeBadgeForChannel(_ ch: TvChannelItem?) -> TvOqeeBadgeInfo {
+        TvEpgService.shared.resolveOqeeBadge(for: ch)
     }
 
     func refreshTvEpg(forceFull: Bool = true) {

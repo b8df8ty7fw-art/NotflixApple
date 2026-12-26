@@ -1,8 +1,8 @@
 {
-  "version": "3.69.0",
-  "build": 123,
+  "version": "3.70.0",
+  "build": 124,
   "releaseDate": "2026-12-26",
-  "notes": "v3.69.0 : Nouveau lecteur TV en direct style OQEE / Freebox Pop (exclusif au Mode TV, 0 impact sur Films & Séries) — Flèche Haut/Bas ouvre le tiroir gauche des chaînes (Favoris ← Toutes les chaînes FR) avec vignette du programme, Flèche Droite déroule les programmes en cours et à venir horizontalement, OK ouvre le HUD minimaliste (Reprendre du début, -10s / Pause / +10s, Revenir au direct, barre En direct, Chaînes et choix de Flux toujours accessible) sur Android TV, Apple TV, iPhone, iPad, Android Mobile et Web App.",
+  "notes": "v3.70.0 : Logos officiels couleur HD de chaque chaîne française intégrés directement dans les pastilles rondes blanches Freebox/OQEE (avec contour couleur par chaîne : TF1 bleu, France 2 rouge, France 3 bleu ciel, France 4 violet, Canal+ noir, etc. + pastille sombre intelligente pour les logos blancs transparents), historique « Reprendre la lecture » Web App corrigé et instantané dès le lancement d'un film ou épisode, et correctif audio d'introduction au démarrage (Web App + iPhone/iPad même en mode silencieux).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
