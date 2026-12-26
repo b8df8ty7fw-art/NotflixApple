@@ -259,6 +259,7 @@ private fun MainShell(appState: AppState) {
         listOf(
             Triple(0, "Accueil", Icons.Default.Home),
             Triple(1, "Ma liste", Icons.Default.Bookmark),
+            Triple(5, "Calendrier", Icons.Default.CalendarMonth),
             Triple(2, "Recherche", Icons.Default.Search),
             Triple(3, "Au hasard", Icons.Default.Shuffle),
             Triple(4, "Mon Pinceflix", Icons.Default.Person)
@@ -281,24 +282,24 @@ private fun MainShell(appState: AppState) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF08080D))
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Text(
                     if (tvProfile) "PINCEFLIX TV" else "PINCEFLIX",
                     color = Color(0xFFE50914),
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 1.4.sp,
+                    letterSpacing = 1.2.sp,
                     maxLines = 1,
                     softWrap = false
                 )
                 Spacer(Modifier.weight(1f))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     tabs.forEach { (idx, title, icon) ->
@@ -318,10 +319,10 @@ private fun MainShell(appState: AppState) {
                                     appState.homeScrollToTopNonce++
                                 }
                             },
-                            fontSize = 13.sp,
-                            iconSize = 15.dp,
-                            iconSpacing = 6.dp,
-                            horizontalPadding = 12.dp,
+                            fontSize = 12.sp,
+                            iconSize = 14.dp,
+                            iconSpacing = 5.dp,
+                            horizontalPadding = 10.dp,
                             verticalPadding = 8.dp
                         )
                     }
@@ -342,6 +343,7 @@ private fun MainShell(appState: AppState) {
                     when (appState.selectedTab) {
                         0 -> HomeScreen(appState)
                         1 -> FavoritesScreen(appState)
+                        5 -> CalendarScreen(appState)
                         2 -> SearchScreen(appState)
                         3 -> RandomPickerScreen(appState)
                         else -> SettingsScreen(appState)
@@ -401,6 +403,7 @@ private fun MainShell(appState: AppState) {
                     when (appState.selectedTab) {
                         0 -> HomeScreen(appState)
                         1 -> FavoritesScreen(appState)
+                        5 -> CalendarScreen(appState)
                         2 -> SearchScreen(appState)
                         3 -> RandomPickerScreen(appState)
                         else -> SettingsScreen(appState)

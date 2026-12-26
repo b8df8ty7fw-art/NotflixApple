@@ -1,8 +1,8 @@
 {
-  "version": "3.59.0",
-  "build": 113,
+  "version": "3.60.0",
+  "build": 114,
   "releaseDate": "2026-12-26",
-  "notes": "v3.59.0 : Refonte de la barre de navigation supérieure sur Android TV, Apple TV et Web App — alignement harmonieux, espacement aéré sans encombrement, tous les onglets (Accueil, Ma liste, Recherche, Au hasard, Mon Pinceflix) parfaitement lisibles sur 1 ligne et affichage intégral du pseudo de profil sans coupure ni retour à la ligne.",
+  "notes": "v3.60.0 : Nouveau Calendrier des sorties intégré sur toutes les plateformes (Android, Android TV, Apple TV, iPhone, iPad, Mac & Web App) — suivi chronologique fusionné par date française (Aujourd'hui, Demain, compte à rebours) des prochains épisodes de vos séries suivies (Historique + Ma liste) et des films annoncés / sorties cinéma en France, avec filtres rapides Tout / Mes suivis / Séries / Films cinéma.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

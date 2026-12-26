@@ -177,6 +177,12 @@ final class AppState: ObservableObject {
     @Published var activeTvPlayback: PlaybackRequest? = nil
     @Published var tvModeVersion: Int = 0
 
+    // Calendrier des sorties (épisodes séries suivies + sorties cinéma FR)
+    @Published var calendarEntries: [CalendarEntry] = []
+    @Published var isLoadingCalendar: Bool = false
+    private var calendarLoadedAt: Date = .distantPast
+    private var calendarLoadedProfileId: UUID? = nil
+
     @Published var watchedEpisodeKeys: Set<String> = []
     @Published var lastUserActivityAt: Date = Date()
     @Published var audioDelayMs: Int = 0
@@ -2356,6 +2362,31 @@ final class AppState: ObservableObject {
             loadTvScopedData(for: activeProfile)
         }
         persist()
+    }
+
+    func refreshCalendar(force: Bool = false) async {
+        let pid = activeProfileId
+        if !force, !calendarEntries.isEmpty, calendarLoadedProfileId == pid, Date().timeIntervalSince(calendarLoadedAt) < 15 * 60 {
+            return
+        }
+        guard !isLoadingCalendar else { return }
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        var seen = Set<String>()
+        var combined: [MetaPreview] = []
+        for item in (favorites + watchHistory.map(\.item)) {
+            if seen.insert(item.uniqueKey).inserted { combined.append(item) }
+        }
+        let followedSeries = combined.filter { $0.type.lowercased() != "movie" }
+        let followedMovies = combined.filter { $0.type.lowercased() == "movie" }
+        let list = await CalendarService.loadCalendar(
+            followedSeries: followedSeries,
+            followedMovies: followedMovies,
+            tmdbApiKey: effectiveTmdbApiKey
+        )
+        calendarEntries = list
+        calendarLoadedAt = Date()
+        calendarLoadedProfileId = pid
     }
 
     func toggleFavorite(_ item: MetaPreview) {

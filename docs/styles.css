@@ -2045,3 +2045,130 @@ input.input:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ==================== CALENDRIER DES SORTIES (SÉRIES & FILMS CINÉMA) ==================== */
+.calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px 6px;
+  flex-wrap: wrap;
+}
+.calendar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 16px 32px;
+}
+.calendar-date-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  margin-bottom: 2px;
+}
+.calendar-date-title {
+  font-size: 1rem;
+  font-weight: 900;
+  color: #ffffff;
+}
+.calendar-countdown {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #fca5a5;
+  background: rgba(229, 9, 20, 0.22);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.calendar-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: #141522;
+  color: #ffffff;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.calendar-card:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: #1a1c2d;
+}
+.calendar-card:focus-visible {
+  background: #ffffff !important;
+  color: #000000 !important;
+  outline: 4px solid #ffffff !important;
+}
+.calendar-card:focus-visible .calendar-title,
+.calendar-card:focus-visible .calendar-sub,
+.calendar-card:focus-visible .calendar-ov {
+  color: #111111 !important;
+}
+.calendar-poster {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 82px;
+  border-radius: 10px;
+  background: #222538;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.calendar-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.calendar-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.calendar-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.calendar-badge {
+  font-size: 0.65rem;
+  font-weight: 900;
+  color: #ffffff;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.calendar-badge.is-followed { background: #e50914; }
+.calendar-badge.is-movie { background: #15803d; }
+.calendar-badge.is-series { background: #1d4ed8; }
+.calendar-title {
+  font-size: 0.96rem;
+  font-weight: 900;
+  color: #ffffff;
+}
+.calendar-sub {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #93c5fd;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calendar-ov {
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.72);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

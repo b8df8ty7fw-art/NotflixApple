@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.59.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.59.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.59.0" />
-  <link rel="stylesheet" href="styles.css?v=3.59.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.60.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.60.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.60.0" />
+  <link rel="stylesheet" href="styles.css?v=3.60.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.59.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.60.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -99,6 +99,7 @@
       <nav class="top-nav" aria-label="Navigation principale">
         <button class="nav-btn active" data-tab="home" type="button">Accueil</button>
         <button class="nav-btn" data-tab="mylist" type="button">Ma liste</button>
+        <button class="nav-btn" data-tab="calendar" type="button">Calendrier</button>
         <button class="nav-btn" data-tab="search" type="button">Recherche</button>
         <button class="nav-btn" data-tab="random" type="button">Au hasard</button>
         <button class="nav-btn" data-tab="settings" type="button">Mon Pinceflix</button>
@@ -144,6 +145,20 @@
         <div id="mylist-filter-row" class="pill-row search-filter-row hidden" role="group" aria-label="Filtrer Ma liste"></div>
         <div id="mylist-tab-empty" class="status-text" style="padding:24px 16px">Votre liste est vide. Ajoutez des films ou séries avec « + Ma liste » pour les retrouver ici.</div>
         <div id="mylist-tab-grid" class="poster-grid"></div>
+      </section>
+
+      <!-- ONGLET CALENDRIER (ÉPISODES SÉRIES + SORTIES CINÉMA) -->
+      <section id="tab-calendar" class="tab-panel hidden">
+        <div class="calendar-header">
+          <div>
+            <h2 class="section-heading" style="margin:0">Calendrier des sorties</h2>
+            <p class="random-sub" style="margin:4px 0 0">Prochains épisodes de vos séries &amp; sorties cinéma à venir</p>
+          </div>
+          <button id="btn-calendar-refresh" class="btn-secondary" type="button">Actualiser</button>
+        </div>
+        <div id="calendar-filter-row" class="pill-row search-filter-row" role="group" aria-label="Filtrer le calendrier"></div>
+        <div id="calendar-status" class="status-text"></div>
+        <div id="calendar-list" class="calendar-list"></div>
       </section>
 
       <!-- ONGLET RECHERCHE -->
@@ -528,6 +543,10 @@
         <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
         <span>Ma liste</span>
       </button>
+      <button class="nav-btn" data-tab="calendar" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>Calendrier</span>
+      </button>
       <button class="nav-btn" data-tab="search" type="button">
         <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <span>Recherche</span>
@@ -861,6 +880,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.59.0"></script>
+  <script src="app.js?v=3.60.0"></script>
 </body>
 </html>

@@ -335,3 +335,16 @@ data class PersonProfile(
     val biographyFr: String? = null,
     val filmography: List<PersonCredit> = emptyList()
 )
+
+data class CalendarEntry(
+    val id: String,
+    val kind: String, // "episode" | "movie"
+    val dateIso: String, // YYYY-MM-DD
+    val title: String,
+    val subtitle: String? = null,
+    val episodeCode: String? = null,
+    val overview: String? = null,
+    val poster: String? = null,
+    val isFollowed: Boolean = false,
+    val preview: MetaPreview
+)

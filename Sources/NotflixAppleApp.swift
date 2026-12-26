@@ -4,6 +4,7 @@ import SwiftUI
 private enum TVMainTab: String, CaseIterable, Identifiable {
     case home = "Accueil"
     case favorites = "Ma liste"
+    case calendar = "Calendrier"
     case search = "Recherche"
     case random = "Au hasard"
     case settings = "Mon Pinceflix"
@@ -13,6 +14,7 @@ private enum TVMainTab: String, CaseIterable, Identifiable {
         switch self {
         case .home: return "house.fill"
         case .favorites: return "bookmark.fill"
+        case .calendar: return "calendar"
         case .search: return "magnifyingglass"
         case .random: return "shuffle"
         case .settings: return "person.crop.circle"
@@ -60,6 +62,7 @@ private struct TVRootShell: View {
                                 switch tab {
                                 case .home: return "TV en direct"
                                 case .favorites: return "Favoris TV"
+                                case .calendar: return "Calendrier"
                                 case .search: return "Chaînes"
                                 case .random: return "Au hasard"
                                 case .settings: return "Mon Pinceflix"
@@ -70,6 +73,7 @@ private struct TVRootShell: View {
                                 switch tab {
                                 case .home: return "tv.fill"
                                 case .favorites: return "star.fill"
+                                case .calendar: return "calendar"
                                 case .search: return "magnifyingglass"
                                 case .random: return "shuffle"
                                 case .settings: return "person.crop.circle"
@@ -125,6 +129,8 @@ private struct TVRootShell: View {
                             HomeView()
                         case .favorites:
                             FavoritesView()
+                        case .calendar:
+                            CalendarView()
                         case .search:
                             SearchView()
                         case .random:
@@ -144,7 +150,7 @@ private struct TVRootShell: View {
             selectedTab = .home
         }
         .onChange(of: appState.tvModeVersion) { _, _ in
-            if appState.activeProfileIsTvMode && selectedTab == .random {
+            if appState.activeProfileIsTvMode && (selectedTab == .random || selectedTab == .calendar) {
                 selectedTab = .home
             }
         }
@@ -217,6 +223,10 @@ struct PinceflixApp: App {
                                     .tabItem { Label("Ma liste", systemImage: "bookmark.fill") }
                                     .tag(1)
 
+                                CalendarView()
+                                    .tabItem { Label("Calendrier", systemImage: "calendar") }
+                                    .tag(5)
+
                                 SearchView()
                                     .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
                                     .tag(2)
@@ -234,7 +244,7 @@ struct PinceflixApp: App {
                             appState.recordUserActivity()
                         }
                         .onChange(of: appState.tvModeVersion) { _, _ in
-                            if appState.activeProfileIsTvMode && iosSelectedTab == 3 {
+                            if appState.activeProfileIsTvMode && (iosSelectedTab == 3 || iosSelectedTab == 5) {
                                 iosSelectedTab = 0
                             }
                         }

@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.59.0";
+  const APP_VERSION = "3.60.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -1657,7 +1657,7 @@
     setLabel("mylist", tv ? "Favoris TV" : "Ma liste");
     setLabel("search", tv ? "Chaînes" : "Recherche");
 
-    document.querySelectorAll('.nav-btn[data-tab="random"]').forEach(btn => {
+    document.querySelectorAll('.nav-btn[data-tab="random"], .nav-btn[data-tab="calendar"]').forEach(btn => {
       btn.classList.toggle("hidden", tv);
     });
 
@@ -1767,6 +1767,7 @@
     if (target) target.classList.remove("hidden");
     document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
     if (tab === "settings" || tab === "mylist") renderMyList();
+    if (tab === "calendar") loadWebCalendar(false);
     if (tab === "random" && !document.querySelector("#random-stage .random-card")) {
       rollRandom();
     }
@@ -3775,6 +3776,411 @@
       tabCount.textContent = n > 0 ? (tv ? `${n} chaîne${n > 1 ? "s" : ""}` : `${n} titre${n > 1 ? "s" : ""}`) : "";
     }
   }
+
+  // ==================== CALENDRIER DES SORTIES (ÉPISODES SÉRIES + FILMS CINÉMA) ====================
+  let webCalendarEntries = [];
+  let webCalendarFilter = "all"; // all | followed | episode | movie
+  let webCalendarLoadedAt = 0;
+  let webCalendarLoadedProfileId = null;
+  let webCalendarLoading = false;
+
+  function webParseIsoDateMs(iso) {
+    const clean = String(iso || "").trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return 0;
+    const [y, m, d] = clean.split("-").map(Number);
+    return new Date(y, m - 1, d).getTime();
+  }
+
+  function webTodayMidnightMs() {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+  }
+
+  function formatWebCalendarDateHeader(iso) {
+    const ms = webParseIsoDateMs(iso);
+    if (!ms) return iso;
+    const diff = Math.round((ms - webTodayMidnightMs()) / 86400000);
+    const fullRaw = new Date(ms).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const full = fullRaw.charAt(0).toUpperCase() + fullRaw.slice(1);
+    if (diff === 0) return `Aujourd'hui • ${full}`;
+    if (diff === 1) return `Demain • ${full}`;
+    if (diff === -1) return `Hier • ${full}`;
+    return full;
+  }
+
+  function formatWebCalendarCountdown(iso) {
+    const ms = webParseIsoDateMs(iso);
+    if (!ms) return "";
+    const diff = Math.round((ms - webTodayMidnightMs()) / 86400000);
+    if (diff === 0) return "Aujourd'hui";
+    if (diff === 1) return "Demain";
+    if (diff >= 2 && diff <= 13) return `Dans ${diff} jours`;
+    if (diff >= 14 && diff <= 55) return `Dans ${Math.floor(diff / 7)} semaines`;
+    if (diff > 55) return `Dans ${Math.max(2, Math.floor(diff / 30))} mois`;
+    if (diff === -1) return "Hier";
+    return `Il y a ${-diff} j`;
+  }
+
+  function renderWebCalendar() {
+    const filterRow = document.getElementById("calendar-filter-row");
+    const statusEl = document.getElementById("calendar-status");
+    const listEl = document.getElementById("calendar-list");
+    if (!listEl) return;
+
+    const all = webCalendarEntries || [];
+    const folC = all.filter(x => x.isFollowed).length;
+    const epC = all.filter(x => x.kind === "episode").length;
+    const movC = all.filter(x => x.kind === "movie").length;
+
+    if (filterRow) {
+      filterRow.innerHTML = `
+        <button type="button" class="pill-btn ${webCalendarFilter === "all" ? "active" : ""}" data-cf="all">📅 Tout (${all.length})</button>
+        <button type="button" class="pill-btn ${webCalendarFilter === "followed" ? "active" : ""}" data-cf="followed">⭐ Mes suivis (${folC})</button>
+        <button type="button" class="pill-btn ${webCalendarFilter === "episode" ? "active" : ""}" data-cf="episode">📺 Séries (${epC})</button>
+        <button type="button" class="pill-btn ${webCalendarFilter === "movie" ? "active" : ""}" data-cf="movie">🎬 Films cinéma (${movC})</button>
+      `;
+      filterRow.querySelectorAll("[data-cf]").forEach(b => b.addEventListener("click", () => {
+        webCalendarFilter = b.dataset.cf;
+        renderWebCalendar();
+      }));
+    }
+
+    const vis = webCalendarFilter === "followed"
+      ? all.filter(x => x.isFollowed)
+      : (webCalendarFilter === "episode" ? all.filter(x => x.kind === "episode") : (webCalendarFilter === "movie" ? all.filter(x => x.kind === "movie") : all));
+
+    listEl.innerHTML = "";
+    if (webCalendarLoading && !all.length) {
+      if (statusEl) statusEl.textContent = "Chargement du calendrier des séries et sorties cinéma...";
+      return;
+    }
+    if (!vis.length) {
+      if (statusEl) {
+        statusEl.textContent = webCalendarFilter === "followed"
+          ? "Aucun prochain épisode ou sortie cinéma détecté pour vos séries/films suivis. Ajoutez vos séries en cours dans Ma liste !"
+          : "Aucune sortie trouvée pour ce filtre.";
+      }
+      return;
+    }
+    if (statusEl) statusEl.textContent = `${vis.length} sortie${vis.length > 1 ? "s" : ""} programmée${vis.length > 1 ? "s" : ""}`;
+
+    const byDate = new Map();
+    vis.forEach(e => {
+      if (!byDate.has(e.dateIso)) byDate.set(e.dateIso, []);
+      byDate.get(e.dateIso).push(e);
+    });
+
+    for (const [dateIso, items] of byDate.entries()) {
+      const hdr = document.createElement("div");
+      hdr.className = "calendar-date-row";
+      const cd = formatWebCalendarCountdown(dateIso);
+      hdr.innerHTML = `<span class="calendar-date-title">${escapeHtml(formatWebCalendarDateHeader(dateIso))}</span>${cd ? `<span class="calendar-countdown">${escapeHtml(cd)}</span>` : ""}`;
+      listEl.appendChild(hdr);
+
+      items.forEach(entry => {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "calendar-card";
+        const bCls = entry.isFollowed ? "is-followed" : (entry.kind === "movie" ? "is-movie" : "is-series");
+        const bLbl = entry.isFollowed
+          ? (entry.kind === "episode" ? "★ MA SÉRIE" : "★ MON FILM")
+          : (entry.kind === "movie" ? "🎬 CINÉMA" : "📺 SÉRIE");
+        card.innerHTML = `
+          <div class="calendar-poster">${entry.poster ? `<img src="${escapeHtml(entry.poster)}" alt="" loading="lazy" />` : (entry.kind === "movie" ? "🎬" : "📺")}</div>
+          <div class="calendar-info">
+            <div class="calendar-title-line">
+              <span class="calendar-badge ${bCls}">${bLbl}</span>
+              <span class="calendar-title">${escapeHtml(entry.title)}</span>
+            </div>
+            ${entry.subtitle ? `<div class="calendar-sub">${escapeHtml(entry.subtitle)}</div>` : ""}
+            ${entry.overview ? `<div class="calendar-ov">${escapeHtml(entry.overview)}</div>` : ""}
+          </div>
+        `;
+        card.addEventListener("click", () => openDetail(entry.preview));
+        bindLongPressGesture(card, () => openPosterCardMenu(entry.preview));
+        listEl.appendChild(card);
+      });
+    }
+  }
+
+  async function loadWebCalendar(force = false) {
+    const p = activeProfile();
+    const pid = p?.id || "default";
+    if (!force && webCalendarEntries.length && webCalendarLoadedProfileId === pid && (Date.now() - webCalendarLoadedAt) < 15 * 60 * 1000) {
+      renderWebCalendar();
+      return;
+    }
+    if (webCalendarLoading) return;
+    webCalendarLoading = true;
+    renderWebCalendar();
+
+    const todayMs = webTodayMidnightMs();
+    const recentCutoffMs = todayMs - 7 * 86400000;
+    const maxFutureMs = todayMs + 365 * 86400000;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const key = (p?.tmdbKey || "").trim();
+
+    const histItems = (state.history || []).map(h => h.item || h).filter(Boolean);
+    const combinedMap = new Map();
+    [...(state.favs || []), ...histItems].forEach(it => {
+      if (!it?.id) return;
+      const k = `${it.type}:${it.id}`;
+      if (!combinedMap.has(k)) combinedMap.set(k, it);
+    });
+    const combined = Array.from(combinedMap.values());
+    const followedSeries = combined.filter(x => !isWebMovieItem(x));
+    const followedIds = new Set(combined.map(x => String(x.id).split(":")[0].toLowerCase()));
+    const followedNames = new Set(combined.map(x => String(x.name || "").trim().toLowerCase()));
+
+    const entries = [];
+    const seen = new Set();
+    const addEntry = (e) => {
+      const ms = webParseIsoDateMs(e.dateIso);
+      if (ms < recentCutoffMs || ms > maxFutureMs) return;
+      const k = `${e.kind}:${String(e.title || "").trim().toLowerCase()}:${e.dateIso}:${e.episodeCode || ""}`;
+      if (!seen.has(k)) { seen.add(k); entries.push(e); }
+    };
+
+    try {
+      const jobs = [];
+
+      // 1) Prochains épisodes des séries suivies
+      followedSeries.slice(0, 12).forEach(ser => {
+        jobs.push((async () => {
+          const baseId = String(ser.id).split(":")[0];
+          let found = false;
+          if (key) {
+            try {
+              let tid = baseId.toLowerCase().startsWith("tmdb:") ? Number(baseId.slice(5)) : null;
+              if (!tid && baseId.startsWith("tt")) {
+                const f = await fetchJson(`https://api.themoviedb.org/3/find/${encodeURIComponent(baseId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id&language=fr-FR`, 7000);
+                tid = f?.tv_results?.[0]?.id || null;
+              }
+              if (tid) {
+                const tv = await fetchJson(`https://api.themoviedb.org/3/tv/${tid}?api_key=${encodeURIComponent(key)}&language=fr-FR`, 7000);
+                const nxt = tv?.next_episode_to_air;
+                const air = String(nxt?.air_date || "").slice(0, 10);
+                if (air && webParseIsoDateMs(air) >= recentCutoffMs) {
+                  const code = `S${String(nxt.season_number || 1).padStart(2, "0")}E${String(nxt.episode_number || 1).padStart(2, "0")}`;
+                  let epT = String(nxt.name || "").trim();
+                  if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+                  let ov = String(nxt.overview || tv.overview || "").trim();
+                  if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
+                  const poster = tv.poster_path ? `https://image.tmdb.org/t/p/w500${tv.poster_path}` : (ser.poster || "");
+                  addEntry({
+                    id: `fep_${baseId}_${code}`,
+                    kind: "episode",
+                    dateIso: air,
+                    title: tv.name || ser.name,
+                    subtitle: epT ? `${code} • ${epT}` : code,
+                    episodeCode: code,
+                    overview: ov,
+                    poster,
+                    isFollowed: true,
+                    preview: Object.assign({}, ser, { poster: poster || ser.poster })
+                  });
+                  found = true;
+                }
+              }
+            } catch {}
+          }
+          if (!found && (baseId.startsWith("tt") || baseId.startsWith("tmdb:"))) {
+            try {
+              const d = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/meta/series/${encodeURIComponent(baseId)}.json`, 8000);
+              const meta = d?.meta;
+              const vids = meta?.videos || [];
+              let added = 0;
+              for (const v of vids) {
+                const rel = String(v.released || "").slice(0, 10);
+                if (webParseIsoDateMs(rel) < recentCutoffMs || (v.season || 1) <= 0) continue;
+                const code = `S${String(v.season || 1).padStart(2, "0")}E${String(v.episode || 1).padStart(2, "0")}`;
+                let epT = String(v.title || v.name || "").trim();
+                if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+                let ov = String(v.overview || "").trim();
+                if (ov && needsWebFrenchTranslation(ov)) ov = await translateWebToFrench(ov);
+                const poster = meta.poster || ser.poster || "";
+                addEntry({
+                  id: `efep_${baseId}_${code}_${rel}`,
+                  kind: "episode",
+                  dateIso: rel,
+                  title: meta.name || ser.name,
+                  subtitle: epT ? `${code} • ${epT}` : code,
+                  episodeCode: code,
+                  overview: ov,
+                  poster,
+                  isFollowed: true,
+                  preview: Object.assign({}, ser, { name: meta.name || ser.name, poster: poster || ser.poster })
+                });
+                found = true;
+                added++;
+                if (added >= 3) break;
+              }
+            } catch {}
+          }
+          if (!found && baseId.startsWith("tt")) {
+            try {
+              const tv = await fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(baseId)}&embed=nextepisode`, 6000);
+              const nxt = tv?._embedded?.nextepisode;
+              const air = String(nxt?.airdate || "").slice(0, 10);
+              if (air && webParseIsoDateMs(air) >= recentCutoffMs) {
+                const code = `S${String(nxt.season || 1).padStart(2, "0")}E${String(nxt.number || 1).padStart(2, "0")}`;
+                let epT = String(nxt.name || "").trim();
+                if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+                addEntry({
+                  id: `tvm_${baseId}_${code}`,
+                  kind: "episode",
+                  dateIso: air,
+                  title: ser.name,
+                  subtitle: epT ? `${code} • ${epT}` : code,
+                  episodeCode: code,
+                  overview: "",
+                  poster: ser.poster || "",
+                  isFollowed: true,
+                  preview: ser
+                });
+              }
+            } catch {}
+          }
+        })());
+      });
+
+      // 2) Films annoncés / sorties cinéma en France
+      jobs.push((async () => {
+        if (key) {
+          const urls = [
+            `https://api.themoviedb.org/3/movie/upcoming?api_key=${encodeURIComponent(key)}&language=fr-FR&region=FR&page=1`,
+            `https://api.themoviedb.org/3/movie/upcoming?api_key=${encodeURIComponent(key)}&language=fr-FR&region=FR&page=2`,
+            `https://api.themoviedb.org/3/discover/movie?api_key=${encodeURIComponent(key)}&language=fr-FR&region=FR&primary_release_date.gte=${todayIso}&sort_by=popularity.desc&page=1`
+          ];
+          const res = await Promise.allSettled(urls.map(u => fetchJson(u, 8000)));
+          for (const r of res) {
+            if (r.status !== "fulfilled") continue;
+            for (const o of (r.value?.results || [])) {
+              const rel = String(o.release_date || "").slice(0, 10);
+              if (!o.id || webParseIsoDateMs(rel) < recentCutoffMs) continue;
+              const title = String(o.title || o.original_title || "").trim();
+              if (!title) continue;
+              const poster = o.poster_path ? `https://image.tmdb.org/t/p/w500${o.poster_path}` : "";
+              const bg = o.backdrop_path ? `https://image.tmdb.org/t/p/w1280${o.backdrop_path}` : "";
+              const idStr = `tmdb:${o.id}`;
+              const isFol = followedIds.has(idStr.toLowerCase()) || followedNames.has(title.toLowerCase());
+              addEntry({
+                id: `mov_${o.id}`,
+                kind: "movie",
+                dateIso: rel,
+                title,
+                subtitle: "Sortie cinéma en France",
+                episodeCode: null,
+                overview: String(o.overview || "").trim(),
+                poster,
+                isFollowed: isFol,
+                preview: { id: idStr, tmdbId: o.id, type: "movie", name: title, poster, background: bg, description: o.overview || "", releaseInfo: rel.slice(0, 4) }
+              });
+            }
+          }
+        }
+        if (entries.filter(x => x.kind === "movie").length < 8) {
+          const yNow = new Date().getFullYear();
+          const catRes = await Promise.allSettled([
+            fetchJson(`${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.latest.json`, 8000),
+            fetchJson(`${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.year/genre=${yNow}.json`, 8000),
+            fetchJson(`${PUBLIC_TMDB_FR_BASE}/catalog/movie/tmdb.year/genre=${yNow + 1}.json`, 8000)
+          ]);
+          const cands = [];
+          const seenC = new Set();
+          for (const r of catRes) {
+            if (r.status !== "fulfilled") continue;
+            for (const m of (r.value?.metas || [])) {
+              if (!m?.id || m.id === "tmdb:no-content" || seenC.has(m.id)) continue;
+              seenC.add(m.id);
+              cands.push(m);
+            }
+          }
+          await Promise.allSettled(cands.slice(0, 20).map(async cand => {
+            const d = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/meta/movie/${encodeURIComponent(cand.id)}.json`, 8000);
+            const meta = d?.meta;
+            const rel = String(meta?.released || "").slice(0, 10);
+            if (!meta?.name || webParseIsoDateMs(rel) < recentCutoffMs) return;
+            const poster = meta.poster || cand.poster || "";
+            const finalId = (meta.imdb_id && meta.imdb_id.startsWith("tt")) ? meta.imdb_id : cand.id;
+            const isFol = followedIds.has(String(finalId).toLowerCase()) || followedIds.has(String(cand.id).toLowerCase()) || followedNames.has(String(meta.name).trim().toLowerCase());
+            addEntry({
+              id: `emov_${cand.id}`,
+              kind: "movie",
+              dateIso: rel,
+              title: meta.name,
+              subtitle: "Sortie cinéma",
+              episodeCode: null,
+              overview: String(meta.description || "").trim(),
+              poster,
+              isFollowed: isFol,
+              preview: { id: finalId, type: "movie", name: meta.name, poster, background: meta.background || "", description: meta.description || "", releaseInfo: rel.slice(0, 4) }
+            });
+          }));
+        }
+      })());
+
+      // 3) Nouveautés séries avec épisodes à venir
+      jobs.push((async () => {
+        try {
+          const d = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/catalog/series/tmdb.latest.json`, 8000);
+          const list = (d?.metas || []).filter(m => m?.id && m.id !== "tmdb:no-content").slice(0, 10);
+          await Promise.allSettled(list.map(async cand => {
+            const md = await fetchJson(`${PUBLIC_TMDB_FR_BASE}/meta/series/${encodeURIComponent(cand.id)}.json`, 8000);
+            const meta = md?.meta;
+            if (!meta?.name || !Array.isArray(meta.videos)) return;
+            const poster = meta.poster || cand.poster || "";
+            const finalId = (meta.imdb_id && meta.imdb_id.startsWith("tt")) ? meta.imdb_id : cand.id;
+            const isFol = followedIds.has(String(finalId).toLowerCase()) || followedIds.has(String(cand.id).toLowerCase()) || followedNames.has(String(meta.name).trim().toLowerCase());
+            let added = 0;
+            for (const v of meta.videos) {
+              const rel = String(v.released || "").slice(0, 10);
+              if (webParseIsoDateMs(rel) < todayMs || (v.season || 1) <= 0) continue;
+              const code = `S${String(v.season || 1).padStart(2, "0")}E${String(v.episode || 1).padStart(2, "0")}`;
+              let epT = String(v.title || v.name || "").trim();
+              if (epT && needsWebFrenchTranslation(epT)) epT = await translateWebToFrench(epT);
+              addEntry({
+                id: `tep_${cand.id}_${code}_${rel}`,
+                kind: "episode",
+                dateIso: rel,
+                title: meta.name,
+                subtitle: epT ? `${code} • ${epT}` : code,
+                episodeCode: code,
+                overview: String(v.overview || "").trim(),
+                poster,
+                isFollowed: isFol,
+                preview: { id: finalId, type: "series", name: meta.name, poster, background: meta.background || "", description: meta.description || "" }
+              });
+              added++;
+              if (added >= 2) break;
+            }
+          }));
+        } catch {}
+      })());
+
+      await Promise.allSettled(jobs);
+
+      entries.sort((a, b) => {
+        const da = webParseIsoDateMs(a.dateIso);
+        const db = webParseIsoDateMs(b.dateIso);
+        const pastA = da < todayMs;
+        const pastB = db < todayMs;
+        if (pastA !== pastB) return pastA ? 1 : -1;
+        if (da !== db) return da - db;
+        if (a.isFollowed !== b.isFollowed) return a.isFollowed ? -1 : 1;
+        return String(a.title || "").localeCompare(String(b.title || ""), "fr");
+      });
+
+      webCalendarEntries = entries;
+      webCalendarLoadedAt = Date.now();
+      webCalendarLoadedProfileId = pid;
+    } finally {
+      webCalendarLoading = false;
+      renderWebCalendar();
+    }
+  }
+
+  document.getElementById("btn-calendar-refresh")?.addEventListener("click", () => loadWebCalendar(true));
 
   // ==================== DÉTAIL, AUTO-PLAY & CHOIX DE FLUX ====================
   const detailOverlay = document.getElementById("detail-overlay");

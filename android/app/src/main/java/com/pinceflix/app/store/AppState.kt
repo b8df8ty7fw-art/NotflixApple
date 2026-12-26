@@ -149,6 +149,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var isLoadingTvHome by mutableStateOf(false)
     var tvStatusMessage by mutableStateOf("")
 
+    // Calendrier des sorties (épisodes séries suivies + sorties cinéma FR)
+    var calendarEntries by mutableStateOf<List<CalendarEntry>>(emptyList())
+    var isLoadingCalendar by mutableStateOf(false)
+    private var calendarLoadedAtMs: Long = 0L
+    private var calendarLoadedForProfileId: String? = null
+
     private var nuvioPollJob: Job? = null
     private var traktPollJob: Job? = null
     private var simklPollJob: Job? = null
@@ -175,7 +181,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         ed.apply()
         profiles = profiles.map { if (it.id == profile.id) it.copy(isTvMode = enabled) else it }
         if (activeProfileId == profile.id) {
-            if (enabled && selectedTab == 3) selectedTab = 0
+            if (enabled && (selectedTab == 3 || selectedTab == 5)) selectedTab = 0
             loadTvScopedData(profile)
             homeRows = emptyList()
             heroSlides = emptyList()
@@ -319,6 +325,32 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val prof = activeProfile ?: return emptyList()
         val urls = (listOf(prof.manifestURL) + prof.extraManifestURLs).distinct()
         return StremioClient.searchTvCatalogs(urls, query)
+    }
+
+    suspend fun refreshCalendar(force: Boolean = false) {
+        val pid = activeProfileId
+        val now = System.currentTimeMillis()
+        if (!force && calendarEntries.isNotEmpty() && calendarLoadedForProfileId == pid && (now - calendarLoadedAtMs) < 15 * 60_000L) {
+            return
+        }
+        if (isLoadingCalendar) return
+        isLoadingCalendar = true
+        try {
+            val allHistoryItems = watchHistory.map { it.item }
+            val combined = (favorites + allHistoryItems).distinctBy { it.uniqueKey }
+            val followedSeries = combined.filter { !it.type.equals("movie", true) }
+            val followedMovies = combined.filter { it.type.equals("movie", true) }
+            val list = com.pinceflix.app.ui.CalendarService.loadCalendar(
+                followedSeries = followedSeries,
+                followedMovies = followedMovies,
+                tmdbApiKey = effectiveTmdbApiKey
+            )
+            calendarEntries = list
+            calendarLoadedAtMs = System.currentTimeMillis()
+            calendarLoadedForProfileId = pid
+        } finally {
+            isLoadingCalendar = false
+        }
     }
 
     val activeBaseURL: String?
