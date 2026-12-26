@@ -281,6 +281,8 @@ fun PinceflixFocusPill(
     unfocusedText: Color = Color.White,
     enabled: Boolean = true,
     fontSize: TextUnit = 15.sp,
+    iconSize: Dp = 18.dp,
+    iconSpacing: Dp = 8.dp,
     horizontalPadding: Dp = 18.dp,
     verticalPadding: Dp = 10.dp,
     shape: Shape = RoundedCornerShape(999.dp),
@@ -291,7 +293,7 @@ fun PinceflixFocusPill(
     var rawFocused by remember { mutableStateOf(false) }
     val isFocused = rawFocused || interactionFocused
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.08f else 1.0f,
+        targetValue = if (isFocused) 1.06f else 1.0f,
         animationSpec = tween(durationMillis = 85),
         label = "pillFocusScale"
     )
@@ -314,7 +316,7 @@ fun PinceflixFocusPill(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(iconSpacing),
         modifier = modifier
             .zIndex(if (isFocused) 10f else 0f)
             .scale(scale)
@@ -342,7 +344,7 @@ fun PinceflixFocusPill(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (enabled) fg else fg.copy(alpha = 0.45f),
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
         Text(
@@ -351,6 +353,7 @@ fun PinceflixFocusPill(
             fontWeight = FontWeight.Bold,
             fontSize = fontSize,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

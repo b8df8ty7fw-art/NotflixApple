@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.58.0";
+  const APP_VERSION = "3.59.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -1680,8 +1680,8 @@
     const p = activeProfile();
     const btn = document.getElementById("btn-switch-profile");
     if (!p) return;
-    btn.style.background = p.color || "#b91c1c";
-    btn.innerHTML = renderAvatarInnerHtml(p);
+    btn.style.background = "";
+    btn.innerHTML = `<span class="active-avatar-circle" style="background:${escapeHtml(p.color || "#b91c1c")}">${renderAvatarInnerHtml(p)}</span><span class="active-avatar-name">${escapeHtml(p.name || "Profil")}</span>`;
     const tv = isProfileTvMode(p);
     btn.setAttribute("aria-label", `Profil actif : ${p.name}${tv ? " (Mode TV en direct)" : ""}. Appuyer pour changer de profil`);
     const modeInfo = tv ? "📺 Mode TV Freebox" : (p.tmdbKey ? "TMDB FR activé" : "Mode Streaming");

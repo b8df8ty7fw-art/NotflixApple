@@ -35,23 +35,24 @@ private struct TVRootShell: View {
 
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 18) {
-                    HStack(spacing: 8) {
-                        PinceflixBrandView(height: 28)
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        PinceflixBrandView(height: 24)
                         if tvProfile {
                             Text("TV")
-                                .font(.caption.weight(.black))
+                                .font(.caption2.weight(.black))
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
                                 .background(Color(red: 0.90, green: 0.04, blue: 0.08))
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
 
-                    Spacer(minLength: 14)
+                    Spacer(minLength: 10)
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         ForEach(activeTabs) { tab in
                             let isSelected = (selectedTab == tab)
                             let labelText: String = {
@@ -82,23 +83,29 @@ private struct TVRootShell: View {
                                 selectedTab = tab
                             } label: {
                                 Label(labelText, systemImage: labelIcon)
-                                    .font(.callout.bold())
+                                    .font(.subheadline.bold())
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .focused($focusedTopTab, equals: tab)
-                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 18, verticalPadding: 11))
+                            .buttonStyle(PinceflixFocusPillButtonStyle(isSelected: isSelected, horizontalPadding: 14, verticalPadding: 9))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
 
-                    Spacer(minLength: 14)
+                    Spacer(minLength: 10)
 
-                    // Extrémité tout en haut à droite de l'écran, juste après la ligne des onglets
+                    // Extrémité tout en haut à droite : pseudo complet sans jamais tronquer ni passer à la ligne
                     TopBarProfileButton()
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 42)
-                .padding(.top, 24)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 30)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
                 .background(Color(red: 0.04, green: 0.04, blue: 0.06))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                }
 
                 Group {
                     if tvProfile {

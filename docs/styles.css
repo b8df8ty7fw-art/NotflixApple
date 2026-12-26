@@ -218,23 +218,88 @@ button, a.btn-secondary {
 
 .top-bar {
   position: sticky; top: 0; z-index: 20;
-  background: rgba(11,11,15,0.92); backdrop-filter: blur(12px);
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: rgba(11,11,15,0.94); backdrop-filter: blur(14px);
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 10px 20px; border-bottom: 1px solid rgba(255,255,255,0.08);
+  flex-wrap: nowrap;
+}
+.top-bar .brand-logo {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 1.18rem;
 }
 
-.top-nav { display: none; gap: 8px; }
+.top-nav {
+  display: none;
+  flex: 1 1 auto;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.top-nav::-webkit-scrollbar { display: none; }
 @media (min-width: 720px) {
   .top-nav { display: flex; }
   .bottom-nav { display: none !important; }
   .app-shell { padding-bottom: 24px; }
 }
 
-.nav-btn { background: transparent; color: var(--muted); padding: 8px 14px; }
-.nav-btn.active { color: #fff; background: rgba(229,9,20,0.18); }
+.nav-btn {
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 13px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+.nav-btn.active { color: #fff; background: rgba(229,9,20,0.22); }
 
 .active-avatar-btn {
-  width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 8px; overflow: hidden;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.18);
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: visible;
+}
+.active-avatar-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-weight: 900;
+  font-size: 0.85rem;
+}
+.active-avatar-circle img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.active-avatar-name {
+  display: none;
+  font-size: 0.86rem;
+  font-weight: 800;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+@media (min-width: 720px) {
+  .active-avatar-btn { padding: 4px 12px 4px 5px; }
+  .active-avatar-name { display: inline; }
 }
 
 .bottom-nav {

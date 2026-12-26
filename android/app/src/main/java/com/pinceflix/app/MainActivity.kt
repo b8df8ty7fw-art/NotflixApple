@@ -281,20 +281,26 @@ private fun MainShell(appState: AppState) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF08080D))
-                    .padding(horizontal = 36.dp, vertical = 14.dp)
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
             ) {
                 Text(
                     if (tvProfile) "PINCEFLIX TV" else "PINCEFLIX",
                     color = Color(0xFFE50914),
-                    fontSize = 22.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 2.sp
+                    letterSpacing = 1.4.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     tabs.forEach { (idx, title, icon) ->
                         val tabReq = tabRequesters[idx]
                         PinceflixFocusPill(
@@ -312,15 +318,18 @@ private fun MainShell(appState: AppState) {
                                     appState.homeScrollToTopNonce++
                                 }
                             },
-                            fontSize = 14.sp,
-                            horizontalPadding = 16.dp,
-                            verticalPadding = 9.dp
+                            fontSize = 13.sp,
+                            iconSize = 15.dp,
+                            iconSpacing = 6.dp,
+                            horizontalPadding = 12.dp,
+                            verticalPadding = 8.dp
                         )
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 ProfileTopRightAvatar(appState)
             }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
             Box(Modifier.weight(1f)) {
                 if (tvProfile) {
                     when (appState.selectedTab) {
@@ -416,8 +425,9 @@ private fun ProfileTopRightAvatar(appState: AppState) {
     )
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         modifier = Modifier
+            .wrapContentWidth(unbounded = false)
             .zIndex(if (isFocused) 10f else 0f)
             .scale(scale)
             .then(if (isFocused) Modifier.shadow(18.dp, RoundedCornerShape(999.dp), ambientColor = Color.White, spotColor = Color.White) else Modifier)
@@ -434,20 +444,20 @@ private fun ProfileTopRightAvatar(appState: AppState) {
                 indication = null,
                 onClick = { appState.showProfilePicker = true }
             )
-            .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp)
     ) {
         ProfileAvatarContent(
             profile = prof,
-            letterFontSize = 13.sp,
+            letterFontSize = 12.sp,
             modifier = Modifier
-                .size(28.dp)
+                .size(26.dp)
                 .clip(CircleShape)
         )
         Text(
             prof?.name ?: "Profil",
             color = if (isFocused) Color.Black else Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             maxLines = 1,
             softWrap = false
         )

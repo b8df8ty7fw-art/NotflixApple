@@ -1,8 +1,8 @@
 {
-  "version": "3.58.0",
-  "build": 112,
+  "version": "3.59.0",
+  "build": 113,
   "releaseDate": "2026-12-26",
-  "notes": "v3.58.0 : 100 % Français sans exception (traduction automatique de tous les titres d'épisodes y compris champ `name` + romanisation automatique des noms japonais/coréens/chinois/cyrilliques des réalisateurs et doubleurs), filtre Tout / Films / Séries dans Ma liste, filtre Recherche corrigé Tout / Films / Séries / Personnalités avec priorité au contenu et personnalités en dernier, suppression du bouton Chercher redondant (validation directe via le clavier natif), correctif Maintenir OK Chromecast (le menu ne se ferme plus au relâchement), et ouverture du clavier Android TV uniquement sur clic OK volontaire.",
+  "notes": "v3.59.0 : Refonte de la barre de navigation supérieure sur Android TV, Apple TV et Web App — alignement harmonieux, espacement aéré sans encombrement, tous les onglets (Accueil, Ma liste, Recherche, Au hasard, Mon Pinceflix) parfaitement lisibles sur 1 ligne et affichage intégral du pseudo de profil sans coupure ni retour à la ligne.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

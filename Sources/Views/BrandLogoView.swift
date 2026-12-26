@@ -132,9 +132,9 @@ struct TopBarProfileButton: View {
 
     private var avatarSize: CGFloat {
         #if os(tvOS)
-        return 46
+        return 38
         #else
-        return compact ? 30 : 34
+        return compact ? 30 : 32
         #endif
     }
 
@@ -143,12 +143,7 @@ struct TopBarProfileButton: View {
             Button {
                 appState.showProfilePicker = true
             } label: {
-                HStack(spacing: 10) {
-                    if !compact {
-                        Text(prof.name)
-                            .font(.subheadline.bold())
-                            .lineLimit(1)
-                    }
+                HStack(spacing: 9) {
                     ProfileAvatarView(
                         colorHex: prof.colorHex ?? "#B91C1C",
                         avatarImageBase64: prof.avatarImageBase64,
@@ -157,9 +152,15 @@ struct TopBarProfileButton: View {
                         isEditing: false
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: avatarSize * 0.12)
+                        RoundedRectangle(cornerRadius: avatarSize * 0.14)
                             .stroke(Color.white.opacity(0.35), lineWidth: 1.2)
                     )
+                    if !compact {
+                        Text(prof.name)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
             }
             .buttonStyle(PinceflixFocusProfileChipStyle())
