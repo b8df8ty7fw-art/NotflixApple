@@ -448,10 +448,10 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("Synchroniser profils, historique et liste maintenant") {
+                Button(appState.isSyncingNuvio ? "Synchronisation en cours…" : "Synchroniser profils, historique et liste maintenant") {
+                    guard !appState.isSyncingNuvio else { return }
                     Task { await appState.syncWithNuvio(pullProfiles: true) }
                 }
-                .disabled(appState.isSyncingNuvio)
 
                 Button("Déconnecter le compte Nuvio", role: .destructive) {
                     appState.signOutNuvio()
@@ -512,10 +512,10 @@ struct SettingsView: View {
                 if !appState.traktStatus.isEmpty {
                     Text(appState.traktStatus).font(.caption).foregroundStyle(.secondary)
                 }
-                Button("Synchroniser Trakt maintenant") {
+                Button(appState.isSyncingTrakt ? "Synchronisation Trakt…" : "Synchroniser Trakt maintenant") {
+                    guard !appState.isSyncingTrakt else { return }
                     Task { await appState.syncWithTrakt() }
                 }
-                .disabled(appState.isSyncingTrakt)
                 Button("Déconnecter Trakt", role: .destructive) { appState.signOutTrakt() }
             } else {
                 Text("Synchronise votre progression et Ma liste sur iPhone, iPad, Apple TV, Mac et Web. Vos clés enregistrées sur iPhone/Web se synchronisent automatiquement sur Apple TV via Nuvio.")
@@ -572,10 +572,10 @@ struct SettingsView: View {
                 if !appState.simklStatus.isEmpty {
                     Text(appState.simklStatus).font(.caption).foregroundStyle(.secondary)
                 }
-                Button("Synchroniser Simkl maintenant") {
+                Button(appState.isSyncingSimkl ? "Synchronisation Simkl…" : "Synchroniser Simkl maintenant") {
+                    guard !appState.isSyncingSimkl else { return }
                     Task { await appState.syncWithSimkl() }
                 }
-                .disabled(appState.isSyncingSimkl)
                 Button("Déconnecter Simkl", role: .destructive) { appState.signOutSimkl() }
             } else {
                 Text("Suivi universel films, séries et animés (IMDb, TMDB, MAL, Kitsu) sur tous vos appareils.")
@@ -1031,9 +1031,9 @@ struct SettingsView: View {
             }
 
             Button(appState.isRepairingMetadata ? "Actualisation des affiches..." : "Actualiser les affiches et titres (Reprendre la lecture)") {
+                guard !appState.isRepairingMetadata else { return }
                 Task { await appState.repairWatchHistoryMetadata(force: true) }
             }
-            .disabled(appState.isRepairingMetadata)
 
             if !appState.metadataRepairStatus.isEmpty {
                 Text(appState.metadataRepairStatus)
@@ -1051,10 +1051,13 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Button(updateService.isChecking ? "Vérification..." : "Vérifier les mises à jour") {
-                Task { await updateService.check() }
+            Button(updateService.isChecking ? "Vérification en cours..." : "Vérifier les mises à jour") {
+                guard !updateService.isChecking else { return }
+                Task {
+                    await updateService.check()
+                    await appState.checkForAppUpdateInBackground()
+                }
             }
-            .disabled(updateService.isChecking)
 
             if updateService.isUpdateAvailable, let dlURL = updateService.downloadURL {
                 Button("Télécharger la mise à jour (.ipa)") {

@@ -87,6 +87,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch { appState.refreshWatchProgressQuick() }
+        // Si l'utilisateur vient d'autoriser « Sources inconnues » pour Pinceflix, relance immédiatement la mise à jour !
+        if (appState.pendingAutoInstallAfterPermission) {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                appState.pendingAutoInstallAfterPermission = false
+                appState.downloadAndInstallUpdate(this)
+            }
+        }
     }
 }
 
@@ -152,6 +159,75 @@ private fun PinceflixRoot(appState: AppState) {
                 }
             )
         }
+        if (appState.showUpdateModal) {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            AlertDialog(
+                onDismissRequest = { if (!appState.isDownloadingUpdate) appState.showUpdateModal = false },
+                containerColor = Color(0xFF14141D),
+                titleContentColor = Color.White,
+                textContentColor = Color.White,
+                title = {
+                    Text(
+                        "Mise à jour Pinceflix ${appState.availableUpdateVersion?.let { "v$it" } ?: ""}",
+                        fontWeight = FontWeight.Black
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            appState.updateStatus.ifBlank { "Préparation de la mise à jour..." },
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 14.sp
+                        )
+                        if (appState.isDownloadingUpdate) {
+                            LinearProgressIndicator(
+                                progress = { (appState.updateDownloadProgress / 100f).coerceIn(0f, 1f) },
+                                color = Color(0xFFE50914),
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp))
+                            )
+                            Text(
+                                "${appState.updateDownloadProgress} %",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!appState.isDownloadingUpdate) {
+                            PinceflixFocusButton(
+                                text = "Relancer l'installation",
+                                primary = true,
+                                onClick = { appState.downloadAndInstallUpdate(ctx) }
+                            )
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+                                PinceflixFocusButton(
+                                    text = "Sources inconnues",
+                                    onClick = {
+                                        appState.pendingAutoInstallAfterPermission = true
+                                        runCatching {
+                                            ctx.startActivity(
+                                                android.content.Intent(
+                                                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                                    android.net.Uri.parse("package:${ctx.packageName}")
+                                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        PinceflixFocusButton(
+                            text = if (appState.isDownloadingUpdate) "Masquer" else "Fermer",
+                            onClick = { appState.showUpdateModal = false }
+                        )
+                    }
+                }
+            )
+        }
         LaunchedEffect(Unit) {
             while (true) {
                 kotlinx.coroutines.delay(10_000L)
@@ -188,10 +264,16 @@ private fun MainShell(appState: AppState) {
 
     if (appState.isTV) {
         // Barre unique tout en haut sur Android TV / Google TV :
-        val firstTabFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        // Ne force le focus sur l'onglet actif qu'au tout premier lancement (jamais de retour involontaire vers Accueil !)
+        val tabRequesters = remember { tabs.associate { it.first to androidx.compose.ui.focus.FocusRequester() } }
+        var didInitialTabFocus by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(180)
-            runCatching { firstTabFocus.requestFocus() }
+            if (!didInitialTabFocus) {
+                didInitialTabFocus = true
+                kotlinx.coroutines.delay(140)
+                val targetReq = tabRequesters[appState.selectedTab] ?: tabRequesters[0]
+                runCatching { targetReq?.requestFocus() }
+            }
         }
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -211,6 +293,7 @@ private fun MainShell(appState: AppState) {
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     tabs.forEach { (idx, title, icon) ->
+                        val tabReq = tabRequesters[idx]
                         PinceflixFocusPill(
                             text = title,
                             icon = icon,
@@ -220,9 +303,9 @@ private fun MainShell(appState: AppState) {
                                 if (idx == 0 && appState.selectedTab == 0) appState.homeScrollToTopNonce++
                                 appState.selectedTab = idx
                             },
-                            modifier = (if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier),
+                            modifier = if (tabReq != null) Modifier.focusRequester(tabReq) else Modifier,
                             onFocused = {
-                                if (appState.selectedTab == 0) {
+                                if (idx == 0 && appState.selectedTab == 0) {
                                     appState.homeScrollToTopNonce++
                                 }
                             },

@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.55.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.55.0 : Mise à jour directe fonctionnelle dès l'Accueil + navigation Réglages ultra-fluide sans aucun retour involontaire vers Accueil sur Apple TV, Android TV et Web App.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.54.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.54.0 : Menu appui long sur toutes les fiches (Ma liste / Déjà vu / Supprimer de Reprendre la lecture), épisodes & synopsis 100 % FR, casting & filmographies FR, recherche instantanée persistante (historique, filtres Films/Séries, personnalités), titres longs défilants en continu et correctif double lecture Voix HD.",

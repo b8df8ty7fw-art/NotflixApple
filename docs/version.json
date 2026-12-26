@@ -1,8 +1,8 @@
 {
-  "version": "3.54.0",
-  "build": 108,
+  "version": "3.55.0",
+  "build": 109,
   "releaseDate": "2026-12-26",
-  "notes": "v3.54.0 : Appui long OK/tactile sur toutes les fiches (Ma liste, Déjà vu, Retirer de Reprendre la lecture) + épisodes/synopsis 100 % français + Casting complet (acteurs, doubleurs, réalisateurs) avec pages bio & filmographie FR + recherche instantanée persistante avec historique, filtres Films/Séries & personnalités + titres longs défilants en continu + correction double lecture Voix HD.",
+  "notes": "v3.55.0 : Mise à jour directe 100 % fonctionnelle dès la bannière d'Accueil (téléchargement APK versionné + modale de progression + reprise auto après autorisation Sources inconnues + permissions FileProvider Android 12-15) + navigation Réglages ultra-fluide sans aucun saut involontaire vers Accueil (Android TV, Apple TV et Web App).",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

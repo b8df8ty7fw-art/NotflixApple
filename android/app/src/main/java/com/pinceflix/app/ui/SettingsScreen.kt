@@ -2,17 +2,20 @@ package com.pinceflix.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,9 +29,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,10 +80,18 @@ fun SettingsScreen(appState: AppState) {
     LaunchedEffect(Unit) { if (appState.updateStatus.isEmpty()) appState.checkForUpdate() }
 
     if (appState.isTV) {
-        // Vue 2 colonnes Android TV / Google TV : 6 catégories fixes à gauche + détails à droite (1 clic Gauche = retour direct aux catégories, zéro remontée vers l'Accueil !)
+        // Vue 2 colonnes Android TV / Google TV ultra-fluide :
+        // - Flèche Droite ou OK sur une catégorie -> entre directement sur le 1er contrôle du panneau de droite
+        // - Flèche Gauche ou Retour dans le panneau de droite -> revient directement sur la catégorie active à gauche (jamais vers Accueil !)
         val catRequesters = remember { AndroidSettingsCat.entries.associateWith { FocusRequester() } }
-        val rightPaneFocus = remember { FocusRequester() }
+        val rightFirstFocus = remember(selectedCat) { FocusRequester() }
+        val rightListState = rememberLazyListState()
         val activeCatFocus = catRequesters[selectedCat] ?: catRequesters.values.first()
+        var rightPaneHasFocus by remember { mutableStateOf(false) }
+
+        BackHandler(enabled = rightPaneHasFocus) {
+            runCatching { activeCatFocus.requestFocus() }
+        }
 
         Row(
             modifier = Modifier
@@ -83,7 +100,13 @@ fun SettingsScreen(appState: AppState) {
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             LazyColumn(
-                modifier = Modifier.width(330.dp),
+                modifier = Modifier
+                    .width(330.dp)
+                    .focusGroup()
+                    .onPreviewKeyEvent { ev ->
+                        // Empêche Flèche Gauche depuis la colonne des catégories de sortir vers Accueil
+                        ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft
+                    },
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item { SettingsSummaryBanner(appState) }
@@ -93,11 +116,18 @@ fun SettingsScreen(appState: AppState) {
                     PinceflixFocusRow(
                         onClick = {
                             selectedCat = cat
-                            runCatching { rightPaneFocus.requestFocus() }
+                            scope.launch {
+                                rightListState.scrollToItem(0)
+                                kotlinx.coroutines.delay(50)
+                                runCatching { rightFirstFocus.requestFocus() }
+                            }
                         },
                         onFocused = {
-                            // Change automatiquement de section dès que le curseur blanc passe dessus (navigation fluide façon Apple TV / Netflix !)
-                            if (selectedCat != cat) selectedCat = cat
+                            // Change automatiquement de section dès que le curseur blanc passe dessus
+                            if (selectedCat != cat) {
+                                selectedCat = cat
+                                scope.launch { rightListState.scrollToItem(0) }
+                            }
                         },
                         selected = sel,
                         unfocusedBg = Color(0xFF151520),
@@ -105,7 +135,7 @@ fun SettingsScreen(appState: AppState) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(req)
-                            .focusProperties { right = rightPaneFocus }
+                            .focusProperties { right = rightFirstFocus }
                     ) { isFocused ->
                         Box(
                             modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(if (isFocused) cat.color else if (sel) Color.Black.copy(alpha = 0.28f) else cat.color),
@@ -118,14 +148,16 @@ fun SettingsScreen(appState: AppState) {
             }
 
             LazyColumn(
+                state = rightListState,
                 modifier = Modifier
                     .weight(1f)
-                    .focusRequester(rightPaneFocus)
+                    .focusGroup()
+                    .onFocusChanged { rightPaneHasFocus = it.hasFocus }
                     .focusProperties { left = activeCatFocus },
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(bottom = 36.dp)
             ) {
-                item {
+                item(key = selectedCat.name) {
                     CategoryDetailContent(
                         cat = selectedCat, appState = appState, voiceTester = voiceTester,
                         nuvioEmailIn = nuvioEmailIn, onNuvioEmail = { nuvioEmailIn = it },
@@ -136,7 +168,9 @@ fun SettingsScreen(appState: AppState) {
                         tmdbIn = tmdbIn, onTmdb = { tmdbIn = it },
                         newProfName = newProfName, onNewProfName = { newProfName = it },
                         newProfUrl = newProfUrl, onNewProfUrl = { newProfUrl = it },
-                        onOpenUrl = { u -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+                        onOpenUrl = { u -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) },
+                        firstItemFocus = rightFirstFocus,
+                        backToSidebarFocus = activeCatFocus
                     )
                 }
             }
@@ -278,10 +312,14 @@ private fun CategoryDetailContent(
     tmdbIn: String, onTmdb: (String) -> Unit,
     newProfName: String, onNewProfName: (String) -> Unit,
     newProfUrl: String, onNewProfUrl: (String) -> Unit,
-    onOpenUrl: (String) -> Unit
+    onOpenUrl: (String) -> Unit,
+    firstItemFocus: FocusRequester? = null,
+    backToSidebarFocus: FocusRequester? = null
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val firstMod = if (firstItemFocus != null) Modifier.focusRequester(firstItemFocus) else Modifier
+    val leftBackMod = if (backToSidebarFocus != null) Modifier.focusProperties { left = backToSidebarFocus } else Modifier
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (cat) {
@@ -292,7 +330,8 @@ private fun CategoryDetailContent(
                         subtitle = if (appState.autoPlayNextEpisode) "Activé : lance automatiquement l'épisode suivant après 10 s."
                         else "Désactivé (recommandé) : affiche « Lancer l'épisode suivant » ou « Revenir à l'accueil » sans jamais enchaîner seul.",
                         checked = appState.autoPlayNextEpisode,
-                        onCheckedChange = { appState.autoPlayNextEpisode = it; appState.saveSettings() }
+                        onCheckedChange = { appState.autoPlayNextEpisode = it; appState.saveSettings() },
+                        modifier = firstMod.then(leftBackMod)
                     )
                 }
 
@@ -405,7 +444,12 @@ private fun CategoryDetailContent(
                         Text("✅ Connecté : ${appState.nuvioEmail}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
                         if (appState.nuvioStatus.isNotBlank()) Text(appState.nuvioStatus, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PinceflixFocusButton(text = "Synchroniser", primary = true, onClick = { scope.launch { appState.syncWithNuvio(true) } })
+                            PinceflixFocusButton(
+                                text = if (appState.isSyncingNuvio) "Synchronisation…" else "Synchroniser",
+                                primary = true,
+                                modifier = firstMod.then(leftBackMod),
+                                onClick = { if (!appState.isSyncingNuvio) scope.launch { appState.syncWithNuvio(true) } }
+                            )
                             PinceflixFocusButton(text = "Déconnecter", onClick = { appState.signOutNuvio() })
                         }
                     } else {
@@ -413,11 +457,26 @@ private fun CategoryDetailContent(
                         if (qr != null) {
                             QRBlock(qr, "En attente sur Nuvio...", { appState.startNuvioQRLogin() }, { appState.cancelNuvioQR() })
                         } else {
-                            PinceflixFocusButton(text = "Se connecter par QR Code Nuvio", primary = true, onClick = { appState.startNuvioQRLogin() })
+                            PinceflixFocusButton(
+                                text = "Se connecter par QR Code Nuvio",
+                                primary = true,
+                                modifier = firstMod.then(leftBackMod),
+                                onClick = { appState.startNuvioQRLogin() }
+                            )
                         }
                         OutlinedTextField(value = nuvioEmailIn, onValueChange = onNuvioEmail, label = { Text("Ou e-mail Nuvio") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = nuvioPassIn, onValueChange = onNuvioPass, label = { Text("Mot de passe Nuvio") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        PinceflixFocusButton(text = "Se connecter par e-mail", primary = true, enabled = nuvioEmailIn.isNotBlank() && nuvioPassIn.isNotBlank(), onClick = { appState.signInNuvio(nuvioEmailIn, nuvioPassIn); onNuvioPass("") })
+                        PinceflixFocusButton(
+                            text = "Se connecter par e-mail",
+                            primary = true,
+                            modifier = leftBackMod,
+                            onClick = {
+                                if (nuvioEmailIn.isNotBlank() && nuvioPassIn.isNotBlank()) {
+                                    appState.signInNuvio(nuvioEmailIn, nuvioPassIn)
+                                    onNuvioPass("")
+                                }
+                            }
+                        )
                     }
                 }
 
@@ -472,7 +531,8 @@ private fun CategoryDetailContent(
                     PinceflixFocusSwitchRow(
                         title = "Lire automatiquement les sous-titres FR en VOSTFR",
                         checked = appState.autoReadSubtitles,
-                        onCheckedChange = { appState.autoReadSubtitles = it; appState.saveSettings() }
+                        onCheckedChange = { appState.autoReadSubtitles = it; appState.saveSettings() },
+                        modifier = firstMod.then(leftBackMod)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SubtitleReadMode.entries.forEach { m ->
@@ -641,6 +701,7 @@ private fun CategoryDetailContent(
                                 text = "Choisir dans ma médiathèque",
                                 icon = Icons.Default.PhotoLibrary,
                                 primary = true,
+                                modifier = firstMod.then(leftBackMod),
                                 onClick = {
                                     runCatching { settingsPhotoPicker.launch("image/*") }
                                         .onFailure { avatarMsg = "Aucune galerie photo sur cet appareil TV — collez un lien image ci-dessous." }
@@ -718,7 +779,19 @@ private fun CategoryDetailContent(
                     if (showAdvancedManual) {
                         OutlinedTextField(value = newProfName, onValueChange = onNewProfName, label = { Text("Nom du profil") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = newProfUrl, onValueChange = onNewProfUrl, label = { Text("URL manifest.json") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        PinceflixFocusButton(text = "Ajouter et activer", primary = true, enabled = newProfUrl.isNotBlank(), onClick = { appState.addProfile(newProfName, newProfUrl); onNewProfName(""); onNewProfUrl(""); showAdvancedManual = false })
+                        PinceflixFocusButton(
+                            text = "Ajouter et activer",
+                            primary = true,
+                            modifier = leftBackMod,
+                            onClick = {
+                                if (newProfUrl.isNotBlank()) {
+                                    appState.addProfile(newProfName, newProfUrl)
+                                    onNewProfName("")
+                                    onNewProfUrl("")
+                                    showAdvancedManual = false
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -731,11 +804,12 @@ private fun CategoryDetailContent(
                     val dislikes = appState.contentRatings.values.count { it.rating == ContentRating.DISLIKED }
                     Text("Vos votes : $likes J'aime 👍 • $dislikes Je n'aime pas 👎. Vos votes et recommandations sont strictement propres à « $profName ».", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
                     Text("Clé TMDB strictement isolée à « $profName » : elle ne sortira jamais de ce profil. Un autre profil devra saisir sa propre clé s'il en souhaite une.", color = Color(0xFF93C5FD), fontSize = 12.sp)
-                    OutlinedTextField(value = tmdbIn, onValueChange = onTmdb, label = { Text("Clé API TMDB de « $profName » (isolée à ce profil)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tmdbIn, onValueChange = onTmdb, label = { Text("Clé API TMDB de « $profName » (isolée à ce profil)") }, singleLine = true, modifier = Modifier.fillMaxWidth().then(firstMod).then(leftBackMod))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PinceflixFocusButton(
                             text = "Enregistrer pour ce profil",
                             primary = true,
+                            modifier = leftBackMod,
                             onClick = {
                                 appState.saveActiveProfileTmdbKey(tmdbIn)
                                 tmdbSavedMsg = if (tmdbIn.trim().isNotEmpty()) "Clé TMDB enregistrée uniquement pour « $profName »." else "Clé TMDB effacée pour « $profName »."
@@ -759,10 +833,33 @@ private fun CategoryDetailContent(
             }
 
             AndroidSettingsCat.GUIDE -> {
+                val checkBtnFocus = remember { FocusRequester() }
                 SettingsCard("Mises à jour de Pinceflix Android") {
                     Text(appState.updateStatus.ifBlank { "Version installée : v${BuildConfig.VERSION_NAME}" }, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    if (appState.isDownloadingUpdate) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LinearProgressIndicator(
+                                progress = { (appState.updateDownloadProgress / 100f).coerceIn(0f, 1f) },
+                                color = Color(0xFFE50914),
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(999.dp))
+                            )
+                            Text("${appState.updateDownloadProgress} %", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PinceflixFocusButton(text = "Vérifier les mises à jour", primary = appState.availableUpdateVersion == null, enabled = !appState.isCheckingUpdate, onClick = { appState.checkForUpdate() })
+                        // Toujours enabled = true : ne perd JAMAIS le focus vers Accueil pendant la vérification !
+                        PinceflixFocusButton(
+                            text = if (appState.isCheckingUpdate) "Vérification en cours…" else "Vérifier les mises à jour",
+                            primary = appState.availableUpdateVersion == null,
+                            modifier = firstMod.then(Modifier.focusRequester(checkBtnFocus)).then(leftBackMod),
+                            onClick = {
+                                if (!appState.isCheckingUpdate) {
+                                    appState.checkForUpdate()
+                                    runCatching { checkBtnFocus.requestFocus() }
+                                }
+                            }
+                        )
                         if (appState.availableUpdateVersion != null || appState.updateDownloadUrl != null) {
                             PinceflixFocusButton(
                                 text = if (appState.isDownloadingUpdate) "Téléchargement (${appState.updateDownloadProgress} %)…" else "Installer la mise à jour",

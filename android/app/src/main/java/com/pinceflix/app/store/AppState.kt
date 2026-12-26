@@ -129,6 +129,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var isCheckingUpdate by mutableStateOf(false)
     var isDownloadingUpdate by mutableStateOf(false)
     var updateDownloadProgress by mutableIntStateOf(0)
+    var pendingAutoInstallAfterPermission by mutableStateOf(false)
+    var showUpdateModal by mutableStateOf(false)
 
     // Mode TV en direct type Freebox (strictement isolé par profil — 0 impact sur les profils Films/Séries)
     var tvChannels by mutableStateOf<List<TvChannelItem>>(emptyList())
@@ -1735,13 +1737,30 @@ class AppState(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadAndInstallUpdate(ctx: Context) {
-        if (isDownloadingUpdate) return
-        val apkUrl = updateDownloadUrl
+        if (isDownloadingUpdate) {
+            showUpdateModal = true
+            return
+        }
+        val targetVer = availableUpdateVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val primaryUrl = updateDownloadUrl?.takeIf { it.startsWith("http") }
             ?: "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
+        val candidateUrls = buildList {
+            add(primaryUrl)
+            if (targetVer != null) {
+                val tagUrl = "https://github.com/b8df8ty7fw-art/Pinceflix/releases/download/v$targetVer/Pinceflix-Android-TV-Mobile.apk"
+                if (tagUrl != primaryUrl) add(tagUrl)
+            }
+            val latestUrl = "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-Android-TV-Mobile.apk"
+            if (!contains(latestUrl)) add(latestUrl)
+        }
+
+        showUpdateModal = true
 
         // Sur Android 8+ / Google TV / Chromecast : vérifier d'abord l'autorisation d'installer des APK
+        // et reprendre AUTOMATIQUEMENT le téléchargement + installation au retour dans l'application !
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
-            updateStatus = "Autorisez Pinceflix dans « Sources inconnues », puis recliquez sur Mettre à jour."
+            pendingAutoInstallAfterPermission = true
+            updateStatus = "Autorisez Pinceflix dans « Installer des applis inconnues » : la mise à jour démarrera automatiquement à votre retour."
             try {
                 val permIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -1750,74 +1769,110 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 ctx.startActivity(permIntent)
                 return
             } catch (_: Exception) {
-                // Certains appareils Android TV gèrent l'autorisation au lancement de l'installeur : on continue
+                pendingAutoInstallAfterPermission = false
             }
         }
+        pendingAutoInstallAfterPermission = false
 
         isDownloadingUpdate = true
         updateDownloadProgress = 0
-        updateStatus = "Téléchargement de la mise à jour en cours..."
+        updateStatus = "Téléchargement de Pinceflix ${targetVer?.let { "v$it" } ?: ""} en cours..."
         viewModelScope.launch {
+            var lastError = ""
             val apkFile = withContext(Dispatchers.IO) {
                 try {
                     val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-                    val out = File(dir, "pinceflix-update.apk")
-                    // Réutiliser un APK déjà téléchargé récemment (< 10 min) après retour d'autorisation
-                    if (out.exists() && out.length() > 5_000_000L && (System.currentTimeMillis() - out.lastModified()) < 600_000L) {
+                    val safeName = "pinceflix-${(targetVer ?: "latest").replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk"
+                    val out = File(dir, safeName)
+                    dir.listFiles()?.filter { it.name != safeName && it.name.endsWith(".apk") }?.forEach { runCatching { it.delete() } }
+
+                    fun isValidApk(f: File): Boolean {
+                        if (!f.exists() || f.length() < 1_000_000L) return false
+                        return try {
+                            f.inputStream().use { ins ->
+                                val magic = ByteArray(2)
+                                ins.read(magic) == 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()
+                            }
+                        } catch (_: Exception) { false }
+                    }
+
+                    if (isValidApk(out) && (System.currentTimeMillis() - out.lastModified()) < 600_000L) {
                         withContext(Dispatchers.Main) { updateDownloadProgress = 100 }
                         return@withContext out
                     }
                     if (out.exists()) out.delete()
+
                     val dlClient = StremioClient.http.newBuilder()
-                        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                        .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(150, java.util.concurrent.TimeUnit.SECONDS)
                         .followRedirects(true)
                         .followSslRedirects(true)
                         .build()
-                    val req = okhttp3.Request.Builder()
-                        .url(apkUrl)
-                        .header("User-Agent", "PinceflixAndroid/${BuildConfig.VERSION_NAME}")
-                        .header("Accept", "*/*")
-                        .build()
-                    dlClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@withContext null
-                        val body = resp.body ?: return@withContext null
-                        val total = body.contentLength()
-                        body.byteStream().use { input ->
-                            out.outputStream().use { output ->
-                                val buf = ByteArray(32 * 1024)
-                                var copied = 0L
-                                var lastPct = -1
-                                while (true) {
-                                    val r = input.read(buf)
-                                    if (r <= 0) break
-                                    output.write(buf, 0, r)
-                                    copied += r
-                                    if (total > 0) {
-                                        val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
-                                        if (pct != lastPct) {
-                                            lastPct = pct
-                                            withContext(Dispatchers.Main) { updateDownloadProgress = pct }
+
+                    for (tryUrl in candidateUrls) {
+                        try {
+                            if (out.exists()) out.delete()
+                            val req = okhttp3.Request.Builder()
+                                .url(tryUrl)
+                                .header("User-Agent", "PinceflixAndroid/${BuildConfig.VERSION_NAME}")
+                                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                                .build()
+                            dlClient.newCall(req).execute().use { resp ->
+                                if (!resp.isSuccessful) {
+                                    lastError = "HTTP ${resp.code}"
+                                    return@use
+                                }
+                                val body = resp.body ?: return@use
+                                val total = body.contentLength()
+                                body.byteStream().use { input ->
+                                    out.outputStream().use { output ->
+                                        val buf = ByteArray(32 * 1024)
+                                        var copied = 0L
+                                        var lastPct = -1
+                                        while (true) {
+                                            val r = input.read(buf)
+                                            if (r <= 0) break
+                                            output.write(buf, 0, r)
+                                            copied += r
+                                            if (total > 0) {
+                                                val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                                                if (pct != lastPct) {
+                                                    lastPct = pct
+                                                    withContext(Dispatchers.Main) { updateDownloadProgress = pct }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                            if (isValidApk(out)) return@withContext out
+                            lastError = "Fichier APK incomplet"
+                        } catch (e: Exception) {
+                            lastError = e.message ?: "Erreur réseau"
                         }
                     }
-                    if (out.length() > 1_000_000L) out else null
-                } catch (_: Exception) {
+                    null
+                } catch (e: Exception) {
+                    lastError = e.message ?: "Erreur stockage"
                     null
                 }
             }
             isDownloadingUpdate = false
             if (apkFile != null) {
                 updateDownloadProgress = 100
-                updateStatus = "Téléchargement terminé — ouverture de l'installeur..."
+                updateStatus = "Téléchargement terminé — ouverture de l'installeur Android..."
                 try {
                     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
                     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(uri, "application/vnd.android.package-archive")
+                        clipData = android.content.ClipData.newRawUri("Pinceflix APK", uri)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        val resList = ctx.packageManager.queryIntentActivities(viewIntent, 0)
+                        for (ri in resList) {
+                            ctx.grantUriPermission(ri.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
                     }
                     try {
                         ctx.startActivity(viewIntent)
@@ -1826,21 +1881,19 @@ class AppState(application: Application) : AndroidViewModel(application) {
                         @Suppress("DEPRECATION")
                         val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
                             data = uri
+                            clipData = android.content.ClipData.newRawUri("Pinceflix APK", uri)
                             putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         ctx.startActivity(installIntent)
                         return@launch
                     }
-                } catch (_: Exception) {
-                    updateStatus = "Impossible d'ouvrir l'installeur — utilisez Downloader avec le code 4584195."
+                } catch (e: Exception) {
+                    updateStatus = "Impossible d'ouvrir l'installeur (${e.message ?: "permission requise"}) — cliquez sur « Sources inconnues » ou utilisez Downloader (4584195)."
                     return@launch
                 }
             }
-            updateStatus = "Téléchargement direct impossible — ouvrez Downloader avec le code 4584195."
-            try {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-            } catch (_: Exception) {}
+            updateStatus = "Téléchargement échoué ($lastError) — réessayez ou ouvrez Downloader avec le code 4584195."
         }
     }
 

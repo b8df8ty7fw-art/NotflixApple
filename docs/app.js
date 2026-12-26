@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.54.0";
+  const APP_VERSION = "3.55.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -6925,15 +6925,20 @@
 
   async function checkForAppUpdate(applyImmediately = false) {
     const statusEl = document.getElementById("update-status");
+    const checkBtn = document.getElementById("btn-check-update");
     if (statusEl) statusEl.textContent = `Version actuelle : v${APP_VERSION} — Vérification en cours...`;
+    if (checkBtn) checkBtn.textContent = "Vérification en cours...";
     try {
-      const remote = await fetchJson(`./version.json?ts=${Date.now()}`);
+      const resp = await fetch(`./version.json?ts=${Date.now()}`, { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const remote = await resp.json();
       if (remote.version && isRemoteVersionNewer(remote.version, APP_VERSION)) {
         pendingUpdateVersion = remote.version;
         if (statusEl) statusEl.textContent = `Nouvelle version v${remote.version} disponible ! ${remote.notes || ""}`;
         renderHomeUpdateBanner(remote.version, remote.notes || "");
         if (applyImmediately) {
           await applyAppUpdateNow(remote.version);
+          return;
         }
       } else {
         pendingUpdateVersion = null;
@@ -6942,6 +6947,8 @@
       }
     } catch {
       if (statusEl) statusEl.textContent = `Version actuelle : v${APP_VERSION} (vérification hors-ligne impossible).`;
+    } finally {
+      if (checkBtn) checkBtn.textContent = "Vérifier / Mettre à jour maintenant";
     }
   }
 

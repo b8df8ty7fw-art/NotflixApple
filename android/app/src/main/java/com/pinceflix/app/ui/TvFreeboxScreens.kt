@@ -268,8 +268,7 @@ fun TvFreeboxHomeScreen(appState: AppState) {
                             text = if (appState.isDownloadingUpdate) "Téléchargement (${appState.updateDownloadProgress} %)…" else "Mettre à jour maintenant",
                             icon = Icons.Default.SystemUpdate,
                             primary = true,
-                            enabled = !appState.isDownloadingUpdate,
-                            onClick = { appState.downloadAndInstallUpdate(context) }
+                            onClick = { if (!appState.isDownloadingUpdate) appState.downloadAndInstallUpdate(context) }
                         )
                         PinceflixFocusButton(text = "Plus tard", onClick = { appState.updateDismissedForSession = true })
                     }
