@@ -823,6 +823,14 @@ class AppState(application: Application) : AndroidViewModel(application) {
             ed.remove("avatar_url_${profile.id}")
             profile.nuvioProfileIndex?.let { ed.remove("avatar_url_nuvio_$it") }
         }
+        val isDeleting = cleanB64 == null && cleanUrl == null
+        val avatarTs = System.currentTimeMillis()
+        ed.putBoolean("avatar_deleted_${profile.id}", isDeleting)
+        ed.putLong("avatar_ts_${profile.id}", avatarTs)
+        profile.nuvioProfileIndex?.let {
+            ed.putBoolean("avatar_deleted_nuvio_$it", isDeleting)
+            ed.putLong("avatar_ts_nuvio_$it", avatarTs)
+        }
         ed.apply()
         profiles = profiles.map { p ->
             if (p.id == profile.id) {
@@ -834,7 +842,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             } else p
         }
         persistProfileScopedData()
-        schedulePushProfileConfig(profiles.firstOrNull { it.id == profile.id } ?: profile)
+        schedulePushProfileConfig(profiles.firstOrNull { it.id == profile.id } ?: profile, immediate = true)
     }
 
     // MARK: - Favoris, Historique & Votes J'aime / Je n'aime pas
@@ -866,6 +874,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         }
         contentRatings = mutable
         persistProfileScopedData()
+        activeProfile?.let { schedulePushProfileConfig(it) }
         viewModelScope.launch { refreshRecommendations() }
     }
 
@@ -1681,16 +1690,21 @@ class AppState(application: Application) : AndroidViewModel(application) {
                         val idxMatch = current.indexOfFirst { it.nuvioProfileIndex == rp.profileIndex }
                         val color = rp.avatarColorHex ?: palette[(rp.profileIndex - 1).coerceAtLeast(0) % palette.size]
                         if (idxMatch >= 0) {
-                            current[idxMatch] = current[idxMatch].copy(
+                            val ex = current[idxMatch]
+                            val keepAvatarUrl = ex.avatarImageUrl?.takeIf { it.isNotBlank() }
+                                ?: if (ex.avatarImageBase64.isNullOrBlank()) rp.avatarUrl else null
+                            current[idxMatch] = ex.copy(
                                 name = rp.name,
                                 manifestURL = rp.manifestURL,
-                                colorHex = color,
-                                extraManifestURLs = rp.extraManifestURLs
+                                colorHex = ex.colorHex.takeIf { it.isNotBlank() } ?: color,
+                                extraManifestURLs = rp.extraManifestURLs,
+                                avatarImageUrl = keepAvatarUrl
                             )
                         } else {
                             val persistedTv = prefs.getBoolean("tv_mode_nuvio_${rp.profileIndex}", false)
                             val savedB64 = prefs.getString("avatar_b64_nuvio_${rp.profileIndex}", null)?.takeIf { it.isNotBlank() }
                             val savedUrl = prefs.getString("avatar_url_nuvio_${rp.profileIndex}", null)?.takeIf { it.isNotBlank() }
+                                ?: if (savedB64.isNullOrBlank()) rp.avatarUrl else null
                             val savedTmdb = prefs.getString("tmdb_key_nuvio_${rp.profileIndex}", null)?.trim()?.takeIf { it.isNotEmpty() }
                             current.add(
                                 AddonProfile(
@@ -1886,13 +1900,35 @@ class AppState(application: Application) : AndroidViewModel(application) {
         cfg.put("screensaverDelaySeconds", rawSettings.optInt("screensaver_delay_sec", 300))
         cfg.put("posterCardSize", rawSettings.optString("poster_card_size", PosterCardSize.STANDARD.id))
         cfg.put("tmdbApiKey", profile.tmdbApiKey ?: "")
+        cfg.put("avatarColorHex", profile.colorHex)
         cfg.put("avatarImageUrl", profile.avatarImageUrl ?: "")
-        val b64 = profile.avatarImageBase64?.takeIf { it.length <= 180_000 } ?: ""
+        val b64 = profile.avatarImageBase64?.takeIf { it.length <= 320_000 } ?: ""
         cfg.put("avatarImageBase64", b64)
+        val avatarDeleted = profile.nuvioProfileIndex?.let { prefs.getBoolean("avatar_deleted_nuvio_$it", false) }
+            ?: prefs.getBoolean("avatar_deleted_${profile.id}", false)
+        val avatarTs = profile.nuvioProfileIndex?.let { prefs.getLong("avatar_ts_nuvio_$it", 0L) }
+            ?.takeIf { it > 0L } ?: prefs.getLong("avatar_ts_${profile.id}", 0L)
+        cfg.put("avatarDeleted", avatarDeleted && b64.isEmpty() && profile.avatarImageUrl.isNullOrBlank())
+        cfg.put("avatarUpdatedAtMs", avatarTs)
         cfg.put("titleLangPrefs", tlObj)
         cfg.put("titleAdPrefs", adObj)
         cfg.put("tvFavorites", tvFavArr)
         cfg.put("searchHistory", JSONArray(searches.take(10)))
+        val profRatings = if (isActive) contentRatings else decodeRatings(prefs.getString("ratings_${profile.id}", null))
+        val ratingsArr = JSONArray()
+        for (r in profRatings.values.sortedByDescending { it.updatedAtMs }.take(120)) {
+            ratingsArr.put(
+                JSONObject()
+                    .put("key", r.key)
+                    .put("id", r.itemId)
+                    .put("type", r.type)
+                    .put("name", r.name)
+                    .put("genres", JSONArray(r.genres))
+                    .put("rating", r.rating.id)
+                    .put("ts", r.updatedAtMs)
+            )
+        }
+        cfg.put("contentRatings", ratingsArr)
         return cfg
     }
 
@@ -1911,10 +1947,11 @@ class AppState(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun applyRemoteProfileConfig(profile: AddonProfile, cfg: JSONObject) {
+    private fun applyRemoteProfileConfig(profile: AddonProfile, cfg: JSONObject): Boolean {
         val remoteTs = cfg.optLong("updatedAtMs", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
         val isActive = activeProfileId == profile.id
         val prevTv = isProfileTvMode(profile)
+        var needsBackfillPush = false
 
         val remoteTv = if (cfg.has("isTvMode")) cfg.optBoolean("isTvMode", prevTv) else prevTv
         val ed = prefs.edit()
@@ -1960,21 +1997,75 @@ class AppState(application: Application) : AndroidViewModel(application) {
             profile.nuvioProfileIndex?.let { ed.remove("tmdb_key_nuvio_$it") }
         }
 
-        val remoteAvatarUrl = if (cfg.has("avatarImageUrl")) cfg.optString("avatarImageUrl", "").trim().takeIf { it.isNotEmpty() } else profile.avatarImageUrl
-        val remoteAvatarB64 = if (cfg.has("avatarImageBase64")) cfg.optString("avatarImageBase64", "").trim().takeIf { it.isNotEmpty() } else profile.avatarImageBase64
-        if (remoteAvatarUrl != null) {
-            ed.putString("avatar_url_${profile.id}", remoteAvatarUrl)
-            profile.nuvioProfileIndex?.let { ed.putString("avatar_url_nuvio_$it", remoteAvatarUrl) }
-        } else if (cfg.has("avatarImageUrl")) {
+        val localHasAvatar = !profile.avatarImageBase64.isNullOrBlank() || !profile.avatarImageUrl.isNullOrBlank()
+        val remoteUrlRaw = if (cfg.has("avatarImageUrl")) cfg.optString("avatarImageUrl", "").trim().takeIf { it.isNotEmpty() } else null
+        val remoteB64Raw = if (cfg.has("avatarImageBase64")) cfg.optString("avatarImageBase64", "").trim().takeIf { it.isNotEmpty() } else null
+        val remoteHasAvatar = remoteUrlRaw != null || remoteB64Raw != null
+        val remoteAvatarDeleted = cfg.optBoolean("avatarDeleted", false)
+
+        val finalAvatarUrl: String?
+        val finalAvatarB64: String?
+        if (remoteHasAvatar) {
+            finalAvatarUrl = remoteUrlRaw
+            finalAvatarB64 = remoteB64Raw
+            ed.putBoolean("avatar_deleted_${profile.id}", false)
+            profile.nuvioProfileIndex?.let { ed.putBoolean("avatar_deleted_nuvio_$it", false) }
+        } else if (remoteAvatarDeleted) {
+            finalAvatarUrl = null
+            finalAvatarB64 = null
+            ed.putBoolean("avatar_deleted_${profile.id}", true)
+            profile.nuvioProfileIndex?.let { ed.putBoolean("avatar_deleted_nuvio_$it", true) }
+        } else if (localHasAvatar) {
+            // Protection anti-écrasement : un autre appareil sans photo ne doit JAMAIS effacer la photo choisie ici !
+            finalAvatarUrl = profile.avatarImageUrl
+            finalAvatarB64 = profile.avatarImageBase64
+            needsBackfillPush = true
+        } else {
+            finalAvatarUrl = profile.avatarImageUrl
+            finalAvatarB64 = profile.avatarImageBase64
+        }
+
+        if (finalAvatarUrl != null) {
+            ed.putString("avatar_url_${profile.id}", finalAvatarUrl)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_url_nuvio_$it", finalAvatarUrl) }
+        } else if (remoteHasAvatar || remoteAvatarDeleted) {
             ed.remove("avatar_url_${profile.id}")
             profile.nuvioProfileIndex?.let { ed.remove("avatar_url_nuvio_$it") }
         }
-        if (remoteAvatarB64 != null) {
-            ed.putString("avatar_b64_${profile.id}", remoteAvatarB64)
-            profile.nuvioProfileIndex?.let { ed.putString("avatar_b64_nuvio_$it", remoteAvatarB64) }
-        } else if (cfg.has("avatarImageBase64")) {
+        if (finalAvatarB64 != null) {
+            ed.putString("avatar_b64_${profile.id}", finalAvatarB64)
+            profile.nuvioProfileIndex?.let { ed.putString("avatar_b64_nuvio_$it", finalAvatarB64) }
+        } else if (remoteHasAvatar || remoteAvatarDeleted) {
             ed.remove("avatar_b64_${profile.id}")
             profile.nuvioProfileIndex?.let { ed.remove("avatar_b64_nuvio_$it") }
+        }
+        val remoteColor = cfg.optString("avatarColorHex", "").trim().takeIf { it.startsWith("#") } ?: profile.colorHex
+
+        cfg.optJSONArray("contentRatings")?.let { arr ->
+            val merged = (if (isActive) contentRatings else decodeRatings(prefs.getString("ratings_${profile.id}", null))).toMutableMap()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("key").takeIf { it.isNotBlank() } ?: continue
+                val rt = ContentRating.fromId(o.optString("rating")) ?: continue
+                val ts = o.optLong("ts", 0L)
+                val existing = merged[key]
+                if (existing == null || ts >= existing.updatedAtMs) {
+                    val g = mutableListOf<String>()
+                    val ga = o.optJSONArray("genres") ?: JSONArray()
+                    for (j in 0 until ga.length()) ga.optString(j).takeIf { it.isNotBlank() }?.let(g::add)
+                    merged[key] = RatedContentEntry(
+                        key = key,
+                        itemId = o.optString("id", key),
+                        type = o.optString("type", "movie"),
+                        name = o.optString("name", key),
+                        genres = g,
+                        rating = rt,
+                        updatedAtMs = ts
+                    )
+                }
+            }
+            ed.putString("ratings_${profile.id}", encodeRatings(merged))
+            if (isActive) contentRatings = merged
         }
 
         cfg.optJSONArray("tvFavorites")?.let { arr ->
@@ -2010,10 +2101,11 @@ class AppState(application: Application) : AndroidViewModel(application) {
         profiles = profiles.map { p ->
             if (p.id == profile.id) {
                 p.copy(
+                    colorHex = remoteColor,
                     isTvMode = remoteTv,
                     tmdbApiKey = remoteTmdb,
-                    avatarImageUrl = remoteAvatarUrl,
-                    avatarImageBase64 = remoteAvatarB64
+                    avatarImageUrl = finalAvatarUrl,
+                    avatarImageBase64 = finalAvatarB64
                 )
             } else p
         }
@@ -2028,6 +2120,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch { refreshHome() }
             }
         }
+        return needsBackfillPush
     }
 
     suspend fun syncAllProfileConfigsWithNuvio() {
@@ -2039,14 +2132,26 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val idx = prof.nuvioProfileIndex ?: continue
             val remote = remoteMap[idx]
             val localTs = getProfileConfigUpdatedAt(prof)
+            val hasLocalCustom = !prof.avatarImageBase64.isNullOrBlank() ||
+                !prof.avatarImageUrl.isNullOrBlank() ||
+                isProfileTvMode(prof) ||
+                !prof.tmdbApiKey.isNullOrBlank() ||
+                decodeRatings(prefs.getString("ratings_${prof.id}", null)).isNotEmpty() ||
+                decodeTvChannels(prefs.getString("tv_favs_${tvPrefKey(prof)}", null)).isNotEmpty()
             if (remote != null) {
                 val remoteTs = remote.optLong("updatedAtMs", 0L)
                 if (remoteTs > localTs || localTs == 0L) {
-                    applyRemoteProfileConfig(prof, remote)
+                    val needsBackfill = applyRemoteProfileConfig(prof, remote)
+                    if (needsBackfill) {
+                        val updatedProf = profiles.firstOrNull { it.id == prof.id } ?: prof
+                        val pushTs = maxOf(System.currentTimeMillis(), remoteTs + 1L)
+                        setProfileConfigUpdatedAt(updatedProf, pushTs)
+                        try { nuvio.pushPinceflixProfileConfig(idx, buildProfileConfigJson(updatedProf, pushTs)) } catch (_: Exception) {}
+                    }
                 } else if (localTs > remoteTs) {
                     try { nuvio.pushPinceflixProfileConfig(idx, buildProfileConfigJson(prof, localTs)) } catch (_: Exception) {}
                 }
-            } else if (localTs > 0L || isProfileTvMode(prof) || !prof.tmdbApiKey.isNullOrBlank()) {
+            } else if (localTs > 0L || hasLocalCustom) {
                 val pushTs = if (localTs > 0L) localTs else System.currentTimeMillis()
                 setProfileConfigUpdatedAt(prof, pushTs)
                 try { nuvio.pushPinceflixProfileConfig(idx, buildProfileConfigJson(prof, pushTs)) } catch (_: Exception) {}

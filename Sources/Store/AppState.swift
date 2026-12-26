@@ -1148,6 +1148,7 @@ final class AppState: ObservableObject {
             )
         }
         persist()
+        if let prof = activeProfile { schedulePushProfileConfig(for: prof) }
         Task { await refreshPersonalizedRecommendations() }
     }
 
@@ -2327,8 +2328,10 @@ final class AppState: ObservableObject {
             profiles[idx].colorHex = colorHex
         }
         saveCustomAvatarMap(for: profiles[idx], base64: profiles[idx].avatarImageBase64, url: profiles[idx].avatarImageUrl)
+        let isDel = (profiles[idx].avatarImageBase64 == nil && profiles[idx].avatarImageUrl == nil)
+        setProfileAvatarMeta(for: profiles[idx], deleted: isDel, ts: Int64(Date().timeIntervalSince1970 * 1000.0))
         persist()
-        schedulePushProfileConfig(for: profiles[idx])
+        schedulePushProfileConfig(for: profiles[idx], immediate: true)
     }
 
     func updateProfile(_ profile: AddonProfile, name: String, manifestURL: String, colorHex: String, tmdbApiKey: String?, avatarImageBase64: String? = nil, avatarImageUrl: String? = nil, updateAvatar: Bool = false) {
@@ -2345,9 +2348,11 @@ final class AppState: ObservableObject {
             profiles[idx].avatarImageBase64 = (cleanB64?.isEmpty == false) ? cleanB64 : nil
             profiles[idx].avatarImageUrl = (cleanUrl?.isEmpty == false) ? cleanUrl : nil
             saveCustomAvatarMap(for: profiles[idx], base64: profiles[idx].avatarImageBase64, url: profiles[idx].avatarImageUrl)
+            let isDel = (profiles[idx].avatarImageBase64 == nil && profiles[idx].avatarImageUrl == nil)
+            setProfileAvatarMeta(for: profiles[idx], deleted: isDel, ts: Int64(Date().timeIntervalSince1970 * 1000.0))
         }
         persist()
-        schedulePushProfileConfig(for: profiles[idx])
+        schedulePushProfileConfig(for: profiles[idx], immediate: updateAvatar)
     }
 
     func selectProfile(_ profile: AddonProfile) async {
@@ -2874,7 +2879,11 @@ final class AppState: ObservableObject {
                             profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
                             profiles[idx].extraManifestURLs = extraURLs
-                            if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            if profiles[idx].colorHex.isEmpty, let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            if profiles[idx].avatarImageBase64 == nil && (profiles[idx].avatarImageUrl?.isEmpty ?? true),
+                               let rUrl = rp.avatarUrl, !rUrl.isEmpty {
+                                profiles[idx].avatarImageUrl = rUrl
+                            }
                         }
                         // 2) Rattachement d'un ancien profil local sans index Nuvio ayant exactement le même nom
                         else if !cleanName.isEmpty,
@@ -2884,7 +2893,11 @@ final class AppState: ObservableObject {
                             profiles[idx].name = displayName
                             profiles[idx].manifestURL = manifestURL
                             profiles[idx].extraManifestURLs = extraURLs
-                            if let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            if profiles[idx].colorHex.isEmpty, let c = rp.avatarColorHex, !c.isEmpty { profiles[idx].colorHex = c }
+                            if profiles[idx].avatarImageBase64 == nil && (profiles[idx].avatarImageUrl?.isEmpty ?? true),
+                               let rUrl = rp.avatarUrl, !rUrl.isEmpty {
+                                profiles[idx].avatarImageUrl = rUrl
+                            }
                             profiles[idx].nuvioProfileIndex = rp.profileIndex
                         }
                         // 3) Création d'un profil Nuvio distinct (ex. restauration du profil #1 en tête)
@@ -2893,6 +2906,8 @@ final class AppState: ObservableObject {
                             let savedAvatars = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
                             let savedAvatarUrls = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
                             let savedTmdbKeys = UserDefaults.standard.dictionary(forKey: profileTmdbKeysMapKey) as? [String: String] ?? [:]
+                            let b64 = savedAvatars["nuvio_\(rp.profileIndex)"]
+                            let fallbackUrl = savedAvatarUrls["nuvio_\(rp.profileIndex)"] ?? ((b64?.isEmpty ?? true) ? rp.avatarUrl : nil)
                             profiles.append(AddonProfile(
                                 name: displayName,
                                 manifestURL: manifestURL,
@@ -2901,8 +2916,8 @@ final class AppState: ObservableObject {
                                 nuvioProfileIndex: rp.profileIndex,
                                 isTvMode: savedTvMap["nuvio_\(rp.profileIndex)"],
                                 extraManifestURLs: extraURLs,
-                                avatarImageBase64: savedAvatars["nuvio_\(rp.profileIndex)"],
-                                avatarImageUrl: savedAvatarUrls["nuvio_\(rp.profileIndex)"]
+                                avatarImageBase64: b64,
+                                avatarImageUrl: fallbackUrl
                             ))
                         }
                     }
@@ -3251,11 +3266,36 @@ final class AppState: ObservableObject {
             : (UserDefaults.standard.stringArray(forKey: scopedSearchesKey(for: profile.id)) ?? [])
 
         let b64: String
-        if let rawB64 = profile.avatarImageBase64, rawB64.count <= 180_000 {
+        if let rawB64 = profile.avatarImageBase64, rawB64.count <= 320_000 {
             b64 = rawB64
         } else {
             b64 = ""
         }
+        let avatarMeta = getProfileAvatarMeta(for: profile)
+
+        let profRatings: [String: RatedContentEntry]
+        if isActive {
+            profRatings = contentRatings
+        } else if let data = UserDefaults.standard.data(forKey: scopedRatingsKey(for: profile.id)),
+                  let decoded = try? JSONDecoder().decode([String: RatedContentEntry].self, from: data) {
+            profRatings = decoded
+        } else {
+            profRatings = [:]
+        }
+        let ratingsArr: [[String: Any]] = profRatings.values
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .prefix(120)
+            .map { r in
+                [
+                    "key": r.key,
+                    "id": r.itemId,
+                    "type": r.type,
+                    "name": r.name,
+                    "genres": r.genres,
+                    "rating": r.rating.rawValue,
+                    "ts": NSNumber(value: Int64(r.updatedAt.timeIntervalSince1970 * 1000.0))
+                ]
+            }
 
         return [
             "version": 1,
@@ -3279,13 +3319,39 @@ final class AppState: ObservableObject {
             "screensaverDelaySeconds": (sDict["screensaverDelaySeconds"] as? NSNumber)?.intValue ?? 300,
             "posterCardSize": (sDict["posterCardSize"] as? String) ?? PosterCardSize.standard.rawValue,
             "tmdbApiKey": profile.tmdbApiKey ?? "",
+            "avatarColorHex": profile.colorHex,
             "avatarImageUrl": profile.avatarImageUrl ?? "",
             "avatarImageBase64": b64,
+            "avatarDeleted": avatarMeta.deleted && b64.isEmpty && (profile.avatarImageUrl?.isEmpty ?? true),
+            "avatarUpdatedAtMs": NSNumber(value: avatarMeta.ts),
             "titleLangPrefs": tlDict,
             "titleAdPrefs": adDict,
             "tvFavorites": tvFavArr,
-            "searchHistory": Array(searches.prefix(10))
+            "searchHistory": Array(searches.prefix(10)),
+            "contentRatings": ratingsArr
         ]
+    }
+
+    private func getProfileAvatarMeta(for profile: AddonProfile) -> (deleted: Bool, ts: Int64) {
+        let del: Bool
+        let ts: Int64
+        if let idx = profile.nuvioProfileIndex, UserDefaults.standard.object(forKey: "pf_avatar_del_nuvio_\(idx)") != nil {
+            del = UserDefaults.standard.bool(forKey: "pf_avatar_del_nuvio_\(idx)")
+            ts = (UserDefaults.standard.object(forKey: "pf_avatar_ts_nuvio_\(idx)") as? NSNumber)?.int64Value ?? 0
+        } else {
+            del = UserDefaults.standard.bool(forKey: "pf_avatar_del_\(profile.id.uuidString)")
+            ts = (UserDefaults.standard.object(forKey: "pf_avatar_ts_\(profile.id.uuidString)") as? NSNumber)?.int64Value ?? 0
+        }
+        return (del, ts)
+    }
+
+    private func setProfileAvatarMeta(for profile: AddonProfile, deleted: Bool, ts: Int64) {
+        UserDefaults.standard.set(deleted, forKey: "pf_avatar_del_\(profile.id.uuidString)")
+        UserDefaults.standard.set(NSNumber(value: ts), forKey: "pf_avatar_ts_\(profile.id.uuidString)")
+        if let idx = profile.nuvioProfileIndex {
+            UserDefaults.standard.set(deleted, forKey: "pf_avatar_del_nuvio_\(idx)")
+            UserDefaults.standard.set(NSNumber(value: ts), forKey: "pf_avatar_ts_nuvio_\(idx)")
+        }
     }
 
     private func schedulePushProfileConfig(for profile: AddonProfile, immediate: Bool = false) {
@@ -3303,11 +3369,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func applyRemoteProfileConfig(for profile: AddonProfile, cfg: [String: Any]) {
+    @discardableResult
+    private func applyRemoteProfileConfig(for profile: AddonProfile, cfg: [String: Any]) -> Bool {
         let remoteTs = (cfg["updatedAtMs"] as? NSNumber)?.int64Value ?? Int64(Date().timeIntervalSince1970 * 1000.0)
         let isActive = (activeProfileId == profile.id)
         let prevTv = isProfileTvMode(profile)
         let remoteTv = (cfg["isTvMode"] as? Bool) ?? prevTv
+        var needsBackfillPush = false
 
         var tvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
         tvMap[profile.id.uuidString] = remoteTv
@@ -3354,13 +3422,73 @@ final class AppState: ObservableObject {
         }
         saveScopedTmdbKeyMap(for: profile, key: remoteTmdb)
 
-        let remoteAvatarUrl: String? = cfg["avatarImageUrl"] != nil
-            ? ((cfg["avatarImageUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            : profile.avatarImageUrl
-        let remoteAvatarB64: String? = cfg["avatarImageBase64"] != nil
-            ? ((cfg["avatarImageBase64"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            : profile.avatarImageBase64
-        saveCustomAvatarMap(for: profile, base64: remoteAvatarB64, url: remoteAvatarUrl)
+        let localHasAvatar = !(profile.avatarImageBase64 ?? "").isEmpty || !(profile.avatarImageUrl ?? "").isEmpty
+        let remoteUrlRaw = ((cfg["avatarImageUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        let remoteB64Raw = ((cfg["avatarImageBase64"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        let remoteHasAvatar = (remoteUrlRaw != nil || remoteB64Raw != nil)
+        let remoteAvatarDeleted = (cfg["avatarDeleted"] as? Bool) ?? false
+
+        let finalAvatarUrl: String?
+        let finalAvatarB64: String?
+        if remoteHasAvatar {
+            finalAvatarUrl = remoteUrlRaw
+            finalAvatarB64 = remoteB64Raw
+            setProfileAvatarMeta(for: profile, deleted: false, ts: remoteTs)
+        } else if remoteAvatarDeleted {
+            finalAvatarUrl = nil
+            finalAvatarB64 = nil
+            setProfileAvatarMeta(for: profile, deleted: true, ts: remoteTs)
+        } else if localHasAvatar {
+            // Protection anti-écrasement : un autre appareil sans photo ne doit jamais supprimer la photo locale !
+            finalAvatarUrl = profile.avatarImageUrl
+            finalAvatarB64 = profile.avatarImageBase64
+            needsBackfillPush = true
+        } else {
+            finalAvatarUrl = profile.avatarImageUrl
+            finalAvatarB64 = profile.avatarImageBase64
+        }
+        saveCustomAvatarMap(for: profile, base64: finalAvatarB64, url: finalAvatarUrl)
+
+        let remoteColor: String = {
+            if let c = (cfg["avatarColorHex"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), c.hasPrefix("#") {
+                return c
+            }
+            return profile.colorHex
+        }()
+
+        if let arr = cfg["contentRatings"] as? [[String: Any]] {
+            var merged: [String: RatedContentEntry]
+            if isActive {
+                merged = contentRatings
+            } else if let data = UserDefaults.standard.data(forKey: scopedRatingsKey(for: profile.id)),
+                      let decoded = try? JSONDecoder().decode([String: RatedContentEntry].self, from: data) {
+                merged = decoded
+            } else {
+                merged = [:]
+            }
+            for o in arr {
+                guard let key = o["key"] as? String, !key.isEmpty,
+                      let rRaw = o["rating"] as? String,
+                      let rating = ContentRating(rawValue: rRaw) else { continue }
+                let tsMs = (o["ts"] as? NSNumber)?.doubleValue ?? 0
+                let d = Date(timeIntervalSince1970: tsMs / 1000.0)
+                if let existing = merged[key], existing.updatedAt > d { continue }
+                let genres = (o["genres"] as? [String]) ?? []
+                merged[key] = RatedContentEntry(
+                    key: key,
+                    itemId: (o["id"] as? String) ?? key,
+                    type: (o["type"] as? String) ?? "movie",
+                    name: (o["name"] as? String) ?? key,
+                    genres: genres,
+                    rating: rating,
+                    updatedAt: d
+                )
+            }
+            if let data = try? JSONEncoder().encode(merged) {
+                UserDefaults.standard.set(data, forKey: scopedRatingsKey(for: profile.id))
+            }
+            if isActive { contentRatings = merged }
+        }
 
         if let arr = cfg["tvFavorites"] as? [[String: Any]] {
             var list: [TvChannelItem] = []
@@ -3389,10 +3517,11 @@ final class AppState: ObservableObject {
         setProfileConfigUpdatedAt(for: profile, ts: remoteTs)
 
         if let idx = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[idx].colorHex = remoteColor
             profiles[idx].isTvMode = remoteTv
             profiles[idx].tmdbApiKey = remoteTmdb
-            profiles[idx].avatarImageUrl = remoteAvatarUrl
-            profiles[idx].avatarImageBase64 = remoteAvatarB64
+            profiles[idx].avatarImageUrl = finalAvatarUrl
+            profiles[idx].avatarImageBase64 = finalAvatarB64
         }
         if prevTv != remoteTv { tvModeVersion &+= 1 }
 
@@ -3407,6 +3536,7 @@ final class AppState: ObservableObject {
                 Task { await refreshHome() }
             }
         }
+        return needsBackfillPush
     }
 
     func syncAllProfileConfigsWithNuvio() async {
@@ -3418,15 +3548,30 @@ final class AppState: ObservableObject {
         for prof in nuvioProfiles {
             guard let idx = prof.nuvioProfileIndex else { continue }
             let localTs = getProfileConfigUpdatedAt(for: prof)
+            let hasLocalRatings = (UserDefaults.standard.data(forKey: scopedRatingsKey(for: prof.id))?.count ?? 0) > 4
+            let hasLocalTvFavs = (UserDefaults.standard.data(forKey: tvFavsPrefix + tvScopeKey(for: prof))?.count ?? 0) > 4
+            let hasLocalCustom = !(prof.avatarImageBase64 ?? "").isEmpty ||
+                !(prof.avatarImageUrl ?? "").isEmpty ||
+                isProfileTvMode(prof) ||
+                !(prof.tmdbApiKey ?? "").isEmpty ||
+                hasLocalRatings ||
+                hasLocalTvFavs
             if let remote = remoteMap[idx] {
                 let remoteTs = (remote["updatedAtMs"] as? NSNumber)?.int64Value ?? 0
                 if remoteTs > localTs || localTs == 0 {
-                    applyRemoteProfileConfig(for: prof, cfg: remote)
+                    let needsBackfill = applyRemoteProfileConfig(for: prof, cfg: remote)
+                    if needsBackfill {
+                        let updatedProf = profiles.first(where: { $0.id == prof.id }) ?? prof
+                        let pushTs = max(Int64(Date().timeIntervalSince1970 * 1000.0), remoteTs + 1)
+                        setProfileConfigUpdatedAt(for: updatedProf, ts: pushTs)
+                        let snapshot = buildProfileConfigDict(for: updatedProf, updatedAtMs: pushTs)
+                        _ = await NuvioSyncService.shared.pushPinceflixProfileConfig(profileIndex: idx, config: snapshot)
+                    }
                 } else if localTs > remoteTs {
                     let snapshot = buildProfileConfigDict(for: prof, updatedAtMs: localTs)
                     _ = await NuvioSyncService.shared.pushPinceflixProfileConfig(profileIndex: idx, config: snapshot)
                 }
-            } else if localTs > 0 || isProfileTvMode(prof) || !(prof.tmdbApiKey ?? "").isEmpty {
+            } else if localTs > 0 || hasLocalCustom {
                 let pushTs = localTs > 0 ? localTs : Int64(Date().timeIntervalSince1970 * 1000.0)
                 setProfileConfigUpdatedAt(for: prof, ts: pushTs)
                 let snapshot = buildProfileConfigDict(for: prof, updatedAtMs: pushTs)

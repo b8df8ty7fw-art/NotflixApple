@@ -22,7 +22,8 @@ data class NuvioRemoteProfile(
     val name: String,
     val avatarColorHex: String?,
     val manifestURL: String,
-    val extraManifestURLs: List<String> = emptyList()
+    val extraManifestURLs: List<String> = emptyList(),
+    val avatarUrl: String? = null
 )
 
 data class NuvioProgressRow(
@@ -296,13 +297,14 @@ class NuvioSyncService(context: Context) {
             val idx = p.optInt("profile_index", i + 1)
             val name = p.optString("name").trim().ifEmpty { if (idx == 1) "Profil principal" else "Profil $idx" }
             val color = p.optString("avatar_color_hex").takeIf { it.isNotBlank() }
+            val avatarUrl = p.optString("avatar_url").trim().takeIf { it.startsWith("http") }
             val usesPrimary = p.optBoolean("uses_primary_addons", false)
 
             val own = if (usesPrimary || idx == 1) primaryAddons
             else restGet("addons?select=*&profile_id=eq.$idx&order=sort_order.asc")?.let { try { JSONArray(it) } catch (_: Exception) { null } }
             val extras = extractEnabledManifests(own)
             val manifest = pickBestManifest(own) ?: pickBestManifest(primaryAddons) ?: pickBestManifest(allAddons) ?: continue
-            out.add(NuvioRemoteProfile(idx, name, color, manifest, extras))
+            out.add(NuvioRemoteProfile(idx, name, color, manifest, extras, avatarUrl))
         }
         return out.sortedBy { it.profileIndex }
     }

@@ -1,8 +1,8 @@
 {
-  "version": "3.61.0",
-  "build": 115,
+  "version": "3.62.0",
+  "build": 116,
   "releaseDate": "2026-12-26",
-  "notes": "v3.61.0 : Synchronisation cloud complète par profil via Nuvio sur TOUS les appareils (Mode TV Freebox, langue VF/VOSTFR par défaut & par titre, Audio Description, Voix HD, opacité/taille sous-titres, veille, taille affiches, clé TMDB isolée, avatar personnalisé, favoris TV et historique de recherche) + refonte des performances de la Web App (affichage instantané par cache SWR + chargement progressif 2 vagues + IntersectionObserver GPU 60 FPS).",
+  "notes": "v3.62.0 : Calibration complète à l'identique sur toutes les plateformes — synchronisation cloud anti-écrasement des photos de profil (médiathèque + URL + avatar Nuvio + couleur), synchronisation des votes J'aime/Je n'aime pas pour un algorithme Pour vous identique partout, champ URL d'avatar ajouté dans les Réglages Web App et verrou anti-course Nuvio au démarrage.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

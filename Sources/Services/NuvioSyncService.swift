@@ -38,19 +38,22 @@ struct NuvioRemoteProfile: Decodable {
     let name: String
     let avatarColorHex: String?
     let usesPrimaryAddons: Bool
+    let avatarUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case profileIndex = "profile_index"
         case name
         case avatarColorHex = "avatar_color_hex"
         case usesPrimaryAddons = "uses_primary_addons"
+        case avatarUrl = "avatar_url"
     }
 
-    init(profileIndex: Int, name: String, avatarColorHex: String? = nil, usesPrimaryAddons: Bool = false) {
+    init(profileIndex: Int, name: String, avatarColorHex: String? = nil, usesPrimaryAddons: Bool = false, avatarUrl: String? = nil) {
         self.profileIndex = profileIndex
         self.name = name
         self.avatarColorHex = avatarColorHex
         self.usesPrimaryAddons = usesPrimaryAddons
+        self.avatarUrl = avatarUrl
     }
 
     init(from decoder: Decoder) throws {
@@ -59,6 +62,8 @@ struct NuvioRemoteProfile: Decodable {
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         avatarColorHex = try? c.decodeIfPresent(String.self, forKey: .avatarColorHex)
         usesPrimaryAddons = (try? c.decode(Bool.self, forKey: .usesPrimaryAddons)) ?? false
+        let rawUrl = (try? c.decodeIfPresent(String.self, forKey: .avatarUrl))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        avatarUrl = (rawUrl?.hasPrefix("http") == true) ? rawUrl : nil
     }
 }
 

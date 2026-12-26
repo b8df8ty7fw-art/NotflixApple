@@ -97,7 +97,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.61.0";
+  const APP_VERSION = "3.62.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -1378,7 +1378,23 @@
   function loadCustomAvatarsMap() {
     try { return JSON.parse(localStorage.getItem(CUSTOM_AVATARS_KEY) || "{}") || {}; } catch { return {}; }
   }
-  function saveCustomAvatarForProfile(prof, imageSrc) {
+  const WEB_AVATAR_META_KEY = "pinceflix_web_avatar_meta_v1";
+  function getWebAvatarMeta(prof) {
+    if (!prof) return { deleted: false, ts: 0 };
+    const map = loadJSON(WEB_AVATAR_META_KEY, {});
+    for (const k of profileTvKeys(prof)) {
+      if (map[k] && typeof map[k] === "object") return { deleted: Boolean(map[k].deleted), ts: Number(map[k].ts) || 0 };
+    }
+    return { deleted: false, ts: 0 };
+  }
+  function setWebAvatarMeta(prof, deleted, ts = Date.now()) {
+    if (!prof) return;
+    const map = loadJSON(WEB_AVATAR_META_KEY, {});
+    for (const k of profileTvKeys(prof)) map[k] = { deleted: Boolean(deleted), ts };
+    try { localStorage.setItem(WEB_AVATAR_META_KEY, JSON.stringify(map)); } catch {}
+  }
+
+  function saveCustomAvatarForProfile(prof, imageSrc, markExplicit = false) {
     if (!prof) return;
     const clean = String(imageSrc || "").trim();
     prof.avatarImage = clean || "";
@@ -1391,6 +1407,7 @@
       if (prof.nuvioProfileIndex != null) delete map[`nuvio_${prof.nuvioProfileIndex}`];
     }
     try { localStorage.setItem(CUSTOM_AVATARS_KEY, JSON.stringify(map)); } catch {}
+    if (markExplicit) setWebAvatarMeta(prof, !clean, Date.now());
   }
   function getProfileAvatarSrc(prof) {
     if (!prof) return "";
@@ -1589,7 +1606,7 @@
       if (p) {
         p.name = name; p.manifestUrl = url; p.color = state.selectedColor;
         saveScopedTmdbForProfile(p, tmdbKey);
-        saveCustomAvatarForProfile(p, avatarImage);
+        saveCustomAvatarForProfile(p, avatarImage, true);
         schedulePushWebProfileConfig(p, true);
       }
     } else {
@@ -1634,7 +1651,7 @@
     saveState();
   }
 
-  async function selectProfile(id) {
+  async function selectProfile(id, opts = {}) {
     const switched = state.activeId !== id;
     state.activeId = id;
     const targetProf = state.profiles.find(x => x.id === id) || state.profiles[0] || null;
@@ -1656,7 +1673,7 @@
     switchTab("home");
     if (state.settings.playIntro) runIntro();
     await loadHome();
-    if (loadNuvioSession()) nuvioSyncAll(false).catch(() => {});
+    if (!opts.skipAutoSync && loadNuvioSession()) nuvioSyncAll(false).catch(() => {});
   }
 
   function applyProfileUiMode() {
@@ -1756,24 +1773,44 @@
     const statusEl = document.getElementById("settings-avatar-status");
     try {
       const dataUrl = await compressImageFileToDataUrl(file, 256);
-      saveCustomAvatarForProfile(p, dataUrl);
-      saveState();
+      saveCustomAvatarForProfile(p, dataUrl, true);
+      saveState(false);
+      schedulePushWebProfileConfig(p, true);
       updateActiveAvatarBtn();
       renderProfileScreen();
-      if (statusEl) statusEl.textContent = `✅ Photo de profil enregistrée pour ${p.name} !`;
+      if (statusEl) statusEl.textContent = `✅ Photo de profil enregistrée et synchronisée pour ${p.name} !`;
     } catch (e) {
       if (statusEl) statusEl.textContent = "❌ Impossible de lire cette image.";
     }
   });
+  document.getElementById("btn-settings-save-avatar-url")?.addEventListener("click", () => {
+    const p = activeProfile();
+    if (!p) return;
+    const inp = document.getElementById("input-settings-avatar-url");
+    const val = (inp?.value || "").trim();
+    const statusEl = document.getElementById("settings-avatar-status");
+    if (!val || !/^https?:\/\//i.test(val)) {
+      if (statusEl) statusEl.textContent = "Entrez un lien URL d'image valide (https://...).";
+      return;
+    }
+    saveCustomAvatarForProfile(p, val, true);
+    saveState(false);
+    schedulePushWebProfileConfig(p, true);
+    updateActiveAvatarBtn();
+    renderProfileScreen();
+    if (inp) inp.value = "";
+    if (statusEl) statusEl.textContent = `✅ Photo URL enregistrée et synchronisée pour ${p.name} !`;
+  });
   document.getElementById("btn-settings-remove-photo")?.addEventListener("click", () => {
     const p = activeProfile();
     if (!p) return;
-    saveCustomAvatarForProfile(p, "");
-    saveState();
+    saveCustomAvatarForProfile(p, "", true);
+    saveState(false);
+    schedulePushWebProfileConfig(p, true);
     updateActiveAvatarBtn();
     renderProfileScreen();
     const statusEl = document.getElementById("settings-avatar-status");
-    if (statusEl) statusEl.textContent = "Photo supprimée (icône couleur rétablie).";
+    if (statusEl) statusEl.textContent = "Photo supprimée et synchronisée (icône couleur rétablie).";
   });
 
   document.getElementById("btn-switch-profile").addEventListener("click", () => showProfileScreen(false));
@@ -8978,7 +9015,19 @@
       || all.find(u => !u.toLowerCase().includes("cinemeta"))
       || all[0] || null;
   }
+  let webNuvioSyncInFlight = null;
   async function nuvioSyncAll(pullProfiles = false) {
+    if (webNuvioSyncInFlight) {
+      try { await webNuvioSyncInFlight; } catch {}
+      if (!pullProfiles) return;
+    }
+    const run = _nuvioSyncAllInner(pullProfiles);
+    webNuvioSyncInFlight = run;
+    try { return await run; } finally {
+      if (webNuvioSyncInFlight === run) webNuvioSyncInFlight = null;
+    }
+  }
+  async function _nuvioSyncAllInner(pullProfiles = false) {
     const tok = await getNuvioToken();
     if (!tok) return;
     updateNuvioUi("Synchronisation avec Nuvio en cours...");
@@ -9029,11 +9078,15 @@
           if (!existing && cleanName) {
             existing = state.profiles.find(p => p.nuvioProfileIndex == null && (p.name || "").trim().toLowerCase() === cleanName.toLowerCase());
           }
+          const remoteAvatarUrl = (rp.avatar_url && /^https?:\/\//i.test(String(rp.avatar_url).trim())) ? String(rp.avatar_url).trim() : "";
           if (existing) {
             existing.name = displayName;
             existing.manifestUrl = manifestUrl;
             existing.extraManifestUrls = extraUrls;
-            if (rp.avatar_color_hex) existing.color = rp.avatar_color_hex;
+            if (!existing.color && rp.avatar_color_hex) existing.color = rp.avatar_color_hex;
+            if (!getProfileAvatarSrc(existing) && remoteAvatarUrl) {
+              existing.avatarImage = remoteAvatarUrl;
+            }
             existing.nuvioProfileIndex = rp.profile_index;
           } else {
             const avatarMap = loadCustomAvatarsMap();
@@ -9046,7 +9099,7 @@
               tmdbKey: tmdbMap[`nuvio_${rp.profile_index}`] || "",
               color: rp.avatar_color_hex || AVATAR_COLORS[Math.max(0, rp.profile_index - 1) % AVATAR_COLORS.length].bg,
               nuvioProfileIndex: rp.profile_index,
-              avatarImage: avatarMap[`nuvio_${rp.profile_index}`] || ""
+              avatarImage: avatarMap[`nuvio_${rp.profile_index}`] || remoteAvatarUrl || ""
             });
           }
         }
@@ -9289,10 +9342,21 @@
     if (rawAvatar.startsWith("data:")) {
       const comma = rawAvatar.indexOf(",");
       const b64Part = comma >= 0 ? rawAvatar.slice(comma + 1) : rawAvatar;
-      if (b64Part.length <= 180000) avatarB64 = b64Part;
+      if (b64Part.length <= 320000) avatarB64 = b64Part;
     } else if (/^https?:\/\//i.test(rawAvatar)) {
       avatarUrl = rawAvatar;
     }
+    const avatarMeta = getWebAvatarMeta(prof);
+    const rMap = loadRatingsMapForProfile(prof);
+    const ratingsArr = Object.values(rMap)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, 120)
+      .map(r => ({
+        key: r.key, id: r.id, type: r.type, name: r.name,
+        genres: Array.isArray(r.genres) ? r.genres : [],
+        rating: r.rating, ts: r.updatedAt || 0
+      }));
+
     return {
       version: 1,
       updatedAtMs,
@@ -9312,12 +9376,16 @@
       screensaverDelaySeconds: Number.isFinite(Number(s.screensaverDelaySeconds)) ? Number(s.screensaverDelaySeconds) : 300,
       posterCardSize: s.posterCardSize || "standard",
       tmdbApiKey: (prof.tmdbKey || "").trim(),
+      avatarColorHex: prof.color || "#b91c1c",
       avatarImageUrl: avatarUrl,
       avatarImageBase64: avatarB64,
+      avatarDeleted: avatarMeta.deleted && !avatarB64 && !avatarUrl,
+      avatarUpdatedAtMs: avatarMeta.ts || 0,
       titleLangPrefs: tl,
       titleAdPrefs: ad,
       tvFavorites: tvFavs,
-      searchHistory: loadWebSearchHistory(prof).slice(0, 10)
+      searchHistory: loadWebSearchHistory(prof).slice(0, 10),
+      contentRatings: ratingsArr
     };
   }
 
@@ -9340,8 +9408,9 @@
   }
 
   function applyRemoteWebProfileConfig(prof, cfg) {
-    if (!prof || !cfg || typeof cfg !== "object") return;
+    if (!prof || !cfg || typeof cfg !== "object") return false;
     suppressWebProfileCloudPush = true;
+    let needsBackfillPush = false;
     try {
       const isActive = prof.id === state.activeId;
       const prevTv = isProfileTvMode(prof);
@@ -9384,12 +9453,26 @@
       if ("tmdbApiKey" in cfg) {
         saveScopedTmdbForProfile(prof, String(cfg.tmdbApiKey || "").trim());
       }
-      if ("avatarImageBase64" in cfg || "avatarImageUrl" in cfg) {
-        const b64 = String(cfg.avatarImageBase64 || "").trim();
-        const url = String(cfg.avatarImageUrl || "").trim();
-        const combined = b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : url;
-        saveCustomAvatarForProfile(prof, combined);
+      if (cfg.avatarColorHex && /^#[0-9a-f]{3,8}$/i.test(String(cfg.avatarColorHex).trim())) {
+        prof.color = String(cfg.avatarColorHex).trim();
       }
+      const localAvatar = getProfileAvatarSrc(prof);
+      const b64 = String(cfg.avatarImageBase64 || "").trim();
+      const url = String(cfg.avatarImageUrl || "").trim();
+      const remoteHasAvatar = Boolean(b64 || url);
+      const remoteDeleted = Boolean(cfg.avatarDeleted);
+      if (remoteHasAvatar) {
+        const combined = b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : url;
+        saveCustomAvatarForProfile(prof, combined, false);
+        setWebAvatarMeta(prof, false, Number(cfg.updatedAtMs) || Date.now());
+      } else if (remoteDeleted) {
+        saveCustomAvatarForProfile(prof, "", false);
+        setWebAvatarMeta(prof, true, Number(cfg.updatedAtMs) || Date.now());
+      } else if (localAvatar) {
+        // Protection anti-écrasement : un autre appareil sans photo ne doit jamais effacer la photo choisie ici !
+        needsBackfillPush = true;
+      }
+
       if (Array.isArray(cfg.tvFavorites)) {
         const favs = cfg.tvFavorites.filter(x => x && x.id).map(x => ({
           id: x.id, type: x.type || "tv", name: x.name || x.id,
@@ -9402,14 +9485,30 @@
       if (Array.isArray(cfg.searchHistory)) {
         saveWebSearchHistory(cfg.searchHistory.filter(Boolean).slice(0, 10), prof, false);
       }
+      if (Array.isArray(cfg.contentRatings)) {
+        const mergedR = Object.assign({}, loadRatingsMapForProfile(prof));
+        for (const r of cfg.contentRatings) {
+          if (!r || !r.key || (r.rating !== "liked" && r.rating !== "disliked")) continue;
+          const ts = Number(r.ts) || 0;
+          if (mergedR[r.key] && (mergedR[r.key].updatedAt || 0) > ts) continue;
+          mergedR[r.key] = {
+            key: r.key, id: r.id || r.key, type: r.type || "movie", name: r.name || r.key,
+            genres: Array.isArray(r.genres) ? r.genres : [],
+            rating: r.rating, updatedAt: ts
+          };
+        }
+        saveRatingsMapForProfile(mergedR, prof);
+      }
       setWebProfileCfgTs(prof, Number(cfg.updatedAtMs) || Date.now());
 
       if (isActive) {
         loadScopedSettingsForProfile(prof);
         if (typeof syncAllSettingsControlsFromState === "function") syncAllSettingsControlsFromState();
+        applyPosterCardSize();
         applyProfileUiMode();
         updateActiveAvatarBtn();
         renderWebSearchHistory();
+        refreshWebRecommendedRow();
         if (prevTv !== remoteTv && !document.getElementById("app-shell")?.classList.contains("hidden")) {
           loadHome();
         }
@@ -9419,6 +9518,7 @@
     } finally {
       suppressWebProfileCloudPush = false;
     }
+    return needsBackfillPush;
   }
 
   async function syncAllWebProfileConfigsWithNuvio() {
@@ -9430,19 +9530,33 @@
       const idx = prof.nuvioProfileIndex;
       const remote = remoteMap.get(idx);
       const localTs = getWebProfileCfgTs(prof);
+      const hasLocalCustom = Boolean(
+        getProfileAvatarSrc(prof) ||
+        isProfileTvMode(prof) ||
+        (prof.tmdbKey || "").trim() ||
+        Object.keys(loadRatingsMapForProfile(prof)).length ||
+        loadTvFavsForProfile(prof).length
+      );
       if (remote) {
         const remoteTs = Number(remote.updatedAtMs) || 0;
         if (remoteTs > localTs || localTs === 0) {
-          applyRemoteWebProfileConfig(prof, remote);
+          const needsBackfill = applyRemoteWebProfileConfig(prof, remote);
+          if (needsBackfill) {
+            const pushTs = Math.max(Date.now(), remoteTs + 1);
+            setWebProfileCfgTs(prof, pushTs);
+            await nuvioPushPinceflixProfileConfig(idx, buildWebProfileConfigPayload(prof, pushTs));
+          }
         } else if (localTs > remoteTs) {
           await nuvioPushPinceflixProfileConfig(idx, buildWebProfileConfigPayload(prof, localTs));
         }
-      } else if (localTs > 0 || isProfileTvMode(prof) || (prof.tmdbKey || "").trim()) {
+      } else if (localTs > 0 || hasLocalCustom) {
         const pushTs = localTs > 0 ? localTs : Date.now();
         setWebProfileCfgTs(prof, pushTs);
         await nuvioPushPinceflixProfileConfig(idx, buildWebProfileConfigPayload(prof, pushTs));
       }
     }
+    updateActiveAvatarBtn();
+    renderProfileScreen();
   }
   document.getElementById("btn-nuvio-login")?.addEventListener("click", async () => {
     const email = (document.getElementById("input-nuvio-email")?.value || "").trim();
@@ -10056,9 +10170,22 @@
 
   // ==================== J'AIME / J'AIME PAS, SKIP INTRO/OUTRO & FIN NETFLIX (v3.10.0) ====================
   const RATINGS_KEY_BASE = "pinceflix_ratings_web_v1";
-  function ratingsKeyForProfile() { return state.activeId ? `${RATINGS_KEY_BASE}_${state.activeId}` : RATINGS_KEY_BASE; }
-  function loadRatingsMap() { try { return JSON.parse(localStorage.getItem(ratingsKeyForProfile()) || "{}"); } catch { return {}; } }
-  function saveRatingsMap(map) { localStorage.setItem(ratingsKeyForProfile(), JSON.stringify(map)); }
+  function ratingsKeyForProfile(prof = activeProfile()) {
+    const pid = prof?.id || state.activeId;
+    return pid ? `${RATINGS_KEY_BASE}_${pid}` : RATINGS_KEY_BASE;
+  }
+  function loadRatingsMapForProfile(prof = activeProfile()) {
+    try { return JSON.parse(localStorage.getItem(ratingsKeyForProfile(prof)) || "{}"); } catch { return {}; }
+  }
+  function saveRatingsMapForProfile(map, prof = activeProfile()) {
+    try { localStorage.setItem(ratingsKeyForProfile(prof), JSON.stringify(map || {})); } catch {}
+  }
+  function loadRatingsMap() { return loadRatingsMapForProfile(activeProfile()); }
+  function saveRatingsMap(map) {
+    saveRatingsMapForProfile(map, activeProfile());
+    const p = activeProfile();
+    if (p) schedulePushWebProfileConfig(p, false);
+  }
   function getItemRating(item) { if (!item) return null; return loadRatingsMap()[`${item.type}:${item.id}`]?.rating || null; }
   function isDislikedItem(item) { return getItemRating(item) === "disliked"; }
   function setItemRating(item, newRating) {
@@ -10578,7 +10705,7 @@
   initGatewayAutoConfig();
   // Réouverture directe sur le dernier profil sélectionné : n'affiche « Qui est-ce ? » que si aucun profil enregistré n'existe !
   if (state.activeId && state.profiles.some(p => p.id === state.activeId)) {
-    selectProfile(state.activeId);
+    selectProfile(state.activeId, { skipAutoSync: Boolean(loadNuvioSession()) });
   } else {
     showProfileScreen(false);
   }
