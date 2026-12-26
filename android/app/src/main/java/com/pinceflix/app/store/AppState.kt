@@ -1852,7 +1852,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                     .put("type", ch.type)
                     .put("name", ch.name)
                     .put("logo", ch.logo ?: "")
-                    .put("group", ch.group)
+                    .put("group", ch.category)
                     .put("sourceBaseUrl", ch.sourceBaseUrl)
             )
         }
@@ -1988,7 +1988,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                         type = o.optString("type", "tv").ifBlank { "tv" },
                         name = o.optString("name", id).ifBlank { id },
                         logo = o.optString("logo").takeIf { it.isNotBlank() },
-                        group = o.optString("group", "Chaînes TV").ifBlank { "Chaînes TV" },
+                        category = o.optString("group", "Chaînes TV").ifBlank { "Chaînes TV" },
                         sourceBaseUrl = o.optString("sourceBaseUrl", "")
                     )
                 )
