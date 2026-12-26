@@ -278,7 +278,9 @@ struct SearchView: View {
             }
         }
 
-        appState.searchResults = found
+        appState.searchResults = appState.activeProfileIsKidsMode
+            ? found.filter { StremioClient.isAllowedInKidsMode($0) }
+            : found
         appState.searchPeopleResults = await peopleTask
     }
 }

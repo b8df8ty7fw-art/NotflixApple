@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.65.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.65.0 : Horaire FR sur les séries du Calendrier + filtre « Pour vous », bouton « Voir toute la collection → » à défilement infini sur chaque ligne, Animés 100 % japonais séparés des Dessins animés enfants & adultes (+ Guerre, Western, Musique) et Mode Enfant (Jeunesse) par profil synchronisé.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.64.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.64.0 : Enchaînement automatique activé par défaut uniquement pour les séries à épisodes courts (< 10 min, ex. Kaamelott), désactivable dans Réglages et synchronisé par profil sur tous vos appareils.",

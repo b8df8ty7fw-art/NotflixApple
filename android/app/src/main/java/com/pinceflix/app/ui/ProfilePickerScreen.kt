@@ -268,6 +268,17 @@ fun ProfilePickerScreen(appState: AppState) {
                                 ) {
                                     Text("TV", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
                                 }
+                            } else if (appState.isProfileKidsMode(profile)) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF16A34A))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text("ENFANT", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                }
                             }
                         }
                         Spacer(Modifier.height(10.dp))

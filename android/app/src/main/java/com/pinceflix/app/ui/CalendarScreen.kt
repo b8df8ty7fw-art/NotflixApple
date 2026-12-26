@@ -113,10 +113,54 @@ object CalendarService {
 
     private fun todayIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+    fun formatShortFrenchDate(iso: String): String {
+        val ms = parseIsoDateToMs(iso)
+        if (ms <= 0L) return iso
+        return SimpleDateFormat("d MMM", Locale.FRANCE).format(Date(ms))
+    }
+
+    /** Convertit un ISO timestamp (ex. TVMaze airstamp ou released ISO) en heure locale FR (HH:mm). */
+    private fun extractParisTimeFromIso(rawIso: String?): String? {
+        val s = rawIso?.trim() ?: return null
+        if (!s.contains("T")) return null
+        val tPart = s.substringAfter("T")
+        if (tPart.startsWith("00:00:00")) return null
+        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+        for (pat in patterns) {
+            try {
+                val parser = SimpleDateFormat(pat, Locale.US)
+                if (pat.endsWith("'Z'")) parser.timeZone = TimeZone.getTimeZone("UTC")
+                val d = parser.parse(s) ?: continue
+                val outFmt = SimpleDateFormat("HH:mm", Locale.FRANCE)
+                outFmt.timeZone = TimeZone.getTimeZone("Europe/Paris")
+                return outFmt.format(d)
+            } catch (_: Exception) {}
+        }
+        val m = Regex("(\\d{2}:\\d{2})").find(tPart)
+        return m?.groupValues?.getOrNull(1)?.takeIf { it != "00:00" }
+    }
+
+    /** Déduit l'horaire réel de sortie en France selon la chaîne/plateforme (TMDB networks ou langue/pays). */
+    private fun inferSeriesAirTimeFr(networkNames: List<String>, origLang: String? = null, rawIso: String? = null): String {
+        extractParisTimeFromIso(rawIso)?.let { return it }
+        val joined = networkNames.joinToString(" ").lowercase()
+        return when {
+            joined.contains("hbo") || joined.contains("max") || joined.contains("amc") || joined.contains("showtime") || joined.contains("fx") || joined.contains("starz") -> "03:00"
+            joined.contains("netflix") || joined.contains("prime") || joined.contains("amazon") || joined.contains("disney") || joined.contains("apple") || joined.contains("paramount") || joined.contains("hulu") -> "09:00"
+            joined.contains("tf1") || joined.contains("france") || joined.contains("m6") || joined.contains("canal") || joined.contains("arte") || joined.contains("ocs") || joined.contains("w9") || joined.contains("tmc") -> "21:10"
+            joined.contains("crunchyroll") || joined.contains("tokyo") || joined.contains("fuji") || joined.contains("mbs") || joined.contains("nhk") || origLang.equals("ja", true) -> "18:00"
+            origLang.equals("ko", true) -> "16:00"
+            origLang.equals("fr", true) -> "21:10"
+            else -> "09:00"
+        }
+    }
+
     suspend fun loadCalendar(
         followedSeries: List<MetaPreview>,
         followedMovies: List<MetaPreview>,
-        tmdbApiKey: String?
+        tmdbApiKey: String?,
+        genreWeights: Map<String, Double> = emptyMap(),
+        kidsMode: Boolean = false
     ): List<CalendarEntry> = withContext(Dispatchers.IO) {
         val todayMs = todayMidnightMs()
         val recentCutoffMs = todayMs - 7L * 86_400_000L
@@ -129,12 +173,21 @@ object CalendarService {
         val seenKeys = HashSet<String>()
         val lock = Any()
 
+        fun isEntryRecommended(preview: MetaPreview, isFollowed: Boolean): Boolean {
+            if (isFollowed) return true
+            if (genreWeights.isEmpty()) return false
+            val score = StremioClient.translateGenres(preview.genres).sumOf { g -> genreWeights[g.lowercase()] ?: 0.0 }
+            return score >= 1.5
+        }
+
         fun addEntry(e: CalendarEntry) {
+            if (kidsMode && !StremioClient.isAllowedInKidsMode(e.preview)) return
             val ms = parseIsoDateToMs(e.dateIso)
             if (ms < recentCutoffMs || ms > maxFutureMs) return
-            val dedup = "${e.kind}:${e.title.lowercase().trim()}:${e.dateIso}:${e.episodeCode ?: ""}"
+            val enriched = if (e.isRecommended) e else e.copy(isRecommended = isEntryRecommended(e.preview, e.isFollowed))
+            val dedup = "${enriched.kind}:${enriched.title.lowercase().trim()}:${enriched.dateIso}:${enriched.episodeCode ?: ""}"
             synchronized(lock) {
-                if (seenKeys.add(dedup)) entries.add(e)
+                if (seenKeys.add(dedup)) entries.add(enriched)
             }
         }
 
@@ -167,17 +220,23 @@ object CalendarService {
                                         } else rawOv
                                         val poster = obj.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: ser.poster
                                         val code = "S%02dE%02d".format(sNum, eNum)
+                                        val nets = mutableListOf<String>()
+                                        obj.optJSONArray("networks")?.let { na -> for (ni in 0 until na.length()) na.optJSONObject(ni)?.optString("name")?.let(nets::add) }
+                                        val origLang = obj.optString("original_language").takeIf { it.isNotBlank() }
+                                        val airTime = inferSeriesAirTimeFr(nets, origLang, null)
                                         addEntry(
                                             CalendarEntry(
                                                 id = "fep_${baseId}_$code",
                                                 kind = "episode",
                                                 dateIso = air,
+                                                airTime = airTime,
                                                 title = obj.optString("name").ifBlank { ser.name },
                                                 subtitle = if (epName.isNotBlank()) "$code • $epName" else code,
                                                 episodeCode = code,
                                                 overview = ov.takeIf { it.isNotBlank() },
                                                 poster = poster,
                                                 isFollowed = true,
+                                                isRecommended = true,
                                                 preview = ser.copy(poster = poster ?: ser.poster)
                                             )
                                         )
@@ -212,17 +271,20 @@ object CalendarService {
                                         val rawOv = v.optString("overview").trim()
                                         val ov = if (rawOv.isNotEmpty() && StremioClient.needsFrenchTranslation(rawOv)) StremioClient.translateToFrench(rawOv) else rawOv
                                         val code = "S%02dE%02d".format(sNum, eNum)
+                                        val airTime = inferSeriesAirTimeFr(emptyList(), null, v.optString("released"))
                                         addEntry(
                                             CalendarEntry(
                                                 id = "efep_${baseId}_${code}_$rel",
                                                 kind = "episode",
                                                 dateIso = rel,
+                                                airTime = airTime,
                                                 title = sName,
                                                 subtitle = if (epT.isNotBlank()) "$code • $epT" else code,
                                                 episodeCode = code,
                                                 overview = ov.takeIf { it.isNotBlank() },
                                                 poster = poster,
                                                 isFollowed = true,
+                                                isRecommended = true,
                                                 preview = ser.copy(name = sName, poster = poster ?: ser.poster)
                                             )
                                         )
@@ -249,17 +311,22 @@ object CalendarService {
                                     val rawT = nxt.optString("name").trim()
                                     val epT = if (rawT.isNotEmpty() && StremioClient.needsFrenchTranslation(rawT)) StremioClient.translateToFrench(rawT) else rawT
                                     val code = "S%02dE%02d".format(sNum, eNum)
+                                    val tvMazeTime = extractParisTimeFromIso(nxt.optString("airstamp"))
+                                        ?: nxt.optString("airtime").takeIf { Regex("^\\d{2}:\\d{2}").matches(it) }
+                                        ?: inferSeriesAirTimeFr(listOfNotNull(obj.optJSONObject("network")?.optString("name"), obj.optJSONObject("webChannel")?.optString("name")))
                                     addEntry(
                                         CalendarEntry(
                                             id = "tvm_${baseId}_$code",
                                             kind = "episode",
                                             dateIso = air,
+                                            airTime = tvMazeTime,
                                             title = ser.name,
                                             subtitle = if (epT.isNotBlank()) "$code • $epT" else code,
                                             episodeCode = code,
                                             overview = null,
                                             poster = ser.poster,
                                             isFollowed = true,
+                                            isRecommended = true,
                                             preview = ser
                                         )
                                     )
@@ -434,11 +501,13 @@ object CalendarService {
                                         background = meta.optString("background").takeIf { it.startsWith("http") },
                                         description = meta.optString("description").takeIf { it.isNotBlank() }
                                     )
+                                    val airTime = inferSeriesAirTimeFr(emptyList(), null, v.optString("released"))
                                     addEntry(
                                         CalendarEntry(
                                             id = "tep_${id}_${code}_$rel",
                                             kind = "episode",
                                             dateIso = rel,
+                                            airTime = airTime,
                                             title = sName,
                                             subtitle = if (epT.isNotBlank()) "$code • $epT" else code,
                                             episodeCode = code,
@@ -499,12 +568,14 @@ fun CalendarScreen(appState: AppState) {
 
     val all = appState.calendarEntries
     val followedCount = remember(all) { all.count { it.isFollowed } }
+    val forYouCount = remember(all) { all.count { it.isRecommended } }
     val epCount = remember(all) { all.count { it.kind == "episode" } }
     val movCount = remember(all) { all.count { it.kind == "movie" } }
 
     val visible = remember(all, filter) {
         when (filter) {
             "followed" -> all.filter { it.isFollowed }
+            "foryou" -> all.filter { it.isRecommended }
             "episode" -> all.filter { it.kind == "episode" }
             "movie" -> all.filter { it.kind == "movie" }
             else -> all
@@ -572,6 +643,18 @@ fun CalendarScreen(appState: AppState) {
                     selected = filter == "followed",
                     accentColor = Color(0xFFCA8A04),
                     onClick = { filter = "followed" },
+                    fontSize = 13.sp,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 8.dp
+                )
+            }
+            item {
+                PinceflixFocusPill(
+                    text = "Pour vous ($forYouCount)",
+                    icon = Icons.Default.AutoAwesome,
+                    selected = filter == "foryou",
+                    accentColor = Color(0xFF9333EA),
+                    onClick = { filter = "foryou" },
                     fontSize = 13.sp,
                     horizontalPadding = 14.dp,
                     verticalPadding = 8.dp
@@ -735,14 +818,41 @@ private fun CalendarEntryRow(
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 )
                 Text(
-                    entry.title,
-                    color = if (isFocused) Color.Black else Color.White,
-                    fontWeight = FontWeight.Black,
-                    fontSize = if (isTV) 16.sp else 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    CalendarService.formatShortFrenchDate(entry.dateIso),
+                    color = if (isFocused) Color(0xFF374151) else Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
                 )
+                if (entry.kind == "episode" && !entry.airTime.isNullOrBlank()) {
+                    Text(
+                        "🕒 ${entry.airTime}",
+                        color = if (isFocused) Color.Black else Color(0xFFFDE047),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isFocused) Color(0xFFE5E7EB) else Color(0xFFFACC15).copy(alpha = 0.18f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+                val rowCd = CalendarService.countdownLabel(entry.dateIso)
+                if (rowCd.isNotBlank()) {
+                    Text(
+                        rowCd,
+                        color = if (isFocused) Color(0xFFB91C1C) else Color(0xFFFCA5A5),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
+            Text(
+                entry.title,
+                color = if (isFocused) Color.Black else Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = if (isTV) 16.sp else 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!entry.subtitle.isNullOrBlank()) {
                 Text(
                     entry.subtitle,

@@ -1406,6 +1406,19 @@ input.input:focus-visible {
   border-radius: 6px;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
 }
+.profile-kids-badge {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  background: #16a34a;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  padding: 3px 7px;
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+}
 .avatar-box { position: relative; }
 
 .advanced-details {
@@ -2181,4 +2194,108 @@ input.input:focus-visible {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.calendar-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+}
+.calendar-time-pill {
+  background: rgba(250, 204, 21, 0.16);
+  color: #fde047;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.72rem;
+}
+.calendar-cd-inline {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+/* ==================== CARTE « VOIR TOUTE LA COLLECTION » & VUE COLLECTION INFINIE ==================== */
+.see-all-card {
+  flex: 0 0 auto;
+  width: var(--poster-w, 134px);
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.see-all-poster {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #232438 0%, #131420 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  text-align: center;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.see-all-card:hover .see-all-poster,
+.see-all-card:focus-visible .see-all-poster {
+  border-color: #e50914;
+  transform: scale(1.03);
+}
+.see-all-icon {
+  font-size: 1.6rem;
+  color: #e50914;
+}
+.see-all-label {
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #ffffff;
+}
+.see-all-arrow {
+  font-size: 1.05rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+.see-all-caption {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.collection-sheet {
+  max-width: 1180px;
+  padding: 26px 22px 36px;
+}
+.collection-header {
+  padding-right: 48px;
+  margin-bottom: 18px;
+}
+.collection-header h2 {
+  margin: 0 0 6px;
+  font-size: 1.45rem;
+  font-weight: 900;
+}
+.collection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--poster-w, 134px), 1fr));
+  gap: 18px 14px;
+  justify-items: center;
+}
+.collection-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
 }

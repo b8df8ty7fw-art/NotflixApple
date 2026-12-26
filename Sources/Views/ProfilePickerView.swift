@@ -597,16 +597,27 @@ struct ProfilePickerView: View {
                             size: avatarSize,
                             isEditing: isManaging
                         )
-                        if appState.isProfileTvMode(profile) {
-                            Text("TV")
-                                .font(.caption2.weight(.black))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color(red: 0.90, green: 0.04, blue: 0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .padding(8)
+                        VStack(alignment: .trailing, spacing: 4) {
+                            if appState.isProfileTvMode(profile) {
+                                Text("TV")
+                                    .font(.caption2.weight(.black))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color(red: 0.90, green: 0.04, blue: 0.08))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            if appState.isProfileKidsMode(profile) {
+                                Text("ENFANT")
+                                    .font(.caption2.weight(.black))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.green)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
                         }
+                        .padding(8)
                     }
                     Text(profile.name)
                         .font(.headline)

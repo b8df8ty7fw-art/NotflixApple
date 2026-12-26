@@ -390,6 +390,14 @@ struct HomeView: View {
                                                     .buttonStyle(.plain)
                                                     #endif
                                                 }
+                                                NavigationLink(destination: CollectionView(row: row)) {
+                                                    seeAllCollectionCard(row: row)
+                                                }
+                                                #if os(tvOS)
+                                                .buttonStyle(PinceflixFocusCardButtonStyle(cornerRadius: 10))
+                                                #else
+                                                .buttonStyle(.plain)
+                                                #endif
                                             }
                                             .padding(.horizontal)
                                         }
@@ -752,6 +760,55 @@ struct HomeView: View {
         #else
         return 34
         #endif
+    }
+
+    @ViewBuilder
+    private func seeAllCollectionCard(row: HomeRow) -> some View {
+        let w: CGFloat = {
+            #if os(tvOS)
+            return appState.posterCardSize.tvWidth
+            #else
+            return hSizeClass == .regular ? appState.posterCardSize.ipadWidth : appState.posterCardSize.iphoneWidth
+            #endif
+        }()
+        let h = w * 1.5
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.14, green: 0.14, blue: 0.20), Color(red: 0.08, green: 0.08, blue: 0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                    )
+                VStack(spacing: 10) {
+                    Image(systemName: "square.grid.2x2.fill")
+                        .font(.title2.bold())
+                        .foregroundStyle(Color(red: 0.90, green: 0.04, blue: 0.08))
+                    Text("Voir toute la\ncollection")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .padding(8)
+            }
+            .frame(width: w, height: h)
+
+            Text("Collection complète")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+                .frame(width: w, alignment: .leading)
+        }
+        .accessibilityLabel("Voir toute la collection \(row.title)")
     }
 
     private var rowSpacing: CGFloat {

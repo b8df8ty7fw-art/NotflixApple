@@ -11,13 +11,13 @@
   <meta name="apple-mobile-web-app-title" content="Pinceflix" />
   <meta name="theme-color" content="#0B0B0F" />
   <title>Pinceflix</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.64.0" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.64.0" />
-  <link rel="icon" type="image/png" href="icon-512.png?v=3.64.0" />
-  <link rel="stylesheet" href="styles.css?v=3.64.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.65.0" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.65.0" />
+  <link rel="icon" type="image/png" href="icon-512.png?v=3.65.0" />
+  <link rel="stylesheet" href="styles.css?v=3.65.0" />
 </head>
 <body>
-  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.64.0" preload="auto"></audio>
+  <audio id="intro-audio-el" src="intro-audio.mp3?v=3.65.0" preload="auto"></audio>
   <!-- Ancre de focus silencieuse hors-écran -->
   <div id="vo-focus-park" class="vo-focus-park" tabindex="-1" aria-label=" "></div>
   <!-- Moteur VoiceOver Apple 3 pistes persistantes dans le viewport (z-index 220, zéro culling WebKit, insertion de nœud neuf) -->
@@ -495,6 +495,11 @@
               <input id="set-profile-tv-mode" type="checkbox" />
             </label>
             <div class="status-text" style="padding:0">Transforme uniquement le profil actif en guide TV en direct (chaînes, numéros, catégories, favoris TV et recherche chaînes uniquement — aucun film ni série). Les autres profils streaming restent 100 % intacts.</div>
+            <label class="toggle-row" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)">
+              <span>🧸 Mode Enfant (Jeunesse filtrée)</span>
+              <input id="set-profile-kids-mode" type="checkbox" />
+            </label>
+            <div class="status-text" style="padding:0">Actif uniquement sur ce profil (synchronisé sur tous vos appareils) : filtre l'accueil, la recherche, le calendrier et les collections pour n'afficher que des dessins animés et films/séries jeunesse adaptés aux enfants.</div>
           </div>
 
           <h2 class="section-heading" id="settings-mylist-heading">Ma liste</h2>
@@ -602,6 +607,24 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
       <div id="person-content"></div>
+    </div>
+  </div>
+
+  <!-- COLLECTION COMPLÈTE À DÉFILEMENT INFINI -->
+  <div id="collection-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Collection complète">
+    <div class="detail-sheet collection-sheet">
+      <button id="btn-close-collection" class="btn-close-floating" type="button" aria-label="Fermer la collection">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div class="collection-header">
+        <h2 id="collection-title">Collection</h2>
+        <div id="collection-subtitle" class="status-text" style="padding:0"></div>
+      </div>
+      <div id="collection-grid" class="collection-grid"></div>
+      <div id="collection-footer" class="collection-footer">
+        <button id="btn-collection-load-more" class="btn-primary" type="button">Charger plus de titres</button>
+        <div id="collection-sentinel" style="height:2px;width:100%"></div>
+      </div>
     </div>
   </div>
 
@@ -903,6 +926,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
-  <script src="app.js?v=3.64.0"></script>
+  <script src="app.js?v=3.65.0"></script>
 </body>
 </html>

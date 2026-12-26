@@ -4,12 +4,14 @@ struct CalendarEntry: Identifiable, Hashable {
     let id: String
     let kind: String // "episode" | "movie"
     let dateIso: String // YYYY-MM-DD
+    let airTime: String? // "HH:mm" heure locale France (séries uniquement, nil pour cinéma)
     let title: String
     let subtitle: String?
     let episodeCode: String?
     let overview: String?
     let poster: String?
     let isFollowed: Bool
+    let isRecommended: Bool
     let preview: MetaPreview
 }
 
@@ -67,10 +69,76 @@ enum CalendarService {
         return f.string(from: Date())
     }
 
+    static func formatShortFrenchDate(_ iso: String) -> String {
+        guard let date = parseIsoDate(iso) else { return iso }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.dateFormat = "d MMM"
+        return f.string(from: date)
+    }
+
+    static func extractParisTimeFromIso(_ raw: String?) -> String? {
+        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), s.contains("T"), s.count >= 16 else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var parsed = iso.date(from: s)
+        if parsed == nil {
+            iso.formatOptions = [.withInternetDateTime]
+            parsed = iso.date(from: s)
+        }
+        guard let date = parsed else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
+        f.dateFormat = "HH:mm"
+        let out = f.string(from: date)
+        return (out == "00:00" || out == "01:00" || out == "02:00") ? nil : out
+    }
+
+    static func inferSeriesAirTimeFr(networkNames: [String] = [], originCountries: [String] = [], originalLanguage: String? = nil) -> String {
+        let joined = networkNames.joined(separator: " ").lowercased()
+        let countries = Set(originCountries.map { $0.uppercased() })
+        let lang = (originalLanguage ?? "").lowercased()
+        if joined.contains("netflix") || joined.contains("prime") || joined.contains("amazon")
+            || joined.contains("disney") || joined.contains("apple") || joined.contains("paramount") {
+            return "09:00"
+        }
+        if joined.contains("hbo") || joined.contains("max") || joined.contains("showtime")
+            || joined.contains("starz") || joined.contains("amc") || joined.contains("fx")
+            || joined.contains("cbs") || joined.contains("nbc") || joined.contains("abc") || joined.contains("fox") {
+            return "03:00"
+        }
+        if joined.contains("tf1") || joined.contains("france ") || joined.contains("m6")
+            || joined.contains("arte") || joined.contains("canal") || joined.contains("ocs")
+            || countries.contains("FR") || lang == "fr" {
+            return "21:10"
+        }
+        if joined.contains("crunchyroll") || joined.contains("tokyo") || joined.contains("mbs")
+            || joined.contains("fuji") || joined.contains("nhk") || countries.contains("JP") || lang == "ja" {
+            return "18:00"
+        }
+        if countries.contains("KR") || lang == "ko" {
+            return "15:00"
+        }
+        return "09:00"
+    }
+
+    private static func matchesUserTaste(genres: [String]?, genreWeights: [String: Double]) -> Bool {
+        guard !genreWeights.isEmpty else { return false }
+        let translated = StremioClient.translateGenres(genres) ?? genres ?? []
+        var score: Double = 0
+        for g in translated {
+            score += genreWeights[g.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? 0
+        }
+        return score >= 1.0
+    }
+
     static func loadCalendar(
         followedSeries: [MetaPreview],
         followedMovies: [MetaPreview],
-        tmdbApiKey: String?
+        tmdbApiKey: String?,
+        genreWeights: [String: Double] = [:],
+        kidsMode: Bool = false
     ) async -> [CalendarEntry] {
         let today = todayStart()
         let recentCutoff = Calendar.current.date(byAdding: .day, value: -7, to: today) ?? today
@@ -82,8 +150,9 @@ enum CalendarService {
         actor Collector {
             var list: [CalendarEntry] = []
             var seen = Set<String>()
-            func add(_ e: CalendarEntry, cutoff: Date, maxF: Date) {
+            func add(_ e: CalendarEntry, cutoff: Date, maxF: Date, kidsOnly: Bool) {
                 guard let d = CalendarService.parseIsoDate(e.dateIso), d >= cutoff, d <= maxF else { return }
+                if kidsOnly && !StremioClient.isAllowedInKidsMode(e.preview) { return }
                 let k = "\(e.kind):\(e.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)):\(e.dateIso):\(e.episodeCode ?? "")"
                 if seen.insert(k).inserted { list.append(e) }
             }
@@ -124,10 +193,15 @@ enum CalendarService {
                             let poster = (obj["poster_path"] as? String)?.nilIfEmpty.map { "https://image.tmdb.org/t/p/w500\($0)" } ?? ser.poster
                             let code = String(format: "S%02dE%02d", sNum, eNum)
                             let sName = (obj["name"] as? String)?.nilIfEmpty ?? ser.name
-                            let prev = MetaPreview(id: ser.id, type: ser.type, name: sName, poster: poster, background: ser.background, description: ov.nilIfEmpty ?? ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: ser.genres)
+                            let netNames = ((obj["networks"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+                            let originC = (obj["origin_country"] as? [String]) ?? []
+                            let origLang = obj["original_language"] as? String
+                            let airTime = inferSeriesAirTimeFr(networkNames: netNames, originCountries: originC, originalLanguage: origLang)
+                            let tmdbGenres = ((obj["genres"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+                            let prev = MetaPreview(id: ser.id, type: ser.type, name: sName, poster: poster, background: ser.background, description: ov.nilIfEmpty ?? ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: tmdbGenres.isEmpty ? ser.genres : tmdbGenres)
                             await collector.add(
-                                CalendarEntry(id: "fep_\(baseId)_\(code)", kind: "episode", dateIso: air, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: poster, isFollowed: true, preview: prev),
-                                cutoff: recentCutoff, maxF: maxFuture
+                                CalendarEntry(id: "fep_\(baseId)_\(code)", kind: "episode", dateIso: air, airTime: airTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: poster, isFollowed: true, isRecommended: true, preview: prev),
+                                cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                             )
                             found = true
                         }
@@ -155,10 +229,12 @@ enum CalendarService {
                                 let rawOv = (v["overview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                                 let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
                                 let code = String(format: "S%02dE%02d", sNum, eNum)
-                                let prev = MetaPreview(id: ser.id, type: ser.type, name: sName, poster: poster, background: ser.background, description: ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: ser.genres)
+                                let metaGenres = (meta["genres"] as? [String]) ?? ser.genres
+                                let airTime = extractParisTimeFromIso(relRaw) ?? inferSeriesAirTimeFr(networkNames: [(meta["country"] as? String) ?? ""], originCountries: [], originalLanguage: nil)
+                                let prev = MetaPreview(id: ser.id, type: ser.type, name: sName, poster: poster, background: ser.background, description: ser.description, releaseInfo: ser.releaseInfo, imdbRating: ser.imdbRating, genres: metaGenres)
                                 await collector.add(
-                                    CalendarEntry(id: "efep_\(baseId)_\(code)_\(rel)", kind: "episode", dateIso: rel, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: poster, isFollowed: true, preview: prev),
-                                    cutoff: recentCutoff, maxF: maxFuture
+                                    CalendarEntry(id: "efep_\(baseId)_\(code)_\(rel)", kind: "episode", dateIso: rel, airTime: airTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: ov.nilIfEmpty, poster: poster, isFollowed: true, isRecommended: true, preview: prev),
+                                    cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                                 )
                                 found = true
                                 added += 1
@@ -180,9 +256,12 @@ enum CalendarService {
                             let rawT = (nxt["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
                             let code = String(format: "S%02dE%02d", sNum, eNum)
+                            let airTime = extractParisTimeFromIso(nxt["airstamp"] as? String)
+                                ?? (nxt["airtime"] as? String)?.nilIfEmpty
+                                ?? inferSeriesAirTimeFr(networkNames: [((obj["webChannel"] as? [String: Any])?["name"] as? String) ?? ((obj["network"] as? [String: Any])?["name"] as? String) ?? ""], originCountries: [], originalLanguage: nil)
                             await collector.add(
-                                CalendarEntry(id: "tvm_\(baseId)_\(code)", kind: "episode", dateIso: air, title: ser.name, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: nil, poster: ser.poster, isFollowed: true, preview: ser),
-                                cutoff: recentCutoff, maxF: maxFuture
+                                CalendarEntry(id: "tvm_\(baseId)_\(code)", kind: "episode", dateIso: air, airTime: airTime, title: ser.name, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: nil, poster: ser.poster, isFollowed: true, isRecommended: true, preview: ser),
+                                cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                             )
                         }
                     }
@@ -215,10 +294,13 @@ enum CalendarService {
                             let ov = (!rawOv.isEmpty && StremioClient.needsFrenchTranslation(rawOv)) ? await StremioClient.shared.translateToFrench(rawOv) : rawOv
                             let idStr = "tmdb:\(tid)"
                             let isFol = followedIds.contains(idStr.lowercased()) || followedNames.contains(title.lowercased())
-                            let prev = MetaPreview(id: idStr, type: "movie", name: title, poster: poster, background: bg, description: ov.nilIfEmpty, releaseInfo: String(rel.prefix(4)), imdbRating: nil, genres: nil)
+                            let gIds = (o["genre_ids"] as? [Int]) ?? []
+                            let gNames = gIds.compactMap { StremioClient.tmdbGenreNameFr($0) }
+                            let isRec = isFol || matchesUserTaste(genres: gNames, genreWeights: genreWeights)
+                            let prev = MetaPreview(id: idStr, type: "movie", name: title, poster: poster, background: bg, description: ov.nilIfEmpty, releaseInfo: String(rel.prefix(4)), imdbRating: nil, genres: gNames.isEmpty ? nil : gNames)
                             await collector.add(
-                                CalendarEntry(id: "mov_\(tid)", kind: "movie", dateIso: rel, title: title, subtitle: "Sortie cinéma en France", episodeCode: nil, overview: ov.nilIfEmpty, poster: poster, isFollowed: isFol, preview: prev),
-                                cutoff: recentCutoff, maxF: maxFuture
+                                CalendarEntry(id: "mov_\(tid)", kind: "movie", dateIso: rel, airTime: nil, title: title, subtitle: "Sortie cinéma en France", episodeCode: nil, overview: ov.nilIfEmpty, poster: poster, isFollowed: isFol, isRecommended: isRec, preview: prev),
+                                cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                             )
                         }
                     }
@@ -264,10 +346,12 @@ enum CalendarService {
                                 let imdb = (meta["imdb_id"] as? String)?.hasPrefix("tt") == true ? (meta["imdb_id"] as? String) : nil
                                 let finalId = imdb ?? cid
                                 let isFol = followedIds.contains(finalId.lowercased()) || followedIds.contains(cid.lowercased()) || followedNames.contains(title.lowercased())
-                                let prev = MetaPreview(id: finalId, type: "movie", name: title, poster: poster, background: bg, description: ov.nilIfEmpty, releaseInfo: String(rel.prefix(4)), imdbRating: nil, genres: nil)
+                                let mGenres = meta["genres"] as? [String]
+                                let isRec = isFol || matchesUserTaste(genres: mGenres, genreWeights: genreWeights)
+                                let prev = MetaPreview(id: finalId, type: "movie", name: title, poster: poster, background: bg, description: ov.nilIfEmpty, releaseInfo: String(rel.prefix(4)), imdbRating: nil, genres: mGenres)
                                 await collector.add(
-                                    CalendarEntry(id: "emov_\(cid)", kind: "movie", dateIso: rel, title: title, subtitle: "Sortie cinéma", episodeCode: nil, overview: ov.nilIfEmpty, poster: poster, isFollowed: isFol, preview: prev),
-                                    cutoff: recentCutoff, maxF: maxFuture
+                                    CalendarEntry(id: "emov_\(cid)", kind: "movie", dateIso: rel, airTime: nil, title: title, subtitle: "Sortie cinéma", episodeCode: nil, overview: ov.nilIfEmpty, poster: poster, isFollowed: isFol, isRecommended: isRec, preview: prev),
+                                    cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                                 )
                             }
                         }
@@ -309,10 +393,13 @@ enum CalendarService {
                                 let rawT = ((v["title"] as? String)?.nilIfEmpty ?? (v["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                                 let epT = (!rawT.isEmpty && StremioClient.needsFrenchTranslation(rawT)) ? await StremioClient.shared.translateToFrench(rawT) : rawT
                                 let code = String(format: "S%02dE%02d", sNum, eNum)
-                                let prev = MetaPreview(id: finalId, type: "series", name: sName, poster: poster, background: meta["background"] as? String, description: meta["description"] as? String, releaseInfo: nil, imdbRating: nil, genres: nil)
+                                let sGenres = meta["genres"] as? [String]
+                                let isRec = isFol || matchesUserTaste(genres: sGenres, genreWeights: genreWeights)
+                                let airTime = extractParisTimeFromIso(relRaw) ?? inferSeriesAirTimeFr(networkNames: [(meta["country"] as? String) ?? ""], originCountries: [], originalLanguage: nil)
+                                let prev = MetaPreview(id: finalId, type: "series", name: sName, poster: poster, background: meta["background"] as? String, description: meta["description"] as? String, releaseInfo: nil, imdbRating: nil, genres: sGenres)
                                 await collector.add(
-                                    CalendarEntry(id: "tep_\(cid)_\(code)_\(rel)", kind: "episode", dateIso: rel, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: (v["overview"] as? String)?.nilIfEmpty, poster: poster, isFollowed: isFol, preview: prev),
-                                    cutoff: recentCutoff, maxF: maxFuture
+                                    CalendarEntry(id: "tep_\(cid)_\(code)_\(rel)", kind: "episode", dateIso: rel, airTime: airTime, title: sName, subtitle: epT.isEmpty ? code : "\(code) • \(epT)", episodeCode: code, overview: (v["overview"] as? String)?.nilIfEmpty, poster: poster, isFollowed: isFol, isRecommended: isRec, preview: prev),
+                                    cutoff: recentCutoff, maxF: maxFuture, kidsOnly: kidsMode
                                 )
                                 added += 1
                                 if added >= 2 { break }
@@ -369,12 +456,14 @@ struct CalendarView: View {
 
     private var allEntries: [CalendarEntry] { appState.calendarEntries }
     private var followedCount: Int { allEntries.filter(\.isFollowed).count }
+    private var forYouCount: Int { allEntries.filter(\.isRecommended).count }
     private var epCount: Int { allEntries.filter { $0.kind == "episode" }.count }
     private var movCount: Int { allEntries.filter { $0.kind == "movie" }.count }
 
     private var visibleEntries: [CalendarEntry] {
         switch filter {
         case "followed": return allEntries.filter(\.isFollowed)
+        case "foryou": return allEntries.filter(\.isRecommended)
         case "episode": return allEntries.filter { $0.kind == "episode" }
         case "movie": return allEntries.filter { $0.kind == "movie" }
         default: return allEntries
@@ -442,6 +531,7 @@ struct CalendarView: View {
                     HStack(spacing: 10) {
                         filterPill(id: "all", label: "Tout (\(allEntries.count))", icon: "calendar")
                         filterPill(id: "followed", label: "Mes suivis (\(followedCount))", icon: "star.fill")
+                        filterPill(id: "foryou", label: "Pour vous (\(forYouCount))", icon: "sparkles")
                         filterPill(id: "episode", label: "Séries (\(epCount))", icon: "tv")
                         filterPill(id: "movie", label: "Films cinéma (\(movCount))", icon: "film")
                     }
@@ -463,8 +553,10 @@ struct CalendarView: View {
                     Spacer()
                     Text(
                         filter == "followed"
-                        ? "Aucun prochain épisode ou film détecté pour vos séries/films suivis. Ajoutez vos séries dans Ma liste !"
-                        : "Aucune sortie trouvée pour ce filtre."
+                        ? "Aucun prochain épisode ou film détecté pour vos séries/films suivis (historique & Ma liste)."
+                        : (filter == "foryou"
+                            ? "Aucune sortie personnalisée pour l'instant. Regardez, ajoutez à Ma liste ou aimez des titres pour affiner vos goûts."
+                            : "Aucune sortie trouvée pour ce filtre.")
                     )
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -581,6 +673,26 @@ struct CalendarView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
                         .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Text(CalendarService.formatShortFrenchDate(entry.dateIso))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                    if entry.kind == "episode", let t = entry.airTime, !t.isEmpty {
+                        Text("🕒 \(t)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Color(red: 0.99, green: 0.88, blue: 0.48))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.yellow.opacity(0.16))
+                            .clipShape(Capsule())
+                    }
+                    let cd = CalendarService.countdownLabel(entry.dateIso)
+                    if !cd.isEmpty {
+                        Text("• \(cd)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
+                    }
                 }
                 if let ov = entry.overview, !ov.isEmpty {
                     Text(ov)

@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -576,6 +577,53 @@ fun HomeScreen(appState: AppState) {
                     ) {
                         items(visible, key = { it.uniqueKey }) { m ->
                             PosterCard(item = m, isTV = appState.isTV, posterSize = appState.posterCardSize, onClick = { appState.openDetail(m) }, onLongClick = { posterMenuTarget = m })
+                        }
+                        item(key = "more_${row.id}") {
+                            val baseW = if (appState.isTV) appState.posterCardSize.tvWidthDp else appState.posterCardSize.mobileWidthDp
+                            val cardW = baseW.dp
+                            val cardH = (baseW * 3 / 2).dp
+                            var moreFocused by remember { mutableStateOf(false) }
+                            val moreScale by animateFloatAsState(
+                                targetValue = if (moreFocused) 1.07f else 1.0f,
+                                animationSpec = tween(durationMillis = 85),
+                                label = "moreCardScale"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .zIndex(if (moreFocused) 10f else 0f)
+                                    .scale(moreScale)
+                                    .size(width = cardW, height = cardH)
+                                    .onFocusChanged { moreFocused = it.isFocused || it.hasFocus }
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (moreFocused) Color.White else Color(0xFF171826))
+                                    .border(
+                                        width = if (moreFocused) 4.dp else 1.5.dp,
+                                        color = if (moreFocused) Color.White else Color(0xFFE50914).copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { appState.openCollection(row) }
+                                    .padding(12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.GridView,
+                                        contentDescription = null,
+                                        tint = if (moreFocused) Color.Black else Color(0xFFE50914),
+                                        modifier = Modifier.size(if (appState.isTV) 32.dp else 26.dp)
+                                    )
+                                    Text(
+                                        "Voir toute la collection →",
+                                        color = if (moreFocused) Color.Black else Color.White,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = if (appState.isTV) 13.sp else 12.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
                     }
                 }

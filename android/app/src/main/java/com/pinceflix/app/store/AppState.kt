@@ -156,6 +156,17 @@ class AppState(application: Application) : AndroidViewModel(application) {
     private var calendarLoadedAtMs: Long = 0L
     private var calendarLoadedForProfileId: String? = null
 
+    // Vue « Voir toute la collection » (pagination infinie par catégorie)
+    var activeCollectionRow by mutableStateOf<HomeRow?>(null)
+
+    fun openCollection(row: HomeRow) {
+        activeCollectionRow = row
+    }
+
+    fun closeCollection() {
+        activeCollectionRow = null
+    }
+
     private var nuvioPollJob: Job? = null
     private var traktPollJob: Job? = null
     private var simklPollJob: Job? = null
@@ -165,6 +176,49 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     val activeProfileIsTvMode: Boolean
         get() = isProfileTvMode(activeProfile)
+
+    val activeProfileIsKidsMode: Boolean
+        get() = !activeProfileIsTvMode && isProfileKidsMode(activeProfile)
+
+    fun isProfileKidsMode(profile: AddonProfile?): Boolean {
+        if (profile == null) return false
+        if (prefs.contains("kids_mode_${profile.id}")) return prefs.getBoolean("kids_mode_${profile.id}", false)
+        profile.nuvioProfileIndex?.let { idx ->
+            if (prefs.contains("kids_mode_nuvio_$idx")) return prefs.getBoolean("kids_mode_nuvio_$idx", false)
+        }
+        return profile.isKidsMode
+    }
+
+    fun setProfileKidsMode(profile: AddonProfile?, enabled: Boolean, pushCloud: Boolean = true) {
+        if (profile == null) return
+        val ed = prefs.edit().putBoolean("kids_mode_${profile.id}", enabled)
+        profile.nuvioProfileIndex?.let { idx -> ed.putBoolean("kids_mode_nuvio_$idx", enabled) }
+        if (enabled) {
+            ed.putBoolean("tv_mode_${profile.id}", false)
+            profile.nuvioProfileIndex?.let { idx -> ed.putBoolean("tv_mode_nuvio_$idx", false) }
+        }
+        ed.apply()
+        profiles = profiles.map {
+            if (it.id == profile.id) it.copy(isKidsMode = enabled, isTvMode = if (enabled) false else it.isTvMode) else it
+        }
+        if (activeProfileId == profile.id) {
+            homeRows = emptyList()
+            heroSlides = emptyList()
+            recommendedForYou = emptyList()
+            recommendedMoviesForYou = emptyList()
+            recommendedSeriesForYou = emptyList()
+            calendarEntries = emptyList()
+            calendarLoadedAtMs = 0L
+            activeCollectionRow = null
+        }
+        persistProfileScopedData()
+        if (pushCloud) {
+            schedulePushProfileConfig(profiles.firstOrNull { it.id == profile.id } ?: profile.copy(isKidsMode = enabled), immediate = true)
+        }
+        if (activeProfileId == profile.id) {
+            viewModelScope.launch { refreshHome() }
+        }
+    }
 
     fun isProfileTvMode(profile: AddonProfile?): Boolean {
         if (profile == null) return false
@@ -348,7 +402,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val list = com.pinceflix.app.ui.CalendarService.loadCalendar(
                 followedSeries = followedSeries,
                 followedMovies = followedMovies,
-                tmdbApiKey = effectiveTmdbApiKey
+                tmdbApiKey = effectiveTmdbApiKey,
+                genreWeights = genreAffinityWeights(),
+                kidsMode = activeProfileIsKidsMode
             )
             calendarEntries = list
             calendarLoadedAtMs = System.currentTimeMillis()
@@ -728,6 +784,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         activeDetailPreview = null
         activeDetailResumeEpId = null
         activePerson = null
+        activeCollectionRow = null
         selectedTab = 0
     }
 
@@ -756,7 +813,11 @@ class AppState(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             isSearching = true
             try {
-                val mediaJob = async { StremioClient.search(base, manifest, q) }
+                val kids = activeProfileIsKidsMode
+                val mediaJob = async {
+                    val raw = StremioClient.search(base, manifest, q)
+                    if (kids) raw.filter { StremioClient.isAllowedInKidsMode(it) } else raw
+                }
                 val peopleJob = async { StremioClient.searchPeople(q, effectiveTmdbApiKey) }
                 searchResults = mediaJob.await()
                 searchPeopleResults = peopleJob.await()
@@ -1497,10 +1558,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 .filter { it.isHomeVisible && (it.type == "movie" || it.type == "series" || it.type == "anime") }
                 .filterNot { StremioClient.shouldExcludeHomeCatalog(StremioClient.translateCatalogTitle(it.name, it.type), it.id) }
                 .take(maxAddonRows)
+            val kids = activeProfileIsKidsMode
             val (builtInRows, addonRows) = coroutineScope {
-                val builtInDeferred = async { StremioClient.fetchBuiltInHomeRows(effectiveTmdbApiKey, maxItems) }
+                val builtInDeferred = async { StremioClient.fetchBuiltInHomeRows(effectiveTmdbApiKey, maxItems, kidsMode = kids) }
                 val addonDeferred = async {
-                    visibleCats.mapIndexed { idx, cat ->
+                    if (kids) emptyList()
+                    else visibleCats.mapIndexed { idx, cat ->
                         async {
                             val title = StremioClient.translateCatalogTitle(cat.name, cat.type)
                             if (StremioClient.shouldExcludeHomeCatalog(title, cat.id)) return@async null
@@ -1521,7 +1584,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 }
             }
             homeRows = merged
-            val slides = StremioClient.fetchHeroReleases(effectiveTmdbApiKey)
+            val slides = StremioClient.fetchHeroReleases(effectiveTmdbApiKey, kidsMode = kids)
             heroSlides = if (slides.size >= 4) slides else {
                 val seen = slides.map { it.item.uniqueKey }.toMutableSet()
                 val extra = merged.flatMap { it.items }.filter { seen.add(it.uniqueKey) }.take(8 - slides.size)
@@ -1889,6 +1952,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
         cfg.put("version", 1)
         cfg.put("updatedAtMs", updatedAtMs)
         cfg.put("isTvMode", isProfileTvMode(profile))
+        cfg.put("isKidsMode", isProfileKidsMode(profile))
         cfg.put("playIntro", rawSettings.optBoolean("play_intro", true))
         cfg.put("introSound", rawSettings.optString("intro_sound", "custom"))
         cfg.put("autoPlayFirst", rawSettings.optBoolean("auto_play_first", true))
@@ -1958,12 +2022,16 @@ class AppState(application: Application) : AndroidViewModel(application) {
         val remoteTs = cfg.optLong("updatedAtMs", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
         val isActive = activeProfileId == profile.id
         val prevTv = isProfileTvMode(profile)
+        val prevKids = isProfileKidsMode(profile)
         var needsBackfillPush = false
 
         val remoteTv = if (cfg.has("isTvMode")) cfg.optBoolean("isTvMode", prevTv) else prevTv
+        val remoteKids = if (cfg.has("isKidsMode")) cfg.optBoolean("isKidsMode", prevKids) else prevKids
         val ed = prefs.edit()
         ed.putBoolean("tv_mode_${profile.id}", remoteTv)
         profile.nuvioProfileIndex?.let { ed.putBoolean("tv_mode_nuvio_$it", remoteTv) }
+        ed.putBoolean("kids_mode_${profile.id}", remoteKids)
+        profile.nuvioProfileIndex?.let { ed.putBoolean("kids_mode_nuvio_$it", remoteKids) }
 
         val sObj = JSONObject()
         sObj.put("play_intro", cfg.optBoolean("playIntro", true))
@@ -2111,6 +2179,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 p.copy(
                     colorHex = remoteColor,
                     isTvMode = remoteTv,
+                    isKidsMode = remoteKids,
                     tmdbApiKey = remoteTmdb,
                     avatarImageUrl = finalAvatarUrl,
                     avatarImageBase64 = finalAvatarB64
@@ -2120,11 +2189,12 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
         if (isActive) {
             loadProfileScopedSettings(profiles.firstOrNull { it.id == profile.id } ?: profile)
-            if (prevTv != remoteTv) {
+            if (prevTv != remoteTv || prevKids != remoteKids) {
                 if (remoteTv && (selectedTab == 3 || selectedTab == 5)) selectedTab = 0
                 homeRows = emptyList()
                 heroSlides = emptyList()
                 tvChannels = emptyList()
+                calendarEntries = emptyList()
                 viewModelScope.launch { refreshHome() }
             }
         }
@@ -2143,6 +2213,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             val hasLocalCustom = !prof.avatarImageBase64.isNullOrBlank() ||
                 !prof.avatarImageUrl.isNullOrBlank() ||
                 isProfileTvMode(prof) ||
+                isProfileKidsMode(prof) ||
                 !prof.tmdbApiKey.isNullOrBlank() ||
                 decodeRatings(prefs.getString("ratings_${prof.id}", null)).isNotEmpty() ||
                 decodeTvChannels(prefs.getString("tv_favs_${tvPrefKey(prof)}", null)).isNotEmpty()

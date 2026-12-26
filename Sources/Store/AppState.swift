@@ -177,6 +177,7 @@ final class AppState: ObservableObject {
     @Published var tvStatusMessage: String = ""
     @Published var activeTvPlayback: PlaybackRequest? = nil
     @Published var tvModeVersion: Int = 0
+    @Published var kidsModeVersion: Int = 0
 
     // Calendrier des sorties (épisodes séries suivies + sorties cinéma FR)
     @Published var calendarEntries: [CalendarEntry] = []
@@ -251,6 +252,7 @@ final class AppState: ObservableObject {
     private let titleLangPrefsKey = "pinceflix_title_lang_prefs_v1"
     private let titleAdPrefsKey = "pinceflix_title_ad_prefs_v1"
     private let tvModeMapKey = "pinceflix_tv_mode_profiles_v1"
+    private let kidsModeMapKey = "pinceflix_kids_mode_profiles_v1"
     private let profileAvatarsMapKey = "pinceflix_profile_avatars_v1"
     private let profileAvatarUrlsMapKey = "pinceflix_profile_avatar_urls_v1"
     private let profileTmdbKeysMapKey = "pinceflix_profile_tmdb_keys_v1"
@@ -260,6 +262,51 @@ final class AppState: ObservableObject {
     var activeProfileIsTvMode: Bool {
         let _ = tvModeVersion
         return isProfileTvMode(activeProfile)
+    }
+
+    var activeProfileIsKidsMode: Bool {
+        let _ = kidsModeVersion
+        return isProfileKidsMode(activeProfile)
+    }
+
+    func isProfileKidsMode(_ profile: AddonProfile?) -> Bool {
+        guard let profile else { return false }
+        let dict = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
+        if let v = dict[profile.id.uuidString] { return v }
+        if let idx = profile.nuvioProfileIndex, let v = dict["nuvio_\(idx)"] { return v }
+        return profile.isKidsMode ?? false
+    }
+
+    func setProfileKidsMode(_ profile: AddonProfile?, enabled: Bool, pushCloud: Bool = true) {
+        guard let profile else { return }
+        var dict = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
+        dict[profile.id.uuidString] = enabled
+        if let idx = profile.nuvioProfileIndex {
+            dict["nuvio_\(idx)"] = enabled
+        }
+        UserDefaults.standard.set(dict, forKey: kidsModeMapKey)
+        if let i = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[i].isKidsMode = enabled
+        }
+        kidsModeVersion &+= 1
+        if activeProfileId == profile.id {
+            homeRows = []
+            heroSlides = []
+            homeHero = nil
+            recommendedForYou = []
+            recommendedMoviesForYou = []
+            recommendedSeriesForYou = []
+            calendarEntries = []
+            calendarLoadedAt = .distantPast
+        }
+        persist()
+        if pushCloud {
+            let updatedProf = profiles.first(where: { $0.id == profile.id }) ?? profile
+            schedulePushProfileConfig(for: updatedProf, immediate: true)
+        }
+        if activeProfileId == profile.id {
+            Task { await refreshHome() }
+        }
     }
 
     func isProfileTvMode(_ profile: AddonProfile?) -> Bool {
@@ -1261,8 +1308,11 @@ final class AppState: ObservableObject {
         for h in watchHistory { excluded.insert(h.item.uniqueKey) }
 
         let catalogPool = homeRows.flatMap(\.items)
-        let moviePool = mRecs.filter { $0.type == "movie" } + catalogPool.filter { $0.type == "movie" }
-        let seriesPool = sRecs.filter { $0.type != "movie" } + catalogPool.filter { $0.type != "movie" }
+        let kidsOnly = activeProfileIsKidsMode
+        let moviePool = (mRecs.filter { $0.type == "movie" } + catalogPool.filter { $0.type == "movie" })
+            .filter { !kidsOnly || StremioClient.isAllowedInKidsMode($0) }
+        let seriesPool = (sRecs.filter { $0.type != "movie" } + catalogPool.filter { $0.type != "movie" })
+            .filter { !kidsOnly || StremioClient.isAllowedInKidsMode($0) }
 
         let rankedMovies = Array(rankByUserTaste(moviePool, excludingKeys: excluded).prefix(32))
         let rankedSeries = Array(rankByUserTaste(seriesPool, excludingKeys: excluded).prefix(32))
@@ -2409,7 +2459,9 @@ final class AppState: ObservableObject {
         let list = await CalendarService.loadCalendar(
             followedSeries: followedSeries,
             followedMovies: followedMovies,
-            tmdbApiKey: effectiveTmdbApiKey
+            tmdbApiKey: effectiveTmdbApiKey,
+            genreWeights: genreAffinityWeights(),
+            kidsMode: activeProfileIsKidsMode
         )
         calendarEntries = list
         calendarLoadedAt = Date()
@@ -2908,6 +2960,7 @@ final class AppState: ObservableObject {
                         // 3) Création d'un profil Nuvio distinct (ex. restauration du profil #1 en tête)
                         else {
                             let savedTvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
+                            let savedKidsMap = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
                             let savedAvatars = UserDefaults.standard.dictionary(forKey: profileAvatarsMapKey) as? [String: String] ?? [:]
                             let savedAvatarUrls = UserDefaults.standard.dictionary(forKey: profileAvatarUrlsMapKey) as? [String: String] ?? [:]
                             let savedTmdbKeys = UserDefaults.standard.dictionary(forKey: profileTmdbKeysMapKey) as? [String: String] ?? [:]
@@ -2920,6 +2973,7 @@ final class AppState: ObservableObject {
                                 tmdbApiKey: savedTmdbKeys["nuvio_\(rp.profileIndex)"],
                                 nuvioProfileIndex: rp.profileIndex,
                                 isTvMode: savedTvMap["nuvio_\(rp.profileIndex)"],
+                                isKidsMode: savedKidsMap["nuvio_\(rp.profileIndex)"],
                                 extraManifestURLs: extraURLs,
                                 avatarImageBase64: b64,
                                 avatarImageUrl: fallbackUrl
@@ -3307,6 +3361,7 @@ final class AppState: ObservableObject {
             "version": 1,
             "updatedAtMs": NSNumber(value: updatedAtMs),
             "isTvMode": isProfileTvMode(profile),
+            "isKidsMode": isProfileKidsMode(profile),
             "playIntro": (sDict["playIntroOnLaunch"] as? Bool) ?? true,
             "introSound": (sDict["introSoundMode"] as? String) ?? "custom",
             "autoPlayFirst": (sDict["autoPlayFirstStream"] as? Bool) ?? true,
@@ -3382,12 +3437,19 @@ final class AppState: ObservableObject {
         let isActive = (activeProfileId == profile.id)
         let prevTv = isProfileTvMode(profile)
         let remoteTv = (cfg["isTvMode"] as? Bool) ?? prevTv
+        let prevKids = isProfileKidsMode(profile)
+        let remoteKids = (cfg["isKidsMode"] as? Bool) ?? prevKids
         var needsBackfillPush = false
 
         var tvMap = UserDefaults.standard.dictionary(forKey: tvModeMapKey) as? [String: Bool] ?? [:]
         tvMap[profile.id.uuidString] = remoteTv
         if let idx = profile.nuvioProfileIndex { tvMap["nuvio_\(idx)"] = remoteTv }
         UserDefaults.standard.set(tvMap, forKey: tvModeMapKey)
+
+        var kidsMap = UserDefaults.standard.dictionary(forKey: kidsModeMapKey) as? [String: Bool] ?? [:]
+        kidsMap[profile.id.uuidString] = remoteKids
+        if let idx = profile.nuvioProfileIndex { kidsMap["nuvio_\(idx)"] = remoteKids }
+        UserDefaults.standard.set(kidsMap, forKey: kidsModeMapKey)
 
         let sDict: [String: Any] = [
             "playIntroOnLaunch": (cfg["playIntro"] as? Bool) ?? true,
@@ -3527,20 +3589,24 @@ final class AppState: ObservableObject {
         if let idx = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[idx].colorHex = remoteColor
             profiles[idx].isTvMode = remoteTv
+            profiles[idx].isKidsMode = remoteKids
             profiles[idx].tmdbApiKey = remoteTmdb
             profiles[idx].avatarImageUrl = finalAvatarUrl
             profiles[idx].avatarImageBase64 = finalAvatarB64
         }
         if prevTv != remoteTv { tvModeVersion &+= 1 }
+        if prevKids != remoteKids { kidsModeVersion &+= 1 }
 
         if isActive {
             loadProfileScopedSettings(for: profiles.first(where: { $0.id == profile.id }) ?? profile)
-            if prevTv != remoteTv {
+            if prevTv != remoteTv || prevKids != remoteKids {
                 homeRows = []
                 heroSlides = []
                 homeHero = nil
                 tvChannels = []
                 tvCategories = []
+                calendarEntries = []
+                calendarLoadedAt = .distantPast
                 Task { await refreshHome() }
             }
         }
@@ -3561,6 +3627,7 @@ final class AppState: ObservableObject {
             let hasLocalCustom = !(prof.avatarImageBase64 ?? "").isEmpty ||
                 !(prof.avatarImageUrl ?? "").isEmpty ||
                 isProfileTvMode(prof) ||
+                isProfileKidsMode(prof) ||
                 !(prof.tmdbApiKey ?? "").isEmpty ||
                 hasLocalRatings ||
                 hasLocalTvFavs
@@ -3624,9 +3691,10 @@ final class AppState: ObservableObject {
                 .filter { !StremioClient.shouldExcludeHomeCatalog(title: StremioClient.translateCatalogTitle($0.displayName, type: $0.type), id: $0.id) }
                 .prefix(10))
 
-            // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres
-            async let builtInRowsTask = StremioClient.shared.fetchBuiltInHomeRows(apiKey: effectiveTmdbApiKey, maxItems: 42)
-            let indexedAddonRows: [(Int, HomeRow)] = await withTaskGroup(of: (Int, HomeRow?).self) { group in
+            // Chargement parallèle : lignes plateformes & thèmes intégrées + catalogues AIOStreams propres (filtrés si Mode Enfant)
+            let kidsMode = isProfileKidsMode(profile)
+            async let builtInRowsTask = StremioClient.shared.fetchBuiltInHomeRows(apiKey: effectiveTmdbApiKey, maxItems: 42, kidsMode: kidsMode)
+            let indexedAddonRows: [(Int, HomeRow)] = kidsMode ? [] : await withTaskGroup(of: (Int, HomeRow?).self) { group in
                 for (index, cat) in visibleCatalogs.enumerated() {
                     group.addTask {
                         let frTitle = StremioClient.translateCatalogTitle(cat.displayName, type: cat.type)
@@ -3659,7 +3727,7 @@ final class AppState: ObservableObject {
             self.homeRows = rows
 
             // Carrousel Hero évolutif : dernières sorties cinéma & plateformes streaming (TMDB) + fallback catalogues récents
-            var slides = await StremioClient.shared.fetchHeroReleases(apiKey: effectiveTmdbApiKey)
+            var slides = await StremioClient.shared.fetchHeroReleases(apiKey: effectiveTmdbApiKey, kidsMode: kidsMode)
             guard gen == refreshHomeGeneration else { return }
             if slides.count < 4 {
                 var seen = Set(slides.map(\.id))

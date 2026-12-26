@@ -90,6 +90,7 @@ data class AddonProfile(
     val tmdbApiKey: String? = null,
     val nuvioProfileIndex: Int? = null,
     val isTvMode: Boolean = false,
+    val isKidsMode: Boolean = false,
     val extraManifestURLs: List<String> = emptyList(),
     val avatarImageBase64: String? = null,
     val avatarImageUrl: String? = null
@@ -340,11 +341,13 @@ data class CalendarEntry(
     val id: String,
     val kind: String, // "episode" | "movie"
     val dateIso: String, // YYYY-MM-DD
+    val airTime: String? = null, // HH:mm heure locale (séries uniquement)
     val title: String,
     val subtitle: String? = null,
     val episodeCode: String? = null,
     val overview: String? = null,
     val poster: String? = null,
     val isFollowed: Boolean = false,
+    val isRecommended: Boolean = false,
     val preview: MetaPreview
 )

@@ -942,6 +942,19 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+
+                Toggle(isOn: Binding(
+                    get: { appState.isProfileKidsMode(active) },
+                    set: { appState.setProfileKidsMode(active, enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Mode Enfant (Jeunesse)")
+                            .font(.headline)
+                        Text("Actif uniquement sur « \(active.name) » (synchronisé sur tous vos appareils) : filtre l'accueil, la recherche, le calendrier et les collections pour n'afficher que des dessins animés et films/séries jeunesse adaptés aux enfants.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
 
@@ -1029,8 +1042,19 @@ struct SettingsView: View {
                                             .foregroundStyle(.white)
                                             .clipShape(RoundedRectangle(cornerRadius: 4))
                                     }
+                                    if appState.isProfileKidsMode(profile) {
+                                        Text("ENFANT")
+                                            .font(.caption2.weight(.black))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.green)
+                                            .foregroundStyle(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    }
                                 }
-                                Text(appState.isProfileTvMode(profile) ? "Interface TV en direct (Freebox)" : "Interface Streaming Films & Séries")
+                                Text(appState.isProfileTvMode(profile)
+                                     ? "Interface TV en direct (Freebox)"
+                                     : (appState.isProfileKidsMode(profile) ? "Profil Enfant (Jeunesse filtrée)" : "Interface Streaming Films & Séries"))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)

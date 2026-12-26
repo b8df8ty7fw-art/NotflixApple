@@ -810,6 +810,14 @@ private fun CategoryDetailContent(
                             appState.setProfileTvMode(activeProf, enabled)
                         }
                     )
+                    PinceflixFocusSwitchRow(
+                        title = "Mode Enfant (Jeunesse — contenus adaptés uniquement)",
+                        subtitle = "Actif uniquement sur « ${activeProf?.name ?: "ce profil"} » : n'affiche que des dessins animés pour enfants, films Famille/Disney et séries Jeunesse (filtre strict sur l'accueil, la recherche, le calendrier et Au hasard, synchronisé sur tous vos appareils).",
+                        checked = appState.isProfileKidsMode(activeProf),
+                        onCheckedChange = { enabled ->
+                            appState.setProfileKidsMode(activeProf, enabled)
+                        }
+                    )
                 }
 
                 SettingsCard(if (isTvProf) "Favoris TV (${appState.tvFavorites.size}) & Profils" else "Ma liste (${appState.favorites.size}) & Profils") {

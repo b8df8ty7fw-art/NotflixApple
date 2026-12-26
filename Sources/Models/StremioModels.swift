@@ -25,6 +25,7 @@ struct AddonProfile: Identifiable, Codable, Equatable {
     var tmdbApiKey: String? = nil
     var nuvioProfileIndex: Int? = nil
     var isTvMode: Bool? = nil
+    var isKidsMode: Bool? = nil
     var extraManifestURLs: [String]? = nil
     var avatarImageBase64: String? = nil
     var avatarImageUrl: String? = nil

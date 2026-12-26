@@ -144,6 +144,12 @@ private fun PinceflixRoot(appState: AppState) {
                     person = appState.activePerson!!
                 )
             }
+            appState.activeCollectionRow != null -> {
+                CollectionScreen(
+                    appState = appState,
+                    row = appState.activeCollectionRow!!
+                )
+            }
             else -> {
                 MainShell(appState = appState)
             }
