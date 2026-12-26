@@ -339,12 +339,17 @@ fun TvFreeboxHomeScreen(appState: AppState) {
     val selSport = appState.tvSelectedSportDiscipline
     val isSportSelected = selCat == TvCatalogOrganizer.CAT_SPORT
 
-    val visibleChannels = remember(appState.tvChannels, appState.tvFavorites, selCat, selSport) {
+    val frenchChannels = remember(appState.tvChannels) {
+        val fr = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel(it) }
+        fr.ifEmpty { appState.tvChannels }
+    }
+
+    val visibleChannels = remember(appState.tvChannels, frenchChannels, appState.tvFavorites, selCat, selSport) {
         when (selCat) {
             "__favs__" -> appState.tvFavorites
-            "__all__" -> appState.tvChannels
+            "__all__" -> frenchChannels
             TvCatalogOrganizer.CAT_SPORT -> {
-                val sportAll = appState.tvChannels.filter {
+                val sportAll = frenchChannels.filter {
                     it.category == TvCatalogOrganizer.CAT_SPORT || it.genres.contains(TvCatalogOrganizer.CAT_SPORT)
                 }
                 if (selSport == TvCatalogOrganizer.SPORT_ALL) sportAll
@@ -469,7 +474,7 @@ fun TvFreeboxHomeScreen(appState: AppState) {
                     }
                     Text(clockText, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("•", color = Color.White.copy(alpha = 0.45f))
-                    Text("${appState.tvChannels.size} chaînes triées FR", color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${frenchChannels.size} chaînes FR", color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     if (appState.tvEpgMap.isNotEmpty()) {
                         Text("• Guide EPG actif", color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
@@ -519,7 +524,7 @@ fun TvFreeboxHomeScreen(appState: AppState) {
             ) {
                 item {
                     PinceflixFocusPill(
-                        text = "Toutes (${appState.tvChannels.size})",
+                        text = "Toutes FR (${frenchChannels.size})",
                         icon = Icons.Default.LiveTv,
                         selected = selCat == "__all__",
                         onClick = { appState.tvSelectedCategory = "__all__" }

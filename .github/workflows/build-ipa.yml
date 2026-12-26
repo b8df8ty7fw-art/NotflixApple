@@ -67,11 +67,16 @@ jobs:
         run: |
           VERSION=$(grep 'MARKETING_VERSION:' project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VERSION}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Pinceflix-iOS-iPadOS-macOS.ipa dist/Pinceflix-tvOS.ipa --clobber
-          else
-            gh release create "$TAG" dist/Pinceflix-iOS-iPadOS-macOS.ipa dist/Pinceflix-tvOS.ipa \
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
               --title "Pinceflix $TAG" \
               --notes "Mise à jour automatique Pinceflix $TAG (Apple TV, iPhone, iPad et Mac)." \
-              --latest
+              --latest || true
           fi
+          for FILE in dist/Pinceflix-iOS-iPadOS-macOS.ipa dist/Pinceflix-tvOS.ipa; do
+            NAME=$(basename "$FILE")
+            gh release upload "$TAG" "$FILE" --clobber || {
+              echo "Vérification si $NAME est déjà présent suite à un retry réseau..."
+              gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$NAME"
+            }
+          done

@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.68.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.68.0 : Mode TV strictement francophone (FR) par défaut sur l'accueil et les catégories, avec sections séparées dédiées (« 🌍 Chaînes Arabes », « 🇺🇸 Chaînes US / UK », « 🌐 Internationales ») et recherche globale conservée.",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.67.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.67.0 : Intro PINCEFLIX sur fond noir pur #000000 sans bordure rectangulaire + rubans multicolores style Netflix ultra-fluides, et refonte performance du Mode TV (zéro blocage au lancement, tri hors thread principal et cache TV instantané).",

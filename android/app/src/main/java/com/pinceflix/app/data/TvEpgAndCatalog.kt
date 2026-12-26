@@ -59,6 +59,14 @@ object TvCatalogOrganizer {
     const val CAT_DOCS = "🌍 Documentaires"
     const val CAT_KIDS = "🧸 Jeunesse & Animés"
     const val CAT_MUSIC = "🎵 Musique & Divertissement"
+    const val CAT_ARAB = "🌍 Chaînes Arabes"
+    const val CAT_US_UK = "🇺🇸 Chaînes US / UK"
+    const val CAT_OTHER_INTL = "🌐 Internationales"
+
+    val internationalCategories: Set<String> = setOf(CAT_ARAB, CAT_US_UK, CAT_OTHER_INTL)
+
+    fun isFrenchHomeChannel(ch: TvChannelItem): Boolean =
+        !internationalCategories.contains(ch.category) && ch.genres.none { internationalCategories.contains(it) }
 
     const val SPORT_ALL = "🏆 Tous les sports"
     const val SPORT_FOOT = "⚽ Football"
@@ -172,9 +180,35 @@ object TvCatalogOrganizer {
     private val qualityNoiseRe = Regex("\\b(fhd|uhd|4k|8k|hd|sd|hevc|h265|h264|vip|raw|backup|low|50fps|60fps|fr|france|french|multi|vf|vostfr|live|tv\\s*live)\\b")
     private val punctRe = Regex("[|\\[\\](){}_•·]+")
     private val spacesRe = Regex("\\s+")
-    private val nonFrPrefixRe = Regex("^\\s*(\\[?(uk|us|usa|es|esp|it|ita|de|ger|pt|por|nl|ar|arab|tr|tur|pl|ru|ro|al|be\\s*nl|ch\\s*de|ca\\s*en|br|mx|in|pk|gr|se|no|dk|fi)\\]?\\s*[:|\\-/])")
-    private val frTagRe = Regex("(?i)(^|\\b|\\[)(fr|fra|france|french|francais|tnt|canal\\s*\\+|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\\s*25|6ter|lci|ocs|cine\\s*\\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\\s*'?\\s*equipe)(\\b|\\]|$)")
-    private val frBoostRe = Regex("(?i)(^|\\[|\\b)(fr|france|french|tnt)(\\b|\\]|[:|\\-/])")
+    private val nonFrPrefixRe = Regex("^\\s*(\\[?(uk|us|usa|gb|en|es|esp|it|ita|de|ger|pt|por|nl|ar|ara|arb|arab|tr|tur|pl|ru|ro|al|be\\s*nl|ch\\s*de|ca\\s*en|br|mx|in|pk|gr|se|no|dk|fi|dz|ma|tn|eg|lb|sa|ae|qa|kw|iq|sy|jo|ps|ma\\s*ar|maghreb)\\]?\\s*[:|\\-/])")
+    private val frPrefixRe = Regex("(?i)^\\s*(\\[?(fr|fra|france|french|tnt|be\\s*fr|ch\\s*fr|qc)\\]?\\s*[:|\\-/])")
+    private val arabicScriptRe = Regex("[\\u0600-\\u06FF\\u0750-\\u077F]")
+    private val arabTagRe = Regex("(?i)(^|\\[|\\b)(ar|ara|arb|arab|arabic|arabe|arabes|maghreb|maroc|morocco|algerie|algeria|tunisie|tunisia|egypt|egypte|saudi|qatar|emirat|uae|dubai|liban|lebanon|syria|iraq|jordan|kuwait|oman|bahrain|palestine|yemen|sudan|mbc\\s*[1-5]?|mbc\\s*(action|max|drama|bollywood|masr|iraq|persia)|rotana|osn|shahid|al\\s*jazeera|alarabiya|al\\s*arabiya|nessma|el\\s*hiwar|elhiwar|watania|echorouk|ennahar|el\\s*bilad|dzair|2m\\s*maroc|al\\s*aoula|arriadia|medi1|tamazight|samira\\s*tv|bahia|iqraa|nile|dmc|cbc|art\\s*aflam|art\\s*hekayat|bein\\s*sports?\\s*ar|bein\\s*ar|ssc\\s*sport|abu\\s*dhabi\\s*sport|alkass|al\\s*kass|kass\\s*sport|dubai\\s*sport|sharjah|ksa\\s*sport)(\\b|\\]|[:|\\-/]|$)")
+    private val usUkTagRe = Regex("(?i)(^|\\[|\\b)(us|usa|uk|gb|gbr|en|eng|english|united\\s*states|united\\s*kingdom|ca\\s*en|canada\\s*en|au|aus|sky\\s*sports?|sky\\s*cinema|sky\\s*atlantic|bt\\s*sport|tnt\\s*sports?\\s*uk|bbc\\s*(one|two|three|four|news)|itv\\s*[1-4]?|channel\\s*4|channel\\s*5|espn|fox\\s*sports?|nbc\\s*sports?|cbs\\s*sports?|abc\\s*us|hbo\\s*us|showtime\\s*us|starz\\s*us|nfl\\s*network|nba\\s*tv|nhl\\s*network|mlb\\s*network|ufc\\s*(fight\\s*pass|ppv)|ppv\\s*live|dazn\\s*(uk|us)|premier\\s*sports?)(\\b|\\]|[:|\\-/]|$)")
+    private val otherIntlTagRe = Regex("(?i)(^|\\[|\\b)(es|esp|spain|espagne|it|ita|italy|italie|de|ger|germany|allemagne|pt|por|portugal|nl|nld|holland|tr|tur|turkey|turquie|pl|pol|poland|ru|rus|russia|ro|rou|romania|al|alb|albania|be\\s*nl|vlaam|ch\\s*de|br|bra|brazil|mx|mex|mexico|in|ind|india|pk|pak|gr|gre|greece|se|swe|no|nor|dk|den|fi|fin|latino|latam|dazn\\s*(de|it|es)|movistar|sky\\s*(de|it)|rai\\s*[1-5]|mediaset|canale\\s*5|rtl\\s*de|prosieben|sat\\.?1|zdf|ard|sport\\s*tv\\s*pt|eleven\\s*pt|ziggo|viaplay)(\\b|\\]|[:|\\-/]|$)")
+    private val frTagRe = Regex("(?i)(^|\\b|\\[)(fr|fra|france|french|francais|tnt|be\\s*fr|ch\\s*fr|qc|canal\\s*\\+|canal\\s*plus|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\\s*25|6ter|lci|ocs|cine\\s*\\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\\s*'?\\s*equipe|france\\s*[2345]|france\\s*info|france\\s*24|arte|lcp|public\\s*senat|nrj\\s*12|nrj\\s*hits|paris\\s*premiere|teva|rtl9|ab1|serie\\s*club|polar\\s*\\+|13e?me?\\s*rue|comedie\\s*\\+|canal\\s*j|tiji|piwi|mangas|game\\s*one|j-?one|m6\\s*music|trace\\s*urban|mezzo|novelas|t18|novo\\s*19|tv5\\s*monde)(\\b|\\]|$)")
+    private val frBoostRe = Regex("(?i)(^|\\[|\\b)(fr|fra|france|french|francais|tnt|be\\s*fr|ch\\s*fr)(\\b|\\]|[:|\\-/]|$)")
+
+    private fun detectRegionCategory(rawName: String, rawNoAcc: String, catNoAcc: String, hay: String, prio: Int): String? {
+        if (arabicScriptRe.containsMatchIn(rawName)) return CAT_ARAB
+        if (frPrefixRe.containsMatchIn(rawNoAcc) || frPrefixRe.containsMatchIn(catNoAcc)) {
+            if (arabTagRe.containsMatchIn(rawNoAcc)) return CAT_ARAB
+            return null // Strictement FR
+        }
+        if (nonFrPrefixRe.containsMatchIn(rawNoAcc) || nonFrPrefixRe.containsMatchIn(catNoAcc)) {
+            return when {
+                arabTagRe.containsMatchIn(hay) -> CAT_ARAB
+                usUkTagRe.containsMatchIn(hay) -> CAT_US_UK
+                else -> CAT_OTHER_INTL
+            }
+        }
+        if (arabTagRe.containsMatchIn(hay)) return CAT_ARAB
+        if (frBoostRe.containsMatchIn(hay) || frTagRe.containsMatchIn(hay)) return null // Strictement FR
+        if (usUkTagRe.containsMatchIn(hay)) return CAT_US_UK
+        if (otherIntlTagRe.containsMatchIn(hay)) return CAT_OTHER_INTL
+        // Chaîne sans aucun marqueur FR explicite : uniquement FR si chaîne française reconnue sans ambiguïté (prio < 100)
+        return if (prio < 100) null else CAT_OTHER_INTL
+    }
 
     fun stripAccents(raw: String): String {
         val norm = Normalizer.normalize(raw, Normalizer.Form.NFD)
@@ -208,10 +242,9 @@ object TvCatalogOrganizer {
     fun isFrenchChannel(ch: TvChannelItem): Boolean {
         val rawNoAcc = stripAccents(ch.name).lowercase()
         val catNoAcc = stripAccents(ch.category).lowercase()
-        val full = "$rawNoAcc $catNoAcc ${stripAccents(ch.genres.joinToString(" ")).lowercase()}"
-        if (nonFrPrefixRe.containsMatchIn(full)) return false
-        if (frTagRe.containsMatchIn(full)) return true
-        return computePriority(rawNoAcc, cleanChannelName(ch.name), catNoAcc) < 100
+        val hay = "$rawNoAcc $catNoAcc ${stripAccents(ch.genres.joinToString(" ")).lowercase()}"
+        val prio = computePriority(rawNoAcc, cleanChannelName(ch.name), catNoAcc)
+        return detectRegionCategory(ch.name, rawNoAcc, catNoAcc, hay, prio) == null
     }
 
     fun priorityScore(ch: TvChannelItem): Int =
@@ -228,10 +261,20 @@ object TvCatalogOrganizer {
             val hay = "$rawNoAcc $catNoAcc $genresNoAcc"
             val clean = cleanChannelName(ch.name)
             val prio = computePriority(rawNoAcc, clean, catNoAcc)
-            val isFr = !nonFrPrefixRe.containsMatchIn(hay) && (frTagRe.containsMatchIn(hay) || prio < 100)
+            val intlCategory = detectRegionCategory(ch.name, rawNoAcc, catNoAcc, hay, prio)
+            val isFr = (intlCategory == null)
+
+            if (!isFr) {
+                // Chaîne non-FR (Arabe, US/UK ou Internationale) : strictement isolée dans sa section dédiée
+                // (jamais mélangée dans Toutes FR ni dans Sport/Cinéma/Info FR, mais toujours trouvable dans Recherche TV !)
+                val intlCat = intlCategory!!
+                val cleanItem = ch.copy(category = intlCat, genres = listOf(intlCat))
+                enriched.add(IndexedChannel(cleanItem, 9000 + prio, false, rawNoAcc))
+                continue
+            }
 
             val smartGenres = linkedSetOf<String>()
-            if (isFr && prio < 900) smartGenres.add(CAT_ESSENTIALS_FR)
+            if (prio < 900) smartGenres.add(CAT_ESSENTIALS_FR)
             if (tntRe.containsMatchIn(hay)) smartGenres.add(CAT_TNT)
             val isSport = sportRe.containsMatchIn(hay)
             if (isSport) smartGenres.add(CAT_SPORT)
@@ -240,7 +283,7 @@ object TvCatalogOrganizer {
             if (docRe.containsMatchIn(hay)) smartGenres.add(CAT_DOCS)
             if (kidsRe.containsMatchIn(hay)) smartGenres.add(CAT_KIDS)
             if (musicRe.containsMatchIn(hay)) smartGenres.add(CAT_MUSIC)
-            if (smartGenres.isEmpty() && isFr) smartGenres.add(CAT_ESSENTIALS_FR)
+            if (smartGenres.isEmpty()) smartGenres.add(CAT_ESSENTIALS_FR)
 
             val sportDiscs = linkedSetOf<String>()
             if (isSport) {
@@ -254,12 +297,12 @@ object TvCatalogOrganizer {
                 if (sportDiscs.isEmpty()) sportDiscs.add(SPORT_OTHER)
             }
 
-            val mergedGenres = (smartGenres + sportDiscs + ch.genres).distinct()
+            val mergedGenres = (smartGenres + sportDiscs).distinct()
             val primaryCat = smartGenres.firstOrNull { it != CAT_ESSENTIALS_FR }
                 ?: smartGenres.firstOrNull()
-                ?: ch.category.ifBlank { "TV en direct" }
+                ?: CAT_ESSENTIALS_FR
 
-            enriched.add(IndexedChannel(ch.copy(category = primaryCat, genres = mergedGenres), prio, isFr, rawNoAcc))
+            enriched.add(IndexedChannel(ch.copy(category = primaryCat, genres = mergedGenres), prio, true, rawNoAcc))
         }
 
         val sorted = enriched
@@ -293,11 +336,11 @@ object TvCatalogOrganizer {
             CAT_MUSIC
         ).filter { catCounts.contains(it) }
 
-        val extraCats = sorted
-            .map { it.category }
-            .distinct()
-            .filter { it.isNotBlank() && it !in orderedMainCats && it !in allSportDisciplines }
-            .take(10)
+        val separateIntlCats = listOf(
+            CAT_ARAB,
+            CAT_US_UK,
+            CAT_OTHER_INTL
+        ).filter { catCounts.contains(it) }
 
         val activeDisciplines = allSportDisciplines.filter { disc ->
             disc == SPORT_ALL || discCounts.contains(disc)
@@ -305,7 +348,7 @@ object TvCatalogOrganizer {
 
         return TvOrganizedCatalog(
             channels = sorted,
-            categories = orderedMainCats + extraCats,
+            categories = orderedMainCats + separateIntlCats,
             sportDisciplines = activeDisciplines
         )
     }

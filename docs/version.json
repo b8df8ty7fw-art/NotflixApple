@@ -1,8 +1,8 @@
 {
-  "version": "3.67.0",
-  "build": 121,
+  "version": "3.68.0",
+  "build": 122,
   "releaseDate": "2026-12-26",
-  "notes": "v3.67.0 : Correctif définitif du blocage au lancement sur le profil TV (tri et parsing des chaînes déplacés hors thread principal + cache TV instantané < 30 ms + EPG O(1) ultra-fluide à 60 ips) et intro PINCEFLIX sur fond noir pur #000000 sans rectangle visible avec animation zoom multicolore style Netflix fluide sur toutes les plateformes.",
+  "notes": "v3.68.0 : Filtrage strict TV 100 % francophone par défaut — l'accueil TV (« Toutes FR ») et les genres (TNT, Sport, Cinéma, Info, Docs, Jeunesse, Musique) n'affichent uniquement que les chaînes françaises (FR). Les chaînes Arabes, US/UK et Internationales sont isolées dans des sections dédiées à part (et restent trouvables instantanément via la barre de recherche TV) sur toutes les plateformes.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",

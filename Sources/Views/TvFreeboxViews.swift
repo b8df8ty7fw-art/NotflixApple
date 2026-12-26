@@ -231,14 +231,19 @@ struct TvFreeboxHomeView: View {
         appState.tvSelectedCategory == TvCatalogOrganizer.catSport
     }
 
+    private var frenchChannels: [TvChannelItem] {
+        let fr = appState.tvChannels.filter { TvCatalogOrganizer.isFrenchHomeChannel($0) }
+        return fr.isEmpty ? appState.tvChannels : fr
+    }
+
     private var visibleChannels: [TvChannelItem] {
         switch appState.tvSelectedCategory {
         case "__favs__":
             return appState.tvFavorites
         case "__all__":
-            return appState.tvChannels
+            return frenchChannels
         case TvCatalogOrganizer.catSport:
-            let allSport = appState.tvChannels.filter {
+            let allSport = frenchChannels.filter {
                 $0.category == TvCatalogOrganizer.catSport || $0.genres.contains(TvCatalogOrganizer.catSport)
             }
             if appState.tvSelectedSportDiscipline == TvCatalogOrganizer.sportAll { return allSport }
@@ -344,7 +349,7 @@ struct TvFreeboxHomeView: View {
                 Text(clockLabel)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
-                Text("• \(appState.tvChannels.count) chaînes triées FR")
+                Text("• \(frenchChannels.count) chaînes FR")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
                 if !appState.tvEpgMap.isEmpty {
@@ -419,7 +424,7 @@ struct TvFreeboxHomeView: View {
     private var categoryBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                categoryButton(id: "__all__", label: "Toutes (\(appState.tvChannels.count))", icon: "tv")
+                categoryButton(id: "__all__", label: "Toutes FR (\(frenchChannels.count))", icon: "tv")
                 if !appState.tvFavorites.isEmpty {
                     categoryButton(id: "__favs__", label: "Favoris (\(appState.tvFavorites.count))", icon: "star.fill")
                 }

@@ -49,6 +49,15 @@ enum TvCatalogOrganizer {
     static let catDocs = "🌍 Documentaires"
     static let catKids = "🧸 Jeunesse & Animés"
     static let catMusic = "🎵 Musique & Divertissement"
+    static let catArab = "🌍 Chaînes Arabes"
+    static let catUsUk = "🇺🇸 Chaînes US / UK"
+    static let catOtherIntl = "🌐 Internationales"
+
+    static let internationalCategories: Set<String> = [catArab, catUsUk, catOtherIntl]
+
+    static func isFrenchHomeChannel(_ ch: TvChannelItem) -> Bool {
+        !internationalCategories.contains(ch.category) && !ch.genres.contains(where: { internationalCategories.contains($0) })
+    }
 
     static let sportAll = "🏆 Tous les sports"
     static let sportFoot = "⚽ Football"
@@ -153,11 +162,35 @@ enum TvCatalogOrganizer {
     private static let rugbyRe = makeRe("(rugby|canal\\s*\\+(?!.*(cinema|kids|doc))|canal\\s*\\+?\\s*sport|bein\\s*sports?|eurosport|france\\s*[23]|tf1|l\\s*'?\\s*equipe|top\\s*14)")
     private static let otherSportRe = makeRe("(cycl|golf|equidia|hipp|cheval|turf|eurosport|l\\s*'?\\s*equipe|sport\\s*en\\s*france|extreme|nautical|voile|ski|hiver|hand|volley|athle|chasse|peche|olymp|esport|gaming)")
 
-    private static let nonFrPrefixRe = makeRe("^\\s*(\\[?(uk|us|usa|es|esp|it|ita|de|ger|pt|por|nl|ar|arab|tr|tur|pl|ru|ro|al|be\\s*nl|ch\\s*de|ca\\s*en|br|mx|in|pk|gr|se|no|dk|fi)\\]?\\s*[:|\\-/])")
-    private static let frTagRe = makeRe("(^|\\b|\\[)(fr|fra|france|french|francais|tnt|canal\\s*\\+|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\\s*25|6ter|lci|ocs|cine\\s*\\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\\s*'?\\s*equipe)(\\b|\\]|$)")
+    private static let nonFrPrefixRe = makeRe("^\\s*(\\[?(uk|us|usa|gb|en|es|esp|it|ita|de|ger|pt|por|nl|ar|ara|arb|arab|tr|tur|pl|ru|ro|al|be\\s*nl|ch\\s*de|ca\\s*en|br|mx|in|pk|gr|se|no|dk|fi|dz|ma|tn|eg|lb|sa|ae|qa|kw|iq|sy|jo|ps|ma\\s*ar|maghreb)\\]?\\s*[:|\\-/])")
+    private static let frPrefixRe = makeRe("^\\s*(\\[?(fr|fra|france|french|tnt|be\\s*fr|ch\\s*fr|qc)\\]?\\s*[:|\\-/])")
+    private static let arabicScriptRe = makeRe("[\\u0600-\\u06FF\\u0750-\\u077F]")
+    private static let arabTagRe = makeRe("(^|\\[|\\b)(ar|ara|arb|arab|arabic|arabe|arabes|maghreb|maroc|morocco|algerie|algeria|tunisie|tunisia|egypt|egypte|saudi|qatar|emirat|uae|dubai|liban|lebanon|syria|iraq|jordan|kuwait|oman|bahrain|palestine|yemen|sudan|mbc\\s*[1-5]?|mbc\\s*(action|max|drama|bollywood|masr|iraq|persia)|rotana|osn|shahid|al\\s*jazeera|alarabiya|al\\s*arabiya|nessma|el\\s*hiwar|elhiwar|watania|echorouk|ennahar|el\\s*bilad|dzair|2m\\s*maroc|al\\s*aoula|arriadia|medi1|tamazight|samira\\s*tv|bahia|iqraa|nile|dmc|cbc|art\\s*aflam|art\\s*hekayat|bein\\s*sports?\\s*ar|bein\\s*ar|ssc\\s*sport|abu\\s*dhabi\\s*sport|alkass|al\\s*kass|kass\\s*sport|dubai\\s*sport|sharjah|ksa\\s*sport)(\\b|\\]|[:|\\-/]|$)")
+    private static let usUkTagRe = makeRe("(^|\\[|\\b)(us|usa|uk|gb|gbr|en|eng|english|united\\s*states|united\\s*kingdom|ca\\s*en|canada\\s*en|au|aus|sky\\s*sports?|sky\\s*cinema|sky\\s*atlantic|bt\\s*sport|tnt\\s*sports?\\s*uk|bbc\\s*(one|two|three|four|news)|itv\\s*[1-4]?|channel\\s*4|channel\\s*5|espn|fox\\s*sports?|nbc\\s*sports?|cbs\\s*sports?|abc\\s*us|hbo\\s*us|showtime\\s*us|starz\\s*us|nfl\\s*network|nba\\s*tv|nhl\\s*network|mlb\\s*network|ufc\\s*(fight\\s*pass|ppv)|ppv\\s*live|dazn\\s*(uk|us)|premier\\s*sports?)(\\b|\\]|[:|\\-/]|$)")
+    private static let otherIntlTagRe = makeRe("(^|\\[|\\b)(es|esp|spain|espagne|it|ita|italy|italie|de|ger|germany|allemagne|pt|por|portugal|nl|nld|holland|tr|tur|turkey|turquie|pl|pol|poland|ru|rus|russia|ro|rou|romania|al|alb|albania|be\\s*nl|vlaam|ch\\s*de|br|bra|brazil|mx|mex|mexico|in|ind|india|pk|pak|gr|gre|greece|se|swe|no|nor|dk|den|fi|fin|latino|latam|dazn\\s*(de|it|es)|movistar|sky\\s*(de|it)|rai\\s*[1-5]|mediaset|canale\\s*5|rtl\\s*de|prosieben|sat\\.?1|zdf|ard|sport\\s*tv\\s*pt|eleven\\s*pt|ziggo|viaplay)(\\b|\\]|[:|\\-/]|$)")
+    private static let frTagRe = makeRe("(^|\\b|\\[)(fr|fra|france|french|francais|tnt|be\\s*fr|ch\\s*fr|qc|canal\\s*\\+|canal\\s*plus|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\\s*25|6ter|lci|ocs|cine\\s*\\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\\s*'?\\s*equipe|france\\s*[2345]|france\\s*info|france\\s*24|arte|lcp|public\\s*senat|nrj\\s*12|nrj\\s*hits|paris\\s*premiere|teva|rtl9|ab1|serie\\s*club|polar\\s*\\+|13e?me?\\s*rue|comedie\\s*\\+|canal\\s*j|tiji|piwi|mangas|game\\s*one|j-?one|m6\\s*music|trace\\s*urban|mezzo|novelas|t18|novo\\s*19|tv5\\s*monde)(\\b|\\]|$)")
+    private static let frBoostRe = makeRe("(^|\\[|\\b)(fr|fra|france|french|francais|tnt|be\\s*fr|ch\\s*fr)(\\b|\\]|[:|\\-/]|$)")
     private static let prefixStripRe = makeRe("^\\s*(\\[?[a-z]{2}\\]?\\s*[:|\\-/]+\\s*)+")
     private static let qualityStripRe = makeRe("\\b(fhd|uhd|4k|8k|hd|sd|hevc|h265|h264|vip|raw|backup|low|50fps|60fps|fr|france|french|multi|vf|vostfr|live|tv\\s*live)\\b")
     private static let punctStripRe = makeRe("[|\\[\\](){}_•·]+")
+
+    private static func detectRegionCategory(rawName: String, rawNoAcc: String, catNoAcc: String, hay: String, prio: Int) -> String? {
+        if matches(arabicScriptRe, in: rawName) { return catArab }
+        if matches(frPrefixRe, in: rawNoAcc) || matches(frPrefixRe, in: catNoAcc) {
+            if matches(arabTagRe, in: rawNoAcc) { return catArab }
+            return nil // Strictement FR
+        }
+        if matches(nonFrPrefixRe, in: rawNoAcc) || matches(nonFrPrefixRe, in: catNoAcc) {
+            if matches(arabTagRe, in: hay) { return catArab }
+            if matches(usUkTagRe, in: hay) { return catUsUk }
+            return catOtherIntl
+        }
+        if matches(arabTagRe, in: hay) { return catArab }
+        if matches(frBoostRe, in: hay) || matches(frTagRe, in: hay) { return nil }
+        if matches(usUkTagRe, in: hay) { return catUsUk }
+        if matches(otherIntlTagRe, in: hay) { return catOtherIntl }
+        return prio < 100 ? nil : catOtherIntl
+    }
 
     private static func matches(_ re: NSRegularExpression, in text: String) -> Bool {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -180,10 +213,10 @@ enum TvCatalogOrganizer {
     }
 
     static func isFrenchChannel(_ ch: TvChannelItem) -> Bool {
-        let full = stripAccents("\(ch.name) \(ch.category) \(ch.genres.joined(separator: " "))").lowercased()
-        if matches(nonFrPrefixRe, in: full) { return false }
-        if matches(frTagRe, in: full) { return true }
-        return priorityScore(ch) < 100
+        let rawNoAcc = stripAccents(ch.name).lowercased()
+        let catNoAcc = stripAccents(ch.category).lowercased()
+        let hay = "\(rawNoAcc) \(catNoAcc) \(stripAccents(ch.genres.joined(separator: " ")).lowercased())"
+        return detectRegionCategory(rawName: ch.name, rawNoAcc: rawNoAcc, catNoAcc: catNoAcc, hay: hay, prio: priorityScore(ch)) == nil
     }
 
     static func priorityScore(_ ch: TvChannelItem) -> Int {
@@ -238,26 +271,55 @@ enum TvCatalogOrganizer {
 
     static func organize(_ rawChannels: [TvChannelItem]) -> TvOrganizedCatalog {
         let enriched: [(TvChannelItem, Int, Bool)] = rawChannels.map { ch in
-            let smartGenres = classifyGenres(ch)
-            let sportDiscs = classifySportDisciplines(ch)
-            var merged: [String] = []
-            for g in (smartGenres + sportDiscs + ch.genres) where !g.isEmpty && !merged.contains(g) {
-                merged.append(g)
+            let rawNoAcc = stripAccents(ch.name).lowercased()
+            let catNoAcc = stripAccents(ch.category).lowercased()
+            let hay = "\(rawNoAcc) \(catNoAcc) \(stripAccents(ch.genres.joined(separator: " ")).lowercased())"
+            let prio = priorityScore(ch)
+            if let intlCat = detectRegionCategory(rawName: ch.name, rawNoAcc: rawNoAcc, catNoAcc: catNoAcc, hay: hay, prio: prio) {
+                let intlItem = TvChannelItem(
+                    id: ch.id, type: ch.type, name: ch.name, logo: ch.logo,
+                    category: intlCat, genres: [intlCat],
+                    channelNumber: ch.channelNumber, sourceBaseUrl: ch.sourceBaseUrl
+                )
+                return (intlItem, 9000 + prio, false)
             }
+
+            var smartGenres: [String] = []
+            let addG = { (t: String) in if !smartGenres.contains(t) { smartGenres.append(t) } }
+            if prio < 900 { addG(catEssentialsFr) }
+            if matches(tntRe, in: hay) { addG(catTnt) }
+            let isSport = matches(sportRe, in: hay)
+            if isSport { addG(catSport) }
+            if matches(cinemaRe, in: hay) { addG(catCinema) }
+            if matches(infoRe, in: hay) { addG(catInfo) }
+            if matches(docRe, in: hay) { addG(catDocs) }
+            if matches(kidsRe, in: hay) { addG(catKids) }
+            if matches(musicRe, in: hay) { addG(catMusic) }
+            if smartGenres.isEmpty { addG(catEssentialsFr) }
+
+            var sportDiscs: [String] = []
+            if isSport {
+                let addS = { (t: String) in if !sportDiscs.contains(t) { sportDiscs.append(t) } }
+                if matches(footRe, in: hay) { addS(sportFoot) }
+                if matches(basketRe, in: hay) { addS(sportBasket) }
+                if matches(tennisRe, in: hay) { addS(sportTennis) }
+                if matches(autoRe, in: hay) { addS(sportAuto) }
+                if matches(combatRe, in: hay) { addS(sportCombat) }
+                if matches(rugbyRe, in: hay) { addS(sportRugby) }
+                if matches(otherSportRe, in: hay) { addS(sportOther) }
+                if sportDiscs.isEmpty { addS(sportOther) }
+            }
+
+            let merged = smartGenres + sportDiscs
             let primaryCat = smartGenres.first(where: { $0 != catEssentialsFr })
                 ?? smartGenres.first
-                ?? (ch.category.isEmpty ? "TV en direct" : ch.category)
+                ?? catEssentialsFr
             let item = TvChannelItem(
-                id: ch.id,
-                type: ch.type,
-                name: ch.name,
-                logo: ch.logo,
-                category: primaryCat,
-                genres: merged,
-                channelNumber: ch.channelNumber,
-                sourceBaseUrl: ch.sourceBaseUrl
+                id: ch.id, type: ch.type, name: ch.name, logo: ch.logo,
+                category: primaryCat, genres: merged,
+                channelNumber: ch.channelNumber, sourceBaseUrl: ch.sourceBaseUrl
             )
-            return (item, priorityScore(ch), isFrenchChannel(ch))
+            return (item, prio, true)
         }
 
         let sorted = enriched.sorted { a, b in
@@ -266,14 +328,9 @@ enum TvCatalogOrganizer {
             return stripAccents(a.0.name) < stripAccents(b.0.name)
         }.enumerated().map { idx, entry in
             TvChannelItem(
-                id: entry.0.id,
-                type: entry.0.type,
-                name: entry.0.name,
-                logo: entry.0.logo,
-                category: entry.0.category,
-                genres: entry.0.genres,
-                channelNumber: idx + 1,
-                sourceBaseUrl: entry.0.sourceBaseUrl
+                id: entry.0.id, type: entry.0.type, name: entry.0.name, logo: entry.0.logo,
+                category: entry.0.category, genres: entry.0.genres,
+                channelNumber: idx + 1, sourceBaseUrl: entry.0.sourceBaseUrl
             )
         }
 
@@ -281,20 +338,15 @@ enum TvCatalogOrganizer {
         let orderedMainCats = mainOrder.filter { cat in
             sorted.contains { $0.category == cat || $0.genres.contains(cat) }
         }
-        var extraCats: [String] = []
-        for ch in sorted {
-            let c = ch.category
-            if !c.isEmpty && !orderedMainCats.contains(c) && !allSportDisciplines.contains(c) && !extraCats.contains(c) {
-                extraCats.append(c)
-                if extraCats.count >= 10 { break }
-            }
+        let intlOrder = [catArab, catUsUk, catOtherIntl].filter { cat in
+            sorted.contains { $0.category == cat || $0.genres.contains(cat) }
         }
         let activeDisciplines = allSportDisciplines.filter { disc in
             disc == sportAll || sorted.contains { $0.genres.contains(disc) }
         }
         return TvOrganizedCatalog(
             channels: sorted,
-            categories: orderedMainCats + extraCats,
+            categories: orderedMainCats + intlOrder,
             sportDisciplines: activeDisciplines
         )
     }

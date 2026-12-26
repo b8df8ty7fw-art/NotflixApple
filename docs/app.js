@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.67.0";
+  const APP_VERSION = "3.68.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -2618,6 +2618,16 @@
   const TV_CAT_DOCS = "🌍 Documentaires";
   const TV_CAT_KIDS = "🧸 Jeunesse & Animés";
   const TV_CAT_MUSIC = "🎵 Musique & Divertissement";
+  const TV_CAT_ARAB = "🌍 Chaînes Arabes";
+  const TV_CAT_US_UK = "🇺🇸 Chaînes US / UK";
+  const TV_CAT_OTHER_INTL = "🌐 Internationales";
+  const TV_INTL_CATS = new Set([TV_CAT_ARAB, TV_CAT_US_UK, TV_CAT_OTHER_INTL]);
+  function isWebFrenchHomeChannel(ch) {
+    if (!ch) return false;
+    if (TV_INTL_CATS.has(ch.category)) return false;
+    if (Array.isArray(ch.genres) && ch.genres.some(g => TV_INTL_CATS.has(g))) return false;
+    return true;
+  }
 
   const TV_SPORT_ALL = "🏆 Tous les sports";
   const TV_SPORT_FOOT = "⚽ Football";
@@ -2692,20 +2702,54 @@
     return /(^|\[|\b)(fr|france|french|tnt)(\b|\]|[:|\-/])/i.test(raw + " " + tvStripAccents(ch.category || "")) ? 1000 : 5000;
   }
 
+  const TV_ARABIC_SCRIPT_RE = /[\u0600-\u06FF\u0750-\u077F]/;
+  const TV_FR_PREFIX_RE = /^\s*(\[?(fr|fra|france|french|tnt|be\s*fr|ch\s*fr|qc)\]?\s*[:|\-/])/i;
+  const TV_NON_FR_PREFIX_RE = /^\s*(\[?(uk|us|usa|gb|en|es|esp|it|ita|de|ger|pt|por|nl|ar|ara|arb|arab|tr|tur|pl|ru|ro|al|be\s*nl|ch\s*de|ca\s*en|br|mx|in|pk|gr|se|no|dk|fi|dz|ma|tn|eg|lb|sa|ae|qa|kw|iq|sy|jo|ps|ma\s*ar|maghreb)\]?\s*[:|\-/])/i;
+  const TV_ARAB_TAG_RE = /(^|\[|\b)(ar|ara|arb|arab|arabic|arabe|arabes|maghreb|maroc|morocco|algerie|algeria|tunisie|tunisia|egypt|egypte|saudi|qatar|emirat|uae|dubai|liban|lebanon|syria|iraq|jordan|kuwait|oman|bahrain|palestine|yemen|sudan|mbc\s*[1-5]?|mbc\s*(action|max|drama|bollywood|masr|iraq|persia)|rotana|osn|shahid|al\s*jazeera|alarabiya|al\s*arabiya|nessma|el\s*hiwar|elhiwar|watania|echorouk|ennahar|el\s*bilad|dzair|2m\s*maroc|al\s*aoula|arriadia|medi1|tamazight|samira\s*tv|bahia|iqraa|nile|dmc|cbc|art\s*aflam|art\s*hekayat|bein\s*sports?\s*ar|bein\s*ar|ssc\s*sport|abu\s*dhabi\s*sport|alkass|al\s*kass|kass\s*sport|dubai\s*sport|sharjah|ksa\s*sport)(\b|\]|[:|\-/]|$)/i;
+  const TV_US_UK_TAG_RE = /(^|\[|\b)(us|usa|uk|gb|gbr|en|eng|english|united\s*states|united\s*kingdom|ca\s*en|canada\s*en|au|aus|sky\s*sports?|sky\s*cinema|sky\s*atlantic|bt\s*sport|tnt\s*sports?\s*uk|bbc\s*(one|two|three|four|news)|itv\s*[1-4]?|channel\s*4|channel\s*5|espn|fox\s*sports?|nbc\s*sports?|cbs\s*sports?|abc\s*us|hbo\s*us|showtime\s*us|starz\s*us|nfl\s*network|nba\s*tv|nhl\s*network|mlb\s*network|ufc\s*(fight\s*pass|ppv)|ppv\s*live|dazn\s*(uk|us)|premier\s*sports?)(\b|\]|[:|\-/]|$)/i;
+  const TV_OTHER_INTL_TAG_RE = /(^|\[|\b)(es|esp|spain|espagne|it|ita|italy|italie|de|ger|germany|allemagne|pt|por|portugal|nl|nld|holland|tr|tur|turkey|turquie|pl|pol|poland|ru|rus|russia|ro|rou|romania|al|alb|albania|be\s*nl|vlaam|ch\s*de|br|bra|brazil|mx|mex|mexico|in|ind|india|pk|pak|gr|gre|greece|se|swe|no|nor|dk|den|fi|fin|latino|latam|dazn\s*(de|it|es)|movistar|sky\s*(de|it)|rai\s*[1-5]|mediaset|canale\s*5|rtl\s*de|prosieben|sat\.?1|zdf|ard|sport\s*tv\s*pt|eleven\s*pt|ziggo|viaplay)(\b|\]|[:|\-/]|$)/i;
+  const TV_FR_TAG_RE = /(^|\b|\[)(fr|fra|france|french|francais|tnt|be\s*fr|ch\s*fr|qc|canal\s*\+|canal\s*plus|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\s*25|6ter|lci|ocs|cine\s*\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\s*'?\s*equipe|france\s*[2345]|france\s*info|france\s*24|arte|lcp|public\s*senat|nrj\s*12|nrj\s*hits|paris\s*premiere|teva|rtl9|ab1|serie\s*club|polar\s*\+|13e?me?\s*rue|comedie\s*\+|canal\s*j|tiji|piwi|mangas|game\s*one|j-?one|m6\s*music|trace\s*urban|mezzo|novelas|t18|novo\s*19|tv5\s*monde)(\b|\]|$)/i;
+
+  function detectWebTvIntlCategory(ch, prio) {
+    const rawName = String(ch.name || "");
+    if (TV_ARABIC_SCRIPT_RE.test(rawName)) return TV_CAT_ARAB;
+    const rawNoAcc = tvStripAccents(rawName).toLowerCase();
+    const catNoAcc = tvStripAccents(ch.category || "").toLowerCase();
+    const hay = `${rawNoAcc} ${catNoAcc} ${tvStripAccents((ch.genres || []).join(" ")).toLowerCase()}`;
+    if (TV_FR_PREFIX_RE.test(rawNoAcc) || TV_FR_PREFIX_RE.test(catNoAcc)) {
+      return TV_ARAB_TAG_RE.test(rawNoAcc) ? TV_CAT_ARAB : null;
+    }
+    if (TV_NON_FR_PREFIX_RE.test(rawNoAcc) || TV_NON_FR_PREFIX_RE.test(catNoAcc)) {
+      if (TV_ARAB_TAG_RE.test(hay)) return TV_CAT_ARAB;
+      if (TV_US_UK_TAG_RE.test(hay)) return TV_CAT_US_UK;
+      return TV_CAT_OTHER_INTL;
+    }
+    if (TV_ARAB_TAG_RE.test(hay)) return TV_CAT_ARAB;
+    if (TV_FR_TAG_RE.test(hay)) return null;
+    if (TV_US_UK_TAG_RE.test(hay)) return TV_CAT_US_UK;
+    if (TV_OTHER_INTL_TAG_RE.test(hay)) return TV_CAT_OTHER_INTL;
+    return prio < 100 ? null : TV_CAT_OTHER_INTL;
+  }
+
   function isWebFrenchChannel(ch) {
-    const full = tvStripAccents(`${ch.name || ""} ${ch.category || ""} ${(ch.genres || []).join(" ")}`).toLowerCase();
-    if (/^\s*(\[?(uk|us|usa|es|esp|it|ita|de|ger|pt|por|nl|ar|arab|tr|tur|pl|ru|ro|al|be\s*nl|ch\s*de|ca\s*en|br|mx|in|pk|gr|se|no|dk|fi)\]?\s*[:|\-/])/.test(full)) return false;
-    if (/(^|\b|\[)(fr|fra|france|french|francais|tnt|canal\s*\+|tf1|m6|w9|tmc|tfx|c8|cstar|cnews|bfm|gulli|rmc|cherie\s*25|6ter|lci|ocs|cine\s*\+|planete|equidia|ushuaia|teletoon|infosport|automoto|l\s*'?\s*equipe)(\b|\]|$)/i.test(full)) return true;
-    return tvPriorityScore(ch) < 100;
+    return detectWebTvIntlCategory(ch, tvPriorityScore(ch)) === null;
   }
 
   function classifyWebTvChannel(ch) {
+    const prio = tvPriorityScore(ch);
+    const intlCat = detectWebTvIntlCategory(ch, prio);
+    if (intlCat) {
+      return Object.assign({}, ch, {
+        category: intlCat,
+        genres: [intlCat],
+        _isFr: false,
+        _prio: 9000 + prio
+      });
+    }
     const hay = tvStripAccents(`${ch.name || ""} ${ch.category || ""} ${(ch.genres || []).join(" ")}`).toLowerCase();
     const genres = [];
     const addG = (g) => { if (!genres.includes(g)) genres.push(g); };
-    const isFr = isWebFrenchChannel(ch);
-    const prio = tvPriorityScore(ch);
-    if (isFr && prio < 900) addG(TV_CAT_ESSENTIALS);
+    if (prio < 900) addG(TV_CAT_ESSENTIALS);
     if (/\b(tf1|france\s*[2345]|fr[2345]|canal\s*\+|canal\s*plus|m6|arte|c8|w9|tmc|tfx|nt1|nrj\s*12|lcp|public\s*senat|bfm\s*tv|bfmtv|cnews|cstar|gulli|t18|novo\s*19|tf1\s*series|l\s*'?\s*equipe|6ter|rmc\s*story|rmc\s*decouverte|cherie\s*25|lci|france\s*info|tv5|paris\s*premiere|teva|rtl9|ab1)\b/i.test(hay)) addG(TV_CAT_TNT);
     const isSport = /(sport|bein|rmc\s*sport|eurosport|dazn|l\s*'?\s*equipe|infosport|canal\s*\+?\s*(foot|sport|live)|foot\s*\+|rugby\s*\+|golf\s*\+|automoto|auto\s*moto|equidia|nba|nfl|nhl|mlb|ufc|mma|fight|boxe|boxing|tennis|f1|formula|motogp|motorsport|wwe|catch|cycling|cyclisme|espn|sky\s*sport|bt\s*sport|tnt\s*sport|eleven|multisport|ligue\s*1|champions)/i.test(hay);
     if (isSport) addG(TV_CAT_SPORT);
@@ -2714,25 +2758,27 @@
     if (/(doc|national\s*geo|nat\s*geo|discovery|planete|ushuaia|histoire|animaux|science\s*&?\s*vie|chasse|peche|trek|crime\s*district|museum|voyage|rmc\s*decouverte|rmc\s*story|arte|france\s*5|investigat|nature)/i.test(hay)) addG(TV_CAT_DOCS);
     if (/(gulli|disney|cartoon|boomerang|boing|canal\s*j|canal\s*\+?\s*kids|tiji|piwi|teletoon|nickelodeon|nick\s*jr|mangas|game\s*one|j-?one|kids|jeunesse|junior|baby|toon|anime|france\s*4)/i.test(hay)) addG(TV_CAT_KIDS);
     if (/(music|musique|mtv|nrj\s*hits|m6\s*music|trace|mezzo|rfm\s*tv|melody|mcm|cstar|hits|concert|comedy\s*central|bet\b|divertissement)/i.test(hay)) addG(TV_CAT_MUSIC);
-    if (!genres.length && isFr) addG(TV_CAT_ESSENTIALS);
+    if (!genres.length) addG(TV_CAT_ESSENTIALS);
 
     const sports = [];
     const addS = (s) => { if (!sports.includes(s)) sports.push(s); };
-    if (/(foot|soccer|bein|dazn|ligue\s*1|canal\s*\+?\s*(foot|sport|live)|rmc\s*sport|l\s*'?\s*equipe|eurosport|infosport|multisport|champions|premier\s*league|la\s*liga|serie\s*a|bundesliga|om\s*tv|ol\s*tv|psg)/i.test(hay)) addS(TV_SPORT_FOOT);
-    if (/(basket|nba|bein\s*sports?\s*[123]|bein\s*sports?\s*max|l\s*'?\s*equipe|sport\s*en\s*france|euroleague|skweek|dazn|canal\s*\+?\s*sport)/i.test(hay)) addS(TV_SPORT_BASKET);
-    if (/(tennis|eurosport|bein\s*sports?|l\s*'?\s*equipe|canal\s*\+?\s*sport|wta|atp|roland|wimbledon)/i.test(hay)) addS(TV_SPORT_TENNIS);
-    if (/(f1|formula|moto|motogp|automoto|auto\s*moto|canal\s*\+?\s*sport|canal\s*\+?\s*360|eurosport|motorsport|nascar|wrc|rally|racing|l\s*'?\s*equipe)/i.test(hay)) addS(TV_SPORT_AUTO);
-    if (/(rmc\s*sport|ufc|mma|boxe|boxing|fight|kombat|combat|dazn|wwe|catch|ab1|canal\s*\+?\s*sport|l\s*'?\s*equipe)/i.test(hay)) addS(TV_SPORT_COMBAT);
-    if (/(rugby|canal\s*\+(?!.*(cinema|kids|doc))|canal\s*\+?\s*sport|bein\s*sports?|eurosport|france\s*[23]|tf1|l\s*'?\s*equipe|top\s*14)/i.test(hay)) addS(TV_SPORT_RUGBY);
-    if (/(cycl|golf|equidia|hipp|cheval|turf|eurosport|l\s*'?\s*equipe|sport\s*en\s*france|extreme|nautical|voile|ski|hiver|hand|volley|athle|chasse|peche|olymp|esport)/i.test(hay)) addS(TV_SPORT_OTHER);
-    if (!sports.length && isSport) addS(TV_SPORT_OTHER);
+    if (isSport) {
+      if (/(foot|soccer|bein|dazn|ligue\s*1|canal\s*\+?\s*(foot|sport|live)|rmc\s*sport|l\s*'?\s*equipe|eurosport|infosport|multisport|champions|premier\s*league|la\s*liga|serie\s*a|bundesliga|om\s*tv|ol\s*tv|psg)/i.test(hay)) addS(TV_SPORT_FOOT);
+      if (/(basket|nba|bein\s*sports?\s*[123]|bein\s*sports?\s*max|l\s*'?\s*equipe|sport\s*en\s*france|euroleague|skweek|dazn|canal\s*\+?\s*sport)/i.test(hay)) addS(TV_SPORT_BASKET);
+      if (/(tennis|eurosport|bein\s*sports?|l\s*'?\s*equipe|canal\s*\+?\s*sport|wta|atp|roland|wimbledon)/i.test(hay)) addS(TV_SPORT_TENNIS);
+      if (/(f1|formula|moto|motogp|automoto|auto\s*moto|canal\s*\+?\s*sport|canal\s*\+?\s*360|eurosport|motorsport|nascar|wrc|rally|racing|l\s*'?\s*equipe)/i.test(hay)) addS(TV_SPORT_AUTO);
+      if (/(rmc\s*sport|ufc|mma|boxe|boxing|fight|kombat|combat|dazn|wwe|catch|ab1|canal\s*\+?\s*sport|l\s*'?\s*equipe)/i.test(hay)) addS(TV_SPORT_COMBAT);
+      if (/(rugby|canal\s*\+(?!.*(cinema|kids|doc))|canal\s*\+?\s*sport|bein\s*sports?|eurosport|france\s*[23]|tf1|l\s*'?\s*equipe|top\s*14)/i.test(hay)) addS(TV_SPORT_RUGBY);
+      if (/(cycl|golf|equidia|hipp|cheval|turf|eurosport|l\s*'?\s*equipe|sport\s*en\s*france|extreme|nautical|voile|ski|hiver|hand|volley|athle|chasse|peche|olymp|esport)/i.test(hay)) addS(TV_SPORT_OTHER);
+      if (!sports.length) addS(TV_SPORT_OTHER);
+    }
 
-    const merged = Array.from(new Set([...genres, ...sports, ...(Array.isArray(ch.genres) ? ch.genres : [])].filter(Boolean)));
-    const primaryCat = genres.find(g => g !== TV_CAT_ESSENTIALS) || genres[0] || ch.category || "TV en direct";
+    const merged = Array.from(new Set([...genres, ...sports].filter(Boolean)));
+    const primaryCat = genres.find(g => g !== TV_CAT_ESSENTIALS) || genres[0] || TV_CAT_ESSENTIALS;
     return Object.assign({}, ch, {
       category: primaryCat,
       genres: merged,
-      _isFr: isFr,
+      _isFr: true,
       _prio: prio
     });
   }
@@ -2749,14 +2795,9 @@
 
     const mainOrder = [TV_CAT_ESSENTIALS, TV_CAT_TNT, TV_CAT_SPORT, TV_CAT_CINEMA, TV_CAT_INFO, TV_CAT_DOCS, TV_CAT_KIDS, TV_CAT_MUSIC];
     const cats = mainOrder.filter(cat => sorted.some(c => c.category === cat || (c.genres || []).includes(cat)));
-    for (const ch of sorted) {
-      if (ch.category && !cats.includes(ch.category) && !TV_ALL_SPORT_DISCIPLINES.includes(ch.category)) {
-        cats.push(ch.category);
-        if (cats.length >= 16) break;
-      }
-    }
+    const intlCats = [TV_CAT_ARAB, TV_CAT_US_UK, TV_CAT_OTHER_INTL].filter(cat => sorted.some(c => c.category === cat || (c.genres || []).includes(cat)));
     const sportDisciplines = TV_ALL_SPORT_DISCIPLINES.filter(d => d === TV_SPORT_ALL || sorted.some(c => (c.genres || []).includes(d)));
-    return { channels: sorted, categories: cats, sportDisciplines };
+    return { channels: sorted, categories: [...cats, ...intlCats], sportDisciplines };
   }
 
   function matchesWebTvSearch(ch, rawQuery) {
@@ -3280,12 +3321,14 @@
     const selSport = state.tvSelectedSportDiscipline || TV_SPORT_ALL;
     const isSportSel = selCat === TV_CAT_SPORT;
     const allChannels = state.tvChannels || [];
+    const frList = allChannels.filter(isWebFrenchHomeChannel);
+    const frenchChannels = frList.length ? frList : allChannels;
 
-    let visible = allChannels;
+    let visible = frenchChannels;
     if (selCat === "__favs__") {
       visible = favs;
     } else if (isSportSel) {
-      const allSport = allChannels.filter(c => c.category === TV_CAT_SPORT || (Array.isArray(c.genres) && c.genres.includes(TV_CAT_SPORT)));
+      const allSport = frenchChannels.filter(c => c.category === TV_CAT_SPORT || (Array.isArray(c.genres) && c.genres.includes(TV_CAT_SPORT)));
       visible = selSport === TV_SPORT_ALL ? allSport : allSport.filter(c => Array.isArray(c.genres) && c.genres.includes(selSport));
     } else if (selCat !== "__all__") {
       visible = allChannels.filter(c => c.category === selCat || (Array.isArray(c.genres) && c.genres.includes(selCat)));
@@ -3298,7 +3341,7 @@
           <div class="tv-live-row">
             <span class="tv-live-pill"><span class="tv-live-dot"></span>BOX TV EN DIRECT</span>
             <span id="tv-live-clock" class="tv-clock">${formatTvClock()}</span>
-            <span class="tv-clock">${allChannels.length} chaîne${allChannels.length > 1 ? "s" : ""} triées FR</span>
+            <span class="tv-clock">${frenchChannels.length} chaîne${frenchChannels.length > 1 ? "s" : ""} FR</span>
             ${hasEpg ? `<span class="tv-clock" style="color:#4ade80;font-weight:800">• Guide EPG actif</span>` : ""}
           </div>
           <h1 class="tv-header-title">Pinceflix TV — ${escapeHtml(p?.name || "Chaînes TV")}</h1>
@@ -3335,7 +3378,7 @@
       });
       catBar.appendChild(b);
     };
-    addPill("__all__", `📺 Toutes (${allChannels.length})`);
+    addPill("__all__", `📺 Toutes FR (${frenchChannels.length})`);
     if (favs.length) addPill("__favs__", `⭐ Favoris (${favs.length})`);
     (state.tvCategories || []).forEach(cat => addPill(cat, cat));
 
@@ -3372,7 +3415,7 @@
   async function loadTvHome(p) {
     const container = document.getElementById("tv-home-container");
     if (!container) return;
-    const tvCacheKey = `pf_tv_cache_v1_${p?.id || "default"}`;
+    const tvCacheKey = `pf_tv_cache_v2_${p?.id || "default"}`;
     let showedCached = false;
     try {
       const rawC = sessionStorage.getItem(tvCacheKey);
