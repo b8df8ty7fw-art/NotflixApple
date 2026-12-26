@@ -1025,8 +1025,8 @@ final class StremioClient {
             let enc = catId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? catId
             let skip = (safePage - 1) * 20
             let u = skip > 0 ? "\(base)/catalog/\(type)/\(enc)/skip=\(skip).json" : "\(base)/catalog/\(type)/\(enc).json"
-            if let res: CatalogResponse = try? await fetch(u), !res.metas.isEmpty {
-                return kidsMode ? res.metas.filter { Self.isAllowedInKidsMode($0) } : res.metas
+            if let res: CatalogResponse = try? await fetch(u), let fetchedMetas = res.metas, !fetchedMetas.isEmpty {
+                return kidsMode ? fetchedMetas.filter { Self.isAllowedInKidsMode($0) } : fetchedMetas
             }
         }
         let skip = (safePage - 1) * 20

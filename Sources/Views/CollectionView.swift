@@ -112,7 +112,8 @@ struct CollectionView: View {
         let kids = appState.activeProfileIsKidsMode
         async let a = StremioClient.shared.fetchCollectionPage(rowId: row.id, type: row.type, page: p, apiKey: appState.effectiveTmdbApiKey, addonBaseUrl: appState.activeBaseURL, kidsMode: kids)
         async let b = StremioClient.shared.fetchCollectionPage(rowId: row.id, type: row.type, page: p + 1, apiKey: appState.effectiveTmdbApiKey, addonBaseUrl: appState.activeBaseURL, kidsMode: kids)
-        let batch = await a + await b
+        let (batchA, batchB) = await (a, b)
+        let batch = batchA + batchB
         var existing = Set(items.map(\.uniqueKey))
         let fresh = batch.filter { ($0.poster != nil || $0.background != nil) && !appState.isDisliked($0) && existing.insert($0.uniqueKey).inserted }
         if fresh.isEmpty {
