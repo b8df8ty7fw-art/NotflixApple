@@ -18,6 +18,14 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.71.0",
+          "date": "2026-12-26",
+          "localizedDescription": "v3.71.0 : Correctif définitif de l'audio d'introduction au démarrage direct sur le dernier profil actif (Web App Safari iOS/iPadOS/Chrome + alignement multiplateforme).",
+          "downloadURL": "https://github.com/b8df8ty7fw-art/Pinceflix/releases/latest/download/Pinceflix-iOS-iPadOS-macOS.ipa",
+          "size": 72000000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "3.70.0",
           "date": "2026-12-26",
           "localizedDescription": "v3.70.0 : Logos officiels couleur HD incorporés dans les pastilles rondes Freebox/OQEE de chaque chaîne TV (TF1, France 2/3/4/5, Canal+, M6, Arte, beIN, RMC, Eurosport, Ciné+…) sur toutes les plateformes, audio d'intro opérationnel au lancement (y compris iPhone/iPad en silencieux), et historique « Reprendre la lecture » Web App corrigé et immédiat.",

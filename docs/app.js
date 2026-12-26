@@ -98,7 +98,7 @@
   const webLogoCache = new Map();
   const webStreamsCache = new Map();
   const webSubsCache = new Map();
-  const APP_VERSION = "3.70.0";
+  const APP_VERSION = "3.71.0";
   const STREAMING_CATALOGS_BASE = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club";
   let webHasQueuedNextEpisode = false;
   let isRollingRandom = false;
@@ -9506,16 +9506,6 @@
   // ==================== INTRO CINÉMATIQUE & SON ====================
   let introTimer = null;
   let introUnlockCleanup = null;
-  let introAudioBufferPromise = null;
-
-  function prefetchIntroAudioBuffer() {
-    if (!introAudioBufferPromise) {
-      introAudioBufferPromise = fetch(`intro-audio.mp3?v=${APP_VERSION}`)
-        .then(r => r.ok ? r.arrayBuffer() : null)
-        .catch(() => null);
-    }
-    return introAudioBufferPromise;
-  }
 
   function clearIntroUnlockListeners() {
     if (typeof introUnlockCleanup === "function") {
@@ -9530,131 +9520,183 @@
       const audioEl = document.getElementById("intro-audio-el");
       if (audioEl) {
         audioEl.pause();
-        audioEl.currentTime = 0;
+        if (audioEl.readyState >= 1) audioEl.currentTime = 0;
       }
     } catch {}
   }
 
-  function playIntroSound(overlayEl, introStartTs) {
-    const mode = state.settings.introSound || "custom";
-    if (mode === "mute") return;
+  function playTudumSynth(ctx) {
+    const now = ctx.currentTime;
+    const hit = (start, freqStart, freqEnd, dur, gainPeak, type = "triangle") => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, start);
+      osc.frequency.exponentialRampToValueAtTime(freqEnd, start + dur);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.05);
+    };
+    hit(now + 0.06, 125, 55, 0.28, 0.55, "triangle");
+    hit(now + 0.06, 62, 42, 0.25, 0.45, "sine");
+    hit(now + 0.36, 98, 44, 1.35, 0.75, "sine");
+    hit(now + 0.36, 146.8, 138.6, 1.45, 0.22, "triangle");
+    hit(now + 0.38, 220, 207.6, 1.5, 0.14, "sine");
+  }
 
-    const unmuteBtn = overlayEl?.querySelector("#btn-intro-unmute");
-    const hideUnmute = () => unmuteBtn?.classList.add("hidden");
+  function runIntro(onDone) {
+    clearTimeout(introTimer);
+    clearIntroUnlockListeners();
+
+    const mountFreshOverlay = (awaitingGesture = false) => {
+      const cur = document.getElementById("intro-overlay");
+      if (!cur) return null;
+      const clone = cur.cloneNode(true);
+      cur.parentNode.replaceChild(clone, cur);
+      clone.classList.remove("hidden");
+      clone.classList.toggle("is-awaiting-gesture", awaitingGesture);
+      const gate = clone.querySelector("#intro-gesture-gate");
+      if (gate) gate.classList.toggle("hidden", !awaitingGesture);
+      return clone;
+    };
+
+    const finish = () => {
+      clearTimeout(introTimer);
+      releaseIntroAudio();
+      const ov = document.getElementById("intro-overlay");
+      if (ov) {
+        ov.classList.remove("is-awaiting-gesture");
+        ov.classList.add("hidden");
+      }
+      if (onDone) onDone();
+    };
+
+    const startFinishCountdown = () => {
+      clearTimeout(introTimer);
+      introTimer = setTimeout(finish, 2650);
+    };
+
+    const mode = state.settings.introSound || "custom";
+    const overlay = mountFreshOverlay(false);
+    if (!overlay) return;
+
+    if (mode === "mute") {
+      startFinishCountdown();
+      return;
+    }
+
+    // Quand Safari / iOS / Chrome bloque l'autoplay audio au lancement à froid (sans clic préalable) :
+    // on maintient le logo PINCEFLIX sur fond noir pur et 1 seul toucher (click/touchend/keydown) lance
+    // l'audio ET l'animation synchronisés à 100 % (sans laisser l'intro se dérouler en silence !).
+    const enterAwaitingGestureMode = () => {
+      clearTimeout(introTimer);
+      clearIntroUnlockListeners();
+      const gateOv = mountFreshOverlay(true);
+      if (!gateOv) { finish(); return; }
+
+      const skipMutedBtn = gateOv.querySelector("#btn-intro-skip-muted");
+      if (skipMutedBtn) {
+        skipMutedBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          finish();
+        });
+      }
+
+      let triggered = false;
+      const launchWithGesture = (ev) => {
+        if (triggered) return;
+        if (ev && ev.target && ev.target.closest && ev.target.closest("#btn-intro-skip-muted")) return;
+        if (ev && ev.type === "keydown" && !["Enter", " ", "Spacebar"].includes(ev.key)) return;
+        triggered = true;
+        clearIntroUnlockListeners();
+
+        // CRITIQUE WebKit iOS/iPadOS : appel audioEl.play() SYNCHRONE dans le geste click/touchend/keydown !
+        if (mode === "custom" || mode === "krabs") {
+          try {
+            const audioEl = document.getElementById("intro-audio-el");
+            if (audioEl) {
+              if (!audioEl.getAttribute("src")) audioEl.setAttribute("src", `intro-audio.mp3?v=${APP_VERSION}`);
+              audioEl.muted = false;
+              audioEl.volume = 1.0;
+              if (audioEl.readyState >= 1) audioEl.currentTime = 0;
+              audioEl.play().catch(() => {});
+            }
+          } catch {}
+        } else {
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              const ctx = new AudioCtx();
+              ctx.resume().catch(() => {});
+              playTudumSynth(ctx);
+            }
+          } catch {}
+        }
+
+        // Redémarre l'animation CSS à 0.0s en parfaite synchro avec le son qui vient de démarrer !
+        mountFreshOverlay(false);
+        startFinishCountdown();
+      };
+
+      // UNIQUEMENT click, touchend et keydown (les seuls gestes validés par Safari iOS/iPadOS pour déverrouiller audio.play() !)
+      gateOv.addEventListener("click", launchWithGesture);
+      gateOv.addEventListener("touchend", launchWithGesture, { passive: true });
+      window.addEventListener("keydown", launchWithGesture, true);
+      introUnlockCleanup = () => {
+        gateOv.removeEventListener("click", launchWithGesture);
+        gateOv.removeEventListener("touchend", launchWithGesture);
+        window.removeEventListener("keydown", launchWithGesture, true);
+      };
+    };
 
     if (mode === "custom" || mode === "krabs") {
       const audioEl = document.getElementById("intro-audio-el");
-      if (!audioEl) return;
+      if (!audioEl) { startFinishCountdown(); return; }
       if (!audioEl.getAttribute("src")) audioEl.setAttribute("src", `intro-audio.mp3?v=${APP_VERSION}`);
       audioEl.muted = false;
       audioEl.volume = 1.0;
-      try { audioEl.currentTime = 0; } catch {}
+      try { if (audioEl.readyState >= 1) audioEl.currentTime = 0; } catch {}
 
-      const armGestureUnlock = () => {
-        clearIntroUnlockListeners();
-        if (unmuteBtn) unmuteBtn.classList.remove("hidden");
-        const unlock = () => {
-          clearIntroUnlockListeners();
-          hideUnmute();
-          try {
-            const elapsed = Math.max(0, (Date.now() - (introStartTs || Date.now())) / 1000);
-            audioEl.muted = false;
-            audioEl.volume = 1.0;
-            if (elapsed > 0.15 && elapsed < 1.8) audioEl.currentTime = elapsed;
-            else audioEl.currentTime = 0;
-            audioEl.play().catch(() => {});
-          } catch {}
-        };
-        const evs = ["pointerdown", "touchstart", "click", "keydown"];
-        evs.forEach(ev => window.addEventListener(ev, unlock, { capture: true, once: true, passive: true }));
-        introUnlockCleanup = () => evs.forEach(ev => window.removeEventListener(ev, unlock, { capture: true }));
-      };
-
+      startFinishCountdown();
       try {
         const playPromise = audioEl.play();
         if (playPromise && typeof playPromise.then === "function") {
           playPromise.then(() => {
-            hideUnmute();
             clearIntroUnlockListeners();
-          }).catch(async () => {
-            // Tentative secours via Web Audio API si le navigateur l'autorise sans geste, sinon déverrouillage 1 tap
-            let playedViaCtx = false;
-            try {
-              const AudioCtx = window.AudioContext || window.webkitAudioContext;
-              const ab = await prefetchIntroAudioBuffer();
-              if (AudioCtx && ab) {
-                const ctx = new AudioCtx();
-                if (ctx.state === "suspended") await ctx.resume().catch(() => {});
-                if (ctx.state === "running") {
-                  const decoded = await ctx.decodeAudioData(ab.slice(0));
-                  const src = ctx.createBufferSource();
-                  src.buffer = decoded;
-                  src.connect(ctx.destination);
-                  src.start(0);
-                  playedViaCtx = true;
-                  hideUnmute();
-                }
-              }
-            } catch {}
-            if (!playedViaCtx && overlayEl && !overlayEl.classList.contains("hidden")) {
-              armGestureUnlock();
-            }
+          }).catch(() => {
+            enterAwaitingGestureMode();
           });
         }
       } catch {
-        armGestureUnlock();
+        enterAwaitingGestureMode();
       }
       return;
     }
 
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
+      if (!AudioCtx) { startFinishCountdown(); return; }
       const ctx = new AudioCtx();
-      if (ctx.state === "suspended") ctx.resume().catch(() => {});
-      const now = ctx.currentTime;
-      const hit = (start, freqStart, freqEnd, dur, gainPeak, type = "triangle") => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freqStart, start);
-        osc.frequency.exponentialRampToValueAtTime(freqEnd, start + dur);
-        gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.025);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + dur + 0.05);
-      };
-      hit(now + 0.06, 125, 55, 0.28, 0.55, "triangle");
-      hit(now + 0.06, 62, 42, 0.25, 0.45, "sine");
-      hit(now + 0.36, 98, 44, 1.35, 0.75, "sine");
-      hit(now + 0.36, 146.8, 138.6, 1.45, 0.22, "triangle");
-      hit(now + 0.38, 220, 207.6, 1.5, 0.14, "sine");
-    } catch {}
-  }
-
-  function runIntro(onDone) {
-    clearTimeout(introTimer);
-    clearIntroUnlockListeners();
-    const currentOverlay = document.getElementById("intro-overlay");
-    if (!currentOverlay) return;
-    const clone = currentOverlay.cloneNode(true);
-    currentOverlay.parentNode.replaceChild(clone, currentOverlay);
-    clone.classList.remove("hidden");
-    const introStartTs = Date.now();
-    playIntroSound(clone, introStartTs);
-
-    const finish = () => {
-      clearTimeout(introTimer);
-      releaseIntroAudio();
-      clone.classList.add("hidden");
-      if (onDone) onDone();
-    };
-    const skipBtn = clone.querySelector("#btn-skip-intro");
-    if (skipBtn) skipBtn.addEventListener("click", finish);
-    introTimer = setTimeout(finish, 2650);
+      if (ctx.state === "running") {
+        playTudumSynth(ctx);
+        startFinishCountdown();
+      } else {
+        ctx.resume().then(() => {
+          if (ctx.state === "running") {
+            playTudumSynth(ctx);
+            startFinishCountdown();
+          } else {
+            enterAwaitingGestureMode();
+          }
+        }).catch(() => enterAwaitingGestureMode());
+      }
+    } catch {
+      enterAwaitingGestureMode();
+    }
   }
 
   // ==================== VÉRIFICATION & MISE À JOUR DIRECTE DÈS L'ACCUEIL ====================

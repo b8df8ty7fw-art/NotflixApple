@@ -1,8 +1,8 @@
 {
-  "version": "3.70.0",
-  "build": 124,
+  "version": "3.71.0",
+  "build": 125,
   "releaseDate": "2026-12-26",
-  "notes": "v3.70.0 : Logos officiels couleur HD de chaque chaîne française intégrés directement dans les pastilles rondes blanches Freebox/OQEE (avec contour couleur par chaîne : TF1 bleu, France 2 rouge, France 3 bleu ciel, France 4 violet, Canal+ noir, etc. + pastille sombre intelligente pour les logos blancs transparents), historique « Reprendre la lecture » Web App corrigé et instantané dès le lancement d'un film ou épisode, et correctif audio d'introduction au démarrage (Web App + iPhone/iPad même en mode silencieux).",
+  "notes": "v3.71.0 : Audio d'introduction garanti dès l'ouverture sur le dernier profil actif sur Web App (Safari iOS/iPadOS/Chrome) — si le navigateur bloque l'autoplay avant le 1er toucher, le logo PINCEFLIX reste affiché sans se lancer en silence et 1 seul toucher lance immédiatement l'audio + l'animation synchronisés vers votre profil.",
   "webUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/",
   "cloudUrl": "https://pinceflix-hls-v3.onrender.com",
   "altstoreSourceUrl": "https://b8df8ty7fw-art.github.io/Pinceflix/altstore-source.json",
